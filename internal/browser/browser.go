@@ -22,7 +22,7 @@ import (
 )
 
 func Serve(ctx context.Context, path string, announce func(string)) error {
-	return serve(ctx, path, "127.0.0.1:0", "", "", "", 0, announceLinks(announce))
+	return serve(ctx, path, "127.0.0.1:0", "", "", "", 0, nil, announceLinks(announce))
 }
 
 func ServeTLS(ctx context.Context, path, bindAddr, cert, key string, announce func(string)) error {
@@ -46,29 +46,31 @@ func announceLinks(announce func(string)) func(string, string) error {
 // ServeTLSWithLinks announces the two capabilities before accepting requests.
 // A setup error from publish aborts the share without keeping the listener open.
 func ServeTLSWithLinks(ctx context.Context, path, bindAddr, cert, key, uploadDir string, limit uint64, publish func(download, upload string) error) error {
-	host, _, e := net.SplitHostPort(bindAddr)
-	ip := net.ParseIP(host)
-	if e != nil || ip == nil || !(ip.IsPrivate() || ip.IsLoopback() || ip.To4() != nil && ip.To4()[0] == 100 && ip.To4()[1]&192 == 64) {
-		return errors.New("HTTPS share requires a specific private or loopback IP address")
+	if err := validateTLSOptions(bindAddr, cert, key); err != nil {
+		return err
 	}
-	if cert == "" || key == "" {
-		return errors.New("HTTPS share requires both certificate and private key")
-	}
-	return serve(ctx, path, bindAddr, cert, key, uploadDir, limit, publish)
+	return serve(ctx, path, bindAddr, cert, key, uploadDir, limit, nil, publish)
 }
 
-func serve(ctx context.Context, path, bindAddr, cert, key, uploadDir string, limit uint64, publish func(download, upload string) error) error {
-	f, e := os.Open(path)
-	if e != nil {
-		return e
-	}
-	defer f.Close()
-	fi, e := f.Stat()
-	if e != nil {
-		return e
-	}
-	if !fi.Mode().IsRegular() {
-		return errors.New("browser sharing requires a regular file")
+func serve(ctx context.Context, path, bindAddr, cert, key, uploadDir string, limit uint64, preview *contentPreview, publish func(download, upload string) error) error {
+	var f *os.File
+	var fi os.FileInfo
+	var e error
+	fileName := ""
+	if path != "" || preview == nil {
+		f, e = os.Open(path)
+		if e != nil {
+			return e
+		}
+		defer f.Close()
+		fi, e = f.Stat()
+		if e != nil {
+			return e
+		}
+		if !fi.Mode().IsRegular() {
+			return errors.New("browser sharing requires a regular file")
+		}
+		fileName = filepath.Base(path)
 	}
 	var b [24]byte
 	if _, e = rand.Read(b[:]); e != nil {
@@ -112,20 +114,39 @@ func serve(ctx context.Context, path, bindAddr, cert, key, uploadDir string, lim
 	}
 	var remaining atomic.Uint64
 	remaining.Store(limit)
+	if preview != nil {
+		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+			shareHeaders(w)
+			http.Error(w, "Share unavailable. This link may be invalid or expired. Ask the sender for a new link.", http.StatusNotFound)
+		})
+	}
 	mux.HandleFunc(token, func(w http.ResponseWriter, r *http.Request) {
+		shareHeaders(w)
 		if r.Host != l.Addr().String() {
 			http.Error(w, "wrong host", http.StatusForbidden)
 			return
 		}
-		if r.Method != "GET" && r.Method != "HEAD" {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD")
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(path)}))
+		if preview != nil {
+			if !time.Now().Before(preview.Expires) {
+				http.Error(w, "Share expired. Ask the sender for a new link.", http.StatusGone)
+				return
+			}
+			if r.URL.RawQuery != "download=1" || f == nil {
+				data := pageData{Content: preview, Name: fileName, Limited: limit != 0, Remaining: remaining.Load()}
+				if fi != nil {
+					data.Size = fi.Size()
+				}
+				renderContentPage(w, r, data)
+				return
+			}
+		}
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": fileName}))
 		w.Header().Set("Content-Type", "application/octet-stream")
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
 		if limit != 0 && r.URL.RawQuery != "download=1" {
 			renderLimitedPage(w, r, filepath.Base(path), fi.Size(), remaining.Load())
 			return
@@ -171,6 +192,13 @@ func serve(ctx context.Context, path, bindAddr, cert, key, uploadDir string, lim
 		return nil
 	}
 	return e
+}
+
+func shareHeaders(w http.ResponseWriter) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'")
 }
 
 func serveLimited(w http.ResponseWriter, r *http.Request, f *os.File, size int64, remaining *atomic.Uint64) {
