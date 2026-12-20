@@ -23,6 +23,9 @@ type Options struct {
 	Exclude       []string
 	IncludeHidden bool
 	IgnoreFile    string // optional local file of plain exclude globs (not gitignore syntax)
+	GitIgnore     bool   // opt-in: read .gitignore files from the source tree
+	PreserveTimes bool   // opt-in: copy source modification times to written files
+	PreserveMode  bool   // opt-in: copy safe source permission bits to written files
 }
 type Entry struct {
 	Path          string
@@ -30,9 +33,11 @@ type Entry struct {
 	Before, After string
 }
 type Plan struct {
-	Changes   []Entry
-	Unchanged int
-	Bytes     int64
+	Changes       []Entry
+	Unchanged     int
+	Bytes         int64
+	PreserveTimes bool `json:"preserve_times,omitempty"`
+	PreserveMode  bool `json:"preserve_mode,omitempty"`
 }
 
 func Build(ctx context.Context, src, dst string) (Plan, error) {
@@ -85,6 +90,7 @@ func BuildWithOptions(ctx context.Context, src, dst string, opts Options) (Plan,
 		}
 	}
 	visited := 0
+	var ignore GitIgnore
 	e = fs.WalkDir(a.FS(), ".", func(name string, d fs.DirEntry, e error) error {
 		if e != nil {
 			return e
@@ -93,6 +99,9 @@ func BuildWithOptions(ctx context.Context, src, dst string, opts Options) (Plan,
 			return e
 		}
 		if name == "." {
+			if opts.GitIgnore {
+				return ignore.Load(a, "")
+			}
 			return nil
 		}
 		visited++
@@ -115,7 +124,18 @@ func BuildWithOptions(ctx context.Context, src, dst string, opts Options) (Plan,
 				return nil
 			}
 		}
+		if opts.GitIgnore && ignore.Ignore(name, d.IsDir()) {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
 		if d.IsDir() {
+			if opts.GitIgnore {
+				if e = ignore.Load(a, name); e != nil {
+					return e
+				}
+			}
 			return nil
 		}
 		if !d.Type().IsRegular() {
@@ -144,6 +164,8 @@ func BuildWithOptions(ctx context.Context, src, dst string, opts Options) (Plan,
 		p.Bytes += n
 		return nil
 	})
+	p.PreserveTimes = opts.PreserveTimes
+	p.PreserveMode = opts.PreserveMode
 	return p, e
 }
 
@@ -257,7 +279,7 @@ func ApplyWithStats(ctx context.Context, src, dst string, p Plan) (ApplyStats, e
 	defer b.Close()
 	for _, v := range p.Changes {
 		var done ApplyStats
-		if e = applyOne(ctx, a, b, v, &done); e != nil {
+		if e = applyOne(ctx, a, b, v, &done, p.PreserveTimes, p.PreserveMode); e != nil {
 			return total, fmt.Errorf("%s: %w", v.Path, e)
 		}
 		total.ReusedBytes += done.ReusedBytes
@@ -266,13 +288,17 @@ func ApplyWithStats(ctx context.Context, src, dst string, p Plan) (ApplyStats, e
 	return total, nil
 }
 
-func applyOne(ctx context.Context, a, b *os.Root, v Entry, stats *ApplyStats) error {
+func applyOne(ctx context.Context, a, b *os.Root, v Entry, stats *ApplyStats, preserveTimes, preserveMode bool) error {
 	f, e := regular(a, v.Path)
 	if e != nil {
 		return e
 	}
 	defer f.Close()
 	if e = ctx.Err(); e != nil {
+		return e
+	}
+	info, e := f.Stat()
+	if e != nil {
 		return e
 	}
 	if e = checkParents(b, v.Path, true); e != nil {
@@ -303,11 +329,22 @@ func applyOne(ctx context.Context, a, b *os.Root, v Entry, stats *ApplyStats) er
 		n, copyErr = io.Copy(sink, reader{ctx, f})
 		stats.ChangedBytes = n
 	}
+	var chmodErr error
+	if preserveMode {
+		// Keep only portable permission bits; never setuid/setgid/sticky.
+		chmodErr = out.Chmod(info.Mode().Perm() & 0777)
+	}
 	syncErr := out.Sync()
 	closeErr := out.Close()
-	for _, err := range []error{copyErr, syncErr, closeErr} {
+	for _, err := range []error{copyErr, chmodErr, syncErr, closeErr} {
 		if err != nil {
 			return err
+		}
+	}
+	if preserveTimes {
+		mt := info.ModTime()
+		if e = b.Chtimes(tmp, mt, mt); e != nil {
+			return e
 		}
 	}
 	if n != v.Bytes || hex.EncodeToString(hash.Sum(nil)) != v.After {

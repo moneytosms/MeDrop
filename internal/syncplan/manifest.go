@@ -34,7 +34,7 @@ func OpenManifestFile(root *os.Root, path string) (*os.File, error) {
 // BuildManifest returns lexical-order, source-root confined file identities.
 // Receiver authorization must be independent from this untrusted manifest.
 func BuildManifest(ctx context.Context, root *os.Root, opts Options) ([]ManifestEntry, error) {
-	if root == nil || opts.IgnoreFile != "" || len(opts.Exclude) > 256 {
+	if root == nil || opts.IgnoreFile != "" || opts.GitIgnore || len(opts.Exclude) > 256 {
 		return nil, fmt.Errorf("invalid manifest options")
 	}
 	for _, p := range opts.Exclude {

@@ -7,17 +7,21 @@ import (
 )
 
 type SyncWatch struct {
-	ID          string    `json:"id"`
-	Peer        string    `json:"peer"`
-	Grant       string    `json:"grant"`
-	Source      string    `json:"source"`
-	Fingerprint string    `json:"fingerprint"`
-	Interval    int       `json:"interval_seconds"`
-	Paused      bool      `json:"paused"`
-	Next        time.Time `json:"next"`
-	LastOK      time.Time `json:"last_ok"`
-	LastError   string    `json:"last_error,omitempty"`
-	Failures    int       `json:"failures"`
+	ID            string    `json:"id"`
+	Peer          string    `json:"peer"`
+	Grant         string    `json:"grant"`
+	Source        string    `json:"source"`
+	Fingerprint   string    `json:"fingerprint"`
+	Interval      int       `json:"interval_seconds"`
+	Paused        bool      `json:"paused"`
+	Next          time.Time `json:"next"`
+	LastOK        time.Time `json:"last_ok"`
+	LastError     string    `json:"last_error,omitempty"`
+	Failures      int       `json:"failures"`
+	GitIgnore     bool      `json:"gitignore,omitempty"`
+	Delete        bool      `json:"delete,omitempty"`
+	PreserveTimes bool      `json:"preserve_times,omitempty"`
+	PreserveMode  bool      `json:"preserve_mode,omitempty"`
 }
 
 func (d *daemon) controlWatch(w http.ResponseWriter, r *http.Request) {
@@ -36,12 +40,16 @@ func (d *daemon) controlWatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var q struct {
-		ID       string `json:"id"`
-		Action   string `json:"action"`
-		Peer     string `json:"peer"`
-		Grant    string `json:"grant"`
-		Source   string `json:"source"`
-		Interval int    `json:"interval_seconds"`
+		ID            string `json:"id"`
+		Action        string `json:"action"`
+		Peer          string `json:"peer"`
+		Grant         string `json:"grant"`
+		Source        string `json:"source"`
+		Interval      int    `json:"interval_seconds"`
+		GitIgnore     bool   `json:"gitignore"`
+		Delete        bool   `json:"delete"`
+		PreserveTimes bool   `json:"preserve_times"`
+		PreserveMode  bool   `json:"preserve_mode"`
 	}
 	if !decode(w, r, &q) {
 		return
@@ -74,7 +82,7 @@ func (d *daemon) controlWatch(w http.ResponseWriter, r *http.Request) {
 		}
 		q.ID = random()
 		exists = false
-		v = SyncWatch{ID: q.ID, Peer: q.Peer, Grant: q.Grant, Source: q.Source, Fingerprint: p.Fingerprint, Interval: q.Interval, Next: time.Now().Add(time.Duration(q.Interval) * time.Second)}
+		v = SyncWatch{ID: q.ID, Peer: q.Peer, Grant: q.Grant, Source: q.Source, Fingerprint: p.Fingerprint, Interval: q.Interval, Next: time.Now().Add(time.Duration(q.Interval) * time.Second), GitIgnore: q.GitIgnore, Delete: q.Delete, PreserveTimes: q.PreserveTimes, PreserveMode: q.PreserveMode}
 	case "pause", "resume", "remove":
 		if !exists {
 			http.NotFound(w, r)
@@ -139,7 +147,7 @@ func (d *daemon) watchStep(ctx context.Context, now time.Time) {
 	d.watchCancel = cancel
 	d.mu.Unlock()
 	req, _ := http.NewRequestWithContext(requestCtx, "POST", "http://localhost/v1/sync", nil)
-	_, err := d.runSync(req, SyncRequest{Peer: watch.Peer, Grant: watch.Grant, Source: watch.Source, expectedFingerprint: watch.Fingerprint})
+	_, err := d.runSync(req, SyncRequest{Peer: watch.Peer, Grant: watch.Grant, Source: watch.Source, expectedFingerprint: watch.Fingerprint, GitIgnore: watch.GitIgnore, Delete: watch.Delete, PreserveTimes: watch.PreserveTimes, PreserveMode: watch.PreserveMode})
 	cancelled := requestCtx.Err() != nil
 	cancel()
 	d.mu.Lock()
