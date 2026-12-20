@@ -54,34 +54,90 @@ These are build checks, not a substitute for testing on a device whose
 
 Picking a file is explicit. Providers' document content is staged in
 app-private storage so offline queue entries do not depend on temporary
-Android URI grants. Staged outbound files are retained; there is no automatic
-cleanup yet. There is no background clipboard access or accessibility
-permission. Starting the engine from the visible app starts an Android dataSync
-foreground service. Android can stop it for OS time limits or resource policy;
-it is not a guarantee of always-on receiving. Native discovery interoperability, per-peer receiving folders, Keystore-backed identity, and real-device interoperability
-are not verified or provided by this slice.
+Android URI grants. Staged outbound copies are cleaned automatically after
+delivery, on engine start and when the queue becomes idle (7-day age limit,
+512 MiB total budget, keep the 25 newest completed entries, and a 10-minute
+minimum age so in-flight picker results are never touched). **Clear staged
+files** in the queue section asks for confirmation and clears non-kept entries
+older than 60 seconds. Files referenced by queued, active, paused, failed or
+cancelled jobs are always kept because failed/cancelled jobs can be retried.
+Cleanup refuses symlinks and entries outside the app-private `outbox` folder;
+refused entries are reported in its result summary. There is no background
+clipboard access or accessibility permission.
 
-Android 13+ may hide the service notification from the notification shade
-without notification permission. Use Stop in the visible app or the Android
-active-apps task manager. The app does not start the service at boot.
+Starting the engine from the visible app starts an Android dataSync foreground
+service. Android can stop it for OS time limits or resource policy; it is not a
+guarantee of always-on receiving. Optional **Start sharing when this device
+boots** is off by default and shown only in **Connection settings**. Turning it
+on shows a disclosure that Android 15+ may refuse a dataSync start from boot,
+and may stop the service for time or battery policy; the app records a refusal
+and never bypasses those restrictions. The receiver manifest declares
+`RECEIVE_BOOT_COMPLETED` and a non-exported `BootReceiver`.
+
+A **Quick Settings** tile (API 26+) starts or stops the same foreground service
+on an explicit tile tap. It reads the saved listen address and device name,
+updates its state from the running engine, and reports when Android refuses the
+start; it does not bypass background-start rules or notification permission.
+Android 13+ may hide the service notification without notification permission;
+the tile shows a Toast reminder and transfers still work.
+
+CameraX scanning, the Quick Settings tile, boot opt-in, NSD registration and
+`/v1/config` interoperability with a matching core build require a native
+Android build and real-device or emulator checks; they are not verified by the
+host-only tests in this slice. Keystore-backed identity is also not integrated.
 
 Find nearby devices performs a 12-second Android DNS-SD search for
 `_deviceshare._tcp`. Listed names and addresses are untrusted hints only;
 choosing a candidate clears the fingerprint field. Verify the full fingerprint
 separately before granting trust. Manual addresses remain available across
-subnets and VPNs. Android does not advertise itself through this picker.
+subnets and VPNs.
+
+Optional **Advertise this device on the local network** in **Connection
+settings** is off by default. When enabled and sharing is running on an explicit
+private LAN/VPN address (never loopback, wildcard, link-local or public), the
+foreground service registers `_deviceshare._tcp` with Android NSD using the
+device name and saved listen port. It unregisters on stop, timeout or failure;
+loopback-only listeners do not advertise. Advertised names are untrusted hints
+and grant no trust.
 
 In **Pair a device**, choose an exported QR PNG from Files (up to 4 MiB,
-1024 × 1024) or paste pairing card text. The PNG is decoded locally using
-[ZXing Core](https://github.com/zxing/zxing/tree/zxing-3.5.4/core), without
-camera access or a QR service. Both inputs use the shared Go parser. **Use
-these details** fills the form without trusting the peer. Compare the full
-fingerprint through a trusted channel, then explicitly confirm and tap **Trust
-verified peer**. There is no in-app camera scanner.
+1024 × 1024), paste pairing card text, or use **Scan QR with camera**. Camera
+scanning asks for the runtime CAMERA permission, shows a CameraX preview, and
+decodes Y-plane QR frames locally with
+[ZXing Core](https://github.com/zxing/zxing/tree/zxing-3.5.4/core) (no Google
+Play services or remote decoder). It maps decoded text to the same canonical
+pair-card parser (`InspectPairCard`), stops the camera when the scanner closes,
+the app leaves the foreground or the Activity is destroyed, and never
+auto-trusts. Denied permission or camera failure leaves PNG and manual text
+paths available. The PNG also decodes locally. **Use these details** fills the
+form without trusting the peer. Compare the full fingerprint through a trusted
+channel, then explicitly confirm and tap **Trust verified peer**.
+
+### Receiving settings
+
+While sharing, **Receiving settings** loads the shared daemon's `GET /v1/config`
+and saves partial updates through `POST /v1/config` using the bindings'
+validated `Session.GetConfig` / `Session.UpdateConfig` methods. Available
+controls:
+
+- Conflict policy for an existing destination name: **Reject** (default),
+  **Rename** (suffix) or **Overwrite**.
+- Optional default receiving folder and per-device receiving folder.
+- Preserve modification times and preserve permissions (both default off).
+
+Android validates folder paths before saving: leave empty for the engine
+default, or enter an absolute path inside this app's private storage. Android
+SAF document trees are not filesystem folders and are not supported for
+receiving in this build. Other paths are rejected with a visible message;
+empty fields keep the engine default. The form loads the daemon's returned
+values and only sends the fields when the user presses a Save button, reporting
+daemon errors. If the embedded engine predates `/v1/config`, the section reports
+that receiving settings are unavailable.
 
 Run `sh mobile/android/check-qr-host.sh /path/to/core-3.5.4.jar` with JDK 17+
-and Go for host checks against a real terminal export. This does not exercise
-Android Files, BitmapFactory, Compose, or Activity recreation.
+and Go for host checks against a real terminal export, including camera Y-plane
+decoding with padded rows and interleaved pixels. This does not exercise
+Android Files, BitmapFactory, CameraX, Compose, or Activity recreation.
 
 ### One-time clipboard text
 

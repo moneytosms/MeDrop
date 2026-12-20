@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
 	"deviceshare/internal/core"
 	"deviceshare/internal/paircard"
@@ -38,11 +39,112 @@ func (s *Session) Stop() { s.cancel(); <-s.done }
 
 func (s *Session) Call(method, operation, payload string) (string, error) {
 	switch method + " " + operation {
+	case "GET config":
+		return s.GetConfig()
+	case "POST config":
+		return s.UpdateConfig(payload)
 	case "GET status", "GET peers", "GET queue", "GET inbox", "POST peers", "POST revoke", "POST send", "POST queue":
+		return s.call(method, operation, payload)
 	default:
 		return "", errors.New("unsupported operation")
 	}
-	return s.call(method, operation, payload)
+}
+
+// GetConfig returns the daemon's receiving configuration as JSON. The caller
+// must treat per-peer folders as local daemon paths, not as remote input.
+func (s *Session) GetConfig() (string, error) {
+	return s.call(http.MethodGet, "config", "")
+}
+
+// UpdateConfig sends one partial receiving-configuration update. Unknown
+// fields, invalid policies and unsafe path text are rejected here so the UI
+// cannot accidentally widen the control surface.
+func (s *Session) UpdateConfig(payload string) (string, error) {
+	if err := validateConfigUpdate(payload); err != nil {
+		return "", err
+	}
+	return s.call(http.MethodPost, "config", payload)
+}
+
+type receivingUpdate struct {
+	ConflictPolicy      *string `json:"conflict_policy,omitempty"`
+	DefaultDir          *string `json:"default_dir,omitempty"`
+	PreserveTimes       *bool   `json:"preserve_times,omitempty"`
+	PreservePermissions *bool   `json:"preserve_permissions,omitempty"`
+}
+
+type perPeerUpdate struct {
+	ReceivingDir *string `json:"receiving_dir"`
+}
+
+type configUpdate struct {
+	Receiving *receivingUpdate         `json:"receiving,omitempty"`
+	PerPeer   map[string]perPeerUpdate `json:"per_peer,omitempty"`
+}
+
+func validateConfigUpdate(payload string) error {
+	if len(payload) == 0 {
+		return errors.New("empty config update")
+	}
+	if len(payload) > 32<<10 {
+		return errors.New("config update too large")
+	}
+	var update configUpdate
+	decoder := json.NewDecoder(strings.NewReader(payload))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&update); err != nil {
+		return fmt.Errorf("invalid config update: %w", err)
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		return errors.New("invalid config update")
+	}
+	if update.Receiving == nil && len(update.PerPeer) == 0 {
+		return errors.New("config update has no settings")
+	}
+	if receiving := update.Receiving; receiving != nil {
+		if receiving.ConflictPolicy != nil {
+			switch *receiving.ConflictPolicy {
+			case "reject", "rename", "overwrite":
+			default:
+				return errors.New("conflict policy must be reject, rename or overwrite")
+			}
+		}
+		if receiving.DefaultDir != nil {
+			if err := validateConfigDir(*receiving.DefaultDir); err != nil {
+				return err
+			}
+		}
+	}
+	if len(update.PerPeer) > 512 {
+		return errors.New("too many per-peer settings")
+	}
+	for name, settings := range update.PerPeer {
+		if strings.TrimSpace(name) != name || name == "" || len(name) > 100 ||
+			strings.IndexFunc(name, func(r rune) bool { return unicode.IsControl(r) }) >= 0 {
+			return errors.New("invalid per-peer name")
+		}
+		if settings.ReceivingDir == nil {
+			return errors.New("per-peer update requires receiving_dir")
+		}
+		if err := validateConfigDir(*settings.ReceivingDir); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateConfigDir(dir string) error {
+	if len(dir) > 4096 {
+		return errors.New("receiving folder path too long")
+	}
+	if strings.IndexFunc(dir, func(r rune) bool { return r == 0 || unicode.IsControl(r) }) >= 0 {
+		return errors.New("receiving folder path contains control characters")
+	}
+	if dir != "" && !filepath.IsAbs(dir) {
+		return errors.New("receiving folder must be an empty value or an absolute path")
+	}
+	return nil
 }
 
 func (s *Session) call(method, operation, payload string) (string, error) {

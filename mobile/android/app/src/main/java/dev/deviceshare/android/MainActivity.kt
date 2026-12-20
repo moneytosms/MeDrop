@@ -19,6 +19,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
@@ -32,7 +33,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -46,6 +53,7 @@ import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
 import java.time.Instant
+import java.util.Locale
 import java.util.UUID
 
 class MainActivity : ComponentActivity() {
@@ -220,19 +228,69 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Completed staged copies are removed; queued, active, paused, failed and
+     * cancelled jobs keep their sources because they can still be retried.
+     * Recent entries are left alone so an in-flight picker cannot race cleanup.
+     */
+    private fun stagedCleanup(jobs: List<JSONObject>, manual: Boolean): String {
+        val root = File(filesDir, "outbox")
+        if (!root.isDirectory) return "{}"
+        val keep = JSONArray()
+        for (job in jobs) {
+            if (job.optString("status") == "complete") continue
+            val paths = job.optJSONArray("paths") ?: continue
+            for (index in 0 until paths.length()) {
+                val path = paths.optString(index)
+                if (path.isNotBlank()) keep.put(path)
+            }
+        }
+        val options = JSONObject()
+            .put("max_age_seconds", if (manual) 0L else 7L * 24 * 60 * 60)
+            .put("max_bytes", if (manual) 0L else 512L * 1024 * 1024)
+            .put("keep_latest", if (manual) 0 else 25)
+            .put("min_age_seconds", if (manual) 60L else 600L)
+        return Bindings.cleanupStagedFiles(root.absolutePath, keep.toString(), options.toString())
+    }
+
+    private fun describeCleanup(raw: String): String = try {
+        val result = JSONObject(raw)
+        val removed = result.optInt("removed_entries")
+        val bytes = result.optLong("removed_bytes")
+        when {
+            removed == 0 -> "No staged files needed clearing."
+            removed == 1 -> "Removed 1 staged folder (${formatBytes(bytes)})."
+            else -> "Removed $removed staged folders (${formatBytes(bytes)})."
+        }
+    } catch (_: Exception) {
+        "Staged files were checked."
+    }
+
     @Composable
     private fun Screen() {
         val scope = rememberCoroutineScope()
         val session by TransferService.sessions.collectAsState()
         val listening = session != null
         val serviceError by TransferService.serviceError.collectAsState()
-        var listen by remember { mutableStateOf("127.0.0.1:49821") }
-        var name by remember { mutableStateOf("Android") }
+        var listen by remember { mutableStateOf(AppSettings.listen(this@MainActivity)) }
+        var name by remember { mutableStateOf(AppSettings.name(this@MainActivity)) }
+        var advertise by remember { mutableStateOf(AppSettings.advertise(this@MainActivity)) }
+        var bootStart by remember { mutableStateOf(AppSettings.bootStart(this@MainActivity)) }
+        var bootConsent by remember { mutableStateOf(false) }
+        val bootError = AppSettings.bootError(this@MainActivity)
         var status by remember { mutableStateOf("") }
         var settingsOpen by remember { mutableStateOf(false) }
         var pairingOpen by remember { mutableStateOf(false) }
+        var scannerOpen by remember { mutableStateOf(false) }
         var notice by remember { mutableStateOf("") }
         var busy by remember { mutableStateOf(false) }
+        var cleanupConfirm by remember { mutableStateOf(false) }
+        var conflictPolicy by remember { mutableStateOf("reject") }
+        var defaultDir by remember { mutableStateOf("") }
+        var preserveTimes by remember { mutableStateOf(false) }
+        var preservePermissions by remember { mutableStateOf(false) }
+        var perPeerDirs by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+        var configError by remember { mutableStateOf("") }
         val destination = recipient?.name.orEmpty()
         val destinationPin = recipient?.pin.orEmpty()
         var peer by remember { mutableStateOf("") }
@@ -366,13 +424,54 @@ class MainActivity : ComponentActivity() {
             status = info.optString("address") + "\n" + info.optString("fingerprint")
             trustedPeers = list(call("peers"))
             inbox = list(call("inbox")).asReversed()
-            queue = list(call("queue")).asReversed()
+            val jobs = list(call("queue")).asReversed()
+            queue = jobs
+            if (jobs.none { it.optString("status") in setOf("queued", "sending") }) {
+                withContext(Dispatchers.IO) { runCatching { stagedCleanup(jobs, false) } }
+            }
+        }
+        suspend fun loadConfig() {
+            try {
+                val config = JSONObject(call("config"))
+                val receiving = config.optJSONObject("receiving") ?: JSONObject()
+                conflictPolicy = receiving.optString("conflict_policy")
+                    .takeIf { it in setOf("reject", "rename", "overwrite") } ?: "reject"
+                defaultDir = receiving.optString("default_dir")
+                preserveTimes = receiving.optBoolean("preserve_times", false)
+                preservePermissions = receiving.optBoolean("preserve_permissions", false)
+                val perPeer = config.optJSONObject("per_peer") ?: JSONObject()
+                val folders = mutableMapOf<String, String>()
+                for (peerName in perPeer.keys()) {
+                    folders[peerName] = perPeer.optJSONObject(peerName)?.optString("receiving_dir").orEmpty()
+                }
+                perPeerDirs = folders
+                configError = ""
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                configError = "Receiving settings are unavailable in this engine build. Start sharing with a matching daemon."
+            }
+        }
+        fun configureAdvertise(enabled: Boolean) {
+            if (!listening) return
+            runCatching {
+                startService(Intent(this@MainActivity, TransferService::class.java)
+                    .setAction(TransferService.CONFIGURE).putExtra("advertise", enabled))
+            }
         }
         LaunchedEffect(listening) {
-            if (!listening) { status = ""; trustedPeers = emptyList(); recipient = null; pinConfirmed = false; revokeTarget = null; editTarget = null }
-            else if (!busy) try { refresh() }
-            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            if (!listening) {
+                status = ""; trustedPeers = emptyList(); recipient = null; pinConfirmed = false
+                revokeTarget = null; editTarget = null; scannerOpen = false; configError = ""
+            } else if (!busy) try {
+                refresh()
+                loadConfig()
+                withContext(Dispatchers.IO) { runCatching { stagedCleanup(queue, false) } }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) { notice = e.message ?: "Refresh once the engine starts." }
+        }
+        LaunchedEffect(pairingOpen, foreground) {
+            if (!pairingOpen || !foreground) scannerOpen = false
         }
         val queueActive = queue.any { it.optString("status") in setOf("queued", "sending") }
         LaunchedEffect(foreground, listening, busy, queueActive) {
@@ -395,14 +494,20 @@ class MainActivity : ComponentActivity() {
                         interval = (interval * 2).coerceAtMost(4000L)
                     }
                 }
+                if (foreground && listening) {
+                    // Recent staged entries are protected by the minimum age.
+                    withContext(Dispatchers.IO) { runCatching { stagedCleanup(queue, false) } }
+                }
             }
         }
         Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment=Alignment.TopCenter) {
         Column(Modifier.widthIn(max=640.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=18.dp, vertical=12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             ShareHeader(listening)
-            if (serviceError.isNotBlank()) Text(serviceError, color = MaterialTheme.colorScheme.error)
-            if (notice.isNotBlank()) Text(notice)
+            if (serviceError.isNotBlank()) Text(serviceError, color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            if (notice.isNotBlank()) Text(notice,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             TextButton(onClick={settingsOpen=!settingsOpen}) {
                 Text(if (settingsOpen) "Hide connection settings" else "Connection settings")
             }
@@ -410,11 +515,49 @@ class MainActivity : ComponentActivity() {
             OutlinedTextField(name, {name=it}, label={Text("This device’s name")}, singleLine=true)
             OutlinedTextField(listen, {listen=it}, label={Text("Listen address")}, singleLine=true)
             Text("Loopback is private to this phone. Enter the phone’s private LAN or VPN address and port to receive from another device. Android can stop background transfers. Reopen the app to restart them.")
+            Row(Modifier.fillMaxWidth().toggleable(value = advertise, role = Role.Checkbox, onValueChange = {
+                    advertise = it
+                    AppSettings.setAdvertise(this@MainActivity, it)
+                    configureAdvertise(it)
+                }), verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = advertise, onCheckedChange = null)
+                Text("Advertise this device on the local network", modifier = Modifier.padding(start = 8.dp))
             }
+            Text("Off by default. Only advertises when sharing uses an explicit private LAN or VPN address, never loopback. Nearby names are untrusted hints and grant no trust. Applies immediately while sharing is on.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(Modifier.fillMaxWidth().toggleable(value = bootStart, role = Role.Checkbox, onValueChange = {
+                    if (it) bootConsent = true else {
+                        bootStart = false
+                        AppSettings.setBootStart(this@MainActivity, false)
+                    }
+                }), verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = bootStart, onCheckedChange = null)
+                Text("Start sharing when this device boots", modifier = Modifier.padding(start = 8.dp))
+            }
+            Text("Off by default and not guaranteed. Android may refuse a dataSync service at boot (Android 15+), stop it at a time limit, or restrict it for battery. Enable battery-unrestricted use only through Android settings if you choose; the app never bypasses them.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (bootError.isNotBlank()) Text(bootError, color = MaterialTheme.colorScheme.error)
+            }
+            if (bootConsent) AlertDialog(onDismissRequest = { bootConsent = false },
+                title = { Text("Start sharing at boot?") },
+                text = { Text("Android may refuse to start a dataSync foreground service at boot (Android 15+), stop it after a time limit, or restrict it for battery. Sharing is not guaranteed to stay on. You can turn this off at any time.") },
+                confirmButton = { TextButton(onClick = {
+                    bootConsent = false
+                    bootStart = true
+                    AppSettings.setBootStart(this@MainActivity, true)
+                }) { Text("Enable at boot") } },
+                dismissButton = { TextButton(onClick = { bootConsent = false }) { Text("Cancel") } })
             Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
                 if (!listening) Button(enabled=!busy, onClick={ perform {
+                    AppSettings.setListen(this@MainActivity, listen.trim())
+                    AppSettings.setName(this@MainActivity, name.trim())
+                    AppSettings.setAdvertise(this@MainActivity, advertise)
+                    if (advertise && LanDiscovery.privateListenPort(listen.trim()) == null) {
+                        notice = "LAN advertising needs an explicit private LAN or VPN address; sharing starts without it."
+                    }
                     startForegroundService(Intent(this@MainActivity, TransferService::class.java)
-                        .setAction(TransferService.START).putExtra("listen",listen.trim()).putExtra("name",name.trim()))
+                        .setAction(TransferService.START).putExtra("listen",listen.trim()).putExtra("name",name.trim())
+                        .putExtra("advertise", advertise))
                     for (attempt in 0..20) {
                         try { refresh(); break } catch (e: Exception) {
                             if (e is kotlinx.coroutines.CancellationException || attempt == 20) throw e
@@ -425,12 +568,91 @@ class MainActivity : ComponentActivity() {
                 if (listening) OutlinedButton(enabled=!busy,onClick={ perform { refresh() }}) { Text("Refresh") }
                 if (listening) OutlinedButton(enabled=!busy,onClick={ perform {
                     stopService(Intent(this@MainActivity,TransferService::class.java))
+                    scannerOpen = false
                     status=""
                 }}) { Text("Stop") }
             }
             if(settingsOpen && status.isNotBlank()){
                 Text(status)
                 TextButton(onClick={ clipboard.setPrimaryClip(ClipData.newPlainText("Device address and fingerprint",status)) }) { Text("Copy pairing details") }
+            }
+            if (listening) {
+                HorizontalDivider()
+                SectionHeading("Receiving settings", "Saved by the shared engine. Android can only receive into this app’s private storage; SAF folders are not supported.")
+                if (configError.isNotBlank()) Text(configError, color = MaterialTheme.colorScheme.error)
+                Text("When a file with the same name already exists", style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (policy in listOf("reject" to "Reject", "rename" to "Rename", "overwrite" to "Overwrite")) {
+                        FilterChip(
+                            selected = conflictPolicy == policy.first,
+                            onClick = { conflictPolicy = policy.first },
+                            label = { Text(policy.second) },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        )
+                    }
+                }
+                Text("Reject keeps both files safe. Rename adds a suffix to the incoming name. Overwrite replaces the existing local file.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedTextField(
+                    value = defaultDir,
+                    onValueChange = { defaultDir = it.take(4096) },
+                    label = { Text("Default receiving folder (optional)") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+                Text("Leave empty for the engine default, or enter an absolute folder inside ${filesDir.absolutePath}. Other paths are rejected. Android SAF folders cannot be used as receiving folders in this build.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(Modifier.fillMaxWidth().toggleable(value = preserveTimes, role = Role.Switch,
+                        onValueChange = { preserveTimes = it }), verticalAlignment = Alignment.CenterVertically) {
+                    Switch(checked = preserveTimes, onCheckedChange = null)
+                    Text("Preserve file modification times", modifier = Modifier.padding(start = 8.dp))
+                }
+                Row(Modifier.fillMaxWidth().toggleable(value = preservePermissions, role = Role.Switch,
+                        onValueChange = { preservePermissions = it }), verticalAlignment = Alignment.CenterVertically) {
+                    Switch(checked = preservePermissions, onCheckedChange = null)
+                    Text("Preserve file permissions when supported", modifier = Modifier.padding(start = 8.dp))
+                }
+                Button(enabled = !busy, onClick = {
+                    val folder = defaultDir.trim()
+                    val invalid = receivingDirError(folder, filesDir)
+                    if (invalid != null) {
+                        notice = invalid
+                    } else perform {
+                        call("config", JSONObject().put("receiving", JSONObject()
+                            .put("conflict_policy", conflictPolicy)
+                            .put("default_dir", folder)
+                            .put("preserve_times", preserveTimes)
+                            .put("preserve_permissions", preservePermissions)))
+                        loadConfig()
+                        notice = "Receiving settings saved."
+                    }
+                }) { Text("Save receiving settings") }
+                Text("Per-device receiving folders", style = MaterialTheme.typography.titleSmall)
+                if (trustedPeers.isEmpty()) Text("Trust a device to set its own receiving folder.", style = MaterialTheme.typography.bodySmall)
+                for (saved in trustedPeers) {
+                    val peerName = saved.optString("name")
+                    OutlinedTextField(
+                        value = perPeerDirs[peerName].orEmpty(),
+                        onValueChange = { perPeerDirs = perPeerDirs + (peerName to it.take(4096)) },
+                        label = { Text("Receiving folder for $peerName (optional)") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                    )
+                    TextButton(enabled = !busy, onClick = {
+                        val folder = perPeerDirs[peerName].orEmpty().trim()
+                        val invalid = receivingDirError(folder, filesDir)
+                        if (invalid != null) {
+                            notice = invalid
+                        } else perform {
+                            call("config", JSONObject().put("per_peer",
+                                JSONObject().put(peerName, JSONObject().put("receiving_dir", folder))))
+                            loadConfig()
+                            notice = "Receiving folder saved for $peerName."
+                        }
+                    }) { Text("Save folder for $peerName") }
+                }
+                TextButton(enabled = !busy, onClick = { perform { loadConfig() } }) { Text("Reload receiving settings") }
+                HorizontalDivider()
             }
             SectionHeading("Your devices", "Trusted devices can receive queued transfers. Reachability is checked when sending.")
             if (trustedPeers.isEmpty()) {
@@ -601,9 +823,9 @@ class MainActivity : ComponentActivity() {
                     text={Column {
                         Text(target.getString("name"))
                         Text(target.getString("fingerprint"))
-                        FilterChip(editFiles, {editFiles=!editFiles}, label={Text("Files")})
-                        FilterChip(editText, {editText=!editText}, label={Text("Text")})
-                        FilterChip(editClipboard, {editClipboard=!editClipboard}, label={Text("Clipboard")})
+                        FilterChip(editFiles, {editFiles=!editFiles}, label={Text("Files")}, modifier=Modifier.heightIn(min=48.dp))
+                        FilterChip(editText, {editText=!editText}, label={Text("Text")}, modifier=Modifier.heightIn(min=48.dp))
+                        FilterChip(editClipboard, {editClipboard=!editClipboard}, label={Text("Clipboard")}, modifier=Modifier.heightIn(min=48.dp))
                     }},
                     confirmButton={TextButton(enabled=!busy && listening, onClick={
                         val permissions = JSONObject().put("files",editFiles).put("text",editText).put("clipboard",editClipboard)
@@ -667,6 +889,34 @@ class MainActivity : ComponentActivity() {
                     notice = "No image picker is available. Paste the pairing card text instead."
                 }
             }) { Text(if (readingQr) "Reading QR image…" else "Choose QR image") }
+            TextButton(enabled = !busy && !readingQr && pendingQr == null, onClick = {
+                if (scannerOpen) {
+                    scannerOpen = false
+                } else {
+                    invalidateCard()
+                    notice = ""
+                    scannerOpen = true
+                }
+            }) { Text(if (scannerOpen) "Close camera scanner" else "Scan QR with camera") }
+            if (scannerOpen) {
+                QrScannerPanel(
+                    onDecoded = { text ->
+                        scannerOpen = false
+                        val revision = cardRevision
+                        perform {
+                            val preview = withContext(Dispatchers.IO) { JSONObject(Bindings.inspectPairCard(text.trim())) }
+                            if (pairingOpen && cardRevision == revision) {
+                                pairCardText = text
+                                cardPreview = preview
+                                pinConfirmed = false
+                                notice = "Scanned card read locally. Compare the full fingerprint before trusting."
+                            }
+                        }
+                    },
+                    onError = { notice = it },
+                    onCancel = { scannerOpen = false },
+                )
+            }
             OutlinedTextField(pairCardText, { invalidateCard(); pairCardText = it.take(1024) },
                 label = { Text("Pairing card text (optional)") })
             TextButton(enabled=!busy && pairCardText.isNotBlank(), onClick={
@@ -687,6 +937,7 @@ class MainActivity : ComponentActivity() {
                     address = card.getString("address")
                     fingerprint = card.getString("fingerprint")
                     pinConfirmed = false
+                    scannerOpen = false
                     cardPreview = null
                 }) { Text("Use these details") }
             }
@@ -695,9 +946,9 @@ class MainActivity : ComponentActivity() {
             OutlinedTextField(fingerprint,{invalidateCard(); fingerprint=it},label={Text("Verified full fingerprint")})
             Text("Let this new peer send", style=MaterialTheme.typography.titleSmall)
             Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-                FilterChip(allowFiles,{allowFiles=!allowFiles; pinConfirmed=false},label={Text("Files")})
-                FilterChip(allowText,{allowText=!allowText; pinConfirmed=false},label={Text("Text")})
-                FilterChip(allowClipboard,{allowClipboard=!allowClipboard; pinConfirmed=false},label={Text("Clipboard")})
+                FilterChip(allowFiles,{allowFiles=!allowFiles; pinConfirmed=false},label={Text("Files")}, modifier=Modifier.heightIn(min=48.dp))
+                FilterChip(allowText,{allowText=!allowText; pinConfirmed=false},label={Text("Text")}, modifier=Modifier.heightIn(min=48.dp))
+                FilterChip(allowClipboard,{allowClipboard=!allowClipboard; pinConfirmed=false},label={Text("Clipboard")}, modifier=Modifier.heightIn(min=48.dp))
             }
             trustedPeers.firstOrNull { it.optString("name") == peer.trim() }?.let { saved ->
                 val granted = saved.optJSONObject("permissions")
@@ -706,11 +957,13 @@ class MainActivity : ComponentActivity() {
                 Text("Currently trusted fingerprint: ${saved.optString("fingerprint")}")
                 Text("Currently allowed to send: ${labels.ifEmpty { "Nothing" }}")
             }
-            Row {
-                Checkbox(checked=pinConfirmed, enabled=!readingQr && pendingQr == null, onCheckedChange={pinConfirmed=it})
-                Text("I compared the full fingerprint with the other device through a trusted channel.")
+            Row(Modifier.fillMaxWidth().toggleable(value = pinConfirmed, enabled = !readingQr && pendingQr == null && !scannerOpen,
+                    role = Role.Checkbox, onValueChange = { pinConfirmed = it }), verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked=pinConfirmed, enabled=!readingQr && pendingQr == null && !scannerOpen, onCheckedChange=null)
+                Text("I compared the full fingerprint with the other device through a trusted channel.",
+                    modifier = Modifier.padding(start = 8.dp))
             }
-            Button(enabled=!busy && !readingQr && pendingQr == null && listening && pinConfirmed && peer.isNotBlank() && peer.trim() !in peers && address.isNotBlank() && fingerprint.trim().matches(Regex("[0-9a-fA-F]{64}")),
+            Button(enabled=!busy && !readingQr && pendingQr == null && !scannerOpen && listening && pinConfirmed && peer.isNotBlank() && peer.trim() !in peers && address.isNotBlank() && fingerprint.trim().matches(Regex("[0-9a-fA-F]{64}")),
                 onClick={perform {
                     val permissions = JSONObject().put("files",allowFiles).put("text",allowText).put("clipboard",allowClipboard)
                     call("peers",JSONObject().put("name",peer.trim()).put("address",address.trim()).put("fingerprint",fingerprint.trim()).put("permissions",permissions).put("require_new",true))
@@ -726,7 +979,27 @@ class MainActivity : ComponentActivity() {
                     Text("Enable transfer notifications")
                 }
             }
-            Text("Queue",style=MaterialTheme.typography.titleLarge)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Queue", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).semantics { heading() })
+                TextButton(enabled = !busy && listening, onClick = { cleanupConfirm = true }) { Text("Clear staged files") }
+            }
+            Text("Delivered staged copies are removed automatically. Queued, active and retryable transfers keep their files; recent picker results are left alone.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (cleanupConfirm) {
+                AlertDialog(onDismissRequest = { cleanupConfirm = false },
+                    title = { Text("Clear staged files?") },
+                    text = { Text("This removes app-private staged copies of files whose transfers already completed. Pending, active and retryable transfers keep their copies. Recently staged files are left for a short grace period.") },
+                    confirmButton = { TextButton(enabled = !busy && listening, onClick = {
+                        cleanupConfirm = false
+                        perform {
+                            val currentQueue = list(call("queue"))
+                            queue = currentQueue.asReversed()
+                            val result = withContext(Dispatchers.IO) { stagedCleanup(currentQueue, true) }
+                            notice = describeCleanup(result)
+                        }
+                    }) { Text("Clear staged files") } },
+                    dismissButton = { TextButton(onClick = { cleanupConfirm = false }) { Text("Cancel") } })
+            }
             for (job in queue.take(30)) {
                 val stage=job.optString("status")
                 val stateLabel = when (stage) {
@@ -756,7 +1029,7 @@ class MainActivity : ComponentActivity() {
                 if(stage == "paused")
                     TextButton(enabled=!busy && listening,onClick={perform{ queueAction(job,"resume"); refresh() }}) { Text("Resume") }
             }
-            Text("Inbox",style=MaterialTheme.typography.titleLarge)
+            Text("Inbox",style=MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
             for (item in inbox.take(30)) {
                 Text(item.optString("name") + " · " + item.optLong("size") + " bytes")
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -852,22 +1125,49 @@ private fun ShareHeader(listening: Boolean) {
 @Composable
 private fun SectionHeading(title: String, detail: String) {
     Column(verticalArrangement=Arrangement.spacedBy(3.dp)) {
-        Text(title, style=MaterialTheme.typography.titleLarge)
+        Text(title, style=MaterialTheme.typography.titleLarge, modifier=Modifier.semantics { heading() })
         Text(detail, style=MaterialTheme.typography.bodySmall, color=MaterialTheme.colorScheme.onSurfaceVariant)
     }
+}
+
+/** Only app-private paths are writable by this engine on Android; SAF URIs are not filesystem paths. */
+private fun receivingDirError(value: String, filesDir: File): String? {
+    if (value.isBlank()) return null
+    if (value.length > 4096 || value.any { it == '\u0000' || it.isISOControl() })
+        return "That folder path contains unsupported characters."
+    if (!File(value).isAbsolute) return "Enter an absolute folder path or leave it empty."
+    val root = try { filesDir.canonicalFile } catch (_: Exception) { filesDir.absoluteFile }
+    val candidate = try { File(value).canonicalFile } catch (_: Exception) { return "That folder path is not valid." }
+    if (candidate != root && !candidate.path.startsWith(root.path + File.separator))
+        return "Android can only receive into this app’s private storage (${root.path}). SAF folders are not supported."
+    return null
+}
+
+private fun formatBytes(bytes: Long): String {
+    if (bytes < 1024) return "$bytes B"
+    val units = listOf("KB", "MB", "GB")
+    var value = bytes.toDouble()
+    var unit = 0
+    while (value >= 1024 && unit < units.size - 1) {
+        value /= 1024
+        unit++
+    }
+    return String.format(Locale.US, "%.1f %s", value, units[unit])
 }
 
 @Composable
 private fun DeviceTile(name: String, selected: Boolean, enabled: Boolean, modifier: Modifier, onSelect: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(18.dp)
-    Surface(modifier.clip(shape).selectable(selected=selected, enabled=enabled, role=Role.RadioButton, onClick=onSelect),
+    Surface(modifier.clip(shape).selectable(selected=selected, enabled=enabled, role=Role.RadioButton, onClick=onSelect)
+            .semantics { stateDescription = if (selected) "Selected, trusted device" else "Not selected, trusted device" },
         shape=shape, color=if (selected) scheme.primaryContainer else scheme.surfaceVariant) {
         Column(Modifier.padding(12.dp), horizontalAlignment=Alignment.CenterHorizontally,
             verticalArrangement=Arrangement.spacedBy(5.dp)) {
             Surface(shape=CircleShape, color=scheme.surface) {
                 Box(Modifier.size(38.dp), contentAlignment=Alignment.Center) {
-                    Text(name.trim().take(1).uppercase(), style=MaterialTheme.typography.titleMedium, color=scheme.primary)
+                    Text(name.trim().take(1).uppercase(), style=MaterialTheme.typography.titleMedium,
+                        color=scheme.primary, modifier=Modifier.clearAndSetSemantics {})
                 }
             }
             Text(name, maxLines=2, overflow=TextOverflow.Ellipsis, textAlign=TextAlign.Center,

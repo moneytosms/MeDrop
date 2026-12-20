@@ -22,5 +22,6 @@ while ! "$d/share-pair" export --state "$d/state" --png "$d/card.png" >"$d/card.
     sleep 1
 done
 javac --release 17 -cp "$jar" -d "$d" mobile/android/PairQrImageHostTest.java \
-    mobile/android/app/src/main/java/dev/deviceshare/android/PairQrImage.java
+    mobile/android/app/src/main/java/dev/deviceshare/android/PairQrImage.java \
+    mobile/android/app/src/main/java/dev/deviceshare/android/PairQrFrame.java
 java -Djava.awt.headless=true -cp "$d:$jar" dev.deviceshare.android.PairQrImageHostTest "$d/card.png" "$d/card.txt"
