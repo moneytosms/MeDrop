@@ -2,20 +2,16 @@ package core
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
-	"math/big"
 	"net"
 	"net/http"
 	"net/url"
@@ -57,20 +53,21 @@ type Peer struct {
 	Permissions *Permissions `json:"permissions,omitempty"`
 }
 type Job struct {
-	Spooled           bool       `json:"spooled,omitempty"`
-	TargetFingerprint string     `json:"target_fingerprint"`
-	ID                string     `json:"id"`
-	Peer              string     `json:"peer"`
-	Paths             []string   `json:"paths"`
-	Text              string     `json:"text"`
-	Kind              string     `json:"kind"`
-	Status            string     `json:"status"`
-	Error             string     `json:"error,omitempty"`
-	Attempts          int        `json:"attempts"`
-	Next              time.Time  `json:"next"`
-	Created           time.Time  `json:"created,omitzero"`
-	Expires           *time.Time `json:"expires,omitempty"`
-	Files             []File     `json:"files,omitempty"`
+	Spooled           bool         `json:"spooled,omitempty"`
+	TargetFingerprint string       `json:"target_fingerprint"`
+	ID                string       `json:"id"`
+	Peer              string       `json:"peer"`
+	Paths             []string     `json:"paths"`
+	Text              string       `json:"text"`
+	Kind              string       `json:"kind"`
+	Status            string       `json:"status"`
+	Error             string       `json:"error,omitempty"`
+	Attempts          int          `json:"attempts"`
+	Next              time.Time    `json:"next"`
+	Created           time.Time    `json:"created,omitzero"`
+	Expires           *time.Time   `json:"expires,omitempty"`
+	Files             []File       `json:"files,omitempty"`
+	Results           []FileResult `json:"results,omitempty"`
 }
 type File struct {
 	Relative string `json:"relative,omitempty"`
@@ -78,6 +75,13 @@ type File struct {
 	Name     string `json:"name"`
 	Size     int64  `json:"size"`
 	Digest   string `json:"digest"`
+	Outcome  string `json:"outcome,omitempty"`
+	StoredAs string `json:"stored_as,omitempty"`
+}
+type FileResult struct {
+	Name     string `json:"name"`
+	Outcome  string `json:"outcome"`
+	StoredAs string `json:"stored_as,omitempty"`
 }
 type Item struct {
 	TransferKey string    `json:"transfer_key"`
@@ -96,6 +100,7 @@ type db struct {
 	PeerBook peerBook
 	Queue    []Job
 	Inbox    []Item
+	Config   DaemonConfig `json:"Config,omitempty"`
 }
 type daemon struct {
 	clipboardOffer *clipboardOffer
@@ -105,6 +110,8 @@ type daemon struct {
 	watchCancel    context.CancelFunc
 	syncMu         sync.Mutex
 	mu             sync.Mutex
+	storeMu        sync.Mutex
+	store          *sqliteStore
 	dir            string
 	data           db
 	cert           tls.Certificate
@@ -142,43 +149,26 @@ func atomic(path string, b []byte) error {
 	}
 	return os.Rename(f.Name(), path)
 }
-func identity(dir string) (tls.Certificate, error) {
-	p := filepath.Join(dir, "identity.pem")
-	if b, e := os.ReadFile(p); e == nil {
-		return tls.X509KeyPair(b, b)
-	} else if !os.IsNotExist(e) {
-		return tls.Certificate{}, e
-	}
-	pub, priv, e := ed25519.GenerateKey(rand.Reader)
-	if e != nil {
-		return tls.Certificate{}, e
-	}
-	sn, e := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
-	if e != nil {
-		return tls.Certificate{}, e
-	}
-	now := time.Now()
-	t := &x509.Certificate{SerialNumber: sn, Subject: pkix.Name{CommonName: "Device Share Peer"}, NotBefore: now.Add(-time.Hour), NotAfter: now.AddDate(10, 0, 0), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}}
-	der, e := x509.CreateCertificate(rand.Reader, t, t, pub, priv)
-	if e != nil {
-		return tls.Certificate{}, e
-	}
-	pk, e := x509.MarshalPKCS8PrivateKey(priv)
-	if e != nil {
-		return tls.Certificate{}, e
-	}
-	b := append(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pk})...)
-	if e = atomic(p, b); e != nil {
-		return tls.Certificate{}, e
-	}
-	return tls.X509KeyPair(b, b)
-}
 func (d *daemon) save() error {
-	b, e := json.Marshal(d.data)
-	if e != nil {
-		return e
+	d.storeMu.Lock()
+	if d.store == nil {
+		st, err := openStore(d.dir)
+		if err != nil {
+			d.storeMu.Unlock()
+			return err
+		}
+		// Prime the diff cache from any existing state so this save does not
+		// leave unrelated rows behind.
+		if _, err := st.load(); err != nil {
+			st.Close()
+			d.storeMu.Unlock()
+			return err
+		}
+		d.store = st
 	}
-	return atomic(filepath.Join(d.dir, "metadata.json"), b)
+	st := d.store
+	d.storeMu.Unlock()
+	return st.save(d.data)
 }
 func (d *daemon) peerByFingerprint(fp string) (Peer, bool) {
 	d.mu.Lock()
@@ -221,17 +211,17 @@ func Run(ctx context.Context, dir, listen, name string) error {
 		return fmt.Errorf("state locked: %w", e)
 	}
 	defer unlock()
-	d := &daemon{dir: dir, data: db{Peers: map[string]Peer{}}, inbound: make(chan struct{}, 4), active: make(map[string]struct{}), jobCancels: make(map[string]context.CancelFunc)}
-	if b, e := os.ReadFile(filepath.Join(dir, "metadata.json")); e == nil {
-		if e = json.Unmarshal(b, &d.data); e != nil {
-			return e
-		}
-	} else if !os.IsNotExist(e) {
+	d := &daemon{dir: dir, inbound: make(chan struct{}, 4), active: make(map[string]struct{}), jobCancels: make(map[string]context.CancelFunc)}
+	store, e := openStore(dir)
+	if e != nil {
 		return e
 	}
-	if d.data.Peers == nil {
-		d.data.Peers = map[string]Peer{}
+	d.store = store
+	defer store.Close()
+	if d.data, e = store.load(); e != nil {
+		return e
 	}
+	normalizeLoadedDB(&d.data)
 	for i := range d.data.Queue {
 		if d.data.Queue[i].Status == "sending" {
 			d.data.Queue[i].Status = "queued"
@@ -413,6 +403,10 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 	}
 	if r.URL.Path == "/v1/peer-book" {
 		d.controlPeerBook(w, r)
+		return
+	}
+	if r.URL.Path == "/v1/config" {
+		d.controlConfig(w, r)
 		return
 	}
 	switch r.Method + " " + r.URL.Path {
@@ -848,6 +842,7 @@ func (d *daemon) work(ctx context.Context) {
 		}
 		e := errors.New("peer revoked")
 		success := ""
+		var outcomes []FileResult
 		if p.Address != "" {
 			seen := map[string]bool{}
 			for _, ep := range append([]string{p.Address}, p.Endpoints...) {
@@ -857,7 +852,7 @@ func (d *daemon) work(ctx context.Context) {
 				seen[ep] = true
 				route := p
 				route.Address = ep
-				e = d.send(runCtx, j, route, progress)
+				outcomes, e = d.send(runCtx, j, route, progress)
 				if e == nil {
 					success = ep
 					break
@@ -896,6 +891,15 @@ func (d *daemon) work(ctx context.Context) {
 			}
 			v.Status = "complete"
 			v.Error = ""
+			if len(outcomes) > 0 {
+				v.Results = outcomes
+				for idx := range outcomes {
+					if idx < len(v.Files) {
+						v.Files[idx].Outcome = outcomes[idx].Outcome
+						v.Files[idx].StoredAs = outcomes[idx].StoredAs
+					}
+				}
+			}
 			if v.Kind != "file" {
 				_ = os.Remove(v.Files[0].Path)
 			}
@@ -918,7 +922,7 @@ func (d *daemon) work(ctx context.Context) {
 		d.mu.Unlock()
 	}
 }
-func (d *daemon) send(ctx context.Context, j Job, p Peer, progress *transferProgress) error {
+func (d *daemon) send(ctx context.Context, j Job, p Peer, progress *transferProgress) ([]FileResult, error) {
 	progress.newRoute()
 	cfg := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{d.cert}, InsecureSkipVerify: true, VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
 		if e := validCert(raw); e != nil {
@@ -932,14 +936,17 @@ func (d *daemon) send(ctx context.Context, j Job, p Peer, progress *transferProg
 	t := &http.Transport{TLSClientConfig: cfg, DialContext: (&net.Dialer{Timeout: 4 * time.Second}).DialContext, TLSHandshakeTimeout: 6 * time.Second, ResponseHeaderTimeout: 30 * time.Second}
 	defer t.CloseIdleConnections()
 	c := &http.Client{Transport: t, Timeout: 50 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	outcomes := make([]FileResult, 0, len(j.Files))
 	for i, x := range j.Files {
 		progress.preparing()
-		if e := sendFile(ctx, c, p, j, i, x, progress); e != nil {
-			return e
+		result, e := sendFile(ctx, c, p, j, i, x, progress)
+		if e != nil {
+			return nil, e
 		}
 		progress.acknowledge(x.Size)
+		outcomes = append(outcomes, FileResult{Name: x.Name, Outcome: result.Outcome, StoredAs: result.StoredAs})
 	}
-	return nil
+	return outcomes, nil
 }
 
 // contextReader lets queue pause or shutdown interrupt the source digest
@@ -956,29 +963,49 @@ func (r contextReader) Read(p []byte) (int, error) {
 	return r.Reader.Read(p)
 }
 
-func sendFile(ctx context.Context, c *http.Client, p Peer, j Job, i int, x File, progress *transferProgress) error {
+type sendResult struct {
+	Outcome  string
+	StoredAs string
+}
+
+func receiverOutcome(h http.Header, fallback string) sendResult {
+	result := sendResult{Outcome: h.Get("X-Receive-Result")}
+	if result.Outcome == "" {
+		result.Outcome = fallback
+	}
+	if encoded := h.Get("X-Receive-Name"); encoded != "" && len(encoded) <= 480 {
+		if raw, err := hex.DecodeString(encoded); err == nil && safeName(string(raw)) {
+			result.StoredAs = string(raw)
+		}
+	}
+	return result
+}
+
+func sendFile(ctx context.Context, c *http.Client, p Peer, j Job, i int, x File, progress *transferProgress) (sendResult, error) {
 	info, e := os.Lstat(x.Path)
 	if e != nil {
-		return e
+		return sendResult{}, e
 	}
 	if !info.Mode().IsRegular() || info.Size() != x.Size || x.Digest != "" && strconv.FormatInt(info.ModTime().UnixNano(), 10) != x.Digest {
-		return errors.New("source changed since queueing")
+		return sendResult{}, errors.New("source changed since queueing")
 	}
 	f, e := os.Open(x.Path)
 	if e != nil {
-		return e
+		return sendResult{}, e
 	}
 	defer f.Close()
 	actual, e := f.Stat()
 	if e != nil || !os.SameFile(info, actual) {
-		return errors.New("source replaced")
+		return sendResult{}, errors.New("source replaced")
 	}
 	h := sha256.New()
 	if _, e = io.Copy(h, contextReader{ctx: ctx, Reader: io.LimitReader(f, x.Size)}); e != nil {
-		return e
+		return sendResult{}, e
 	}
 	sum := hex.EncodeToString(h.Sum(nil))
 	endpoint := peerURL(p.Address, "/peer/v1/"+j.ID+"-"+strconv.Itoa(i))
+	mtimeHeader := strconv.FormatInt(info.ModTime().UnixNano(), 10)
+	modeHeader := strconv.FormatUint(uint64(info.Mode().Perm()), 8)
 	makeReq := func(method string, body io.Reader) (*http.Request, error) {
 		req, e := http.NewRequestWithContext(ctx, method, endpoint, body)
 		if e != nil {
@@ -991,29 +1018,35 @@ func sendFile(ctx context.Context, c *http.Client, p Peer, j Job, i int, x File,
 		req.Header.Set("X-SHA256", sum)
 		req.Header.Set("X-Total", strconv.FormatInt(x.Size, 10))
 		req.Header.Set("X-Kind", j.Kind)
+		req.Header.Set("X-Mtime", mtimeHeader)
+		req.Header.Set("X-Mode", modeHeader)
 		return req, nil
 	}
 	probe, e := makeReq("HEAD", nil)
 	if e != nil {
-		return e
+		return sendResult{}, e
 	}
 	head, e := c.Do(probe)
 	if e != nil {
-		return e
+		return sendResult{}, e
 	}
 	head.Body.Close()
 	if head.StatusCode != 200 {
-		return fmt.Errorf("receiver status %d", head.StatusCode)
+		return sendResult{}, fmt.Errorf("receiver status %d", head.StatusCode)
 	}
 	if head.Header.Get("X-Complete") == "1" {
-		return nil
+		result := receiverOutcome(head.Header, "complete")
+		if result.StoredAs == x.Name {
+			result.StoredAs = ""
+		}
+		return result, nil
 	}
 	offset, e := strconv.ParseInt(head.Header.Get("X-Offset"), 10, 64)
 	if e != nil || offset < 0 || offset > x.Size {
-		return errors.New("invalid resume position")
+		return sendResult{}, errors.New("invalid resume position")
 	}
 	if _, e = f.Seek(offset, io.SeekStart); e != nil {
-		return e
+		return sendResult{}, e
 	}
 	var body io.Reader = progress.streaming(io.LimitReader(f, x.Size-offset), x.Size, offset, time.Now())
 	if x.Size == offset {
@@ -1021,262 +1054,25 @@ func sendFile(ctx context.Context, c *http.Client, p Peer, j Job, i int, x File,
 	}
 	req, e := makeReq("PUT", body)
 	if e != nil {
-		return e
+		return sendResult{}, e
 	}
 	req.ContentLength = x.Size - offset
 	req.Header.Set("X-Offset", strconv.FormatInt(offset, 10))
 	res, e := c.Do(req)
 	if e != nil {
-		return e
+		return sendResult{}, e
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 201 && res.StatusCode != 200 {
-		return fmt.Errorf("receiver status %d", res.StatusCode)
+		return sendResult{}, fmt.Errorf("receiver status %d", res.StatusCode)
 	}
-	return nil
-}
-func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
-	if (r.Method != "PUT" && r.Method != "HEAD") || !strings.HasPrefix(r.URL.Path, "/peer/v1/") || r.TLS == nil || len(r.TLS.PeerCertificates) != 1 {
-		http.NotFound(w, r)
-		return
+	fallback := "complete"
+	if res.StatusCode == 201 {
+		fallback = "published"
 	}
-	select {
-	case d.inbound <- struct{}{}:
-		defer func() { <-d.inbound }()
-	default:
-		http.Error(w, "busy", 429)
-		return
+	result := receiverOutcome(res.Header, fallback)
+	if result.StoredAs == x.Name {
+		result.StoredAs = ""
 	}
-	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(45 * time.Minute))
-	fp := fingerprint(r.TLS.PeerCertificates[0].Raw)
-	p, ok := d.peerByFingerprint(fp)
-	if !ok {
-		http.Error(w, "revoked", 403)
-		return
-	}
-	id := strings.TrimPrefix(r.URL.Path, "/peer/v1/")
-	a, b, cut := strings.Cut(id, "-")
-	raw, e := hex.DecodeString(a)
-	n, en := strconv.Atoi(b)
-	name, ne := hex.DecodeString(r.Header.Get("X-File"))
-	sum, se := hex.DecodeString(r.Header.Get("X-SHA256"))
-	kind := r.Header.Get("X-Kind")
-	total, te := strconv.ParseInt(r.Header.Get("X-Total"), 10, 64)
-	if !cut || e != nil || len(raw) != 32 || en != nil || n < 0 || n >= 10000 || strconv.Itoa(n) != b || ne != nil || !safeName(string(name)) || se != nil || len(sum) != 32 || te != nil || total < 0 || kind != "file" && kind != "text" && kind != "clipboard" && kind != "url" || kind != "file" && total > 1<<20 {
-		http.Error(w, "invalid metadata", 400)
-		return
-	}
-	if !p.allows(kind) {
-		http.Error(w, "peer permission denied", 403)
-		return
-	}
-	final := filepath.Join("inbox", fp, id, string(name))
-	if encoded := r.Header.Get("X-Relative"); encoded != "" {
-		rel, re := hex.DecodeString(encoded)
-		if re != nil || !safeRelative(string(rel)) || filepath.Base(string(rel)) != string(name) || kind != "file" {
-			http.Error(w, "invalid relative path", 400)
-			return
-		}
-		final = filepath.Join("inbox", fp, a+"-tree", filepath.FromSlash(string(rel)))
-	}
-	transferKey := fp + "-" + id
-	isSame := func(it Item) bool {
-		return it.TransferKey == transferKey && it.Path == final && it.Digest == hex.EncodeToString(sum) && it.Size == total && it.Kind == kind
-	}
-	d.mu.Lock()
-	for _, item := range d.data.Inbox {
-		if item.Path == final || item.TransferKey == transferKey {
-			same := isSame(item)
-			d.mu.Unlock()
-			if same {
-				if fi, e := d.root.Lstat(final); e == nil && fi.Mode().IsRegular() && fi.Size() == total {
-					w.Header().Set("X-Complete", "1")
-					w.WriteHeader(200)
-					return
-				}
-			}
-			http.Error(w, "existing or conflicting completed transfer", 409)
-			return
-		}
-	}
-	if len(d.data.Inbox) >= 10000 {
-		d.mu.Unlock()
-		http.Error(w, "inbox full", 507)
-		return
-	}
-	d.mu.Unlock()
-	temp := filepath.Join(".partial", fp+"-"+id)
-	digestPath := temp + ".digest"
-	d.mu.Lock()
-	if _, exists := d.active[temp]; exists {
-		d.mu.Unlock()
-		http.Error(w, "transfer already active", 409)
-		return
-	}
-	if _, e := d.root.Stat(temp); os.IsNotExist(e) && r.Method == "PUT" {
-		entries, ee := os.ReadDir(filepath.Join(d.dir, ".partial"))
-		if ee != nil {
-			d.mu.Unlock()
-			http.Error(w, "staging unavailable", 507)
-			return
-		}
-		count := len(d.active)
-		for _, ent := range entries {
-			if !strings.HasSuffix(ent.Name(), ".digest") {
-				continue
-			}
-			info, es := ent.Info()
-			base := filepath.Join(".partial", strings.TrimSuffix(ent.Name(), ".digest"))
-			_, working := d.active[base]
-			if es == nil && !working && time.Since(info.ModTime()) > 72*time.Hour {
-				// Remove the manifest last so an interrupted cleanup cannot orphan content.
-				if e := d.root.Remove(base); e == nil || os.IsNotExist(e) {
-					_ = d.root.Remove(filepath.Join(".partial", ent.Name()))
-					continue
-				}
-			}
-			count++
-		}
-		if count >= 64 {
-			d.mu.Unlock()
-			http.Error(w, "partial capacity reached", 507)
-			return
-		}
-	}
-	d.active[temp] = struct{}{}
-	d.mu.Unlock()
-	defer func() { d.mu.Lock(); delete(d.active, temp); d.mu.Unlock() }()
-	manifest := r.Header.Get("X-SHA256") + ":" + r.Header.Get("X-Total") + ":" + r.Header.Get("X-File") + ":" + r.Header.Get("X-Relative") + ":" + kind
-	read, e := d.root.Open(digestPath)
-	if e == nil {
-		previous, er := io.ReadAll(io.LimitReader(read, 4096))
-		read.Close()
-		if er != nil || string(previous) != manifest {
-			http.Error(w, "conflicting resume metadata", 409)
-			return
-		}
-	} else if !os.IsNotExist(e) {
-		http.Error(w, "resume metadata unavailable", 507)
-		return
-	}
-	size := int64(0)
-	if info, e := d.root.Stat(temp); e == nil {
-		if !info.Mode().IsRegular() || info.Size() > total {
-			http.Error(w, "bad staged file", 409)
-			return
-		}
-		size = info.Size()
-	} else if !os.IsNotExist(e) {
-		http.Error(w, "staging unavailable", 507)
-		return
-	}
-	if r.Method == "HEAD" {
-		w.Header().Set("X-Offset", strconv.FormatInt(size, 10))
-		w.WriteHeader(200)
-		return
-	}
-	offset, oe := strconv.ParseInt(r.Header.Get("X-Offset"), 10, 64)
-	if oe != nil || offset != size || r.ContentLength != total-size {
-		http.Error(w, "invalid resume position", 409)
-		return
-	}
-	if read == nil {
-		mf, me := d.root.OpenFile(digestPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-		if me == nil {
-			_, me = mf.WriteString(manifest)
-			if me == nil {
-				me = mf.Sync()
-			}
-			mc := mf.Close()
-			if me == nil {
-				me = mc
-			}
-		}
-		if me != nil {
-			http.Error(w, "resume metadata storage failed", 507)
-			return
-		}
-	}
-	f, e := d.root.OpenFile(temp, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
-	if e != nil {
-		http.Error(w, "staging unavailable", 507)
-		return
-	}
-	got, e := io.Copy(f, io.LimitReader(r.Body, total-size))
-	syncErr := f.Sync()
-	c := f.Close()
-	if e != nil || syncErr != nil || c != nil || got != total-size {
-		http.Error(w, "incomplete transfer", 422)
-		return
-	}
-	stagedHash, e := d.root.Open(temp)
-	if e != nil {
-		http.Error(w, "staged file unavailable", 507)
-		return
-	}
-	h := sha256.New()
-	hashed, e := io.Copy(h, stagedHash)
-	stagedHash.Close()
-	if e != nil || hashed != total || subtle.ConstantTimeCompare(sum, h.Sum(nil)) != 1 {
-		_ = d.root.Remove(temp)
-		_ = d.root.Remove(digestPath)
-		http.Error(w, "transfer failed verification", 422)
-		return
-	}
-	got = total
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if r.Context().Err() != nil {
-		http.Error(w, "transfer cancelled", 408)
-		return
-	}
-	current, still := d.data.Peers[p.Name]
-	if !still || current.Fingerprint != fp || !current.allows(kind) {
-		http.Error(w, "revoked", 403)
-		return
-	}
-	for _, it := range d.data.Inbox {
-		if it.Path == final || it.TransferKey == transferKey {
-			if isSame(it) {
-				w.WriteHeader(200)
-			} else {
-				http.Error(w, "conflicting transfer", 409)
-			}
-			return
-		}
-	}
-	if len(d.data.Inbox) >= 10000 {
-		http.Error(w, "inbox full", 507)
-		return
-	}
-	pp := filepath.Join("inbox", fp)
-	if e = d.root.MkdirAll(pp, 0700); e != nil && !os.IsExist(e) {
-		http.Error(w, "recipient storage unavailable", 507)
-		return
-	}
-	pp = filepath.Dir(final)
-	if e = d.root.MkdirAll(pp, 0700); e != nil && !os.IsExist(e) {
-		http.Error(w, "recipient storage unavailable", 507)
-		return
-	}
-	// An interrupted publish may have linked the staged inode before committing
-	// the inbox record. Recover only that exact verified inode, never replace.
-	if e = d.root.Link(temp, final); e != nil {
-		staged, sErr := d.root.Lstat(temp)
-		existing, xErr := d.root.Lstat(final)
-		if sErr != nil || xErr != nil || !staged.Mode().IsRegular() || !existing.Mode().IsRegular() || !os.SameFile(staged, existing) {
-			http.Error(w, "unavailable or existing destination", 409)
-			return
-		}
-	}
-	d.data.Inbox = append(d.data.Inbox, Item{TransferKey: transferKey, Digest: hex.EncodeToString(sum), Name: string(name), Path: final, Kind: kind, Size: got, Sender: p.Name, Received: time.Now()})
-	if e = d.save(); e != nil {
-		d.data.Inbox = d.data.Inbox[:len(d.data.Inbox)-1]
-		_ = d.root.Remove(final)
-		http.Error(w, "publish failed", 507)
-		return
-	}
-	_ = d.root.Remove(temp)
-	_ = d.root.Remove(digestPath)
-	w.WriteHeader(201)
+	return result, nil
 }

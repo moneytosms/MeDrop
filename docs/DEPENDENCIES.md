@@ -12,6 +12,8 @@ third-party packages.
 | Desktop | Wails v2.10.2 (MIT), React 19.2.3 (MIT) | https://github.com/wailsapp/wails/tree/v2.10.2 |
 | Android | Kotlin, Compose, Android SDK/NDK and Go Mobile | https://developer.android.com/develop and https://pkg.go.dev/golang.org/x/mobile/cmd/gomobile |
 | Compatibility | Optional OpenSSH client and rsync already installed on the user’s machine | https://www.openssh.com/ and https://rsync.samba.org/ |
+| Metadata store | modernc.org/sqlite v1.59.0 (BSD-3-Clause, pure Go) | https://pkg.go.dev/modernc.org/sqlite |
+| Identity key storage | github.com/zalando/go-keyring v0.2.9 (MIT) | https://github.com/zalando/go-keyring |
 
 Before distributing binaries, generate a full inventory and required notices,
 check advisories and verify packaging against supported OS versions. The table

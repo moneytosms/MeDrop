@@ -1,0 +1,260 @@
+package core
+
+import (
+	"errors"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+const maxPerPeerReceiving = 256
+
+// ReceivingSettings is the shared control API shape for receiver behaviour.
+type ReceivingSettings struct {
+	ConflictPolicy      string `json:"conflict_policy"`
+	DefaultDir          string `json:"default_dir"`
+	PreserveTimes       bool   `json:"preserve_times"`
+	PreservePermissions bool   `json:"preserve_permissions"`
+}
+
+// PeerReceiving configures a receiving directory override for one paired peer.
+type PeerReceiving struct {
+	ReceivingDir string `json:"receiving_dir"`
+}
+
+// DaemonConfig is returned by GET /v1/config and persisted in the store.
+type DaemonConfig struct {
+	Receiving ReceivingSettings        `json:"receiving"`
+	PerPeer   map[string]PeerReceiving `json:"per_peer"`
+}
+
+func defaultDaemonConfig() DaemonConfig {
+	return DaemonConfig{
+		Receiving: ReceivingSettings{ConflictPolicy: "reject"},
+		PerPeer:   map[string]PeerReceiving{},
+	}
+}
+
+func normalizeConfig(c *DaemonConfig) {
+	if c.Receiving.ConflictPolicy == "" {
+		c.Receiving.ConflictPolicy = "reject"
+	}
+	if c.PerPeer == nil {
+		c.PerPeer = map[string]PeerReceiving{}
+	}
+}
+
+func cloneConfig(c DaemonConfig) DaemonConfig {
+	out := DaemonConfig{Receiving: c.Receiving, PerPeer: make(map[string]PeerReceiving, len(c.PerPeer))}
+	for name, value := range c.PerPeer {
+		out.PerPeer[name] = value
+	}
+	return out
+}
+
+func validConflictPolicy(policy string) bool {
+	switch policy {
+	case "reject", "rename", "skip", "replace", "compare":
+		return true
+	}
+	return false
+}
+
+func validConfigPeerName(name string) error {
+	if name == "" || len(name) > 100 || !utf8.ValidString(name) {
+		return errors.New("invalid peer name")
+	}
+	for _, r := range name {
+		if unicode.IsControl(r) {
+			return errors.New("invalid peer name")
+		}
+	}
+	return nil
+}
+
+func validStoredDirValue(p string) error {
+	if !filepath.IsAbs(p) || len(p) > 4096 || strings.ContainsRune(p, 0) {
+		return errors.New("receiving directory must be an absolute path")
+	}
+	if filepath.Clean(p) != p {
+		return errors.New("receiving directory must be a clean path")
+	}
+	if filepath.Dir(p) == p {
+		return errors.New("filesystem root is not a valid receiving directory")
+	}
+	return nil
+}
+
+func validateStoredConfig(c DaemonConfig) error {
+	if !validConflictPolicy(c.Receiving.ConflictPolicy) {
+		return errors.New("invalid conflict policy")
+	}
+	if c.Receiving.DefaultDir != "" {
+		if err := validStoredDirValue(c.Receiving.DefaultDir); err != nil {
+			return err
+		}
+	}
+	if len(c.PerPeer) > maxPerPeerReceiving {
+		return errors.New("too many per-peer receiving entries")
+	}
+	for name, entry := range c.PerPeer {
+		if err := validConfigPeerName(name); err != nil {
+			return err
+		}
+		if entry.ReceivingDir != "" {
+			if err := validStoredDirValue(entry.ReceivingDir); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func canonicalStateDir(dir string) string {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return filepath.Clean(dir)
+	}
+	if canon, err := filepath.EvalSymlinks(abs); err == nil {
+		return canon
+	}
+	return abs
+}
+
+func pathWithin(parent, child string) bool {
+	rel, err := filepath.Rel(parent, child)
+	return err == nil && (rel == "." || filepath.IsLocal(rel))
+}
+
+// validateReceivingDir requires an existing, real (no symlink components)
+// directory outside the daemon state tree and returns its clean absolute path.
+func validateReceivingDir(input, stateDir string) (string, error) {
+	if input == "" || len(input) > 4096 || strings.ContainsRune(input, 0) {
+		return "", errors.New("invalid receiving directory")
+	}
+	if !filepath.IsAbs(input) {
+		return "", errors.New("receiving directory must be absolute")
+	}
+	clean := filepath.Clean(input)
+	if filepath.Dir(clean) == clean {
+		return "", errors.New("filesystem root is not a valid receiving directory")
+	}
+	if canon, err := filepath.EvalSymlinks(clean); err != nil || canon != clean {
+		return "", errors.New("receiving directory must exist and contain no symlink components")
+	}
+	info, err := os.Lstat(clean)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return "", errors.New("receiving directory must be a real directory")
+	}
+	state := canonicalStateDir(stateDir)
+	if pathWithin(clean, state) || pathWithin(state, clean) {
+		return "", errors.New("receiving directory overlaps daemon state")
+	}
+	return clean, nil
+}
+
+type configReceivingPatch struct {
+	ConflictPolicy      *string `json:"conflict_policy"`
+	DefaultDir          *string `json:"default_dir"`
+	PreserveTimes       *bool   `json:"preserve_times"`
+	PreservePermissions *bool   `json:"preserve_permissions"`
+}
+
+type configPerPeerPatch struct {
+	ReceivingDir *string `json:"receiving_dir"`
+}
+
+type configPatch struct {
+	Receiving *configReceivingPatch         `json:"receiving"`
+	PerPeer   map[string]configPerPeerPatch `json:"per_peer"`
+}
+
+func (d *daemon) controlConfig(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		d.mu.Lock()
+		cfg := cloneConfig(d.data.Config)
+		d.mu.Unlock()
+		normalizeConfig(&cfg)
+		emit(w, cfg)
+	case http.MethodPost:
+		var patch configPatch
+		if !decode(w, r, &patch) {
+			return
+		}
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		old := cloneConfig(d.data.Config)
+		normalizeConfig(&old)
+		next := cloneConfig(old)
+		if patch.Receiving != nil {
+			if patch.Receiving.ConflictPolicy != nil {
+				if !validConflictPolicy(*patch.Receiving.ConflictPolicy) {
+					http.Error(w, "invalid conflict policy", http.StatusBadRequest)
+					return
+				}
+				next.Receiving.ConflictPolicy = *patch.Receiving.ConflictPolicy
+			}
+			if patch.Receiving.DefaultDir != nil {
+				raw := *patch.Receiving.DefaultDir
+				if raw == "" {
+					next.Receiving.DefaultDir = ""
+				} else {
+					dir, err := validateReceivingDir(raw, d.dir)
+					if err != nil {
+						http.Error(w, err.Error(), http.StatusBadRequest)
+						return
+					}
+					next.Receiving.DefaultDir = dir
+				}
+			}
+			if patch.Receiving.PreserveTimes != nil {
+				next.Receiving.PreserveTimes = *patch.Receiving.PreserveTimes
+			}
+			if patch.Receiving.PreservePermissions != nil {
+				next.Receiving.PreservePermissions = *patch.Receiving.PreservePermissions
+			}
+		}
+		for name, entry := range patch.PerPeer {
+			if err := validConfigPeerName(name); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			if entry.ReceivingDir == nil {
+				continue
+			}
+			raw := *entry.ReceivingDir
+			if raw == "" {
+				delete(next.PerPeer, name)
+				continue
+			}
+			if _, exists := next.PerPeer[name]; !exists && len(next.PerPeer) >= maxPerPeerReceiving {
+				http.Error(w, "too many per-peer receiving directories", http.StatusBadRequest)
+				return
+			}
+			dir, err := validateReceivingDir(raw, d.dir)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			next.PerPeer[name] = PeerReceiving{ReceivingDir: dir}
+		}
+		if err := validateStoredConfig(next); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		d.data.Config = next
+		if err := d.save(); err != nil {
+			d.data.Config = old
+			http.Error(w, "could not save config", http.StatusInternalServerError)
+			return
+		}
+		emit(w, next)
+	default:
+		w.Header().Set("Allow", "GET, POST")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
