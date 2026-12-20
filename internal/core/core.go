@@ -103,6 +103,7 @@ type db struct {
 	Config   DaemonConfig `json:"Config,omitempty"`
 }
 type daemon struct {
+	pairingOffers  pairingOffers
 	clipboardOffer *clipboardOffer
 	stdinMu        sync.Mutex
 	outgoingSyncMu sync.Mutex
@@ -393,6 +394,11 @@ func safeRelative(s string) bool {
 	return true
 }
 func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
+	switch r.URL.Path {
+	case "/v1/pair/offers", "/v1/pair/claim", "/v1/pair/offers/cancel":
+		d.controlPairingOffers(w, r, self)
+		return
+	}
 	if r.URL.Path == "/v1/clipboard/offer" || r.URL.Path == "/v1/clipboard/pull" || r.URL.Path == "/v1/clipboard/cancel" {
 		d.controlClipboard(w, r)
 		return
