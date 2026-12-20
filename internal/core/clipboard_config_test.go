@@ -72,6 +72,9 @@ func TestClipboardConfigExistingSQLiteRowAndReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
+	if err := st.save(db{}); err != nil {
+		t.Fatal(err)
+	}
 	old := `{"receiving":{"conflict_policy":"rename"},"per_peer":{}}`
 	if _, err := st.db.Exec(`INSERT OR REPLACE INTO config (id,payload) VALUES (1,?)`, []byte(old)); err != nil {
 		t.Fatal(err)
