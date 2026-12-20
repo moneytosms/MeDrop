@@ -1,6 +1,8 @@
 package core
 
 import (
+	"bytes"
+	"context"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -16,17 +18,20 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 )
 
 type SyncGrant struct {
-	Name        string `json:"name"`
-	Peer        string `json:"peer"`
-	Root        string `json:"root"`
-	Fingerprint string `json:"fingerprint,omitempty"`
-	Revision    string `json:"revision,omitempty"`
+	Name          string `json:"name"`
+	Peer          string `json:"peer"`
+	Root          string `json:"root"`
+	Fingerprint   string `json:"fingerprint,omitempty"`
+	Revision      string `json:"revision,omitempty"`
+	AllowDelete   bool   `json:"allow_delete,omitempty"`
+	AllowMetadata bool   `json:"allow_metadata,omitempty"`
 }
 type SyncRequest struct {
 	expectedFingerprint string
@@ -35,6 +40,10 @@ type SyncRequest struct {
 	Source              string   `json:"source"`
 	DryRun              bool     `json:"dry_run"`
 	Exclude             []string `json:"exclude,omitempty"`
+	GitIgnore           bool     `json:"gitignore,omitempty"`
+	Delete              bool     `json:"delete,omitempty"`
+	PreserveTimes       bool     `json:"preserve_times,omitempty"`
+	PreserveMode        bool     `json:"preserve_mode,omitempty"`
 }
 type SyncFile struct {
 	Path   string `json:"path"`
@@ -42,14 +51,121 @@ type SyncFile struct {
 	Bytes  int64  `json:"bytes"`
 }
 type SyncResult struct {
-	Files []SyncFile `json:"files"`
-	Bytes int64      `json:"bytes"`
-	Error string     `json:"error,omitempty"`
+	Files   []SyncFile `json:"files"`
+	Bytes   int64      `json:"bytes"`
+	Deleted []string   `json:"deleted,omitempty"`
+	Error   string     `json:"error,omitempty"`
 }
 
 var grantName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,47}$`)
 
 const maxSyncSize = 32 << 30
+
+// Optional metadata headers sent only on file writes when requested by the
+// sender and accepted by the receiver's grant. Permission bits are limited to
+// 0777; setuid/setgid/sticky bits are never accepted.
+const (
+	syncModeHeader  = "X-Sync-Mode"
+	syncMtimeHeader = "X-Sync-Mtime"
+	maxSyncManifest = 4096
+	maxSyncBody     = 8 << 20
+	maxSyncState    = 8 << 20
+)
+
+// Explicit deletion protocol. A sender must set "delete": true and send a
+// complete manifest of the paths currently in scope. The receiver compares
+// that manifest with the last one it recorded for the same grant revision and
+// only deletes previously synced paths that match their recorded digest. A
+// destination-only file is never in that baseline and cannot be deleted.
+type syncManifestEntry struct {
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256"`
+}
+type syncManifestRequest struct {
+	Paths []syncManifestEntry `json:"paths"`
+}
+type syncManifestResult struct {
+	Deleted []string `json:"deleted"`
+	Skipped []string `json:"skipped,omitempty"`
+}
+type syncManifestState struct {
+	Peer     string            `json:"peer"`
+	Revision string            `json:"revision"`
+	Paths    map[string]string `json:"paths"`
+}
+
+func syncManifestPath(dir, name string) string {
+	return filepath.Join(dir, "sync-manifests", name+".json")
+}
+
+func (d *daemon) removeSyncManifest(name string) {
+	_ = os.Remove(syncManifestPath(d.dir, name))
+}
+
+func (d *daemon) loadSyncManifest(name string) (syncManifestState, error) {
+	var st syncManifestState
+	f, e := os.Open(syncManifestPath(d.dir, name))
+	if os.IsNotExist(e) {
+		return st, nil
+	}
+	if e != nil {
+		return st, e
+	}
+	defer f.Close()
+	info, e := f.Stat()
+	if e != nil {
+		return st, e
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxSyncState {
+		return st, errors.New("invalid manifest state file")
+	}
+	dec := json.NewDecoder(io.LimitReader(f, maxSyncState+1))
+	dec.DisallowUnknownFields()
+	if e = dec.Decode(&st); e != nil {
+		return st, e
+	}
+	if len(st.Paths) > maxSyncManifest {
+		return st, errors.New("manifest state exceeds file limit")
+	}
+	for p, digest := range st.Paths {
+		if !syncRel(p) || !validSyncDigest(digest) {
+			return st, errors.New("invalid manifest state entry")
+		}
+	}
+	return st, nil
+}
+
+func (d *daemon) saveSyncManifest(name string, st syncManifestState) error {
+	dir := filepath.Join(d.dir, "sync-manifests")
+	if e := os.MkdirAll(dir, 0700); e != nil {
+		return e
+	}
+	b, e := json.Marshal(st)
+	if e != nil {
+		return e
+	}
+	if len(b) > maxSyncState {
+		return errors.New("manifest state too large")
+	}
+	return atomic(syncManifestPath(d.dir, name), b)
+}
+
+func validSyncDigest(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	_, e := hex.DecodeString(s)
+	return e == nil
+}
+
+func encodeSyncMode(m os.FileMode) string {
+	return strconv.FormatUint(uint64(m.Perm()&0777), 8)
+}
+
+type syncMeta struct {
+	mode  string
+	mtime string
+}
 
 func localSyncRoot(p string) (string, error) {
 	if !filepath.IsAbs(p) {
@@ -143,6 +259,8 @@ func (d *daemon) controlSync(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "could not save grant", 500)
 			return
 		}
+		// A new grant revision invalidates any previously recorded baseline.
+		d.removeSyncManifest(g.Name)
 		emit(w, g)
 	case "POST /v1/sync":
 		var q SyncRequest
@@ -178,6 +296,7 @@ func (d *daemon) controlSync(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "could not revoke grant", 500)
 			return
 		}
+		d.removeSyncManifest(n)
 		emit(w, map[string]bool{"ok": true})
 	}
 }
@@ -302,7 +421,7 @@ func (d *daemon) runSync(r *http.Request, q SyncRequest) (SyncResult, error) {
 	}}, DialContext: (&net.Dialer{Timeout: 4 * time.Second}).DialContext, TLSHandshakeTimeout: 6 * time.Second}
 	defer tr.CloseIdleConnections()
 	cl := &http.Client{Transport: tr, Timeout: 46 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	req := func(method, rel string, body io.Reader, size int64, old, revision, current string, deltaSize int64) (*http.Response, error) {
+	req := func(method, rel string, body io.Reader, size int64, old, revision, current string, deltaSize int64, meta syncMeta) (*http.Response, error) {
 		qh, e := http.NewRequestWithContext(r.Context(), method, peerURL(p.Address, "/peer/v1/sync"), body)
 		if e != nil {
 			return nil, e
@@ -316,9 +435,17 @@ func (d *daemon) runSync(r *http.Request, q SyncRequest) (SyncResult, error) {
 		qh.Header.Set("X-Sync-Expected", old)
 		qh.Header.Set("X-Sync-Revision", revision)
 		qh.Header.Set("X-Sync-SHA256", current)
+		if meta.mode != "" {
+			qh.Header.Set(syncModeHeader, meta.mode)
+		}
+		if meta.mtime != "" {
+			qh.Header.Set(syncMtimeHeader, meta.mtime)
+		}
 		return cl.Do(qh)
 	}
 	visited := 0
+	var ignore syncplan.GitIgnore
+	manifest := []syncManifestEntry{}
 	e = filepath.WalkDir(src, func(abs string, ent os.DirEntry, e error) error {
 		if e != nil {
 			return e
@@ -327,6 +454,9 @@ func (d *daemon) runSync(r *http.Request, q SyncRequest) (SyncResult, error) {
 			return e
 		}
 		if abs == src {
+			if q.GitIgnore {
+				return ignore.Load(root, "")
+			}
 			return nil
 		}
 		visited++
@@ -347,6 +477,9 @@ func (d *daemon) runSync(r *http.Request, q SyncRequest) (SyncResult, error) {
 				break
 			}
 		}
+		if !excluded && q.GitIgnore && ignore.Ignore(wire, ent.IsDir()) {
+			excluded = true
+		}
 		if excluded {
 			if ent.IsDir() {
 				return filepath.SkipDir
@@ -354,6 +487,11 @@ func (d *daemon) runSync(r *http.Request, q SyncRequest) (SyncResult, error) {
 			return nil
 		}
 		if ent.IsDir() {
+			if q.GitIgnore {
+				if e = ignore.Load(root, wire); e != nil {
+					return e
+				}
+			}
 			return nil
 		}
 		if len(ans.Files) >= 4096 {
@@ -369,7 +507,10 @@ func (d *daemon) runSync(r *http.Request, q SyncRequest) (SyncResult, error) {
 		if digest == "-" {
 			return errors.New("missing source")
 		}
-		old, e := req("HEAD", wire, nil, 0, "", "", "", -1)
+		if q.Delete {
+			manifest = append(manifest, syncManifestEntry{Path: wire, SHA256: digest})
+		}
+		old, e := req("HEAD", wire, nil, 0, "", "", "", -1, syncMeta{})
 		if e != nil {
 			return e
 		}
@@ -392,6 +533,13 @@ func (d *daemon) runSync(r *http.Request, q SyncRequest) (SyncResult, error) {
 		if e != nil || !i.Mode().IsRegular() || i.Size() > maxSyncSize {
 			return errors.New("source changed")
 		}
+		var meta syncMeta
+		if q.PreserveMode {
+			meta.mode = encodeSyncMode(i.Mode())
+		}
+		if q.PreserveTimes {
+			meta.mtime = strconv.FormatInt(i.ModTime().UnixNano(), 10)
+		}
 		out.Bytes = i.Size()
 		out.Status = "update"
 		if prev == "-" {
@@ -400,7 +548,7 @@ func (d *daemon) runSync(r *http.Request, q SyncRequest) (SyncResult, error) {
 		if !q.DryRun {
 			revision := old.Header.Get("X-Sync-Revision")
 			if prev != "-" && i.Size() >= int64(syncplan.DeltaBlockSize) {
-				signatures, e := req("POST", wire, nil, 0, prev, revision, digest, -1)
+				signatures, e := req("POST", wire, nil, 0, prev, revision, digest, -1, syncMeta{})
 				if e != nil {
 					return e
 				}
@@ -430,7 +578,7 @@ func (d *daemon) runSync(r *http.Request, q SyncRequest) (SyncResult, error) {
 						_ = wr.CloseWithError(e)
 						done <- planned{stats, e}
 					}()
-					res, e := req("PUT", wire, rd, -1, prev, revision, digest, i.Size())
+					res, e := req("PUT", wire, rd, -1, prev, revision, digest, i.Size(), meta)
 					rd.Close()
 					proof := <-done
 					if e != nil {
@@ -453,7 +601,7 @@ func (d *daemon) runSync(r *http.Request, q SyncRequest) (SyncResult, error) {
 			if i.Size() == 0 {
 				body = http.NoBody
 			}
-			res, e := req("PUT", wire, body, i.Size(), prev, revision, digest, -1)
+			res, e := req("PUT", wire, body, i.Size(), prev, revision, digest, -1, meta)
 			if e != nil {
 				return e
 			}
@@ -466,7 +614,66 @@ func (d *daemon) runSync(r *http.Request, q SyncRequest) (SyncResult, error) {
 		ans.Bytes += out.Bytes
 		return nil
 	})
-	return ans, e
+	if e != nil {
+		return ans, e
+	}
+	if q.Delete {
+		res, err := d.sendSyncManifest(r.Context(), cl, p, q, manifest)
+		if err != nil {
+			return ans, err
+		}
+		ans.Deleted = res.Deleted
+	}
+	return ans, nil
+}
+
+// sendSyncManifest asks the receiver to update its recorded baseline and, when
+// deletion is authorized there, remove files that were in scope before and are
+// absent from the new manifest. Only previously synced paths with matching
+// recorded digests can be selected by the receiver.
+func (d *daemon) sendSyncManifest(ctx context.Context, cl *http.Client, p Peer, q SyncRequest, entries []syncManifestEntry) (syncManifestResult, error) {
+	var out syncManifestResult
+	if entries == nil {
+		entries = []syncManifestEntry{}
+	}
+	body, e := json.Marshal(syncManifestRequest{Paths: entries})
+	if e != nil {
+		return out, e
+	}
+	qh, e := http.NewRequestWithContext(ctx, "POST", peerURL(p.Address, "/peer/v1/sync"), bytes.NewReader(body))
+	if e != nil {
+		return out, e
+	}
+	qh.ContentLength = int64(len(body))
+	qh.Header.Set("X-Sync-Grant", q.Grant)
+	qh.Header.Set("X-Sync-Action", "manifest")
+	qh.Header.Set("X-Sync-Delete", "1")
+	if q.DryRun {
+		qh.Header.Set("X-Sync-Dry-Run", "1")
+	}
+	res, e := cl.Do(qh)
+	if e != nil {
+		return out, e
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		msg, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
+		return out, fmt.Errorf("deletion request rejected (HTTP %d): %s", res.StatusCode, strings.TrimSpace(string(msg)))
+	}
+	dec := json.NewDecoder(io.LimitReader(res.Body, 2<<20))
+	dec.DisallowUnknownFields()
+	if e = dec.Decode(&out); e != nil {
+		return syncManifestResult{}, e
+	}
+	for _, path := range append(append([]string(nil), out.Deleted...), out.Skipped...) {
+		if !syncRel(path) {
+			return syncManifestResult{}, errors.New("invalid deletion response path")
+		}
+	}
+	if out.Deleted == nil {
+		out.Deleted = []string{}
+	}
+	return out, nil
 }
 func (d *daemon) receiveSync(w http.ResponseWriter, r *http.Request) {
 	if (r.Method != "HEAD" && r.Method != "PUT" && r.Method != "POST") || r.TLS == nil || len(r.TLS.PeerCertificates) != 1 {
@@ -481,6 +688,14 @@ func (d *daemon) receiveSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(45 * time.Minute))
+	if action := r.Header.Get("X-Sync-Action"); action != "" {
+		if action != "manifest" {
+			http.Error(w, "invalid sync action", 400)
+			return
+		}
+		d.receiveSyncManifest(w, r)
+		return
+	}
 	fp := fingerprint(r.TLS.PeerCertificates[0].Raw)
 	name := r.Header.Get("X-Sync-Grant")
 	b, e := hex.DecodeString(r.Header.Get("X-Sync-Path"))
@@ -565,6 +780,29 @@ func (d *daemon) receiveSync(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid transfer size", 400)
 		return
 	}
+	var preservedMode os.FileMode
+	var preservedMtime time.Time
+	var hasMode, hasMtime bool
+	if g.AllowMetadata {
+		if raw := r.Header.Get(syncModeHeader); raw != "" {
+			v, err := strconv.ParseUint(raw, 8, 32)
+			if err != nil || v > 0777 {
+				http.Error(w, "invalid mode", 400)
+				return
+			}
+			preservedMode = os.FileMode(v)
+			hasMode = true
+		}
+		if raw := r.Header.Get(syncMtimeHeader); raw != "" {
+			ns, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || ns < 0 {
+				http.Error(w, "invalid mtime", 400)
+				return
+			}
+			preservedMtime = time.Unix(0, ns)
+			hasMtime = true
+		}
+	}
 	tmp := ".device-share-" + random()
 	f, e := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if e != nil {
@@ -600,7 +838,11 @@ func (d *daemon) receiveSync(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if e == nil {
-		e = f.Chmod(mode)
+		applyMode := mode
+		if hasMode {
+			applyMode = preservedMode
+		}
+		e = f.Chmod(applyMode)
 	}
 	if e == nil {
 		e = f.Sync()
@@ -609,6 +851,12 @@ func (d *daemon) receiveSync(w http.ResponseWriter, r *http.Request) {
 	if e != nil || c != nil {
 		http.Error(w, "content verification failed", 422)
 		return
+	}
+	if hasMtime {
+		if e = root.Chtimes(tmp, preservedMtime, preservedMtime); e != nil {
+			http.Error(w, "metadata apply failed", 422)
+			return
+		}
 	}
 	d.syncMu.Lock()
 	defer d.syncMu.Unlock()
@@ -639,4 +887,175 @@ func (d *daemon) receiveSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(200)
+}
+
+// receiveSyncManifest updates the per-grant baseline manifest used for explicit
+// deletion. It is reachable only from an authenticated, paired peer with a
+// live grant whose AllowDelete flag is true. Deletions are limited to paths
+// recorded by an earlier manifest with a matching current digest; symlinks,
+// traversal names, missing files and locally modified files are never removed.
+func (d *daemon) receiveSyncManifest(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "POST" || r.TLS == nil || len(r.TLS.PeerCertificates) != 1 {
+		http.Error(w, "forbidden", 403)
+		return
+	}
+	if r.Header.Get("X-Sync-Delete") != "1" {
+		http.Error(w, "explicit delete request required", 400)
+		return
+	}
+	fp := fingerprint(r.TLS.PeerCertificates[0].Raw)
+	name := r.Header.Get("X-Sync-Grant")
+	if !grantName.MatchString(name) {
+		http.Error(w, "invalid grant", 400)
+		return
+	}
+	d.mu.Lock()
+	g, ok := d.data.Grants[name]
+	p, paired := d.data.Peers[g.Peer]
+	d.mu.Unlock()
+	if !ok || !paired || g.Fingerprint != fp || p.Fingerprint != fp {
+		http.Error(w, "grant denied", 403)
+		return
+	}
+	if !g.AllowDelete {
+		http.Error(w, "deletion not authorized", 403)
+		return
+	}
+	dry := r.Header.Get("X-Sync-Dry-Run") == "1"
+	body := http.MaxBytesReader(w, r.Body, maxSyncBody)
+	dec := json.NewDecoder(io.LimitReader(body, maxSyncBody+1))
+	dec.DisallowUnknownFields()
+	var q syncManifestRequest
+	if e := dec.Decode(&q); e != nil || dec.Decode(new(any)) != io.EOF {
+		http.Error(w, "invalid manifest", 400)
+		return
+	}
+	if len(q.Paths) > maxSyncManifest {
+		http.Error(w, "manifest too large", 400)
+		return
+	}
+	newPaths := make(map[string]string, len(q.Paths))
+	for _, ent := range q.Paths {
+		if !syncRel(ent.Path) || !validSyncDigest(ent.SHA256) {
+			http.Error(w, "invalid manifest entry", 400)
+			return
+		}
+		if _, dup := newPaths[ent.Path]; dup {
+			http.Error(w, "duplicate manifest entry", 400)
+			return
+		}
+		newPaths[ent.Path] = ent.SHA256
+	}
+	if _, e := localSyncRoot(g.Root); e != nil {
+		http.Error(w, "destination unavailable", 409)
+		return
+	}
+	root, e := os.OpenRoot(g.Root)
+	if e != nil {
+		http.Error(w, "destination unavailable", 409)
+		return
+	}
+	defer root.Close()
+
+	d.syncMu.Lock()
+	defer d.syncMu.Unlock()
+	d.mu.Lock()
+	latest, ok := d.data.Grants[name]
+	p, paired = d.data.Peers[g.Peer]
+	if !ok || !paired || latest != g || p.Fingerprint != fp || r.Context().Err() != nil {
+		d.mu.Unlock()
+		http.Error(w, "grant changed", 403)
+		return
+	}
+	d.mu.Unlock()
+
+	old, e := d.loadSyncManifest(name)
+	if e != nil {
+		http.Error(w, "manifest state unavailable", 409)
+		return
+	}
+	oldPaths := old.Paths
+	if old.Peer != fp || old.Revision != g.Revision {
+		oldPaths = nil
+	}
+	candidates := []string{}
+	skipped := []string{}
+	for path, want := range oldPaths {
+		if _, keep := newPaths[path]; keep {
+			continue
+		}
+		if !syncRel(path) {
+			skipped = append(skipped, path)
+			continue
+		}
+		local := filepath.FromSlash(path)
+		if e := checkParents(root, local); e != nil {
+			skipped = append(skipped, path)
+			continue
+		}
+		info, err := root.Lstat(local)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+			skipped = append(skipped, path)
+			continue
+		}
+		current, _, err := syncDigest(root, local)
+		if err != nil || current != want {
+			skipped = append(skipped, path)
+			continue
+		}
+		candidates = append(candidates, path)
+	}
+	// Delete deepest paths first so emptied directories can be pruned safely.
+	sort.Slice(candidates, func(i, j int) bool {
+		di, dj := strings.Count(candidates[i], "/"), strings.Count(candidates[j], "/")
+		if di != dj {
+			return di > dj
+		}
+		return candidates[i] < candidates[j]
+	})
+	sort.Strings(skipped)
+	if dry {
+		emit(w, syncManifestResult{Deleted: candidates, Skipped: skipped})
+		return
+	}
+	for _, path := range candidates {
+		if e := root.Remove(filepath.FromSlash(path)); e != nil && !os.IsNotExist(e) {
+			http.Error(w, "deletion failed", 409)
+			return
+		}
+	}
+	parents := map[string]struct{}{}
+	for _, rel := range candidates {
+		for dir := path.Dir(rel); dir != "." && dir != "/" && dir != ""; dir = path.Dir(dir) {
+			parents[dir] = struct{}{}
+		}
+	}
+	dirs := make([]string, 0, len(parents))
+	for dir := range parents {
+		dirs = append(dirs, dir)
+	}
+	sort.Slice(dirs, func(i, j int) bool {
+		di, dj := strings.Count(dirs[i], "/"), strings.Count(dirs[j], "/")
+		if di != dj {
+			return di > dj
+		}
+		return dirs[i] < dirs[j]
+	})
+	for _, dir := range dirs {
+		local := filepath.FromSlash(dir)
+		info, err := root.Lstat(local)
+		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			continue
+		}
+		// Remove only empty directories; non-empty ones remain untouched.
+		_ = root.Remove(local)
+	}
+	if e := d.saveSyncManifest(name, syncManifestState{Peer: fp, Revision: g.Revision, Paths: newPaths}); e != nil {
+		http.Error(w, "could not save manifest state", 500)
+		return
+	}
+	emit(w, syncManifestResult{Deleted: candidates, Skipped: skipped})
 }
