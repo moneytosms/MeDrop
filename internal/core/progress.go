@@ -1,0 +1,131 @@
+package core
+
+import (
+	"io"
+	"math"
+	"sync"
+	"time"
+)
+
+// Only the local queue response includes a progress snapshot. It is never
+// persisted and does not affect resume negotiations or delivery decisions.
+type queueEntry struct {
+	Job
+	Progress *progressSnapshot `json:"progress,omitempty"`
+}
+
+type progressSnapshot struct {
+	Phase             string   `json:"phase"`
+	TotalBytes        int64    `json:"total_bytes"`
+	StreamedBytes     int64    `json:"streamed_bytes"`
+	AcknowledgedBytes int64    `json:"acknowledged_bytes"`
+	ResumeOffsetBytes int64    `json:"resume_offset_bytes"`
+	BytesPerSecond    *float64 `json:"bytes_per_second"`
+	ETASeconds        *float64 `json:"eta_seconds"`
+}
+
+type transferProgress struct {
+	mu           sync.Mutex
+	id           string
+	total, acked int64
+	phase        string
+	stream       *progressReader
+}
+
+type progressReader struct {
+	io.Reader
+	progress              *transferProgress
+	size, offset, read    int64
+	started, lastBodyRead time.Time
+}
+
+func addPayloadBytes(a, b int64) int64 {
+	if b <= 0 {
+		return a
+	}
+	if a > math.MaxInt64-b {
+		return math.MaxInt64
+	}
+	return a + b
+}
+
+func newTransferProgress(j Job) *transferProgress {
+	p := &transferProgress{id: j.ID, phase: "preparing"}
+	for _, f := range j.Files {
+		p.total = addPayloadBytes(p.total, f.Size)
+	}
+	return p
+}
+
+func (p *transferProgress) newRoute() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.acked, p.phase, p.stream = 0, "preparing", nil
+}
+
+func (p *transferProgress) preparing() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.phase, p.stream = "preparing", nil
+}
+
+func (p *transferProgress) acknowledge(n int64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.acked = min(p.total, addPayloadBytes(p.acked, n))
+	p.phase, p.stream = "awaiting_receipt", nil
+}
+
+func (p *transferProgress) streaming(r io.Reader, size, offset int64, now time.Time) io.Reader {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.phase = "streaming"
+	if size == offset {
+		p.phase = "awaiting_receipt"
+	}
+	p.stream = &progressReader{Reader: r, progress: p, size: size, offset: offset, started: now}
+	return p.stream
+}
+
+func (r *progressReader) Read(b []byte) (int, error) {
+	n, err := r.Reader.Read(b)
+	if n > 0 {
+		r.record(int64(n), time.Now())
+	}
+	return n, err
+}
+
+func (r *progressReader) record(n int64, now time.Time) {
+	p := r.progress
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	// A transport writer may finish asynchronously after an HTTP error.
+	// Never let an old body advance the currently presented file or route.
+	if p.stream != r {
+		return
+	}
+	r.read = min(r.size-r.offset, addPayloadBytes(r.read, n))
+	r.lastBodyRead = now
+	if r.read == r.size-r.offset {
+		p.phase = "awaiting_receipt"
+	}
+}
+
+func (p *transferProgress) snapshot(now time.Time) progressSnapshot {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := progressSnapshot{Phase: p.phase, TotalBytes: p.total, StreamedBytes: p.acked, AcknowledgedBytes: p.acked}
+	if r := p.stream; r != nil {
+		out.ResumeOffsetBytes = r.offset
+		out.StreamedBytes = min(p.total, addPayloadBytes(p.acked, r.offset+r.read))
+		elapsed := now.Sub(r.started)
+		if out.Phase == "streaming" && elapsed >= 500*time.Millisecond && r.read > 0 && now.Sub(r.lastBodyRead) <= 2*time.Second && out.StreamedBytes < out.TotalBytes {
+			// Offset bytes came from the receiver's staging report, not
+			// from this attempt. Exclude them from the measured rate.
+			rate := float64(r.read) / elapsed.Seconds()
+			eta := math.Ceil(float64(out.TotalBytes-out.StreamedBytes) / rate)
+			out.BytesPerSecond, out.ETASeconds = &rate, &eta
+		}
+	}
+	return out
+}

@@ -1,0 +1,216 @@
+package core
+
+import (
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+const clipboardLimit = 64 << 10
+const clipboardLease = 60 * time.Second
+
+type clipboardOffer struct {
+	id, peer, pin, text string
+	expires             time.Time
+	timer               *time.Timer
+}
+
+type clipboardReply struct {
+	Text string `json:"text"`
+}
+
+// Caller holds d.mu. The offer is never persisted or read from the OS.
+func (d *daemon) clearClipboardOffer() {
+	if d.clipboardOffer != nil {
+		if d.clipboardOffer.timer != nil {
+			d.clipboardOffer.timer.Stop()
+		}
+		d.clipboardOffer = nil
+	}
+}
+
+func validClipboardText(s string) bool {
+	return s != "" && len(s) <= clipboardLimit && utf8.ValidString(s)
+}
+
+func (d *daemon) controlClipboard(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if r.URL.Path == "/v1/clipboard/cancel" {
+		d.cancelClipboardOffer(w, r)
+		return
+	}
+	var q struct {
+		Peer              string `json:"peer"`
+		TargetFingerprint string `json:"target_fingerprint,omitempty"`
+		Text              string `json:"text,omitempty"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, clipboardLimit*6+1024)
+	if !decode(w, r, &q) {
+		return
+	}
+	d.mu.Lock()
+	p, ok := d.data.Peers[q.Peer]
+	if !ok || q.TargetFingerprint != "" && !strings.EqualFold(q.TargetFingerprint, p.Fingerprint) {
+		d.mu.Unlock()
+		http.Error(w, "peer not paired or identity changed", http.StatusConflict)
+		return
+	}
+	if r.Context().Err() != nil {
+		d.mu.Unlock()
+		return
+	}
+	if r.URL.Path == "/v1/clipboard/offer" {
+		if !validClipboardText(q.Text) {
+			d.mu.Unlock()
+			http.Error(w, "provide 1 to 65536 bytes of UTF-8 text", http.StatusBadRequest)
+			return
+		}
+		d.clearClipboardOffer()
+		o := &clipboardOffer{id: rand.Text(), peer: p.Name, pin: p.Fingerprint, text: q.Text, expires: time.Now().Add(clipboardLease)}
+		d.clipboardOffer = o
+		o.timer = time.AfterFunc(clipboardLease, func() {
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			if d.clipboardOffer == o {
+				d.clearClipboardOffer()
+			}
+		})
+		d.mu.Unlock()
+		emit(w, struct {
+			OfferID string    `json:"offer_id"`
+			Expires time.Time `json:"expires"`
+		}{o.id, o.expires})
+		return
+	}
+	if q.Text != "" {
+		d.mu.Unlock()
+		http.Error(w, "pull does not accept text", http.StatusBadRequest)
+		return
+	}
+	if !p.allows("clipboard") {
+		d.mu.Unlock()
+		http.Error(w, "incoming clipboard not permitted", http.StatusForbidden)
+		return
+	}
+	d.mu.Unlock()
+
+	t := &http.Transport{
+		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{d.cert},
+			InsecureSkipVerify: true, // Exact certificate pin is verified in the TLS handshake below.
+			VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
+				if err := validCert(raw); err != nil {
+					return err
+				}
+				if fingerprint(raw[0]) != p.Fingerprint {
+					return errors.New("paired certificate mismatch")
+				}
+				return nil
+			}},
+		DialContext:         (&net.Dialer{Timeout: 4 * time.Second}).DialContext,
+		TLSHandshakeTimeout: 5 * time.Second,
+		DisableKeepAlives:   true,
+	}
+	defer t.CloseIdleConnections()
+	c := &http.Client{Transport: t, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, peerURL(p.Address, "/peer/v1/clipboard/pull"), nil)
+	if err != nil {
+		http.Error(w, "invalid peer endpoint", http.StatusBadGateway)
+		return
+	}
+	res, err := c.Do(req)
+	if err != nil {
+		http.Error(w, "clipboard peer unavailable", http.StatusBadGateway)
+		return
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		http.Error(w, "no available clipboard offer for this device", http.StatusNotFound)
+		return
+	}
+	reply := clipboardReply{}
+	body, err := io.ReadAll(io.LimitReader(res.Body, clipboardLimit*6+1025))
+	if err != nil || len(body) > clipboardLimit*6+1024 || json.Unmarshal(body, &reply) != nil || !validClipboardText(reply.Text) {
+		http.Error(w, "invalid clipboard peer reply", http.StatusBadGateway)
+		return
+	}
+	d.mu.Lock()
+	current, ok := d.data.Peers[q.Peer]
+	d.mu.Unlock()
+	if !ok || current.Fingerprint != p.Fingerprint || !current.allows("clipboard") {
+		http.Error(w, "peer identity or incoming permission changed", http.StatusForbidden)
+		return
+	}
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Second))
+	emit(w, reply)
+}
+
+// Cancellation only affects the exact local offer receipt, never its replacement.
+// A pull that already consumed the offer cannot be undone.
+func (d *daemon) cancelClipboardOffer(w http.ResponseWriter, r *http.Request) {
+	var q struct {
+		OfferID string `json:"offer_id"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 256)
+	if !decode(w, r, &q) {
+		return
+	}
+	if len(q.OfferID) < 26 || len(q.OfferID) > 128 || strings.ContainsFunc(q.OfferID, func(ch rune) bool {
+		return !(ch >= 'A' && ch <= 'Z' || ch >= '2' && ch <= '7')
+	}) {
+		http.Error(w, "provide an offer ID from clip offer", http.StatusBadRequest)
+		return
+	}
+	d.mu.Lock()
+	if r.Context().Err() != nil {
+		d.mu.Unlock()
+		return
+	}
+	cancelled := false
+	if o := d.clipboardOffer; o != nil {
+		if !time.Now().Before(o.expires) {
+			d.clearClipboardOffer()
+		} else if o.id == q.OfferID {
+			d.clearClipboardOffer()
+			cancelled = true
+		}
+	}
+	d.mu.Unlock()
+	emit(w, map[string]bool{"cancelled": cancelled})
+}
+
+func (d *daemon) receiveClipboard(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodPost || r.ContentLength != 0 || r.TLS == nil || len(r.TLS.PeerCertificates) != 1 {
+		http.NotFound(w, r)
+		return
+	}
+	pin := fingerprint(r.TLS.PeerCertificates[0].Raw)
+	d.mu.Lock()
+	o := d.clipboardOffer
+	if o != nil && !time.Now().Before(o.expires) {
+		d.clearClipboardOffer()
+		o = nil
+	}
+	if o == nil || o.pin != pin || d.data.Peers[o.peer].Fingerprint != pin {
+		d.mu.Unlock()
+		http.NotFound(w, r)
+		return
+	}
+	d.clearClipboardOffer()
+	d.mu.Unlock()
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Second))
+	// Consume before responding, avoiding replay even when delivery is interrupted.
+	emit(w, clipboardReply{Text: o.text})
+}

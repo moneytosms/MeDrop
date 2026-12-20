@@ -1,0 +1,74 @@
+package client
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+func Call(ctx context.Context, state, method, route string, payload any) (json.RawMessage, error) {
+	addr, err := os.ReadFile(filepath.Join(state, "control.addr"))
+	if err != nil {
+		return nil, fmt.Errorf("daemon address: %w", err)
+	}
+	token, err := os.ReadFile(filepath.Join(state, "control.token"))
+	if err != nil {
+		return nil, fmt.Errorf("daemon token: %w", err)
+	}
+	host, _, err := net.SplitHostPort(strings.TrimSpace(string(addr)))
+	if err != nil {
+		return nil, err
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || !ip.IsLoopback() {
+		return nil, errors.New("refusing a non-loopback control address")
+	}
+	var b io.Reader
+	if payload != nil {
+		raw, e := json.Marshal(payload)
+		if e != nil {
+			return nil, e
+		}
+		b = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, "http://"+strings.TrimSpace(string(addr))+"/v1/"+route, b)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
+	if b != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	c := http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := c.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(res.Body, (8<<20)+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > 8<<20 {
+		return nil, errors.New("daemon reply over limit")
+	}
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		return nil, fmt.Errorf("daemon %s: %s", res.Status, strings.TrimSpace(string(raw)))
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return json.RawMessage("{}"), nil
+	}
+	if !json.Valid(raw) {
+		return nil, errors.New("invalid daemon response")
+	}
+	return raw, nil
+}

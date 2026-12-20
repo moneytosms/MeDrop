@@ -1,0 +1,13 @@
+**/node_modules/
+**/dist/
+!apps/desktop/frontend/dist/
+**/.gradle/
+**/build/
+**/local.properties
+**/*.apk
+**/*.aar
+**/*.test
+**/__pycache__/
+*.zip
+*.pem
+*.key

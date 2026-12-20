@@ -1,0 +1,97 @@
+name: Core checks
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go vet ./...
+      - run: go test ./...
+      - run: go test -race ./...
+        if: runner.os == 'Linux'
+      - run: go build ./cmd/...
+      - name: Verify reproducible Linux package and exercise installed entry points
+        if: runner.os == 'Linux'
+        run: |
+          set -eu
+          a="${RUNNER_TEMP}/release-a"
+          b="${RUNNER_TEMP}/release-b"
+          archive=device-share-ci-linux-amd64.tar.gz
+          ./packaging/linux/build-release.sh ci amd64 "$a"
+          ./packaging/linux/build-release.sh ci amd64 "$b"
+          cmp "$a/$archive" "$b/$archive"
+          (cd "$a" && sha256sum -c "$archive.sha256" && tar -xzf "$archive")
+          bin="$a/device-share-ci-linux-amd64/bin"
+          python3 tests/smoke.py --cli "$bin/share" --daemon "$bin/shared" --native-sync
+  desktop-windows-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/desktop/go.mod
+          cache-dependency-path: apps/desktop/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/frontend/package-lock.json
+      - run: npm ci && npm run build
+        working-directory: apps/desktop/frontend
+      - run: go test backend.go backend_test.go
+        working-directory: apps/desktop
+      - name: Cross-compile desktop (build only)
+        run: GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -tags production .
+        working-directory: apps/desktop
+  portable-native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: darwin-arm64
+          - os: windows-latest
+            target: windows-amd64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python packaging/build-portable.py ci ${{ matrix.target }} release-check
+      - name: Check digest and run extracted executable
+        shell: python
+        env:
+          PACKAGE_TARGET: ${{ matrix.target }}
+        run: |
+          import hashlib
+          import os
+          from pathlib import Path
+          import subprocess
+          import zipfile
+          target = os.environ["PACKAGE_TARGET"]
+          stem = f"device-share-ci-{target}"
+          path = Path("release-check") / f"{stem}.zip"
+          with path.open("rb") as stream:
+              assert hashlib.file_digest(stream, "sha256").hexdigest() == Path(str(path) + ".sha256").read_text().split()[0]
+          with zipfile.ZipFile(path) as archive:
+              assert archive.testzip() is None
+              suffix = ".exe" if target.startswith("windows") else ""
+              binary = Path(archive.extract(f"{stem}/bin/share{suffix}", "release-check/extracted"))
+              binary.chmod(0o755)
+          subprocess.run([binary.resolve(), "version"], check=True, timeout=20)

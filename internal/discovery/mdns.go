@@ -1,0 +1,161 @@
+package discovery
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log"
+	"net"
+	"net/netip"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/hashicorp/mdns"
+)
+
+const Service = "_deviceshare._tcp"
+
+// Candidate is unauthenticated display data, not an identity or a trust grant.
+type Candidate struct {
+	Name    string `json:"name"`
+	Address string `json:"address"`
+}
+
+func cleanLabel(s string) bool {
+	if len(s) < 1 || len(s) > 48 || !utf8.ValidString(s) {
+		return false
+	}
+	for _, r := range s {
+		if !(unicode.IsLetter(r) || unicode.IsNumber(r) || r == ' ' || r == '-' || r == '_') {
+			return false
+		}
+	}
+	return strings.TrimSpace(s) == s
+}
+
+func localAddress(a netip.Addr) bool { return a.IsValid() && a.Unmap().IsPrivate() }
+
+// Link-local IPv6 is usable only with an explicitly selected local interface.
+func scopedAddress(a netip.Addr, iface string) netip.Addr {
+	if a.Is6() && a.IsLinkLocalUnicast() && iface != "" {
+		return a.WithZone(iface)
+	}
+	return a
+}
+
+func Browse(ctx context.Context) ([]Candidate, error) { return BrowseOn(ctx, "") }
+
+func BrowseOn(ctx context.Context, iface string) ([]Candidate, error) {
+	lim, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	params := mdns.DefaultParams(Service)
+	params.Timeout = 1200 * time.Millisecond
+	params.Logger = log.New(io.Discard, "", 0)
+	if iface != "" {
+		var err error
+		params.Interface, err = net.InterfaceByName(iface)
+		if err != nil {
+			return nil, err
+		}
+	}
+	entries := make(chan *mdns.ServiceEntry, 128)
+	params.Entries = entries
+	err := mdns.QueryContext(lim, params)
+	close(entries)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if err != nil {
+		return nil, err
+	}
+	found := make([]Candidate, 0, len(entries))
+	seen := map[string]bool{}
+	for e := range entries {
+		if e == nil || !strings.HasSuffix(strings.ToLower(e.Name), "."+Service+".local.") {
+			continue
+		}
+		label := ""
+		for _, txt := range e.InfoFields {
+			if strings.HasPrefix(txt, "label=") {
+				label = strings.TrimPrefix(txt, "label=")
+				break
+			}
+		}
+		for _, ip := range []net.IP{e.AddrV4, e.AddrV6} {
+			a, _ := netip.AddrFromSlice(ip)
+			if a.Is6() && a.IsLinkLocalUnicast() &&
+				(e.AddrV6IPAddr == nil || e.AddrV6IPAddr.Zone != iface) {
+				continue
+			}
+			c, ok := candidate(label, scopedAddress(a, iface), e.Port)
+			if ok && !seen[c.Address] {
+				found = append(found, c)
+				seen[c.Address] = true
+			}
+		}
+	}
+	sort.Slice(found, func(i, j int) bool {
+		if found[i].Name != found[j].Name {
+			return found[i].Name < found[j].Name
+		}
+		return found[i].Address < found[j].Address
+	})
+	return found, nil
+}
+
+func candidate(label string, a netip.Addr, port int) (Candidate, bool) {
+	if !cleanLabel(label) || !(localAddress(a) || (a.Is6() && a.IsLinkLocalUnicast() && a.Zone() != "")) || port < 1 || port > 65535 {
+		return Candidate{}, false
+	}
+	return Candidate{label, net.JoinHostPort(a.Unmap().String(), strconv.Itoa(port))}, true
+}
+
+// Announce publishes only an explicitly selected private unicast endpoint on the selected interface.
+func Announce(label, ipPort, iface string) (func() error, error) {
+	endpoint, err := netip.ParseAddrPort(ipPort)
+	a := endpoint.Addr()
+	scopedLink := a.Is6() && a.IsLinkLocalUnicast() && a.Zone() == iface && iface != ""
+	if err != nil || !cleanLabel(label) || !(scopedLink || (localAddress(a) && a.Zone() == "")) || endpoint.Port() == 0 || iface == "" {
+		return nil, errors.New("expected a short label, exact private IP:port (IPv6 link-local requires %interface), and multicast interface")
+	}
+	nic, err := net.InterfaceByName(iface)
+	if err != nil {
+		return nil, err
+	}
+	if nic.Flags&(net.FlagUp|net.FlagMulticast) != net.FlagUp|net.FlagMulticast {
+		return nil, errors.New("interface must be up and multicast-capable")
+	}
+	addrs, err := nic.Addrs()
+	if err != nil {
+		return nil, err
+	}
+	assigned := false
+	for _, addr := range addrs {
+		p, e := netip.ParsePrefix(addr.String())
+		if e == nil && p.Addr().Unmap() == a.WithZone("").Unmap() {
+			assigned = true
+			break
+		}
+	}
+	if !assigned {
+		return nil, errors.New("address is not assigned to the selected interface")
+	}
+	// An address-qualified .local host avoids collisions and exposing OS hostnames.
+	instance := "DeviceShare-" + strconv.Itoa(int(endpoint.Port())) + "-" + strings.NewReplacer(".", "-", ":", "-").Replace(a.WithZone("").Unmap().String())
+	if len(instance) > 63 {
+		instance = instance[:63]
+	}
+	zone, err := mdns.NewMDNSService(instance, Service, "local", strings.ToLower(instance)+".local.", int(endpoint.Port()), []net.IP{net.IP(endpoint.Addr().Unmap().AsSlice())}, []string{"label=" + label})
+	if err != nil {
+		return nil, err
+	}
+	server, err := mdns.NewServer(&mdns.Config{Zone: zone, Iface: nic, Logger: log.New(io.Discard, "", 0)})
+	if err != nil {
+		return nil, err
+	}
+	return server.Shutdown, nil
+}

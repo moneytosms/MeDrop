@@ -1,0 +1,176 @@
+{
+  "schema": 1,
+  "environment": {
+    "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+    "python": "3.12.16"
+  },
+  "executables_sha256": {
+    "cli": "a190d197be3e523e6141712767918d3f9cce833b8aa61d5fa54ee3a9bbc6aeeb",
+    "daemon": "6fe2e707f6d4725e3fdb5f38802f4ad09a1ac802826d0c0ffe3383189bdd52c8"
+  },
+  "transport": "authenticated local control over IPv4 loopback only",
+  "cli_status": {
+    "samples_ms": [
+      60.775641,
+      49.522626,
+      67.348439,
+      38.231585,
+      26.748417,
+      42.702995,
+      22.561403,
+      66.37349,
+      163.058596,
+      78.708379,
+      530.361139,
+      262.738981,
+      37.48758,
+      36.20758,
+      67.081288,
+      50.869218,
+      63.317131,
+      44.411934,
+      58.358904,
+      26.793137,
+      99.790081,
+      55.239515,
+      51.623867,
+      42.87394,
+      51.656398,
+      52.117678,
+      83.212935,
+      94.012306,
+      25.852312,
+      39.933928
+    ],
+    "median_ms": 51.887038000000004,
+    "p95_nearest_rank_ms": 262.738981,
+    "min_ms": 22.561403,
+    "max_ms": 530.361139
+  },
+  "idle_daemon": {
+    "duration_seconds": 15.007532201,
+    "clock_ticks_per_second": 100,
+    "user_ticks_delta": 19,
+    "system_ticks_delta": 10,
+    "cpu_seconds": 0.29,
+    "cpu_percent_of_one_logical_core": 1.9323630035634796,
+    "median_rss_kib": 9104.0,
+    "min_rss_kib": 9100,
+    "max_sampled_rss_kib": 9104,
+    "samples": [
+      {
+        "elapsed_seconds": 0.000542367,
+        "user_ticks": 11,
+        "system_ticks": 17,
+        "start_ticks": 50411,
+        "rss_kib": 9100
+      },
+      {
+        "elapsed_seconds": 1.002451557,
+        "user_ticks": 13,
+        "system_ticks": 21,
+        "start_ticks": 50411,
+        "rss_kib": 9104
+      },
+      {
+        "elapsed_seconds": 2.017764006,
+        "user_ticks": 13,
+        "system_ticks": 21,
+        "start_ticks": 50411,
+        "rss_kib": 9104
+      },
+      {
+        "elapsed_seconds": 3.319595011,
+        "user_ticks": 15,
+        "system_ticks": 23,
+        "start_ticks": 50411,
+        "rss_kib": 9104
+      },
+      {
+        "elapsed_seconds": 4.000947105,
+        "user_ticks": 15,
+        "system_ticks": 23,
+        "start_ticks": 50411,
+        "rss_kib": 9104
+      },
+      {
+        "elapsed_seconds": 5.000553831,
+        "user_ticks": 15,
+        "system_ticks": 23,
+        "start_ticks": 50411,
+        "rss_kib": 9104
+      },
+      {
+        "elapsed_seconds": 6.010446127,
+        "user_ticks": 20,
+        "system_ticks": 25,
+        "start_ticks": 50411,
+        "rss_kib": 9104
+      },
+      {
+        "elapsed_seconds": 7.003762232,
+        "user_ticks": 20,
+        "system_ticks": 26,
+        "start_ticks": 50411,
+        "rss_kib": 9104
+      },
+      {
+        "elapsed_seconds": 8.001196597,
+        "user_ticks": 20,
+        "system_ticks": 26,
+        "start_ticks": 50411,
+        "rss_kib": 9104
+      },
+      {
+        "elapsed_seconds": 9.123786651,
+        "user_ticks": 21,
+        "system_ticks": 27,
+        "start_ticks": 50411,
+        "rss_kib": 9104
+      },
+      {
+        "elapsed_seconds": 10.072573489,
+        "user_ticks": 21,
+        "system_ticks": 27,
+        "start_ticks": 50411,
+        "rss_kib": 9104
+      },
+      {
+        "elapsed_seconds": 11.032902497,
+        "user_ticks": 21,
+        "system_ticks": 27,
+        "start_ticks": 50411,
+        "rss_kib": 9104
+      },
+      {
+        "elapsed_seconds": 12.005022946,
+        "user_ticks": 28,
+        "system_ticks": 27,
+        "start_ticks": 50411,
+        "rss_kib": 9104
+      },
+      {
+        "elapsed_seconds": 13.007316639,
+        "user_ticks": 28,
+        "system_ticks": 27,
+        "start_ticks": 50411,
+        "rss_kib": 9104
+      },
+      {
+        "elapsed_seconds": 14.017585379,
+        "user_ticks": 29,
+        "system_ticks": 27,
+        "start_ticks": 50411,
+        "rss_kib": 9104
+      },
+      {
+        "elapsed_seconds": 15.008074568,
+        "user_ticks": 30,
+        "system_ticks": 27,
+        "start_ticks": 50411,
+        "rss_kib": 9104
+      }
+    ]
+  },
+  "method": "One daemon, clean temporary state, no peers, transfers, or discovery helpers. Five untimed warm-ups after readiness. CLI timing includes each fresh process launch, authenticated status RPC, output capture, and process exit; status JSON validation is outside timing. Immediately afterward, a 2-second settle precedes the idle sampling window; no CLI requests are made during that window. RSS is sampled per process, not peak or system memory; CPU is procfs user+system clock ticks for the process, so zero delta only indicates activity below measurement resolution in this window. Host load, OS cache, and scheduling affect results."
+}

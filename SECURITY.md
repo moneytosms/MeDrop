@@ -1,0 +1,30 @@
+# Security model
+
+This source is not an independently audited production release.
+
+- An IP address, DNS name, mDNS advertisement, or VPN membership is never
+  proof of device identity. Establish trust explicitly and compare full
+  fingerprints through a separate trusted channel.
+- Use established TLS 1.3 and OS randomness without custom encryption. Protect
+  the private state directory and never attach identity material, credentials
+  or runtime state to bug reports or source ZIPs.
+- Keep daemon IPC local and authenticated. Run without elevated privileges and
+  bind peer listeners only to networks intended for sharing. Do not forward
+  daemon or local control ports publicly.
+- Incoming filenames, manifests, text, and links are untrusted. Use a dedicated
+  inbox; never execute a received file or automatically navigate a received
+  URL. Preserve existing files unless the user explicitly opts into replacement.
+- Do not treat clipboard synchronization as a secret filter. It is opt-in by
+  design, and clipboard history should remain disabled unless wanted.
+- Use host-key verification for any optional SSH-compatible backend. Browser
+  shares are a separate permission and need appropriately trusted HTTPS for
+  sensitive content.
+
+Review these defensive cases before exposing a release to other devices:
+unregistered peers, revocation, malformed manifests, path confinement and
+filename collisions, queue restarts and changed files, canceled/partial
+transfers, disk reserve and bounded request sizes. Runtime network tests on one
+host do not replace cross-device or platform-security review.
+
+Report vulnerabilities privately to the maintainer; do not include real peer
+keys or private payloads.

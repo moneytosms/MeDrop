@@ -1,0 +1,107 @@
+// Drive Chromium's share page using a fresh profile and a private CDP pipe.
+const { spawn } = require('node:child_process');
+const { stat } = require('node:fs/promises');
+const { join } = require('node:path');
+const [chrome, profile, pin, target, file, saveTo] = process.argv.slice(2);
+const browser = spawn(chrome, [
+  '--headless', '--disable-gpu', '--no-first-run', '--no-proxy-server',
+  '--disable-background-networking', '--disable-dev-shm-usage',
+  '--remote-debugging-pipe', `--user-data-dir=${profile}`,
+  `--ignore-certificate-errors-spki-list=${pin}`, 'about:blank'
+], { stdio: ['ignore', 'ignore', process.env.BROWSER_TEST_DEBUG ? 'inherit' : 'ignore', 'pipe', 'pipe'] });
+
+let stage = 'start';
+let id = 0, buffer = '', sessionId;
+const pending = new Map();
+const hardTimeout = setTimeout(() => finish(Error(`Browser timed out: ${stage}`)), 25000);
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+function finish(error) {
+  clearTimeout(hardTimeout);
+  if (error) console.error(error);
+  browser.kill('SIGKILL');
+  process.exit(error ? 1 : 0);
+}
+browser.on('error', finish);
+browser.on('exit', code => finish(Error(`Browser exited unexpectedly (${code}) at ${stage}`)));
+browser.stdio[3].on('error', finish);
+browser.stdio[4].setEncoding('utf8');
+browser.stdio[4].on('data', chunk => {
+  buffer += chunk;
+  let boundary;
+  while ((boundary = buffer.indexOf('\x00')) >= 0) {
+    const data = JSON.parse(buffer.slice(0, boundary));
+    buffer = buffer.slice(boundary + 1);
+    const handler = pending.get(data.id);
+    if (!handler) continue;
+    pending.delete(data.id);
+    handler(data);
+  }
+});
+
+const call = (method, params = {}, tab = true) => new Promise((resolve, reject) => {
+  const n = ++id;
+  pending.set(n, data => data.error ? reject(Error(data.error.message)) : resolve(data.result));
+  browser.stdio[3].write(JSON.stringify({ id: n, method, params, sessionId: tab ? sessionId : undefined }) + '\x00');
+});
+
+async function eventually(fn) {
+  for (let i = 0; i < 160; i++) {
+    const value = await fn();
+    if (value) return value;
+    await sleep(65);
+  }
+  throw Error(`Browser did not reach expected state: ${stage}`);
+}
+
+(async () => {
+  const { targetId } = await call('Target.createTarget', { url: 'about:blank' }, false);
+  ({ sessionId } = await call('Target.attachToTarget', { targetId, flatten: true }, false));
+  await call('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 1, mobile: true });
+  if (saveTo) {
+    stage = 'download preview';
+    await call('Browser.setDownloadBehavior', {behavior:'allow', downloadPath:saveTo}, false);
+    await call('Page.navigate', {url:target});
+    await eventually(async () => {
+      const { result } = await call('Runtime.evaluate', {
+        expression: "document.body?.innerText.includes('Download attempts left: 1') && document.documentElement.scrollWidth === innerWidth",
+        returnByValue:true
+      });
+      return result.value;
+    });
+    stage = 'use download button';
+    await call('Runtime.evaluate', {expression:"document.querySelector('a.action').click()"});
+    await eventually(async () => {
+      try { return (await stat(join(saveTo, file))).isFile(); } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+        return false;
+      }
+    });
+    return;
+  }
+  stage = 'find file input';
+  await call('Page.navigate', { url: target });
+  const nodeId = await eventually(async () => {
+    const { root } = await call('DOM.getDocument');
+    const input = await call('DOM.querySelector', { nodeId: root.nodeId, selector: 'input[type=file]' });
+    return input.nodeId;
+  });
+  stage = 'verify narrow layout and allowed styling';
+  const { result: layout } = await call('Runtime.evaluate', {
+    expression: "document.documentElement.scrollWidth === innerWidth && getComputedStyle(document.querySelector('main')).borderTopLeftRadius === '24px' && document.querySelector('label').control.id === 'file'",
+    returnByValue: true
+  });
+  if (!layout.value) throw Error('Upload page layout or stylesheet did not apply');
+  stage = 'populate and submit form';
+  await call('DOM.setFileInputFiles', { nodeId, files: [file] });
+  await call('Runtime.evaluate', { expression: "setTimeout(() => document.querySelector('form').requestSubmit(), 50)" });
+  stage = 'wait for receipt';
+  await eventually(async () => {
+    const { result } = await call('Runtime.evaluate', {
+      expression: "document.body?.innerText.trim()", returnByValue: true
+    });
+    if (result.value && !result.value.includes('Send a file') && result.value !== 'File received.') {
+      throw Error('Unexpected browser response: ' + result.value.slice(0, 80));
+    }
+    return result.value === 'File received.';
+  });
+})().then(() => finish(), finish);

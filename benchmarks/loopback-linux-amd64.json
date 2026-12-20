@@ -1,0 +1,26 @@
+{
+  "environment": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "python": "3.12.16",
+  "transport": "isolated loopback, TLS",
+  "samples": [
+    {
+      "mib": 1,
+      "cli_enqueue_ms": 32.010093,
+      "observed_arrival_ms": 359.806068,
+      "verified": true
+    },
+    {
+      "mib": 16,
+      "cli_enqueue_ms": 28.013492,
+      "observed_arrival_ms": 1038.752555,
+      "verified": true
+    },
+    {
+      "mib": 64,
+      "cli_enqueue_ms": 35.475762,
+      "observed_arrival_ms": 1619.7511,
+      "verified": true
+    }
+  ],
+  "method": "Arrival includes queue scheduling, CLI polling/launch and local disk. Source fixture generation and independent digest check are not timed."
+}

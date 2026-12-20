@@ -1,0 +1,489 @@
+package tui
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"deviceshare/internal/client"
+	tea "github.com/charmbracelet/bubbletea"
+)
+
+type reply struct {
+	title, body string
+	id          int
+}
+type choice struct {
+	Label, Value string
+	Dir          bool
+	Pin          string
+	Progress     *queueProgress
+}
+type selection struct {
+	id      int
+	mode    string
+	choices []choice
+	err     error
+}
+type screen struct {
+	ctx                context.Context
+	state, title, body string
+	page, request      int
+	mode, dir, path    string
+	choices            []choice
+	trust              trustEditor
+	width, height      int
+	color              bool
+	target             choice
+}
+
+func (m screen) load(route string) (screen, tea.Cmd) {
+	m.request++
+	m.mode = ""
+	m.choices = nil
+	id := m.request
+	m.title = route
+	m.body = "Reading…"
+	m.page = 0
+	return m, func() tea.Msg {
+		b, e := client.Call(m.ctx, m.state, "GET", route, nil)
+		if e != nil {
+			return reply{route, fmt.Sprintf("%q", e.Error()), id}
+		}
+		var p bytes.Buffer
+		if json.Indent(&p, b, "", "  ") == nil {
+			b = p.Bytes()
+		}
+		return reply{route, string(b), id}
+	}
+}
+func (m screen) selectFrom(mode string) (screen, tea.Cmd) {
+	m.mode = mode
+	m.choices = nil
+	m.page = 0
+	m.request++
+	m.title = mode
+	m.body = "Reading…"
+	return m, m.selectionCommand(mode, m.request)
+}
+
+func (m screen) selectionCommand(mode string, id int) tea.Cmd {
+	return func() tea.Msg {
+		rows := []choice{}
+		if mode == "files" {
+			f, e := os.Open(m.dir)
+			if e != nil {
+				return selection{id, mode, nil, e}
+			}
+			defer f.Close()
+			entries, e := f.ReadDir(256)
+			if e != nil && e != io.EOF {
+				return selection{id, mode, nil, e}
+			}
+			sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+			if parent := filepath.Dir(m.dir); parent != m.dir {
+				rows = append(rows, choice{Label: "../", Value: parent, Dir: true})
+			}
+			for _, d := range entries {
+				name := d.Name()
+				if strings.HasPrefix(name, ".") {
+					continue
+				}
+				info, e := d.Info()
+				if e != nil || (!info.Mode().IsRegular() && !info.IsDir()) {
+					continue
+				}
+				rows = append(rows, choice{Label: name, Value: filepath.Join(m.dir, name), Dir: info.IsDir()})
+			}
+		} else {
+			route := "peers"
+			if queueMode(mode) {
+				route = "queue"
+			}
+			raw, e := client.Call(m.ctx, m.state, "GET", route, nil)
+			if e != nil {
+				return selection{id, mode, nil, e}
+			}
+			var data []struct {
+				Name, ID, Peer, Status, Fingerprint string
+				Progress                            *queueProgress
+			}
+			if e = json.Unmarshal(raw, &data); e != nil {
+				return selection{id, mode, nil, e}
+			}
+			for _, v := range data {
+				if route == "peers" {
+					rows = append(rows, choice{Label: v.Name, Value: v.Name, Pin: v.Fingerprint})
+				} else {
+					var progress *queueProgress
+					if v.Status == "sending" {
+						progress = v.Progress
+					}
+					rows = append(rows, choice{Label: v.Status + " · " + v.Peer + " · " + v.ID, Value: v.ID, Progress: progress})
+				}
+			}
+		}
+		if mode == "devices" || mode == "choose peer" {
+			sort.Slice(rows, func(i, j int) bool { return rows[i].Label < rows[j].Label })
+		}
+		return selection{id, mode, rows, nil}
+	}
+}
+
+func (m screen) submit(route string, p any) (screen, tea.Cmd) {
+	m.request++
+	id := m.request
+	m.mode = ""
+	m.choices = nil
+	m.page = 0
+	m.title = route
+	m.body = "Submitting…"
+	return m, func() tea.Msg {
+		b, e := client.Call(m.ctx, m.state, "POST", route, p)
+		if e != nil {
+			return reply{route, fmt.Sprintf("%q", e.Error()), id}
+		}
+		return reply{route, string(b), id}
+	}
+}
+func (m screen) Init() tea.Cmd { return nil }
+func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch x := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.width, m.height = x.Width, x.Height
+		return m, nil
+	case trustReply:
+		if x.id == m.request && m.mode == "trust" {
+			m.trust.peers = x.peers
+			if x.err != nil {
+				m.trust.err = x.err.Error()
+			} else if len(x.peers) == 0 {
+				m.trust.err = "No trusted peers."
+			}
+		}
+		return m, nil
+	case queueTick:
+		if x.id == m.request && m.mode == "queue" {
+			return m, m.selectionCommand(m.mode, x.id)
+		}
+		return m, nil
+	case selection:
+		if x.id == m.request {
+			if m.mode == "queue" && x.mode == m.mode {
+				if x.err == nil {
+					selected := ""
+					if m.page < len(m.choices) {
+						selected = m.choices[m.page].Value
+					}
+					m.choices = x.choices
+					m.page = min(m.page, max(0, len(m.choices)-1))
+					for i, row := range m.choices {
+						if row.Value == selected {
+							m.page = i
+							break
+						}
+					}
+					m.body = ""
+					if len(m.choices) == 0 {
+						m.body = "No queued transfers."
+					}
+				} else {
+					// Do not display stale progress or accept actions after a failed read.
+					m.choices, m.page = nil, 0
+					m.body = fmt.Sprintf("Queue unavailable: %q", x.err.Error())
+				}
+				return m, nextQueueTick(x.id)
+			}
+			m.choices = x.choices
+			m.body = ""
+			if x.err != nil {
+				m.body = fmt.Sprintf("%q", x.err.Error())
+			} else if len(m.choices) == 0 {
+				m.body = "No available entries."
+			}
+		}
+		return m, nil
+	case reply:
+		if x.id == m.request {
+			m.title, m.body = x.title, x.body
+		}
+		return m, nil
+	case tea.KeyMsg:
+		if m.mode == "trust" {
+			return m.trustKey(x)
+		}
+		if m.mode == "device" {
+			switch x.String() {
+			case "ctrl+c":
+				return m, tea.Quit
+			case "esc", "x", "p":
+				m.target = choice{}
+				return m.selectFrom("devices")
+			case "f":
+				var err error
+				m.dir, err = os.Getwd()
+				if err != nil {
+					m.body = fmt.Sprintf("%q", err.Error())
+					return m, nil
+				}
+				return m.selectFrom("files")
+			case "i":
+				m.target = choice{}
+				return m.load("inbox")
+			case "T":
+				m.target = choice{}
+				return m.beginTrust(trustList)
+			}
+			return m, nil
+		}
+		if m.mode != "" {
+			switch x.String() {
+			case "ctrl+c":
+				return m, tea.Quit
+			case "esc", "x":
+				if m.mode == "files" && m.target.Value != "" {
+					m.mode = "device"
+					m.title = "Selected device"
+					m.body = ""
+					return m, nil
+				}
+				m.target = choice{}
+				m.request++
+				m.mode = ""
+				m.choices = nil
+				m.page = 0
+				m.title = "Overview"
+				m.body = "Choose a view."
+				return m, nil
+			case "j", "down":
+				if m.page+1 < len(m.choices) {
+					m.page++
+				}
+				return m, nil
+			case "k", "up":
+				if m.page > 0 {
+					m.page--
+				}
+				return m, nil
+			}
+			if len(m.choices) > m.page {
+				selected := m.choices[m.page]
+				if m.mode == "queue actions" {
+					actions := map[string]string{"c": "cancel", "r": "retry", "a": "prioritize", "p": "pause", "u": "resume", "d": "discard"}
+					if act := actions[x.String()]; act != "" {
+						return m.submit("queue", map[string]string{"id": selected.Value, "action": act})
+					}
+				}
+				if x.String() == "s" && m.mode == "files" && selected.Dir && selected.Label != "../" {
+					m.path = selected.Value
+					return m.chooseDestination()
+				}
+				if x.String() == "enter" {
+					if m.mode == "devices" {
+						m.mode = "device"
+						m.title = "Selected device"
+						m.target = selected
+						m.body = ""
+						m.choices = nil
+						return m, nil
+					}
+					if m.mode == "files" {
+						if selected.Dir {
+							m.dir = selected.Value
+							return m.selectFrom("files")
+						}
+						m.path = selected.Value
+						return m.chooseDestination()
+					}
+					if m.mode == "choose peer" {
+						return m.sendTo(selected)
+					}
+				}
+			}
+			return m, nil
+		}
+		switch x.String() {
+		case "P":
+			return m.beginTrust(trustName)
+		case "T":
+			return m.beginTrust(trustList)
+		case "f":
+			m.target = choice{}
+			var e error
+			m.dir, e = os.Getwd()
+			if e != nil {
+				m.body = fmt.Sprintf("%q", e.Error())
+				return m, nil
+			}
+			return m.selectFrom("files")
+		case "Q":
+			return m.selectFrom("queue actions")
+		case "g":
+			return m.load("sync/grants")
+		case "x", "esc", "ctrl+c":
+			return m, tea.Quit
+		case "p":
+			m.target = choice{}
+			return m.selectFrom("devices")
+		case "i":
+			return m.load("inbox")
+		case "q":
+			return m.selectFrom("queue")
+		case "s":
+			return m.load("status")
+		case "down", "j":
+			if m.page+1 < len(strings.Split(m.body, "\n")) {
+				m.page++
+			}
+		case "up", "k":
+			if m.page > 0 {
+				m.page--
+			}
+		}
+	}
+	return m, nil
+}
+func (m screen) chooseDestination() (screen, tea.Cmd) {
+	if m.target.Value != "" {
+		return m.sendTo(m.target)
+	}
+	return m.selectFrom("choose peer")
+}
+
+func (m screen) sendTo(peer choice) (screen, tea.Cmd) {
+	if peer.Pin == "" {
+		m.body = "No saved identity. Refresh the device list."
+		return m, nil
+	}
+	m.target = choice{}
+	return m.submit("send", map[string]any{"peer": peer.Value, "target_fingerprint": peer.Pin, "paths": []string{m.path}, "kind": "file"})
+}
+
+func (m screen) accent(s string) string {
+	if !m.color {
+		return s
+	}
+	return "\x1b[1;34m" + s + "\x1b[0m"
+}
+
+func (m screen) fit(s string) string {
+	width := m.width
+	if width <= 0 {
+		width = 80
+	}
+	// Non-ASCII display cells may be two columns wide; use a conservative bound.
+	cells := 0
+	for i, r := range s {
+		n := 1
+		if r > 127 {
+			n = 2
+		}
+		if cells+n > width {
+			return s[:i]
+		}
+		cells += n
+	}
+	return s
+}
+
+func (m screen) View() string {
+	if m.mode == "trust" {
+		return m.trustView()
+	}
+	var w strings.Builder
+	line := func(s string) { fmt.Fprintln(&w, m.fit(s)) }
+	fmt.Fprintln(&w, m.accent(m.fit("Device sharing  /  "+m.title)))
+	if m.mode == "device" {
+		line("")
+		fmt.Fprintln(&w, m.accent(m.fit("> "+fmt.Sprintf("%q", m.target.Label))))
+		line("Trusted  |  reachability not checked")
+		if m.body != "" {
+			line(m.body)
+		}
+		line("")
+		line("f  Send a file or folder")
+		line("i  Inbox (all devices)")
+		line("T  Receive permissions")
+		line("esc  Back to devices")
+		return w.String()
+	}
+	if m.mode != "" {
+		if m.mode == "files" {
+			line(fmt.Sprintf("%q", m.dir))
+			if m.target.Value != "" {
+				line("To: " + fmt.Sprintf("%q", m.target.Label))
+			}
+		}
+		if m.mode == "choose peer" {
+			line(fmt.Sprintf("Send %q", m.path))
+		}
+		if m.mode == "choose peer" || m.mode == "devices" {
+			line("Trusted  |  reachability not checked")
+		}
+		if m.body != "" {
+			line(m.body)
+		}
+		rows := 14
+		if m.height > 0 && m.height-7 < rows {
+			rows = max(1, m.height-7)
+		}
+		if queueMode(m.mode) && m.height > 0 {
+			rows = min(rows, max(1, m.height-9))
+		}
+		base := m.page / rows * rows
+		for i := base; i < len(m.choices) && i < base+rows; i++ {
+			label := fmt.Sprintf("%q", m.choices[i].Label)
+			if i == m.page {
+				fmt.Fprintln(&w, m.accent(m.fit("> "+label)))
+			} else {
+				line("  " + label)
+			}
+		}
+		if queueMode(m.mode) && m.page < len(m.choices) {
+			for _, detail := range progressLines(m.choices[m.page].Progress) {
+				line(detail)
+			}
+		}
+		switch m.mode {
+		case "queue actions":
+			line("c cancel  p pause  u resume")
+			line("r retry  a prioritize  d discard")
+		case "files":
+			line("enter open / send  s send folder")
+		case "devices":
+			line("enter open device")
+		case "choose peer":
+			line("enter send to selected peer")
+		}
+		line("j/k navigate  esc back")
+		return w.String()
+	}
+	lines := strings.Split(m.body, "\n")
+	end := min(len(lines), m.page+18)
+	if m.height > 0 {
+		end = min(end, m.page+max(1, m.height-7))
+	}
+	for _, s := range lines[min(m.page, end):end] {
+		line(s)
+	}
+	line("")
+	line("p Devices  f Send  i Inbox  q Queue")
+	line("P Pair  T Trust  Q Queue actions")
+	line("g Sync grants  s Status  j/k Scroll  x Quit")
+	return w.String()
+}
+func Terminal(ctx context.Context, state string, in *os.File, out io.Writer) error {
+	fi, e := in.Stat()
+	if e != nil || fi.Mode()&os.ModeCharDevice == 0 || os.Getenv("TERM") == "" || os.Getenv("TERM") == "dumb" {
+		return Run(ctx, state, in, out)
+	}
+	p := tea.NewProgram(screen{ctx: ctx, state: state, title: "Overview", body: "Choose a device to share with.", color: os.Getenv("NO_COLOR") == ""}, tea.WithInput(in), tea.WithOutput(out), tea.WithContext(ctx), tea.WithAltScreen())
+	_, e = p.Run()
+	return e
+}

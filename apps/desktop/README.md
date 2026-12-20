@@ -1,0 +1,101 @@
+# Desktop client
+
+A Wails v2 app with a React frontend. It controls the same daemon as the CLI. It presents trusted devices, fingerprint pairing, native file/folder selection, drag and drop, manual text/clipboard sharing, the transfer queue, and incoming records. The window is not a receiver process; closing it does not stop daemon transfers.
+
+## Build
+
+Requires Go 1.25+, Node 22.12+ and the [Wails v2 platform prerequisites](https://wails.io/docs/gettingstarted/installation). Linux needs GTK 3 and WebKitGTK development packages; on 4.1 systems use the Wails `webkit2_41` build tag. Use the pinned CLI:
+
+```sh
+go install github.com/wailsapp/wails/v2/cmd/wails@v2.10.2
+cd apps/desktop
+wails doctor
+wails build
+```
+
+Start the daemon as documented at repository root first. If it uses a nondefault state directory, pass the same `--state /absolute/path` to the desktop executable after launch from a terminal. Both default to the user config directory's `device-share` child. Fingerprints must be independently verified before saving a peer, and both ends must pair.
+
+## Validation
+
+- `go test backend.go backend_test.go`: portable IPC contract tests, independent of GUI packages.
+- `cd frontend && npm ci && npm run build`: strict type and production bundle check.
+- Manual native check: start the daemon, launch desktop, pair against a separately started daemon, send a file and clipboard text, and inspect the destination. Verify picker cancellation and that exiting the GUI leaves the daemon running.
+
+This surface does not register autostart or include a global shortcut palette, platform file-manager hooks, automatic clipboard propagation, network diagnostics, synchronization controls, or an OS-native test matrix. It does not turn browser development mode into a daemon proxy.
+
+For the live bridge test, build the daemon at repository root first:
+
+```sh
+go build -o /tmp/device-share-fixture ./cmd/shared
+cd apps/desktop
+DEVICE_SHARE_TEST_DAEMON=/tmp/device-share-fixture go test -race -v backend.go backend_test.go bridge_live_test.go
+```
+
+Use Command+K or Control+K to jump to the device filter while the window is active. There is no system-wide hotkey.
+
+Queue entries expose applicable Cancel, Retry and Prioritize operations. Select a device to configure its incoming files, text and clipboard permissions. The Appearance selector persists System, Light or Dark locally.
+
+Use `--quick-share` to open a compact window focused on device search. An OS launcher may bind this command; the application does not register a global shortcut, start the daemon, or read the clipboard until you choose the clipboard action.
+
+For optional in-app launch, run the desktop executable with `--daemon /absolute/path/to/shared` and the desired `--state`. Only use a trusted executable you installed. This adds a confirmed **Start local daemon** action when disconnected, binding the daemon to loopback only. It does not start automatically, install a service, or open a LAN port. To accept connections from other devices, start the daemon separately with an explicitly chosen private listen address.
+
+### Optional tray launchers
+
+Explicitly launch a [tray helper](tray/README.md) in your desktop session: AppKit on macOS, WinForms on Windows, or GTK/AppIndicator on Linux. Each helper opens a regular or compact window without starting the daemon or registering autostart. Native tray behavior is not yet verified on target platforms.
+
+The **Clipboard** composer sends clipboard text with the recipient's clipboard
+permission, separately from the **Text** composer. **Use clipboard text** reads
+the clipboard only after a click; it does not send automatically. In Inbox,
+**Preview text** renders received text literally and **Copy** writes to the local
+clipboard. Queue records can be paused or resumed where applicable, and terminal
+records can be removed without deleting anything on the recipient.
+
+After the frontend build, run `frontend/tests/run-browser-smoke.sh` with Node.js 22+ and
+Chromium installed (or set `BROWSER` to an equivalent Chrome binary).
+The headless check drives the production bundle and uses a fixture Wails
+bridge; it is not a native desktop runtime test.
+
+**Save as** opens a native destination picker for a received inbox item. It
+verifies the original transfer digest before publishing and refuses to replace
+any existing file. The destination volume must support hard links; if it
+doesn't, choose a different location. The inbox original is never removed.
+
+### Pairing and receive permissions
+
+Use **Pair** to enter a device's address and full certificate fingerprint
+manually, or paste the text from an existing pairing card and click **Preview
+pairing card**. The preview is untrusted. Compare the complete fingerprint on
+a separate trusted channel, check the confirmation, then save; perform the
+reverse pairing on the other device. This workflow imports text only; it
+does not scan QR images or implement one-time codes.
+
+Select a trusted device to change what it may send you or to remove trust.
+Permission changes preserve the saved routes, and stale actions cannot act on
+a replacement fingerprint. This workflow requires the matching daemon build.
+
+The device list prioritizes favorites and displays existing CLI-created groups
+without sending to them. Favorite edits bind to the selected fingerprint. In
+**One-time clipboard sharing**, the offer action confirms and sends only the
+current Clipboard composer text and replaces any previous offer from this device.
+Cancel targets the latest receipt created in this window, even after selecting a
+different device. A newer offer from another client is unaffected, and text
+already retrieved cannot be recalled. Pull retrieves an offer into a literal
+preview, with no OS clipboard write. These features require the matching daemon.
+
+### Pairing PNGs
+
+In **Pair**, select a PNG under 4 MiB and at most 1,024 × 1,024 pixels, or
+paste the original card text. The QR is decoded locally by the bundled jsQR
+decoder; text and QR previews both use the current local daemon's canonical
+parser. Imported data never saves a peer. Compare the complete fingerprint
+out-of-band and explicitly save on both devices. If the installed WebView
+does not provide image decoding, use the card text instead. This is image
+import, not live camera scanning.
+
+To exercise a realistic image in the browser smoke, export a matching PNG
+and text using `share-pair export --state TEST_STATE --png card.png > card.txt`
+from a disposable loopback daemon. From `frontend/` run the production build
+then set `PAIR_CARD_PNG` and `PAIR_CARD_TEXT` (absolute paths) for
+`tests/run-browser-smoke.sh`. The test decodes the actual PNG and tests UI
+gating with a mocked Wails bridge; verify the real bridge and native picker
+separately.

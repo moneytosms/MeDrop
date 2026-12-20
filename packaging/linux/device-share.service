@@ -1,0 +1,16 @@
+[Unit]
+Description=Device sharing daemon
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/shared --state=%h/.local/state/device-share --name=%H --listen=127.0.0.1:47101
+Restart=on-failure
+RestartSec=3
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target

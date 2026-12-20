@@ -1,0 +1,294 @@
+package bindings
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"deviceshare/internal/paircard"
+)
+
+func TestSharedDaemon(t *testing.T) {
+	s := Start(t.TempDir(), "127.0.0.1:0", "mobile-test")
+	defer s.Stop()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		data, err := s.Call("GET", "status", "")
+		if err == nil {
+			var info struct{ Name, Fingerprint string }
+			if err = json.Unmarshal([]byte(data), &info); err != nil || info.Name != "mobile-test" || len(info.Fingerprint) != 64 {
+				t.Fatalf("unexpected shared daemon status: %s (%v)", data, err)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal(err)
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if _, err := s.Call("POST", "unknown", "{}"); err == nil {
+		t.Fatal("allowed unsupported operation")
+	}
+	if data, err := s.Call("GET", "peers", ""); err != nil || data != "[]\n" {
+		t.Fatalf("unexpected peers: %q (%v)", data, err)
+	}
+}
+
+func awaitStatus(t *testing.T, session *Session) map[string]string {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		data, err := session.Call("GET", "status", "")
+		if err == nil {
+			var status map[string]string
+			if json.Unmarshal([]byte(data), &status) == nil {
+				return status
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("daemon unavailable: %v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestMobileBridgeTextTransfer(t *testing.T) {
+	a := Start(t.TempDir(), "127.0.0.1:0", "alpha")
+	defer a.Stop()
+	dest := t.TempDir()
+	b := Start(dest, "127.0.0.1:0", "beta")
+	defer b.Stop()
+	sa, sb := awaitStatus(t, a), awaitStatus(t, b)
+	pair := func(session *Session, status map[string]string) {
+		t.Helper()
+		payload, _ := json.Marshal(status)
+		if _, err := session.Call("POST", "peers", string(payload)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pair(a, sb)
+	pair(b, sa)
+	if _, err := a.Call("POST", "send", `{"peer":"beta","kind":"text","text":"hello through shared core"}`); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(8 * time.Second)
+	for {
+		data, err := b.Call("GET", "inbox", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var items []struct{ Path, Kind string }
+		if err = json.Unmarshal([]byte(data), &items); err != nil {
+			t.Fatal(err)
+		}
+		if len(items) > 0 {
+			got, err := os.ReadFile(filepath.Join(dest, items[0].Path))
+			if err != nil || items[0].Kind != "text" || string(got) != "hello through shared core" {
+				t.Fatalf("unexpected inbox: %s, %v", got, err)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for text")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+func TestInspectPairCard(t *testing.T) {
+	want := paircard.Card{Name: "Office", Address: "192.168.1.20:49821", Fingerprint: strings.Repeat("ab", 32)}
+	wire, err := paircard.Encode(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := InspectPairCard(wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got paircard.Card
+	if err = json.Unmarshal([]byte(data), &got); err != nil || got != want {
+		t.Fatalf("preview: %#v, %v", got, err)
+	}
+	if _, err = InspectPairCard("https://example.org"); err == nil {
+		t.Fatal("accepted unrelated URI")
+	}
+}
+
+// Android may destroy the service independently of the Activity. Starting a
+// new binding session over the same private data must not create a new identity
+// or forget known devices and work queued for an unavailable peer.
+func TestMobileBridgeServiceRestart(t *testing.T) {
+	state := t.TempDir()
+	peer := Start(t.TempDir(), "127.0.0.1:0", "offline-peer")
+	peerStopped := false
+	t.Cleanup(func() {
+		if !peerStopped {
+			peer.Stop()
+		}
+	})
+	peerInfo := awaitStatus(t, peer)
+
+	first := Start(state, "127.0.0.1:0", "phone")
+	t.Cleanup(first.Stop)
+	before := awaitStatus(t, first)
+	payload, err := json.Marshal(peerInfo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = first.Call("POST", "peers", string(payload)); err != nil {
+		t.Fatal(err)
+	}
+	peer.Stop()
+	peerStopped = true
+	if _, err = first.Call("POST", "send", `{"peer":"offline-peer","kind":"text","text":"queued during service restart"}`); err != nil {
+		t.Fatal(err)
+	}
+	readQueueID := func(session *Session) string {
+		t.Helper()
+		data, err := session.Call("GET", "queue", "")
+		var jobs []struct{ ID string }
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal([]byte(data), &jobs); err != nil || len(jobs) != 1 || jobs[0].ID == "" {
+			t.Fatalf("unexpected queue: %s (%v)", data, err)
+		}
+		return jobs[0].ID
+	}
+	wantID := readQueueID(first)
+	first.Stop()
+
+	second := Start(state, "127.0.0.1:0", "phone")
+	t.Cleanup(second.Stop)
+	after := awaitStatus(t, second)
+	if before["fingerprint"] != after["fingerprint"] {
+		t.Fatal("identity changed after service restart")
+	}
+	if got := readQueueID(second); got != wantID {
+		t.Fatalf("queue ID %q, want %q", got, wantID)
+	}
+	data, err := second.Call("GET", "peers", "")
+	var known []struct{ Fingerprint string }
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(data), &known); err != nil || len(known) != 1 || known[0].Fingerprint != peerInfo["fingerprint"] {
+		t.Fatalf("trusted peer did not survive restart: %s (%v)", data, err)
+	}
+}
+
+func TestAndroidPinnedTrustRequests(t *testing.T) {
+	s := Start(t.TempDir(), "127.0.0.1:0", "android")
+	defer s.Stop()
+	awaitStatus(t, s)
+	peer := Start(t.TempDir(), "127.0.0.1:0", "peer")
+	defer peer.Stop()
+	info := awaitStatus(t, peer)
+	pin, addr := info["fingerprint"], info["address"]
+	call := func(route string, payload map[string]any, ok bool) {
+		t.Helper()
+		b, e := json.Marshal(payload)
+		if e != nil {
+			t.Fatal(e)
+		}
+		_, err := s.Call("POST", route, string(b))
+		if (err == nil) != ok {
+			t.Fatalf("%s: unexpected result: %v", route, err)
+		}
+	}
+	add := map[string]any{"name": "peer", "fingerprint": pin, "address": addr, "require_new": true}
+	call("peers", add, true)
+	call("peers", add, false)
+	edit := map[string]any{"name": "peer", "fingerprint": pin, "require_existing": true,
+		"permissions": map[string]bool{"files": true, "text": false, "clipboard": false}}
+	call("peers", edit, true)
+	payload, e := s.Call("GET", "peers", "")
+	var actual []struct {
+		Address     string
+		Permissions map[string]bool
+	}
+	if e != nil || json.Unmarshal([]byte(payload), &actual) != nil || len(actual) != 1 ||
+		actual[0].Address != addr || !actual[0].Permissions["files"] || actual[0].Permissions["text"] {
+		t.Fatalf("permission edit lost route or updated wrong fields: %q (%v)", payload, e)
+	}
+	errPin := strings.Repeat("0", 64)
+	edit["fingerprint"] = errPin
+	call("peers", edit, false)
+	call("revoke", map[string]any{"name": "peer", "fingerprint": errPin, "require_existing": true}, false)
+	call("revoke", map[string]any{"name": "peer", "fingerprint": pin, "require_existing": true}, true)
+}
+
+func TestAndroidClipboardOfferBridge(t *testing.T) {
+	leftDir, rightDir := t.TempDir(), t.TempDir()
+	left := Start(leftDir, "127.0.0.1:0", "android")
+	defer left.Stop()
+	right := Start(rightDir, "127.0.0.1:0", "desktop")
+	defer right.Stop()
+	l, r := awaitStatus(t, left), awaitStatus(t, right)
+	add := func(s *Session, p map[string]string, clip bool) {
+		t.Helper()
+		body, _ := json.Marshal(map[string]any{
+			"name": p["name"], "address": p["address"], "fingerprint": p["fingerprint"],
+			"permissions": map[string]bool{"clipboard": clip},
+		})
+		if _, err := s.Call("POST", "peers", string(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(left, r, true)
+	add(right, l, false)
+	if _, err := left.Call("POST", "clipboard/offer", "{}"); err == nil {
+		t.Fatal("untyped clipboard operation exposed")
+	}
+	if _, err := left.OfferClipboard("desktop", "", "wrong"); err == nil {
+		t.Fatal("unpinned offer")
+	}
+	if _, err := left.OfferClipboard("desktop", strings.Repeat("0", 64), "wrong"); err == nil {
+		t.Fatal("mismatched pin")
+	}
+	offer := func(text string) string {
+		t.Helper()
+		raw, err := left.OfferClipboard("desktop", r["fingerprint"], text)
+		var out struct {
+			ID string `json:"offer_id"`
+		}
+		if err != nil || json.Unmarshal([]byte(raw), &out) != nil || out.ID == "" {
+			t.Fatalf("offer failed: %v", err)
+		}
+		return out.ID
+	}
+	first := offer("first")
+	const literal = "<em>literal π\ntext</em>"
+	second := offer(literal)
+	if yes, err := left.CancelClipboardOffer(first); err != nil || yes {
+		t.Fatal("old receipt canceled its replacement", err)
+	}
+	if _, err := right.PullClipboard("android", l["fingerprint"]); err == nil {
+		t.Fatal("denied permission allowed pull")
+	}
+	add(right, l, true)
+	if got, err := right.PullClipboard("android", l["fingerprint"]); err != nil || got != literal {
+		t.Fatalf("clipboard value: %q (%v)", got, err)
+	}
+	if _, err := right.PullClipboard("android", l["fingerprint"]); err == nil {
+		t.Fatal("offer replayed")
+	}
+	if yes, err := left.CancelClipboardOffer(second); err != nil || yes {
+		t.Fatal("retrieved receipt reported canceled", err)
+	}
+	third := offer("drop this")
+	if yes, err := left.CancelClipboardOffer(third); err != nil || !yes {
+		t.Fatal("exact offer cancellation failed", err)
+	}
+	if _, err := right.PullClipboard("android", l["fingerprint"]); err == nil {
+		t.Fatal("canceled offer delivered")
+	}
+	for _, s := range []*Session{left, right} {
+		if raw, err := s.Call("GET", "inbox", ""); err != nil || strings.TrimSpace(raw) != "[]" {
+			t.Fatalf("one-time offer became an inbox item: %s (%v)", raw, err)
+		}
+	}
+}

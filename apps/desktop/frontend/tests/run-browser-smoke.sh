@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Requires a Chromium-compatible browser, Node.js 22+, and a built frontend.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+browser=${BROWSER:-chromium}
+qa=$(mktemp -d)
+cleanup() {
+  for pid in "${browser_pid:-}" "${server:-}"; do
+    if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
+  done
+  rm -rf "$qa"
+}
+trap cleanup EXIT
+cp -r dist/. "$qa"
+cp tests/bridge-smoke.js "$qa/check.js"
+if [[ -n ${PAIR_CARD_PNG:-} || -n ${PAIR_CARD_TEXT:-} ]]; then
+  cp "${PAIR_CARD_PNG:?provide an exported pairing PNG}" "$qa/pair-smoke.png"
+  cp "${PAIR_CARD_TEXT:?provide matching pairing card text}" "$qa/pair-smoke.txt"
+fi
+python3 - "$qa" <<'PY'
+import pathlib, sys
+index = pathlib.Path(sys.argv[1]) / 'index.html'
+index.write_text(index.read_text().replace('<head>', '<head><script src="/check.js"></script>', 1))
+PY
+python3 -u - "$qa" >"$qa/port" 2>"$qa/server.log" <<'PY' &
+import functools, http.server, sys
+with http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(http.server.SimpleHTTPRequestHandler, directory=sys.argv[1])) as server:
+    print(server.server_port)
+    server.serve_forever()
+PY
+server=$!
+for _ in {1..100}; do [[ ! -s "$qa/port" ]] || break; sleep .05; done
+port=$(cat "$qa/port")
+[[ "$port" =~ ^[1-9][0-9]*$ ]]
+url="http://127.0.0.1:$port/"
+"$browser" --headless --disable-gpu --disable-background-networking --no-first-run --disable-dev-shm-usage \
+  --user-data-dir="$qa/profile" --remote-debugging-port=0 --remote-debugging-address=127.0.0.1 "$@" "$url" \
+  >"$qa/browser.log" 2>&1 &
+browser_pid=$!
+node tests/wait-browser-smoke.js "$qa/profile" "$url" || { cat "$qa/browser.log" >&2; exit 1; }
