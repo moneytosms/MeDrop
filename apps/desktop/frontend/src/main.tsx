@@ -6,10 +6,25 @@ type Permissions = {files:boolean,text:boolean,clipboard:boolean};
 type Peer = {name:string,address:string,fingerprint:string,endpoints?:string[],permissions?:Permissions};
 type QueueAction = "cancel"|"retry"|"prioritize"|"discard"|"pause"|"resume";
 type Theme = "system"|"light"|"dark";
-type Entry = {progress?:unknown,id?:string,peer?:string,name?:string,path?:string,paths?:string[],sender?:string,filename?:string,kind?:string,text?:string,status?:string,state?:string,error?:string};
+type Entry = {progress?:unknown,id?:string,peer?:string,name?:string,path?:string,paths?:string[],sender?:string,filename?:string,kind?:string,text?:string,status?:string,state?:string,error?:string,transfer_key?:string,received?:string};
 type Snapshot = {status:Peer,peers:Peer[]|null,inbox:Entry[]|null,queue:Entry[]|null};
 type PeerBook = {favorites:string[], groups:Record<string,string[]>};
 type OfferReceipt = {offer_id:string,expires:string};
+type Config = {
+ receiving:{conflict_policy:string,default_dir:string,preserve_times:boolean,preserve_permissions:boolean};
+ per_peer:Record<string,{receiving_dir:string}>;
+};
+type SyncGrant = {name:string,peer:string,root:string,fingerprint?:string,revision?:string};
+type SyncFile = {path:string,status:string,bytes:number};
+type SyncResult = {files:SyncFile[],bytes:number,error?:string};
+type SyncWatch = {id:string,peer:string,grant:string,source:string,fingerprint?:string,interval_seconds:number,paused:boolean,next?:string,last_ok?:string,last_error?:string,failures:number};
+type DaemonStatus = {name?:string,address?:string,fingerprint?:string,version?:string};
+type DiagnosticPeer = {name:string,address:string,endpoints?:string[],fingerprint:string};
+type Diagnostics = {
+ app_version:string,daemon_reachable:boolean,daemon_error?:string,daemon_version?:string,state_dir:string,
+ os:string,arch:string,status:DaemonStatus,peers:DiagnosticPeer[],optional_tools:Record<string,boolean>;
+};
+type AutostartStatus = {supported:boolean,installed:boolean,path:string,platform:string,message:string};
 type Backend = {
  PeerBook():Promise<PeerBook>; SetFavorite(peer:string,pin:string,enabled:boolean):Promise<void>;
  OfferClipboard(peer:string,pin:string,text:string):Promise<OfferReceipt>; CancelClipboardOffer(id:string):Promise<boolean>; PullClipboard(peer:string,pin:string):Promise<string>;
@@ -25,6 +40,15 @@ type Backend = {
  CanStartDaemon():Promise<boolean>;
  StartLocalDaemon():Promise<void>;
  SetPeerPermissions(name:string,fingerprint:string,p:Permissions):Promise<void>;
+ GetConfig():Promise<Config>; UpdateConfig(partialJson:string):Promise<void>;
+ SyncGrants():Promise<SyncGrant[]>; AddSyncGrant(name:string,peer:string,root:string):Promise<SyncGrant>; RevokeSyncGrant(name:string):Promise<void>;
+ SyncWatches():Promise<SyncWatch[]>; AddSyncWatch(peer:string,grant:string,source:string,intervalSeconds:number):Promise<SyncWatch>;
+ SyncWatchAction(id:string,action:"pause"|"resume"|"remove"):Promise<SyncWatch>;
+ RunSync(peer:string,grant:string,source:string,dryRun:boolean):Promise<SyncResult>;
+ Diagnostics():Promise<Diagnostics>;
+ Notify(title:string,body:string):Promise<void>;
+ RevealInbox(path:string):Promise<void>;
+ GetAutostart():Promise<AutostartStatus>; InstallAutostart():Promise<void>; RemoveAutostart():Promise<void>;
 };
 declare global { interface Window {
  go?:{main:{App:Backend}};
@@ -36,10 +60,45 @@ const entryLabel=(entry:Entry)=>entry.name||entry.filename||(entry.path?displayP
 const errorText=(e:unknown)=>e instanceof Error?e.message:String(e);
 const phaseLabel={preparing:'Preparing transfer',streaming:'Streaming data',awaiting_receipt:'Confirming receipt'};
 const byteCount=(n:unknown):n is number=>typeof n==='number'&&Number.isSafeInteger(n)&&n>=0;
+const CONFLICT_POLICIES=['reject','rename','skip','replace','compare'] as const;
+const RECENT_KEY='device-share-recent';
+const NOTIFY_KEY='device-share-notifications';
 function formatBytes(n:number) {
  const units=['B','KiB','MiB','GiB','TiB','PiB'];
  const band=n===0?0:Math.min(units.length-1,Math.floor(Math.log(n)/Math.log(1024)));
  return new Intl.NumberFormat(undefined,{maximumSignificantDigits:3}).format(n/(1024**band))+' '+units[band]!;
+}
+function orderPeers(peers:Peer[], favorites:string[], recents:string[]):Peer[] {
+ const fav=new Set(favorites);
+ const rank=new Map(recents.map((fp,i)=>[fp,i] as const));
+ const group=(p:Peer)=>fav.has(p.name)?0:rank.has(p.fingerprint)?1:2;
+ return [...peers].sort((a,b)=>{
+  const ga=group(a), gb=group(b);
+  if(ga!==gb)return ga-gb;
+  if(ga===1)return (rank.get(a.fingerprint)!).valueOf()-(rank.get(b.fingerprint)!).valueOf();
+  return a.name.localeCompare(b.name);
+ });
+}
+function loadRecents():string[] {
+ try{
+  const raw=JSON.parse(localStorage.getItem(RECENT_KEY)||'[]');
+  if(Array.isArray(raw))return raw.filter((x):x is string=>typeof x==='string'&&x.length>0&&x.length<=256).slice(0,6);
+ }catch{/* unavailable or invalid */}
+ return [];
+}
+function formatStamp(value?:string):string {
+ if(!value)return 'Not reported';
+ const d=new Date(value);
+ if(Number.isNaN(d.getTime())||d.getUTCFullYear()<=1)return 'Not scheduled';
+ return d.toLocaleString();
+}
+function validFolderInput(value:string):boolean {
+ if(value==='')return true;
+ if(/[\x00-\x1f\x7f]/.test(value))return false;
+ return value.startsWith('/')||/^[A-Za-z]:[\\/]/.test(value);
+}
+function folderRule(field:string):string {
+ return field+' must be an absolute folder path starting with / (or a drive letter on Windows), or empty to clear it.';
 }
 function QueueProgress({entry}:{entry:Entry}) {
  if(entry.status!=='sending')return null;
@@ -57,6 +116,376 @@ function QueueProgress({entry}:{entry:Entry}) {
   {showRate&&<small>{formatBytes(rate)}/s{showEta?` · About ${Math.max(1,Math.ceil(eta))} s left to stream`:''}</small>}
  </div>;
 }
+
+function QuickPalette({peers,favorites,recents,onSelect,onClose}:{
+ peers:Peer[],favorites:string[],recents:string[],onSelect:(p:Peer)=>void,onClose:()=>void;
+}) {
+ const [query,setQuery]=useState('');
+ const [active,setActive]=useState(0);
+ const input=useRef<HTMLInputElement>(null);
+ const listId='palette-options';
+ const ordered=orderPeers(peers.filter(p=>p.name.toLowerCase().includes(query.trim().toLowerCase())),favorites,recents);
+ const bounded=ordered.length?Math.min(active,ordered.length-1):-1;
+ useEffect(()=>{input.current?.focus();input.current?.select();},[]);
+ useEffect(()=>{setActive(0);},[query]);
+ const move=(delta:number)=>{
+  if(!ordered.length)return;
+  setActive(current=>{const base=Math.min(current,ordered.length-1);return (base+delta+ordered.length)%ordered.length;});
+ };
+ const keyDown=(e:React.KeyboardEvent<HTMLDivElement>)=>{
+  if(e.key==='ArrowDown'){e.preventDefault();move(1);}
+  else if(e.key==='ArrowUp'){e.preventDefault();move(-1);}
+  else if(e.key==='Home'){e.preventDefault();setActive(0);}
+  else if(e.key==='End'){e.preventDefault();setActive(ordered.length-1);}
+  else if(e.key==='Enter'){e.preventDefault();if(bounded>=0)onSelect(ordered[bounded]!);}
+  else if(e.key==='Escape'){e.preventDefault();e.stopPropagation();onClose();}
+ };
+ return <div className="palette-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)onClose();}}>
+  <div className="palette" role="dialog" aria-modal="true" aria-label="Quick device palette" onKeyDown={keyDown}>
+   <div className="palette-head">
+    <strong>Quick Share</strong>
+    <span className="palette-hint">↑ ↓ move · Enter select · Esc close</span>
+    <button type="button" className="palette-close" aria-label="Close quick palette" onClick={onClose}>×</button>
+   </div>
+   <label className="sr" htmlFor="palette-search">Find a device</label>
+   <input id="palette-search" ref={input} className="palette-input" value={query} onChange={e=>setQuery(e.target.value)}
+    placeholder="Filter trusted devices" role="combobox" aria-expanded="true" aria-controls={listId}
+    aria-activedescendant={bounded>=0?`palette-option-${bounded}`:undefined} aria-autocomplete="list" autoComplete="off" spellCheck={false}/>
+   {ordered.length?<ul id={listId} className="palette-list" role="listbox" aria-label="Trusted devices">
+    {ordered.map((p,i)=><li key={p.name} role="presentation">
+     <button id={`palette-option-${i}`} type="button" role="option" aria-selected={i===bounded}
+      className={i===bounded?'palette-option active':'palette-option'} onMouseEnter={()=>setActive(i)} onFocus={()=>setActive(i)}
+      onClick={()=>onSelect(p)}>
+      <span className="peer-icon" aria-hidden="true">{p.name.trim().slice(0,1).toUpperCase()}</span>
+      <span className="peer-label"><strong>{p.name}</strong><small>{[favorites.includes(p.name)?'☆ Favorite':'',recents.includes(p.fingerprint)?'Recent':'','Trusted'].filter(Boolean).join(' · ')}</small></span>
+     </button>
+    </li>)}
+   </ul>:<p className="muted palette-empty">{peers.length?'No matching devices.':'No trusted devices yet. Pair one to start sharing.'}</p>}
+  </div>
+ </div>;
+}
+
+function SyncPanel(){
+ const [grants,setGrants]=useState<SyncGrant[]>([]);
+ const [watches,setWatches]=useState<SyncWatch[]>([]);
+ const [peers,setPeers]=useState<Peer[]>([]);
+ const [busy,setBusy]=useState(false);
+ const [error,setError]=useState('');
+ const [message,setMessage]=useState('');
+ const [grantName,setGrantName]=useState('');
+ const [grantPeer,setGrantPeer]=useState('');
+ const [grantRoot,setGrantRoot]=useState('');
+ const [watchPeer,setWatchPeer]=useState('');
+ const [watchGrant,setWatchGrant]=useState('');
+ const [watchSource,setWatchSource]=useState('');
+ const [watchInterval,setWatchInterval]=useState('60');
+ const [syncPeer,setSyncPeer]=useState('');
+ const [syncGrantName,setSyncGrantName]=useState('');
+ const [syncSource,setSyncSource]=useState('');
+ const [result,setResult]=useState<{dryRun:boolean,peer:string,grant:string,source:string,result:SyncResult}|null>(null);
+ const refresh=useCallback(async()=>{
+  try{
+   const [g,w,snap]=await Promise.all([bridge().SyncGrants(),bridge().SyncWatches(),bridge().Snapshot()]);
+   setGrants(g??[]);setWatches(w??[]);setPeers(snap.peers??[]);
+  }catch(e){setError(errorText(e));}
+ },[]);
+ useEffect(()=>{void refresh();},[refresh]);
+ const run=async(operation:()=>Promise<string>)=>{
+  if(busy)return;
+  setBusy(true);setError('');setMessage('');
+  try{const note=await operation();await refresh();if(note)setMessage(note);}
+  catch(e){setError(errorText(e));}
+  finally{setBusy(false);}
+ };
+ const addGrant=(e:React.FormEvent)=>{
+  e.preventDefault();
+  if(!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,47}$/.test(grantName.trim())){setError('Grant name must start with a letter or digit and use up to 48 letters, digits, dots, dashes or underscores.');return;}
+  if(!grantPeer){setError('Choose a paired device for the grant.');return;}
+  if(!grantRoot.trim()||!validFolderInput(grantRoot.trim())){setError('Enter an absolute local destination folder for the grant.');return;}
+  void run(async()=>{await bridge().AddSyncGrant(grantName.trim(),grantPeer,grantRoot.trim());setGrantName('');setGrantRoot('');return 'Sync grant saved.';});
+ };
+ const revokeGrant=(g:SyncGrant)=>{
+  if(!window.confirm('Revoke sync grant '+g.name+' for '+g.peer+'? That device will stop accepting syncs for this grant.'))return;
+  void run(async()=>{await bridge().RevokeSyncGrant(g.name);return 'Sync grant revoked.';});
+ };
+ const addWatch=(e:React.FormEvent)=>{
+  e.preventDefault();
+  if(!watchPeer){setError('Choose a paired device for the watch.');return;}
+  if(!watchGrant){setError('Choose a grant for the watch.');return;}
+  if(!watchSource.trim()||!validFolderInput(watchSource.trim())){setError('Enter an absolute local source folder for the watch.');return;}
+  if(!/^\d+$/.test(watchInterval.trim())||Number(watchInterval)<60||Number(watchInterval)>86400){setError('Watch interval must be a whole number between 60 and 86400 seconds.');return;}
+  void run(async()=>{await bridge().AddSyncWatch(watchPeer,watchGrant,watchSource.trim(),Number(watchInterval));setWatchSource('');return 'Sync watch started.';});
+ };
+ const watchAction=(w:SyncWatch,action:'pause'|'resume'|'remove')=>{
+  if(action==='remove'&&!window.confirm('Remove watch '+w.id+' for grant '+w.grant+' on '+w.peer+'? Scheduled syncs for this watch will stop.'))return;
+  void run(async()=>{await bridge().SyncWatchAction(w.id,action);return action==='pause'?'Sync watch paused.':action==='resume'?'Sync watch resumed.':'Sync watch removed.';});
+ };
+ const runSync=(dryRun:boolean)=>{
+  if(!syncPeer){setError('Choose a paired device for sync.');return;}
+  if(!syncGrantName){setError('Choose a grant for sync.');return;}
+  if(!syncSource.trim()||!validFolderInput(syncSource.trim())){setError('Enter an absolute local source folder to sync.');return;}
+  if(!dryRun&&!window.confirm('Apply sync from '+syncSource.trim()+' to '+syncPeer+' using grant '+syncGrantName+'? Files will be written on the remote device and existing files may be replaced according to its conflict policy.'))return;
+  setResult(null);
+  void run(async()=>{
+   const answer=await bridge().RunSync(syncPeer,syncGrantName,syncSource.trim(),dryRun);
+   setResult({dryRun,peer:syncPeer,grant:syncGrantName,source:syncSource.trim(),result:answer});
+   return dryRun?'Dry-run preview complete. No files were written.':'Sync applied.';
+  });
+ };
+ const sortedPeers=[...peers].sort((a,b)=>a.name.localeCompare(b.name));
+ return <details className="permission-panel feature-panel">
+  <summary>Sync grants, watches and dry-run</summary>
+  <p className="muted">Grants approve a destination folder on this device for one paired device. Watches run that sync on an interval. Dry-run previews changes without writing; apply writes files on the remote device.</p>
+  {error&&<p role="alert" className="error">{error}</p>}
+  {message&&<p role="status" className="announcement">{message}</p>}
+  <h3>Grants</h3>
+  {grants.length?<ul className="sync-list">{grants.map(g=><li key={g.name}>
+   <strong>{g.name}</strong>
+   <span>Paired device: {g.peer}</span>
+   <span>Destination folder: <code>{g.root}</code></span>
+   <small>Fingerprint: {g.fingerprint||'Not reported'}</small>
+   {g.revision&&<small>Revision: {g.revision}</small>}
+   <div className="row-actions"><button type="button" className="danger" disabled={busy} onClick={()=>revokeGrant(g)}>Revoke</button></div>
+  </li>)}</ul>:<p className="muted">No sync grants saved.</p>}
+  <form onSubmit={addGrant}>
+   <label>New grant name<input value={grantName} onChange={e=>setGrantName(e.target.value)} placeholder="docs" spellCheck={false}/></label>
+   <label>New grant device<select value={grantPeer} onChange={e=>setGrantPeer(e.target.value)}>
+    <option value="">Choose device</option>{sortedPeers.map(p=><option key={p.name} value={p.name}>{p.name}</option>)}
+   </select></label>
+   <label>New grant destination folder<input value={grantRoot} onChange={e=>setGrantRoot(e.target.value)} placeholder="/absolute/path/on/receiver" spellCheck={false}/></label>
+   <button type="submit" disabled={busy||!grantName.trim()||!grantPeer||!grantRoot.trim()}>Add grant</button>
+  </form>
+  <h3>Watches</h3>
+  {watches.length?<ul className="sync-list">{watches.map(w=><li key={w.id}>
+   <strong>{w.grant} → {w.peer}</strong>
+   <span>Source folder: <code>{w.source}</code></span>
+   <span>Interval: {w.interval_seconds} seconds · Status: {w.paused?'Paused':'Active'}</span>
+   <small>Next check: {formatStamp(w.next)} · Last success: {formatStamp(w.last_ok)} · Failures: {w.failures}</small>
+   {w.last_error&&<small role="alert" className="error">Last error: {w.last_error}</small>}
+   <div className="row-actions">
+    {w.paused?<button type="button" disabled={busy} onClick={()=>watchAction(w,'resume')}>Resume watch</button>:<button type="button" disabled={busy} onClick={()=>watchAction(w,'pause')}>Pause watch</button>}
+    <button type="button" className="danger" disabled={busy} onClick={()=>watchAction(w,'remove')}>Remove watch</button>
+   </div>
+  </li>)}</ul>:<p className="muted">No sync watches saved.</p>}
+  <form onSubmit={addWatch}>
+   <label>Watch device<select value={watchPeer} onChange={e=>setWatchPeer(e.target.value)}>
+    <option value="">Choose device</option>{sortedPeers.map(p=><option key={p.name} value={p.name}>{p.name}</option>)}
+   </select></label>
+   <label>Watch grant<select value={watchGrant} onChange={e=>setWatchGrant(e.target.value)}>
+    <option value="">Choose grant</option>{grants.map(g=><option key={g.name} value={g.name}>{g.name}</option>)}
+   </select></label>
+   <label>Watch source folder<input value={watchSource} onChange={e=>setWatchSource(e.target.value)} placeholder="/absolute/local/source" spellCheck={false}/></label>
+   <label>Watch interval (seconds)<input value={watchInterval} onChange={e=>setWatchInterval(e.target.value)} inputMode="numeric" spellCheck={false}/></label>
+   <button type="submit" disabled={busy||!watchPeer||!watchGrant||!watchSource.trim()}>Start watch</button>
+  </form>
+  <h3>Run sync</h3>
+  <p className="muted">Preview first. Applying writes files to the selected grant's destination on the paired device.</p>
+  <div className="sync-form">
+   <label>Sync device<select value={syncPeer} onChange={e=>setSyncPeer(e.target.value)}>
+    <option value="">Choose device</option>{sortedPeers.map(p=><option key={p.name} value={p.name}>{p.name}</option>)}
+   </select></label>
+   <label>Sync grant<select value={syncGrantName} onChange={e=>setSyncGrantName(e.target.value)}>
+    <option value="">Choose grant</option>{grants.map(g=><option key={g.name} value={g.name}>{g.name}</option>)}
+   </select></label>
+   <label>Sync source folder<input value={syncSource} onChange={e=>setSyncSource(e.target.value)} placeholder="/absolute/local/source" spellCheck={false}/></label>
+   <div className="row-actions">
+    <button type="button" disabled={busy||!syncPeer||!syncGrantName||!syncSource.trim()} onClick={()=>runSync(true)}>Preview sync (dry run)</button>
+    <button type="button" disabled={busy||!syncPeer||!syncGrantName||!syncSource.trim()} onClick={()=>runSync(false)}>Apply sync</button>
+   </div>
+  </div>
+  {result&&<div className="sync-result" role="status">
+   <strong>{result.dryRun?'Dry-run preview':'Applied sync'}: {result.grant} → {result.peer}</strong>
+   <small>Source: {result.source}</small>
+   {result.result.error&&<p role="alert" className="error">{result.result.error}</p>}
+   {result.result.files?.length?<ul className="sync-files">{result.result.files.map((f,i)=><li key={f.path+'-'+i}>
+    <span><strong>{f.path}</strong> — {f.status}</span><small>{f.bytes} bytes ({formatBytes(f.bytes)})</small>
+   </li>)}</ul>:<p className="muted">No files reported for this sync.</p>}
+   <small>Transmitted bytes: {result.result.bytes}</small>
+  </div>}
+ </details>;
+}
+
+function ReceivingPanel(){
+ const [config,setConfig]=useState<Config|null>(null);
+ const [peers,setPeers]=useState<Peer[]>([]);
+ const [policy,setPolicy]=useState('reject');
+ const [defaultDir,setDefaultDir]=useState('');
+ const [preserveTimes,setPreserveTimes]=useState(false);
+ const [preservePermissions,setPreservePermissions]=useState(false);
+ const [peerDirs,setPeerDirs]=useState<Record<string,string>>({});
+ const [savedState,setSavedState]=useState('');
+ const [busy,setBusy]=useState(false);
+ const [error,setError]=useState('');
+ const [message,setMessage]=useState('');
+ const applyConfig=(cfg:Config)=>{
+  setConfig(cfg);
+  setPolicy(cfg.receiving?.conflict_policy??'reject');
+  setDefaultDir(cfg.receiving?.default_dir??'');
+  setPreserveTimes(!!cfg.receiving?.preserve_times);
+  setPreservePermissions(!!cfg.receiving?.preserve_permissions);
+  const dirs:Record<string,string>={};
+  for(const [name,value] of Object.entries(cfg.per_peer??{}))dirs[name]=value?.receiving_dir??'';
+  setPeerDirs(dirs);
+  const r=cfg.receiving;
+  const savedDirs=Object.entries(dirs).filter(([,value])=>value).map(([name,value])=>name+'='+value).join(', ')||'none';
+  setSavedState('Saved conflict policy: '+(r?.conflict_policy||'unknown')+' · Default receiving dir: '+(r?.default_dir||'not set')+' · Preserve times: '+(r?.preserve_times?'on':'off')+' · Preserve permissions: '+(r?.preserve_permissions?'on':'off')+' · Per-device receiving dirs: '+savedDirs);
+ };
+ const fetchState=useCallback(async()=>{
+  try{
+   const [cfg,snap]=await Promise.all([bridge().GetConfig(),bridge().Snapshot().catch(()=>null)]);
+   applyConfig(cfg);
+   setPeers(snap?.peers??[]);
+   setError('');
+  }catch(e){setError(errorText(e));}
+ },[]);
+ useEffect(()=>{void fetchState();},[fetchState]);
+ const saveReceiving=(e:React.FormEvent)=>{
+  e.preventDefault();
+  setMessage('');
+  if(!CONFLICT_POLICIES.includes(policy as (typeof CONFLICT_POLICIES)[number])){setError('Conflict policy must be one of reject, rename, skip, replace or compare.');return;}
+  if(!validFolderInput(defaultDir)){setError(folderRule('Default receiving dir'));return;}
+  setError('');
+  setBusy(true);
+  void (async()=>{
+   try{
+    await bridge().UpdateConfig(JSON.stringify({receiving:{conflict_policy:policy,default_dir:defaultDir,preserve_times:preserveTimes,preserve_permissions:preservePermissions}}));
+    const cfg=await bridge().GetConfig();
+    applyConfig(cfg);
+    setMessage('Receiving settings saved.');
+   }catch(e){setError(errorText(e));}
+   finally{setBusy(false);}
+  })();
+ };
+ const savePeerDir=(name:string)=>{
+  const value=peerDirs[name]??'';
+  setMessage('');
+  if(!validFolderInput(value)){setError(folderRule('Receiving dir for '+name));return;}
+  setError('');
+  setBusy(true);
+  void (async()=>{
+   try{
+    await bridge().UpdateConfig(JSON.stringify({per_peer:{[name]:{receiving_dir:value}}}));
+    const cfg=await bridge().GetConfig();
+    applyConfig(cfg);
+    setMessage('Receiving folder saved for '+name+'.');
+   }catch(e){setError(errorText(e));}
+   finally{setBusy(false);}
+  })();
+ };
+ const names=Array.from(new Set([...peers.map(p=>p.name),...Object.keys(config?.per_peer??{})])).sort((a,b)=>a.localeCompare(b));
+ return <details className="permission-panel feature-panel">
+  <summary>Receiving and conflict settings</summary>
+  <p className="muted">These settings are stored only through the local daemon API. conflict_policy is one of reject, rename, skip, replace or compare. Leave a folder empty to use the daemon default.</p>
+  {error&&<p role="alert" className="error">{error}</p>}
+  {message&&<p role="status" className="announcement">{message}</p>}
+  {savedState&&<p className="saved-state" role="status">{savedState}</p>}
+  {config?<>
+   <form onSubmit={saveReceiving}>
+    <label>Conflict policy<select value={policy} onChange={e=>setPolicy(e.target.value)}>
+     {CONFLICT_POLICIES.map(p=><option key={p} value={p}>{p}</option>)}
+     {!CONFLICT_POLICIES.includes(policy as (typeof CONFLICT_POLICIES)[number])&&<option value={policy}>{policy}</option>}
+    </select></label>
+    <label>Default receiving dir<input value={defaultDir} onChange={e=>setDefaultDir(e.target.value)} placeholder="/absolute/received" spellCheck={false}/></label>
+    <label className="check-line"><input type="checkbox" checked={preserveTimes} onChange={e=>setPreserveTimes(e.target.checked)}/> Preserve modification times</label>
+    <label className="check-line"><input type="checkbox" checked={preservePermissions} onChange={e=>setPreservePermissions(e.target.checked)}/> Preserve file permissions</label>
+    <button type="submit" disabled={busy}>Save receiving settings</button>
+   </form>
+   <h3>Per-device receiving folder</h3>
+   {names.length?<div className="peer-dirs">{names.map(name=><div className="peer-dir" key={name}>
+    <label>Receiving dir for {name}<input aria-label={'Receiving dir for '+name} value={peerDirs[name]??''} onChange={e=>setPeerDirs(old=>({...old,[name]:e.target.value}))} placeholder="/absolute/folder/for/device" spellCheck={false}/></label>
+    <button type="button" disabled={busy} aria-label={'Save receiving folder for '+name} onClick={()=>savePeerDir(name)}>Save folder</button>
+   </div>)}</div>:<p className="muted">Pair a device to set a per-device receiving folder.</p>}
+  </>:<p className="muted">Receiving settings are unavailable until the daemon responds.</p>}
+ </details>;
+}
+
+function DiagnosticsPanel(){
+ const [diag,setDiag]=useState<Diagnostics|null>(null);
+ const [busy,setBusy]=useState(false);
+ const [error,setError]=useState('');
+ const load=useCallback(async()=>{
+  setBusy(true);
+  try{const next=await bridge().Diagnostics();setDiag(next);setError('');}
+  catch(e){setError(errorText(e));}
+  finally{setBusy(false);}
+ },[]);
+ useEffect(()=>{void load();},[load]);
+ return <details className="permission-panel feature-panel">
+  <summary>Network diagnostics and device details</summary>
+  <p className="muted">Shows the local daemon status, saved peer routes and optional tool availability. This panel does not probe remote devices for reachability.</p>
+  <button type="button" disabled={busy} onClick={()=>void load()}>Refresh diagnostics</button>
+  {error&&<p role="alert" className="error">{error}</p>}
+  {diag&&<div className="diagnostics">
+   <h3>Daemon status</h3>
+   <dl className="facts">
+    <dt>Daemon reachable</dt><dd>{diag.daemon_reachable?'Yes':'No'}</dd>
+    {diag.daemon_error&&<><dt>Daemon detail</dt><dd role="alert" className="error">{diag.daemon_error}</dd></>}
+    <dt>Daemon name</dt><dd>{diag.status?.name||'Not reported'}</dd>
+    <dt>Daemon address</dt><dd>{diag.status?.address||'Not reported'}</dd>
+    <dt>Fingerprint</dt><dd><code>{diag.status?.fingerprint||'Not reported'}</code></dd>
+    <dt>Daemon version</dt><dd>{diag.daemon_version||'Not reported by daemon'}</dd>
+    <dt>Desktop version</dt><dd>{diag.app_version}</dd>
+    <dt>State directory</dt><dd><code>{diag.state_dir||'Not selected'}</code></dd>
+    <dt>Platform</dt><dd>{diag.os}/{diag.arch}</dd>
+   </dl>
+   <h3>Peer routes</h3>
+   {diag.peers?.length?<ul className="route-list">{diag.peers.map(p=><li key={p.fingerprint||p.name}>
+    <strong>{p.name}</strong>
+    <small>Fingerprint: {p.fingerprint}</small>
+    <span>Preferred route: {p.address||'Not saved'}</span>
+    <span>Fallback routes: {p.endpoints?.length?p.endpoints.join(', '):'None saved'}</span>
+   </li>)}</ul>:<p className="muted">No trusted devices with saved routes.</p>}
+   <p className="muted">The preferred route is tried first and fallback endpoints are tried in order. A saved route does not prove the device is online.</p>
+   <h3>Optional tools (doctor check)</h3>
+   <ul className="tools-list">{Object.entries(diag.optional_tools??{}).map(([tool,ok])=><li key={tool}>
+    <code>{tool}</code><span>{ok?'Available':'Not found'}</span>
+   </li>)}</ul>
+  </div>}
+ </details>;
+}
+
+function NativePanel({notifyEnabled,onNotifyChange,nativeMessage}:{
+ notifyEnabled:boolean,onNotifyChange:(value:boolean)=>void,nativeMessage:string;
+}) {
+ const [auto,setAuto]=useState<AutostartStatus|null>(null);
+ const [autoError,setAutoError]=useState('');
+ const [autoBusy,setAutoBusy]=useState(false);
+ const loadAuto=useCallback(async()=>{
+  try{const status=await bridge().GetAutostart();setAuto(status);setAutoError('');}
+  catch(e){setAutoError(errorText(e));}
+ },[]);
+ useEffect(()=>{void loadAuto();},[loadAuto]);
+ const install=()=>{
+  if(!auto||!window.confirm('Install a per-user login launch entry at '+auto.path+'? This only opens the desktop window when you sign in. It does not start the daemon automatically.'))return;
+  setAutoBusy(true);setAutoError('');
+  void bridge().InstallAutostart().then(loadAuto).catch(e=>setAutoError(errorText(e))).finally(()=>setAutoBusy(false));
+ };
+ const remove=()=>{
+  if(!auto||!window.confirm('Remove the per-user login launch entry at '+auto.path+'?'))return;
+  setAutoBusy(true);setAutoError('');
+  void bridge().RemoveAutostart().then(loadAuto).catch(e=>setAutoError(errorText(e))).finally(()=>setAutoBusy(false));
+ };
+ return <details className="permission-panel feature-panel">
+  <summary>Notifications, file manager and login launch</summary>
+  <p className="muted">These helpers are opt-in and act only when you choose them. Native notification and file manager appearance must be verified on each operating system.</p>
+  <label className="check-line"><input type="checkbox" checked={notifyEnabled} onChange={e=>onNotifyChange(e.target.checked)}/> Show desktop notifications for new items received while this window is open</label>
+  <p className="muted">Off by default. Notifications are requested from the operating system notifier for new Inbox items observed while this window is open. Nothing is sent off this computer.</p>
+  {nativeMessage&&<p role="status" className="announcement">{nativeMessage}</p>}
+  {autoError&&<p role="alert" className="error">{autoError}</p>}
+  {auto&&<div className="autostart">
+   {auto.supported?<>
+    <p><strong>Login launch:</strong> {auto.installed?'Installed':'Not installed'}</p>
+    <p className="muted">Entry path: <code className="inline-code">{auto.path}</code></p>
+    <p className="muted">{auto.message}</p>
+    {auto.installed
+     ?<button type="button" disabled={autoBusy} onClick={remove}>Remove login launch</button>
+     :<button type="button" disabled={autoBusy} onClick={install}>Install login launch</button>}
+   </>:<p className="muted">{auto.message||'Login launch is not supported on this platform.'}</p>}
+  </div>}
+  <p className="muted">Quick Share hotkey: this app does not register a system-wide hotkey. Bind your desktop launcher to run this executable with --quick-share, or launch Quick Share from the optional tray helper. Use the in-app Quick palette (Control+K or Command+K) while the window is focused.</p>
+ </details>;
+}
+
 function App(){
  const [outgoingOffer,setOutgoingOffer]=useState<OfferReceipt & {peer:string}>();
  const [book,setBook]=useState<PeerBook>();const [pulled,setPulled]=useState<{pin:string,peer:string,text:string}>();
@@ -70,18 +499,41 @@ function App(){
  const [card,setCard]=useState('');const [verified,setVerified]=useState(false);
  const [forward,setForward]=useState<{name:string,pin:string}>();
  const [busy,setBusy]=useState(false);const [canStart,setCanStart]=useState(false);
+ const [paletteOpen,setPaletteOpen]=useState(false);
+ const [recents,setRecents]=useState<string[]>(loadRecents);
+ const [notifications,setNotifications]=useState<boolean>(()=>{try{return localStorage.getItem(NOTIFY_KEY)==='1';}catch{return false;}});
+ const [nativeMessage,setNativeMessage]=useState('');
+ const notificationsRef=useRef(notifications);const seenInbox=useRef<Set<string>|null>(null);
+ useEffect(()=>{notificationsRef.current=notifications;},[notifications]);
+ useEffect(()=>{try{localStorage.setItem(NOTIFY_KEY,notifications?'1':'0');}catch{/* unavailable in this WebView */}},[notifications]);
  useEffect(()=>{void window.go?.main.App?.CanStartDaemon?.().then(setCanStart).catch(()=>{})},[]);
  const [theme,setTheme]=useState<Theme>(()=>{try{const t=localStorage.getItem('device-share-theme');return t==='light'||t==='dark'?t:'system'}catch{return 'system'}});
  useEffect(()=>{document.documentElement.dataset.theme=theme;try{localStorage.setItem('device-share-theme',theme)}catch{/* unavailable in this WebView */}},[theme]);
- useEffect(()=>{let mounted=true;const b=window.go?.main.App;if(b?.QuickShare)void b.QuickShare().then(quick=>{if(quick&&mounted)search.current?.focus()}).catch(()=>{});return()=>{mounted=false}},[]);
+ useEffect(()=>{let mounted=true;const b=window.go?.main.App;if(b?.QuickShare)void b.QuickShare().then(quick=>{if(quick&&mounted)setPaletteOpen(true)}).catch(()=>{});return()=>{mounted=false}},[]);
  const add=useCallback((next:string[])=>{setPaths(current=>[...new Set([...current,...next])]);setCompose('files')},[]);
  const refreshId=useRef(0);const fastQueue=useRef(false);
+ const inboxKey=(item:Entry)=>item.path||item.transfer_key||[item.sender,item.received,item.name,item.filename,item.kind,item.status].filter(Boolean).join('|');
  const update=useCallback(async()=>{
    const id=++refreshId.current;
    try{const snapshot=await bridge().Snapshot();
     if(id!==refreshId.current)return;
     setData(snapshot);setConnectionError('');
     fastQueue.current=snapshot.queue?.some(item=>item.status==='sending'&&!!item.progress)??false;
+    const inbox=snapshot.inbox??[];
+    const keys=inbox.map(inboxKey);
+    if(seenInbox.current===null){
+     seenInbox.current=new Set(keys);
+    }else{
+     const fresh=inbox.filter(item=>!seenInbox.current!.has(inboxKey(item)));
+     keys.forEach(k=>seenInbox.current!.add(k));
+     if(notificationsRef.current&&fresh.length){
+      for(const item of fresh){
+       const title='New item received';
+       const body=[entryLabel(item),item.sender?'from '+item.sender:'',item.kind?'('+item.kind+')':''].filter(Boolean).join(' ');
+       void bridge().Notify(title,body).then(()=>{if(id===refreshId.current)setNativeMessage('Desktop notification requested for '+entryLabel(item)+'.');}).catch(e=>{if(id===refreshId.current)setNativeMessage('Desktop notification failed: '+errorText(e));});
+      }
+     }
+    }
     try{const nextBook=await bridge().PeerBook();if(id===refreshId.current)setBook(nextBook);}
     catch{if(id===refreshId.current)setBook(undefined);}}
    catch(e){if(id===refreshId.current){fastQueue.current=false;setConnectionError(errorText(e));}}
@@ -94,10 +546,15 @@ function App(){
   try{await operation();await update()}catch(e){setActionError(errorText(e))}finally{setBusy(false)}
  }
  useEffect(()=>{
-   const shortcut=(e:KeyboardEvent)=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();search.current?.focus();search.current?.select();}};
+   const shortcut=(e:KeyboardEvent)=>{
+    if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();setPaletteOpen(open=>!open);}
+    else if(e.key==='Escape'){setPaletteOpen(open=>open?false:open);}
+   };
    window.addEventListener('keydown',shortcut);return()=>window.removeEventListener('keydown',shortcut);
  },[]);
- const peers=[...(data?.peers??[])].sort((a,b)=>(Number(book?.favorites.includes(b.name)??false)-Number(book?.favorites.includes(a.name)??false))||a.name.localeCompare(b.name));const peer=peers.find(p=>p.name===selected&&p.fingerprint===selectedPin);
+ const favorites=book?.favorites??[];
+ const peers=orderPeers([...(data?.peers??[])],favorites,recents);
+ const peer=peers.find(p=>p.name===selected&&p.fingerprint===selectedPin);
  const permissions=peer?.permissions??{files:true,text:true,clipboard:true};
  const stopForward=async()=>{await bridge().StopClipboardForwarding();setForward(undefined);};
  useEffect(()=>{
@@ -116,21 +573,28 @@ function App(){
  },[forward]);
  const forwardPeer=data?.peers?.find(p=>p.name===forward?.name&&p.fingerprint===forward?.pin);
  useEffect(()=>{if(forward&&data&&!forwardPeer){void bridge().StopClipboardForwarding().catch(()=>{});setForward(undefined);}},[forward,data,forwardPeer]);
-
+ const choosePeer=(p:Peer)=>{
+  setPulled(undefined);setSelected(p.name);setSelectedPin(p.fingerprint);
+  setRecents(prev=>{const next=[p.fingerprint,...prev.filter(fp=>fp!==p.fingerprint)].slice(0,6);try{localStorage.setItem(RECENT_KEY,JSON.stringify(next));}catch{/* unavailable */}return next;});
+ };
+ const changeNotifications=(value:boolean)=>{
+  setNotifications(value);
+  setNativeMessage(value?'Desktop notifications enabled for new Inbox items while this window is open.':'Desktop notifications disabled.');
+ };
  const setPermission=(key:keyof Permissions,value:boolean)=>{if(peer)void act(async()=>{
    await bridge().SetPeerPermissions(peer.name,peer.fingerprint,{...permissions,[key]:value});setAnnouncement('Receive permissions updated.');
- });};
+  });};
  const queueAct=(id:string,action:QueueAction)=>{
    if(action==='cancel'&&!window.confirm('Cancel this transfer? Completed files remain in the recipient inbox.'))return;
    if(action==='discard'&&!window.confirm('Remove this record from the queue? Received files are not affected.'))return;
    void act(async()=>{await bridge().QueueAction(id,action);setAnnouncement({cancel:'Transfer cancelled.',retry:'Transfer queued for retry.',prioritize:'Transfer moved to the front.',discard:'Queue record removed.',pause:'Transfer paused.',resume:'Transfer queued to resume.'}[action]);});
- };
+  };
  const previewCard=(image?:File)=>{setVerified(false);void act(async()=>{
     const raw=image ? await (await import('./qr-image')).readPairingPNG(image) : card;
     const v=await bridge().PreviewPairCard(raw);
     setCard(raw);setName(v.name);setAddr(v.address);setPin(v.fingerprint);setVerified(false);
     setAnnouncement('Card preview loaded. No trust has been granted.');
- });};
+  });};
  const visiblePeers=peers.filter(p=>p.name.toLowerCase().includes(filter.trim().toLowerCase()));
  const displayed=(panel==='inbox'?data?.inbox:data?.queue)??[];
  const send=()=>act(async()=>{
@@ -161,14 +625,19 @@ function App(){
      <label><input type="checkbox" checked={verified} disabled={busy} onChange={e=>setVerified(e.target.checked)} /> I compared the complete fingerprint on a separate trusted channel</label>
      <button className="primary" disabled={busy||!!connectionError||!verified||!/^([0-9a-f]{64})$/i.test(pin.trim())}>Save trusted device</button>
     </form>}
-    <label className="sr" htmlFor="device-filter">Find a device</label><input className="filter" type="search" id="device-filter" ref={search} value={filter} onChange={e=>setFilter(e.target.value)} placeholder="Find a device" aria-keyshortcuts="Control+K Meta+K"/><div className="device-field"><div className="device-orbit" aria-hidden="true"><span>⇄</span></div><fieldset className="peer-list"><legend className="sr">Transfer destination</legend>
+    <label className="sr" htmlFor="device-filter">Find a device</label>
+    <div className="find-row">
+     <input className="filter" type="search" id="device-filter" ref={search} value={filter} onChange={e=>setFilter(e.target.value)} placeholder="Find a device" aria-keyshortcuts="Control+K Meta+K"/>
+     <button type="button" disabled={!!connectionError} onClick={()=>setPaletteOpen(true)} title="Open quick device palette (Ctrl/⌘ K)">Quick palette</button>
+    </div>
+    <div className="device-field"><div className="device-orbit" aria-hidden="true"><span>⇄</span></div><fieldset className="peer-list"><legend className="sr">Transfer destination</legend>
     {visiblePeers.map(p=><label key={p.name} className={peer?.name===p.name?'peer active':'peer'}>
-      <input type="radio" name="peer" checked={peer?.name===p.name} onChange={()=>{setPulled(undefined);setSelected(p.name);setSelectedPin(p.fingerprint)}}/>
-      <span className="peer-icon" aria-hidden="true">{p.name.trim().slice(0,1).toUpperCase()}</span><span className="peer-label"><strong>{p.name}{book?.favorites.includes(p.name)?' ★':''}</strong><small title={p.address}>Trusted</small></span>
+      <input type="radio" name="peer" checked={peer?.name===p.name} onChange={()=>choosePeer(p)}/>
+      <span className="peer-icon" aria-hidden="true">{p.name.trim().slice(0,1).toUpperCase()}</span><span className="peer-label"><strong>{p.name}{favorites.includes(p.name)?' ★':''}</strong><small title={p.address}>Trusted</small></span>
     </label>)}
     {peers.length>0&&visiblePeers.length===0&&<p className="muted">No matching devices.</p>}{peers.length===0&&<p className="muted">No trusted devices yet. Pair one to start sharing.</p>}</fieldset><p className="device-note">Trust is saved. Reachability is checked when you send.</p></div>
     {book&&Object.keys(book.groups).length>0&&<details className="permission-panel"><summary>Saved device groups</summary><ul>{Object.entries(book.groups).map(([group,names])=><li key={group}>{group}: {names.join(', ')}</li>)}</ul><p className="muted">Listing a group does not send anything.</p></details>}
-    {peer&&book&&<button disabled={busy||!!connectionError} onClick={()=>void act(async()=>{await bridge().SetFavorite(peer.name,peer.fingerprint,!book.favorites.includes(peer.name));setAnnouncement('Favorite updated.');})}>{book.favorites.includes(peer.name)?'Remove favorite':'Add favorite'}</button>}
+    {peer&&book&&<button disabled={busy||!!connectionError} onClick={()=>void act(async()=>{await bridge().SetFavorite(peer.name,peer.fingerprint,!favorites.includes(peer.name));setAnnouncement('Favorite updated.');})}>{favorites.includes(peer.name)?'Remove favorite':'Add favorite'}</button>}
     {peer&&<details className="permission-panel"><summary>One-time clipboard sharing</summary>
     <p className="muted">Offer only the text already in the Clipboard composer. The selected device can retrieve the text once for a short time. Pull shows a preview. Copy is optional.</p>
     <button disabled={busy||!!connectionError||compose!=='clipboard'||!message} onClick={()=>{if(window.confirm('Offer the text currently in the composer to '+peer.name+'? This replaces any previous offer on this device.'))void act(async()=>{const receipt=await bridge().OfferClipboard(peer.name,peer.fingerprint,message);setOutgoingOffer({...receipt,peer:peer.name});setAnnouncement('One-time offer created for '+peer.name+'.');})}}>Offer composer text</button>
@@ -214,11 +683,24 @@ function App(){
         {(e.status==='failed'||e.status==='cancelled')&&<button disabled={busy||!!connectionError} onClick={()=>queueAct(e.id!,'retry')}>Retry</button>}
         {['failed','cancelled','complete','expired'].includes(e.status||'')&&<button disabled={busy||!!connectionError} onClick={()=>queueAct(e.id!,'discard')}>Remove record</button>}
       </div>}
-      {panel==="inbox"&&e.path&&<button disabled={busy} onClick={()=>void act(async()=>{if(await bridge().SaveInbox(e.path!))setAnnouncement("File saved.")})}>Save as</button>}
-      {panel==="inbox"&&e.path&&["text","clipboard","url"].includes(e.kind||"")&&<div className="actions"><button disabled={busy} aria-expanded={preview?.path===e.path} onClick={()=>{if(preview?.path===e.path)setPreview(undefined);else void act(async()=>{setPreview({path:e.path!,text:await bridge().InboxText(e.path!)})})}}>{preview?.path===e.path?'Hide text':'Preview text'}</button><button disabled={busy} onClick={()=>void act(async()=>{await bridge().CopyText(await bridge().InboxText(e.path!));setAnnouncement('Text copied.')})}>Copy</button></div>}{panel==='inbox'&&preview?.path===e.path&&preview&&<pre className="inbox-preview">{preview.text}</pre>}</li>)}</ul>:<p className="muted">{panel==='queue'?'No queued transfers.':'Nothing received yet.'}</p>}
+      {panel==="inbox"&&e.path&&<div className="actions">
+        <button disabled={busy} onClick={()=>void act(async()=>{if(await bridge().SaveInbox(e.path!))setAnnouncement("File saved.")})}>Save as</button>
+        <button disabled={busy} onClick={()=>void act(async()=>{await bridge().RevealInbox(e.path!);setAnnouncement("Revealed received item in the file manager.")})}>Reveal in folder</button>
+        {["text","clipboard","url"].includes(e.kind||"")&&<><button disabled={busy} aria-expanded={preview?.path===e.path} onClick={()=>{if(preview?.path===e.path)setPreview(undefined);else void act(async()=>{setPreview({path:e.path!,text:await bridge().InboxText(e.path!)})})}}>{preview?.path===e.path?'Hide text':'Preview text'}</button><button disabled={busy} onClick={()=>void act(async()=>{await bridge().CopyText(await bridge().InboxText(e.path!));setAnnouncement('Text copied.')})}>Copy</button></>}
+      </div>}{panel==="inbox"&&preview?.path===e.path&&preview&&<pre className="inbox-preview">{preview.text}</pre>}</li>)}</ul>:<p className="muted">{panel==='queue'?'No queued transfers.':'Nothing received yet.'}</p>}
+    </section>
+    <section className="settings" aria-labelledby="settings">
+     <div className="section-title"><div><small className="eyebrow">04 · SETTINGS &amp; TOOLS</small><h2 id="settings">Sync, receiving and diagnostics</h2></div></div>
+     <SyncPanel/>
+     <ReceivingPanel/>
+     <DiagnosticsPanel/>
+     <NativePanel notifyEnabled={notifications} onNotifyChange={changeNotifications} nativeMessage={nativeMessage}/>
     </section>
    </div>
   </main>
- </div>
+  {paletteOpen&&<QuickPalette peers={peers} favorites={favorites} recents={recents}
+   onSelect={p=>{choosePeer(p);setPaletteOpen(false);setAnnouncement('Destination set to '+p.name+'.');}}
+   onClose={()=>setPaletteOpen(false)}/>}
+ </div>;
 }
 createRoot(document.getElementById('app')!).render(<App/>);

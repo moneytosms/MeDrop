@@ -7,18 +7,23 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -28,6 +33,7 @@ type App struct {
 	clip    clipboardSession
 	quick   bool
 	state   string
+	home    string
 	ctx     context.Context
 }
 type Overview struct {
@@ -47,7 +53,63 @@ func defaultState() string {
 	return ""
 }
 
+type daemonHTTPError struct {
+	Status int
+	Detail string
+}
+
+func (e *daemonHTTPError) Error() string {
+	if e.Detail != "" {
+		return fmt.Sprintf("daemon rejected the request (HTTP %d): %s", e.Status, e.Detail)
+	}
+	return fmt.Sprintf("daemon rejected the request (HTTP %d)", e.Status)
+}
+
+type requestOptions struct {
+	timeout time.Duration
+	accept  map[int]bool
+}
+
+// errorDetail keeps a bounded, single-line literal summary of a local daemon error.
+func errorDetail(raw []byte) string {
+	s := strings.TrimSpace(string(raw))
+	if s == "" {
+		return ""
+	}
+	var obj struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(raw, &obj) == nil && obj.Error != "" {
+		s = obj.Error
+	}
+	var b strings.Builder
+	space := false
+	for _, r := range s {
+		if r == 0x7f || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			r = ' '
+		}
+		if unicode.IsSpace(r) {
+			if b.Len() == 0 || space {
+				continue
+			}
+			space = true
+			b.WriteByte(' ')
+			continue
+		}
+		space = false
+		if b.Len()+utf8.RuneLen(r) > 240 {
+			break
+		}
+		b.WriteRune(r)
+	}
+	return strings.TrimSpace(b.String())
+}
+
 func (a *App) request(ctx context.Context, method, route string, payload any, result any) error {
+	return a.call(ctx, method, route, payload, result, requestOptions{})
+}
+
+func (a *App) call(ctx context.Context, method, route string, payload any, result any, opts requestOptions) error {
 	if a.state == "" {
 		return errors.New("select the daemon state directory")
 	}
@@ -89,8 +151,12 @@ func (a *App) request(ctx context.Context, method, route string, payload any, re
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	timeout := opts.timeout
+	if timeout <= 0 {
+		timeout = 4 * time.Second
+	}
 	client := http.Client{
-		Timeout:       4 * time.Second,
+		Timeout:       timeout,
 		Transport:     &http.Transport{DisableKeepAlives: true},
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
 	}
@@ -102,8 +168,10 @@ func (a *App) request(ctx context.Context, method, route string, payload any, re
 		return errors.New("local daemon did not respond")
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("daemon rejected the request (HTTP %d)", resp.StatusCode)
+	accepted := resp.StatusCode >= 200 && resp.StatusCode < 300 || opts.accept != nil && opts.accept[resp.StatusCode]
+	if !accepted {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return &daemonHTTPError{Status: resp.StatusCode, Detail: errorDetail(raw)}
 	}
 	if result == nil {
 		return nil
@@ -117,6 +185,9 @@ func (a *App) request(ctx context.Context, method, route string, payload any, re
 		return errors.New("daemon response exceeded size limit")
 	}
 	if err := json.Unmarshal(raw, result); err != nil {
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return &daemonHTTPError{Status: resp.StatusCode, Detail: errorDetail(raw)}
+		}
 		return errors.New("invalid daemon response")
 	}
 	return nil
@@ -534,4 +605,1038 @@ func (a *App) PullClipboard(peer, pin string) (string, error) {
 	}
 	err := a.request(context.Background(), http.MethodPost, "clipboard/pull", map[string]string{"peer": peer, "target_fingerprint": pin}, &out)
 	return out.Text, err
+}
+
+// --- Sync controls (grants, watches, dry-run/apply) ---
+
+type SyncGrant struct {
+	Name        string `json:"name"`
+	Peer        string `json:"peer"`
+	Root        string `json:"root"`
+	Fingerprint string `json:"fingerprint,omitempty"`
+	Revision    string `json:"revision,omitempty"`
+}
+
+type SyncFile struct {
+	Path   string `json:"path"`
+	Status string `json:"status"`
+	Bytes  int64  `json:"bytes"`
+}
+
+type SyncResult struct {
+	Files []SyncFile `json:"files"`
+	Bytes int64      `json:"bytes"`
+	Error string     `json:"error,omitempty"`
+}
+
+type SyncWatch struct {
+	ID          string    `json:"id"`
+	Peer        string    `json:"peer"`
+	Grant       string    `json:"grant"`
+	Source      string    `json:"source"`
+	Fingerprint string    `json:"fingerprint"`
+	Interval    int       `json:"interval_seconds"`
+	Paused      bool      `json:"paused"`
+	Next        time.Time `json:"next"`
+	LastOK      time.Time `json:"last_ok"`
+	LastError   string    `json:"last_error,omitempty"`
+	Failures    int       `json:"failures"`
+}
+
+var desktopGrantName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,47}$`)
+
+func validGrantName(name string) bool {
+	return desktopGrantName.MatchString(name)
+}
+
+func validPeerName(name string) bool {
+	if name == "" || len(name) > 240 || !utf8.ValidString(name) {
+		return false
+	}
+	for _, r := range name {
+		if r == 0 || unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
+}
+
+// validLocalPath accepts only absolute local paths without control characters.
+func validLocalPath(p string, max int) bool {
+	if p == "" || len(p) > max || !utf8.ValidString(p) || strings.ContainsRune(p, 0) || !filepath.IsAbs(p) {
+		return false
+	}
+	for _, r := range p {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return false
+		}
+	}
+	return true
+}
+
+func validWatchID(id string) bool {
+	if len(id) < 32 || len(id) > 128 {
+		return false
+	}
+	raw, err := hex.DecodeString(id)
+	return err == nil && len(raw) >= 16 && len(raw) <= 64
+}
+
+func (a *App) SyncGrants() ([]SyncGrant, error) {
+	grants := []SyncGrant{}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := a.request(ctx, http.MethodGet, "sync/grants", nil, &grants); err != nil {
+		return nil, err
+	}
+	if grants == nil {
+		grants = []SyncGrant{}
+	}
+	return grants, nil
+}
+
+func (a *App) AddSyncGrant(name, peer, root string) (SyncGrant, error) {
+	var out SyncGrant
+	if !validGrantName(name) {
+		return out, errors.New("grant name must start with a letter or digit and use up to 48 letters, digits, dots, dashes or underscores")
+	}
+	if !validPeerName(peer) {
+		return out, errors.New("choose a paired device for the grant")
+	}
+	if !validLocalPath(root, 4096) {
+		return out, errors.New("choose an absolute local folder for the grant destination")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	err := a.request(ctx, http.MethodPost, "sync/grants", map[string]string{"name": name, "peer": peer, "root": root}, &out)
+	return out, err
+}
+
+func (a *App) RevokeSyncGrant(name string) error {
+	if !validGrantName(name) {
+		return errors.New("invalid grant name")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return a.request(ctx, http.MethodDelete, "sync/grants/"+url.PathEscape(name), nil, nil)
+}
+
+func (a *App) SyncWatches() ([]SyncWatch, error) {
+	watches := []SyncWatch{}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := a.request(ctx, http.MethodGet, "sync/watches", nil, &watches); err != nil {
+		return nil, err
+	}
+	if watches == nil {
+		watches = []SyncWatch{}
+	}
+	return watches, nil
+}
+
+func (a *App) AddSyncWatch(peer, grant, source string, intervalSeconds int) (SyncWatch, error) {
+	var out SyncWatch
+	if !validPeerName(peer) {
+		return out, errors.New("choose a paired device for the watch")
+	}
+	if !validGrantName(grant) {
+		return out, errors.New("choose a valid grant name for the watch")
+	}
+	if !validLocalPath(source, 4096) {
+		return out, errors.New("choose an absolute local source folder for the watch")
+	}
+	if intervalSeconds < 60 || intervalSeconds > 86400 {
+		return out, errors.New("watch interval must be between 60 and 86400 seconds")
+	}
+	payload := map[string]any{
+		"action":           "add",
+		"peer":             peer,
+		"grant":            grant,
+		"source":           source,
+		"interval_seconds": intervalSeconds,
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	if err := a.request(ctx, http.MethodPost, "sync/watches", payload, &out); err != nil {
+		return out, err
+	}
+	if out.ID == "" && out.Grant == "" {
+		return out, errors.New("daemon did not return the created watch")
+	}
+	return out, nil
+}
+
+func (a *App) SyncWatchAction(id, action string) (SyncWatch, error) {
+	var out SyncWatch
+	if !validWatchID(id) {
+		return out, errors.New("invalid watch ID")
+	}
+	switch action {
+	case "pause", "resume", "remove":
+	default:
+		return out, errors.New("unsupported watch action")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := a.request(ctx, http.MethodPost, "sync/watches", map[string]string{"action": action, "id": id}, &out)
+	return out, err
+}
+
+func (a *App) RunSync(peer, grant, source string, dryRun bool) (SyncResult, error) {
+	out := SyncResult{Files: []SyncFile{}}
+	if !validPeerName(peer) {
+		return out, errors.New("choose a paired device")
+	}
+	if !validGrantName(grant) {
+		return out, errors.New("choose a valid grant")
+	}
+	if !validLocalPath(source, 4096) {
+		return out, errors.New("choose an absolute local source folder")
+	}
+	payload := struct {
+		Peer   string `json:"peer"`
+		Grant  string `json:"grant"`
+		Source string `json:"source"`
+		DryRun bool   `json:"dry_run"`
+	}{Peer: peer, Grant: grant, Source: source, DryRun: dryRun}
+	timeout := 45 * time.Minute
+	if dryRun {
+		timeout = 5 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	err := a.call(ctx, http.MethodPost, "sync", payload, &out, requestOptions{timeout: timeout, accept: map[int]bool{http.StatusConflict: true}})
+	if out.Files == nil {
+		out.Files = []SyncFile{}
+	}
+	if err != nil {
+		return out, err
+	}
+	if out.Error != "" {
+		return out, errors.New(out.Error)
+	}
+	return out, nil
+}
+
+// --- Receiving settings (conflict policy, receiving directories) ---
+
+type ReceivingConfig struct {
+	ConflictPolicy      string `json:"conflict_policy"`
+	DefaultDir          string `json:"default_dir"`
+	PreserveTimes       bool   `json:"preserve_times"`
+	PreservePermissions bool   `json:"preserve_permissions"`
+}
+
+type PeerReceivingConfig struct {
+	ReceivingDir string `json:"receiving_dir"`
+}
+
+type ReceivingSettings struct {
+	Receiving ReceivingConfig                `json:"receiving"`
+	PerPeer   map[string]PeerReceivingConfig `json:"per_peer"`
+}
+
+var conflictPolicies = map[string]bool{
+	"reject":  true,
+	"rename":  true,
+	"skip":    true,
+	"replace": true,
+	"compare": true,
+}
+
+func configUnavailable(err error) error {
+	var he *daemonHTTPError
+	if errors.As(err, &he) && he.Status == http.StatusNotFound {
+		return errors.New("the installed daemon does not provide receiving settings (GET/POST /v1/config is unavailable); update the daemon to use this panel")
+	}
+	return err
+}
+
+func (a *App) GetConfig() (ReceivingSettings, error) {
+	var out ReceivingSettings
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := a.request(ctx, http.MethodGet, "config", nil, &out); err != nil {
+		return out, configUnavailable(err)
+	}
+	if out.PerPeer == nil {
+		out.PerPeer = map[string]PeerReceivingConfig{}
+	}
+	return out, nil
+}
+
+func decodeStringValue(raw json.RawMessage) (string, bool) {
+	t := bytes.TrimSpace(raw)
+	if len(t) == 0 || bytes.Equal(t, []byte("null")) {
+		return "", false
+	}
+	var s string
+	if err := json.Unmarshal(t, &s); err != nil {
+		return "", false
+	}
+	return s, true
+}
+
+func decodeBoolValue(raw json.RawMessage) (bool, bool) {
+	t := bytes.TrimSpace(raw)
+	if len(t) == 0 || bytes.Equal(t, []byte("null")) {
+		return false, false
+	}
+	var b bool
+	if err := json.Unmarshal(t, &b); err != nil {
+		return false, false
+	}
+	return b, true
+}
+
+func decodeObjectValue(raw json.RawMessage) (map[string]json.RawMessage, error) {
+	t := strings.TrimSpace(string(raw))
+	if !strings.HasPrefix(t, "{") {
+		return nil, errors.New("not a JSON object")
+	}
+	var obj map[string]json.RawMessage
+	dec := json.NewDecoder(strings.NewReader(t))
+	if err := dec.Decode(&obj); err != nil || obj == nil {
+		return nil, errors.New("not a JSON object")
+	}
+	if dec.Decode(new(any)) != io.EOF {
+		return nil, errors.New("extra data after JSON object")
+	}
+	return obj, nil
+}
+
+func validateReceivingPatch(raw json.RawMessage) (int, error) {
+	obj, err := decodeObjectValue(raw)
+	if err != nil {
+		return 0, errors.New("receiving settings must be a JSON object")
+	}
+	if len(obj) == 0 {
+		return 0, errors.New("receiving settings are empty")
+	}
+	for key, val := range obj {
+		switch key {
+		case "conflict_policy":
+			s, ok := decodeStringValue(val)
+			if !ok || !conflictPolicies[s] {
+				return 0, errors.New("conflict_policy must be one of reject, rename, skip, replace or compare")
+			}
+		case "default_dir":
+			s, ok := decodeStringValue(val)
+			if !ok {
+				return 0, errors.New("default_dir must be a folder path string")
+			}
+			if s != "" && !validLocalPath(s, 4096) {
+				return 0, errors.New("default_dir must be an absolute folder path without control characters, or empty")
+			}
+		case "preserve_times", "preserve_permissions":
+			if _, ok := decodeBoolValue(val); !ok {
+				return 0, fmt.Errorf("%s must be true or false", key)
+			}
+		default:
+			return 0, fmt.Errorf("unknown receiving setting %q", key)
+		}
+	}
+	return len(obj), nil
+}
+
+func validatePerPeerPatch(raw json.RawMessage) (int, error) {
+	obj, err := decodeObjectValue(raw)
+	if err != nil {
+		return 0, errors.New("per_peer settings must be a JSON object")
+	}
+	if len(obj) == 0 {
+		return 0, errors.New("per_peer settings are empty")
+	}
+	for name, val := range obj {
+		if !validPeerName(name) {
+			return 0, errors.New("per_peer device names must be non-empty without control characters")
+		}
+		entry, err := decodeObjectValue(val)
+		if err != nil {
+			return 0, errors.New("per_peer device settings must be a JSON object")
+		}
+		if len(entry) == 0 {
+			return 0, errors.New("per_peer device settings are empty")
+		}
+		for key, v := range entry {
+			if key != "receiving_dir" {
+				return 0, fmt.Errorf("unknown per_peer setting %q", key)
+			}
+			s, ok := decodeStringValue(v)
+			if !ok {
+				return 0, errors.New("receiving_dir must be a folder path string")
+			}
+			if s != "" && !validLocalPath(s, 4096) {
+				return 0, errors.New("receiving_dir must be an absolute folder path without control characters, or empty")
+			}
+		}
+	}
+	return len(obj), nil
+}
+
+// UpdateConfig accepts a JSON object containing only "receiving" and/or "per_peer" fields.
+func (a *App) UpdateConfig(partialJson string) error {
+	if len(partialJson) == 0 || len(partialJson) > 64<<10 || !utf8.ValidString(partialJson) {
+		return errors.New("settings update must be valid UTF-8 JSON under 64 KiB")
+	}
+	trimmed := strings.TrimSpace(partialJson)
+	if !strings.HasPrefix(trimmed, "{") {
+		return errors.New("settings update must be a JSON object")
+	}
+	top, err := decodeObjectValue(json.RawMessage(trimmed))
+	if err != nil {
+		return errors.New("settings update must be a JSON object with valid values")
+	}
+	fields := 0
+	for key, raw := range top {
+		switch key {
+		case "receiving":
+			n, err := validateReceivingPatch(raw)
+			if err != nil {
+				return err
+			}
+			fields += n
+		case "per_peer":
+			n, err := validatePerPeerPatch(raw)
+			if err != nil {
+				return err
+			}
+			fields += n
+		default:
+			return fmt.Errorf("unknown setting %q", key)
+		}
+	}
+	if fields == 0 {
+		return errors.New("no settings to update")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	payload := json.RawMessage(trimmed)
+	if err := a.call(ctx, http.MethodPost, "config", payload, nil, requestOptions{}); err != nil {
+		return configUnavailable(err)
+	}
+	return nil
+}
+
+// --- Diagnostics ---
+
+const desktopVersion = "0.1.0-dev"
+
+var desktopLookPath = exec.LookPath
+var desktopGOOS = runtime.GOOS
+var desktopGOARCH = runtime.GOARCH
+var doctorTools = []string{"scp", "rsync", "wl-paste", "xclip", "pbpaste", "powershell.exe"}
+
+type DaemonStatus struct {
+	Name        string `json:"name"`
+	Address     string `json:"address"`
+	Fingerprint string `json:"fingerprint"`
+	Version     string `json:"version,omitempty"`
+}
+
+type DiagnosticPeer struct {
+	Name        string   `json:"name"`
+	Address     string   `json:"address"`
+	Endpoints   []string `json:"endpoints,omitempty"`
+	Fingerprint string   `json:"fingerprint"`
+}
+
+type Diagnostics struct {
+	AppVersion      string           `json:"app_version"`
+	DaemonReachable bool             `json:"daemon_reachable"`
+	DaemonError     string           `json:"daemon_error,omitempty"`
+	DaemonVersion   string           `json:"daemon_version,omitempty"`
+	StateDir        string           `json:"state_dir"`
+	OS              string           `json:"os"`
+	Arch            string           `json:"arch"`
+	Status          DaemonStatus     `json:"status"`
+	Peers           []DiagnosticPeer `json:"peers"`
+	OptionalTools   map[string]bool  `json:"optional_tools"`
+}
+
+func (a *App) Diagnostics() (Diagnostics, error) {
+	diag := Diagnostics{
+		AppVersion:    desktopVersion,
+		StateDir:      a.state,
+		OS:            desktopGOOS,
+		Arch:          desktopGOARCH,
+		Peers:         []DiagnosticPeer{},
+		OptionalTools: map[string]bool{},
+	}
+	for _, tool := range doctorTools {
+		_, err := desktopLookPath(tool)
+		diag.OptionalTools[tool] = err == nil
+	}
+	if a.state == "" {
+		diag.DaemonError = "select the daemon state directory"
+		return diag, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := a.request(ctx, http.MethodGet, "status", nil, &diag.Status); err != nil {
+		diag.DaemonError = err.Error()
+		return diag, nil
+	}
+	diag.DaemonReachable = true
+	diag.DaemonVersion = diag.Status.Version
+	var peers []DiagnosticPeer
+	if err := a.request(ctx, http.MethodGet, "peers", nil, &peers); err != nil {
+		diag.DaemonError = "Peer routes unavailable: " + err.Error()
+		return diag, nil
+	}
+	for _, p := range peers {
+		if p.Endpoints == nil {
+			p.Endpoints = []string{}
+		}
+		diag.Peers = append(diag.Peers, p)
+	}
+	return diag, nil
+}
+
+// --- Native integration: notifications ---
+
+type commandPlan struct {
+	Name string
+	Args []string
+	Env  []string
+}
+
+var notifyRunner = func(plan commandPlan) error {
+	cmd := exec.Command(plan.Name, plan.Args...)
+	if len(plan.Env) > 0 {
+		cmd.Env = append(os.Environ(), plan.Env...)
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
+}
+
+func cleanNotificationText(s string, maxRunes int) (string, bool) {
+	if !utf8.ValidString(s) || strings.ContainsRune(s, 0) {
+		return "", false
+	}
+	var b strings.Builder
+	count := 0
+	truncated := false
+	space := false
+	for _, r := range s {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || unicode.IsSpace(r) {
+			r = ' '
+		}
+		if r == ' ' {
+			if b.Len() == 0 || space {
+				continue
+			}
+			space = true
+			b.WriteByte(' ')
+			continue
+		}
+		space = false
+		if count >= maxRunes {
+			truncated = true
+			break
+		}
+		b.WriteRune(r)
+		count++
+	}
+	out := strings.TrimSpace(b.String())
+	if out == "" {
+		return "", false
+	}
+	if truncated {
+		rs := []rune(out)
+		if len(rs) > 1 {
+			out = string(rs[:len(rs)-1]) + "…"
+		}
+	}
+	return out, true
+}
+
+func notificationPlan(goos, title, body string) (commandPlan, error) {
+	cleanTitle, ok := cleanNotificationText(title, 100)
+	if !ok {
+		return commandPlan{}, errors.New("notification title must be non-empty UTF-8 text")
+	}
+	cleanBody, ok := cleanNotificationText(body, 320)
+	if !ok {
+		return commandPlan{}, errors.New("notification body must be non-empty UTF-8 text")
+	}
+	switch goos {
+	case "darwin":
+		// Text is passed as osascript run arguments, never interpolated into AppleScript source.
+		return commandPlan{
+			Name: "osascript",
+			Args: []string{
+				"-e", "on run argv",
+				"-e", `display notification (item 2 of argv) with title (item 1 of argv)`,
+				"-e", "end run",
+				cleanTitle, cleanBody,
+			},
+		}, nil
+	case "linux":
+		return commandPlan{Name: "notify-send", Args: []string{"--app-name=Device Share", "--", cleanTitle, cleanBody}}, nil
+	case "windows":
+		const script = `Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $n = New-Object System.Windows.Forms.NotifyIcon; $n.Icon = [System.Drawing.SystemIcons]::Information; $n.BalloonTipTitle = $env:DEVICE_SHARE_NOTIFY_TITLE; $n.BalloonTipText = $env:DEVICE_SHARE_NOTIFY_BODY; $n.Visible = $true; $n.ShowBalloonTip(5000); Start-Sleep -Seconds 6; $n.Dispose()`
+		return commandPlan{
+			Name: "powershell.exe",
+			Args: []string{"-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script},
+			Env:  []string{"DEVICE_SHARE_NOTIFY_TITLE=" + cleanTitle, "DEVICE_SHARE_NOTIFY_BODY=" + cleanBody},
+		}, nil
+	default:
+		return commandPlan{}, errors.New("desktop notifications are not supported on this platform")
+	}
+}
+
+// Notify starts the platform notifier for an opt-in, already sanitized notification.
+func (a *App) Notify(title, body string) error {
+	plan, err := notificationPlan(desktopGOOS, title, body)
+	if err != nil {
+		return err
+	}
+	if err := notifyRunner(plan); err != nil {
+		return errors.New("could not start the desktop notifier for this platform")
+	}
+	return nil
+}
+
+// --- Native integration: reveal a received inbox item ---
+
+func revealPlan(goos, path string) (commandPlan, error) {
+	if !filepath.IsAbs(path) || !utf8.ValidString(path) || strings.ContainsRune(path, 0) {
+		return commandPlan{}, errors.New("invalid inbox file path")
+	}
+	for _, r := range path {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return commandPlan{}, errors.New("invalid inbox file path")
+		}
+	}
+	switch goos {
+	case "darwin":
+		return commandPlan{Name: "open", Args: []string{"-R", path}}, nil
+	case "windows":
+		if strings.ContainsAny(path, "\"") {
+			return commandPlan{}, errors.New("invalid inbox file path")
+		}
+		return commandPlan{Name: "explorer.exe", Args: []string{"/select,", path}}, nil
+	case "linux":
+		return commandPlan{Name: "xdg-open", Args: []string{filepath.Dir(path)}}, nil
+	default:
+		return commandPlan{}, errors.New("opening the file manager is not supported on this platform")
+	}
+}
+
+var revealRunner = func(plan commandPlan) error {
+	return exec.Command(plan.Name, plan.Args...).Run()
+}
+
+// RevealInbox opens the file manager for a file listed by the daemon inbox,
+// after confirming it resolves inside the local inbox tree.
+func (a *App) RevealInbox(path string) error {
+	item, err := a.exportRecord(path)
+	if err != nil {
+		return err
+	}
+	if a.state == "" {
+		return errors.New("select the daemon state directory")
+	}
+	stateAbs, err := filepath.Abs(a.state)
+	if err != nil {
+		return errors.New("select the daemon state directory")
+	}
+	inboxAbs := filepath.Join(stateAbs, "inbox")
+	rel, err := filepath.Rel("inbox", filepath.FromSlash(item.Path))
+	if err != nil || rel == "." || !filepath.IsLocal(rel) || filepath.ToSlash(filepath.Join("inbox", rel)) != filepath.ToSlash(item.Path) {
+		return errors.New("not a received inbox item")
+	}
+	root, err := os.OpenRoot(stateAbs)
+	if err != nil {
+		return errors.New("received file is unavailable")
+	}
+	defer root.Close()
+	info, err := root.Lstat(filepath.Join("inbox", rel))
+	if err != nil || !info.Mode().IsRegular() {
+		return errors.New("received file is unavailable")
+	}
+	realInbox, err := filepath.EvalSymlinks(inboxAbs)
+	if err != nil {
+		return errors.New("received file is unavailable")
+	}
+	realFile, err := filepath.EvalSymlinks(filepath.Join(inboxAbs, rel))
+	if err != nil {
+		return errors.New("received file is unavailable")
+	}
+	realRel, err := filepath.Rel(realInbox, realFile)
+	if err != nil || realRel == "." || !filepath.IsLocal(realRel) {
+		return errors.New("received file is outside the inbox")
+	}
+	plan, err := revealPlan(desktopGOOS, filepath.Join(inboxAbs, rel))
+	if err != nil {
+		return err
+	}
+	if err := revealRunner(plan); err != nil {
+		return errors.New("could not open the file manager")
+	}
+	return nil
+}
+
+// --- Native integration: opt-in per-user autostart entries ---
+
+const autostartMarker = "Device Share desktop opt-in autostart"
+const autostartLabel = "deviceshare.desktop"
+const autostartInstallPS = `$ErrorActionPreference = 'Stop'
+$link = $env:DEVICE_SHARE_AUTOSTART_LINK
+$target = $env:DEVICE_SHARE_AUTOSTART_TARGET
+$arguments = $env:DEVICE_SHARE_AUTOSTART_ARGS
+$shell = New-Object -ComObject WScript.Shell
+$shortcut = $shell.CreateShortcut($link)
+$shortcut.TargetPath = $target
+$shortcut.Arguments = $arguments
+$shortcut.WorkingDirectory = (Split-Path -Parent $target)
+$shortcut.Save()`
+const autostartRemovePS = `$ErrorActionPreference = 'Stop'
+$link = $env:DEVICE_SHARE_AUTOSTART_LINK
+if (Test-Path -LiteralPath $link) {
+  $shell = New-Object -ComObject WScript.Shell
+  $existing = $shell.CreateShortcut($link)
+  if ($existing.TargetPath -ne $env:DEVICE_SHARE_AUTOSTART_TARGET) { throw 'existing startup shortcut was not created by this app' }
+  Remove-Item -LiteralPath $link -Force
+}`
+
+var autostartRunner = func(plan commandPlan) error {
+	cmd := exec.Command(plan.Name, plan.Args...)
+	if len(plan.Env) > 0 {
+		cmd.Env = append(os.Environ(), plan.Env...)
+	}
+	return cmd.Run()
+}
+
+type AutostartStatus struct {
+	Supported bool   `json:"supported"`
+	Installed bool   `json:"installed"`
+	Path      string `json:"path"`
+	Platform  string `json:"platform"`
+	Message   string `json:"message"`
+}
+
+func (a *App) homeDir() (string, error) {
+	if a.home != "" {
+		return a.home, nil
+	}
+	return os.UserHomeDir()
+}
+
+func autostartPath(goos, home string) (string, error) {
+	if home == "" || !filepath.IsAbs(home) || !utf8.ValidString(home) || strings.ContainsRune(home, 0) {
+		return "", errors.New("cannot determine the user home directory for autostart")
+	}
+	for _, r := range home {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return "", errors.New("cannot determine the user home directory for autostart")
+		}
+	}
+	switch goos {
+	case "darwin":
+		return filepath.Join(home, "Library", "LaunchAgents", autostartLabel+".plist"), nil
+	case "linux":
+		return filepath.Join(home, ".config", "autostart", "device-share-desktop.desktop"), nil
+	case "windows":
+		return filepath.Join(home, "AppData", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs", "Startup", "Device Share.lnk"), nil
+	default:
+		return "", errors.New("login autostart is not supported on this platform")
+	}
+}
+
+func validAutostartTarget(exe string, args []string) error {
+	if !filepath.IsAbs(exe) || !utf8.ValidString(exe) || strings.ContainsRune(exe, 0) {
+		return errors.New("desktop executable path must be absolute")
+	}
+	for _, r := range exe {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return errors.New("desktop executable path contains control characters")
+		}
+	}
+	for _, arg := range args {
+		if !utf8.ValidString(arg) || strings.ContainsRune(arg, 0) || strings.ContainsAny(arg, "\r\n") {
+			return errors.New("autostart argument contains invalid characters")
+		}
+		for _, r := range arg {
+			if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+				return errors.New("autostart argument contains control characters")
+			}
+		}
+	}
+	return nil
+}
+
+func renderLaunchAgent(exe string, args []string) ([]byte, error) {
+	var b bytes.Buffer
+	b.WriteString("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+	b.WriteString("<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n")
+	b.WriteString("<!-- " + autostartMarker + " -->\n")
+	b.WriteString("<plist version=\"1.0\">\n<dict>\n")
+	b.WriteString("  <key>Label</key><string>" + autostartLabel + "</string>\n")
+	b.WriteString("  <key>ProgramArguments</key>\n  <array>\n")
+	for _, arg := range append([]string{exe}, args...) {
+		b.WriteString("    <string>")
+		if err := xml.EscapeText(&b, []byte(arg)); err != nil {
+			return nil, err
+		}
+		b.WriteString("</string>\n")
+	}
+	b.WriteString("  </array>\n  <key>RunAtLoad</key><true/>\n  <key>ProcessType</key><string>Interactive</string>\n</dict>\n</plist>\n")
+	return b.Bytes(), nil
+}
+
+func desktopExecArg(arg string) string {
+	arg = strings.ReplaceAll(arg, "%", "%%")
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range arg {
+		switch r {
+		case '\\', '"', '`', '$':
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+func renderDesktopEntry(exe string, args []string) []byte {
+	all := append([]string{exe}, args...)
+	parts := make([]string, len(all))
+	for i, arg := range all {
+		parts[i] = desktopExecArg(arg)
+	}
+	return []byte("[Desktop Entry]\nType=Application\nName=Device Share\nComment=" + autostartMarker + "\nExec=" + strings.Join(parts, " ") + "\nTerminal=false\nX-GNOME-Autostart-enabled=true\n")
+}
+
+func windowsQuoteArg(arg string) string {
+	if arg == "" {
+		return `""`
+	}
+	if !strings.ContainsAny(arg, " \t\"") {
+		return arg
+	}
+	var b strings.Builder
+	b.WriteByte('"')
+	slashes := 0
+	for _, r := range arg {
+		switch r {
+		case '\\':
+			slashes++
+		case '"':
+			b.WriteString(strings.Repeat("\\", slashes*2+1))
+			b.WriteRune('"')
+			slashes = 0
+		default:
+			if slashes > 0 {
+				b.WriteString(strings.Repeat("\\", slashes))
+				slashes = 0
+			}
+			b.WriteRune(r)
+		}
+	}
+	if slashes > 0 {
+		b.WriteString(strings.Repeat("\\", slashes*2))
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+func writeAutostartFile(dir, path string, content []byte) error {
+	f, err := os.CreateTemp(dir, ".device-share-autostart-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer os.Remove(tmp)
+	if err := f.Chmod(0600); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if _, err := f.Write(content); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+func (a *App) autostartLocation() (goos, home, path string, err error) {
+	home, err = a.homeDir()
+	if err != nil {
+		return "", "", "", errors.New("cannot determine the user home directory")
+	}
+	goos = desktopGOOS
+	path, err = autostartPath(goos, home)
+	return goos, home, path, err
+}
+
+func (a *App) autostartTarget() (string, []string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", nil, errors.New("cannot determine the desktop executable path")
+	}
+	if abs, absErr := filepath.Abs(exe); absErr == nil {
+		exe = abs
+	}
+	var args []string
+	if a.state != "" {
+		state, err := filepath.Abs(a.state)
+		if err != nil || !validLocalPath(state, 4096) {
+			return "", nil, errors.New("invalid daemon state directory for autostart")
+		}
+		args = []string{"--state", state}
+	}
+	if err := validAutostartTarget(exe, args); err != nil {
+		return "", nil, err
+	}
+	return exe, args, nil
+}
+
+// GetAutostart reports whether a per-user login launch entry is present. It never writes anything.
+func (a *App) GetAutostart() (AutostartStatus, error) {
+	goos, _, path, err := a.autostartLocation()
+	out := AutostartStatus{Platform: goos}
+	if err != nil {
+		out.Message = err.Error()
+		return out, nil
+	}
+	out.Supported = true
+	out.Path = path
+	info, statErr := os.Lstat(path)
+	if os.IsNotExist(statErr) {
+		out.Message = "No login launch entry is installed."
+		return out, nil
+	}
+	if statErr != nil || !info.Mode().IsRegular() {
+		out.Message = "A file not created by this app exists at this path."
+		return out, nil
+	}
+	if goos == "windows" {
+		out.Installed = true
+		out.Message = "A login shortcut exists at this path."
+		return out, nil
+	}
+	raw, readErr := os.ReadFile(path)
+	if readErr != nil || !bytes.Contains(raw, []byte(autostartMarker)) {
+		out.Message = "A file not created by this app exists at this path."
+		return out, nil
+	}
+	out.Installed = true
+	out.Message = "Login launch entry is installed."
+	return out, nil
+}
+
+// InstallAutostart writes a per-user login entry only when explicitly invoked by the user.
+func (a *App) InstallAutostart() error {
+	goos, _, path, err := a.autostartLocation()
+	if err != nil {
+		return err
+	}
+	exe, args, err := a.autostartTarget()
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(path)
+	if goos == "windows" {
+		quoted := make([]string, len(args))
+		for i, arg := range args {
+			quoted[i] = windowsQuoteArg(arg)
+		}
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return errors.New("could not prepare the startup folder")
+		}
+		plan := commandPlan{
+			Name: "powershell.exe",
+			Args: []string{"-NoProfile", "-NonInteractive", "-Command", autostartInstallPS},
+			Env: []string{
+				"DEVICE_SHARE_AUTOSTART_LINK=" + path,
+				"DEVICE_SHARE_AUTOSTART_TARGET=" + exe,
+				"DEVICE_SHARE_AUTOSTART_ARGS=" + strings.Join(quoted, " "),
+			},
+		}
+		if err := autostartRunner(plan); err != nil {
+			return errors.New("could not create the startup shortcut")
+		}
+		return nil
+	}
+	var content []byte
+	switch goos {
+	case "darwin":
+		content, err = renderLaunchAgent(exe, args)
+	case "linux":
+		content = renderDesktopEntry(exe, args)
+	default:
+		return errors.New("login autostart is not supported on this platform")
+	}
+	if err != nil {
+		return errors.New("could not render the autostart entry")
+	}
+	if info, statErr := os.Lstat(path); statErr == nil {
+		if !info.Mode().IsRegular() {
+			return errors.New("refusing to replace a non-regular autostart entry")
+		}
+		existing, readErr := os.ReadFile(path)
+		if readErr != nil || !bytes.Contains(existing, []byte(autostartMarker)) {
+			return errors.New("refusing to replace an existing autostart entry not created by this app")
+		}
+	} else if !os.IsNotExist(statErr) {
+		return errors.New("could not inspect the autostart folder")
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return errors.New("could not prepare the autostart folder")
+	}
+	if err := writeAutostartFile(dir, path, content); err != nil {
+		return errors.New("could not write the autostart entry")
+	}
+	return nil
+}
+
+// RemoveAutostart deletes only a login entry carrying this app's marker.
+func (a *App) RemoveAutostart() error {
+	goos, _, path, err := a.autostartLocation()
+	if err != nil {
+		return err
+	}
+	info, statErr := os.Lstat(path)
+	if os.IsNotExist(statErr) {
+		return nil
+	}
+	if statErr != nil || !info.Mode().IsRegular() {
+		return errors.New("refusing to remove an autostart entry not created by this app")
+	}
+	if goos == "windows" {
+		exe, _, err := a.autostartTarget()
+		if err != nil {
+			return err
+		}
+		plan := commandPlan{
+			Name: "powershell.exe",
+			Args: []string{"-NoProfile", "-NonInteractive", "-Command", autostartRemovePS},
+			Env: []string{
+				"DEVICE_SHARE_AUTOSTART_LINK=" + path,
+				"DEVICE_SHARE_AUTOSTART_TARGET=" + exe,
+			},
+		}
+		if err := autostartRunner(plan); err != nil {
+			return errors.New("could not remove the startup shortcut, or it was not created by this app")
+		}
+		return nil
+	}
+	raw, readErr := os.ReadFile(path)
+	if readErr != nil || !bytes.Contains(raw, []byte(autostartMarker)) {
+		return errors.New("refusing to remove an autostart entry not created by this app")
+	}
+	if err := os.Remove(path); err != nil {
+		return errors.New("could not remove the autostart entry")
+	}
+	return nil
 }

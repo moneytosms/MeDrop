@@ -1,17 +1,39 @@
 const actions = [];
 let transfer;
-
+let extraPeers = false;
+let favoriteNames = [];
+const inboxItems = [{ kind: 'clipboard', path: 'inbox/item', name: 'Received text' }];
 let sentOffers = 0;
 const receiptA = "A".repeat(26), receiptB = "B".repeat(26), receiptC = "C".repeat(26);
+const syncActions = [];
+const configUpdates = [];
+const revealCalls = [];
+const notifyCalls = [];
+const autostartCalls = [];
+let diagCalls = 0;
+let grants = [];
+let watches = [];
+let nextWatch = 0x65;
+let autostartInstalled = false;
+let config = {
+  receiving: { conflict_policy: 'reject', default_dir: '', preserve_times: false, preserve_permissions: false },
+  per_peer: {},
+};
+const clone = value => JSON.parse(JSON.stringify(value));
 window.confirm = () => true;
 window.go = { main: { App: {
   Snapshot: async () => ({
-    status: { name: 'Test' }, peers: [{ name: 'Right', address: '127.0.0.1:3456', fingerprint: 'b'.repeat(64) }],
-    inbox: [{ kind: 'clipboard', path: 'inbox/item', name: 'Received text' }],
+    status: { name: 'Test' },
+    peers: [{ name: 'Right', address: '127.0.0.1:3456', fingerprint: 'b'.repeat(64) },
+      ...(extraPeers ? [
+        { name: 'Left', address: '127.0.0.1:3457', fingerprint: 'c'.repeat(64) },
+        { name: 'Beta', address: '127.0.0.1:3458', fingerprint: 'd'.repeat(64) },
+      ] : [])],
+    inbox: clone(inboxItems),
     queue: [{ id: 'p1', status: 'paused', name: 'Paused sample' }, ...(transfer ? [transfer] : [])],
   }),
-  PeerBook: async () => ({favorites: [], groups: {Home: ['Right']}}),
-  SetFavorite: async (...args) => { actions.push(['favorite', ...args]); },
+  PeerBook: async () => ({favorites: [...favoriteNames], groups: {Home: ['Right']}}),
+  SetFavorite: async (name, pin, enabled) => { actions.push(['favorite', name, pin, enabled]); favoriteNames = enabled ? [...new Set([...favoriteNames, name])] : favoriteNames.filter(x => x !== name); },
   OfferClipboard: async (...args) => { actions.push(['offer', ...args]); return {offer_id:[receiptA, receiptB, receiptC][sentOffers++], expires: '2027-01-01T00:00:00Z'}; },
   CancelClipboardOffer: async (id) => { actions.push(['cancel-offer', id]); return id === receiptB; },
   PullClipboard: async (...args) => { actions.push(['pull', ...args]); return '<b>offered preview</b>'; },
@@ -33,10 +55,69 @@ window.go = { main: { App: {
   SaveInbox: async (...args) => { actions.push(['save', ...args]); return true; },
   InboxText: async () => '<b>literal content</b>',
   CopyText: async (text) => { actions.push(['copy', text]); },
+  GetConfig: async () => clone(config),
+  UpdateConfig: async (partialJson) => {
+    configUpdates.push(partialJson);
+    const patch = JSON.parse(partialJson);
+    if (patch.receiving) config.receiving = { ...config.receiving, ...patch.receiving };
+    if (patch.per_peer) {
+      for (const [name, value] of Object.entries(patch.per_peer)) config.per_peer[name] = { ...value };
+    }
+  },
+  SyncGrants: async () => clone(grants),
+  AddSyncGrant: async (name, peer, root) => {
+    syncActions.push(['add-grant', name, peer, root]);
+    const grant = { name, peer, root, fingerprint: 'f'.repeat(64), revision: 'rev1' };
+    grants = [...grants.filter(g => g.name !== name), grant];
+    return clone(grant);
+  },
+  RevokeSyncGrant: async (name) => {
+    syncActions.push(['revoke-grant', name]);
+    grants = grants.filter(g => g.name !== name);
+  },
+  SyncWatches: async () => clone(watches),
+  AddSyncWatch: async (peer, grant, source, intervalSeconds) => {
+    syncActions.push(['add-watch', peer, grant, source, intervalSeconds]);
+    const id = String.fromCharCode(nextWatch++).repeat(64);
+    const watch = { id, peer, grant, source, fingerprint: 'f'.repeat(64), interval_seconds: intervalSeconds, paused: false, failures: 0 };
+    watches = [...watches, watch];
+    return clone(watch);
+  },
+  SyncWatchAction: async (id, action) => {
+    syncActions.push(['watch-action', id, action]);
+    const current = watches.find(w => w.id === id) || { id };
+    if (action === 'remove') watches = watches.filter(w => w.id !== id);
+    else watches = watches.map(w => w.id === id ? { ...w, paused: action === 'pause' } : w);
+    return clone({ ...current, paused: action === 'pause' });
+  },
+  RunSync: async (peer, grant, source, dryRun) => {
+    syncActions.push(['sync', peer, grant, source, dryRun]);
+    return dryRun
+      ? { files: [{ path: 'notes/a.txt', status: 'create', bytes: 12 }, { path: 'notes/b.txt', status: 'unchanged', bytes: 0 }], bytes: 12 }
+      : { files: [{ path: 'notes/a.txt', status: 'update', bytes: 20 }], bytes: 20 };
+  },
+  Diagnostics: async () => {
+    diagCalls++;
+    return {
+      app_version: '0.1.0-dev', daemon_reachable: true, daemon_version: '9.9.9', state_dir: '/tmp/state',
+      os: 'linux', arch: 'arm64',
+      status: { name: 'Local fixture', address: '127.0.0.1:3456', fingerprint: 'a'.repeat(64), version: '9.9.9' },
+      peers: [{ name: 'Right', address: '127.0.0.1:3456', endpoints: ['192.168.1.5:42000'], fingerprint: 'b'.repeat(64) }],
+      optional_tools: { scp: false, rsync: true, 'wl-paste': false, xclip: false, pbpaste: true, 'powershell.exe': false },
+    };
+  },
+  Notify: async (title, body) => { notifyCalls.push([title, body]); },
+  RevealInbox: async (path) => { revealCalls.push(path); },
+  GetAutostart: async () => ({
+    supported: true, installed: autostartInstalled, path: '/tmp/home/Library/LaunchAgents/deviceshare.desktop.plist', platform: 'darwin',
+    message: autostartInstalled ? 'Login launch entry is installed.' : 'No login launch entry is installed.',
+  }),
+  InstallAutostart: async () => { autostartCalls.push('install'); autostartInstalled = true; },
+  RemoveAutostart: async () => { autostartCalls.push('remove'); autostartInstalled = false; },
 } } };
 
 async function waitFor(fn, label) {
-  for (let i = 0; i < 170; i++) {
+  for (let i = 0; i < 300; i++) {
     const value = fn();
     if (value) return value;
     await new Promise(resolve => setTimeout(resolve, 20));
@@ -116,7 +197,7 @@ addEventListener('load', async () => {
     await click('Save trusted device');
     await waitFor(() => actions.length === 4, 'confirmed pair IPC');
     if (JSON.stringify(actions[3]) !== JSON.stringify(['pair', 'Left', '127.0.0.1:9876', pin])) throw Error('incorrect pair details');
-    await waitFor(() => !document.querySelector('form') && !document.querySelector('input[type=radio]').checked, 'paired view settled');
+    await waitFor(() => !document.querySelector('form input[placeholder^="deviceshare:"]') && !document.querySelector('input[type=radio]').checked, 'paired view settled');
     document.querySelector('input[type=radio]').click();
     await click('Add favorite');
     await waitFor(() => actions.length === 5, 'favorite request');
@@ -160,7 +241,217 @@ addEventListener('load', async () => {
     transfer = {...transfer, status:'complete'};
     await waitFor(()=>row()?.textContent.includes('complete')&&!row().querySelector('progress'), 'completed without stale progress');
     if (!document.querySelector('input[type=radio]').checked) throw Error('progress reset device selection');
-    if (document.documentElement.scrollWidth > innerWidth + 1) throw Error('viewport has horizontal overflow');
+
+    const setSelect = (select, value) => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, value);
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    const clickIn = async (root, text) => {
+      const button = await waitFor(() => [...root.querySelectorAll('button')].find(el => el.textContent === text && isEnabled(el)), text);
+      button.click();
+    };
+    const panelBySummary = async text => {
+      const details = await waitFor(() => [...document.querySelectorAll('details')].find(d => d.querySelector('summary')?.textContent === text), text);
+      if (!details.open) details.querySelector('summary').click();
+      return details;
+    };
+    const fieldIn = (root, labelText) => {
+      const label = [...root.querySelectorAll('label')].find(l => l.textContent.trim().startsWith(labelText));
+      if (!label) throw Error('missing field label ' + labelText);
+      return label.querySelector('input,select,textarea');
+    };
+    const keyEvent = (target, key, extra = {}) => target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, ...extra }));
+    const noOverflow = label => {
+      if (document.documentElement.scrollWidth > innerWidth + 1) throw Error('horizontal overflow: ' + label);
+    };
+
+    // Quick palette: opens from --quick-share, then keyboard navigation and ordering.
+    const initialPalette = await waitFor(() => document.querySelector('.palette'), 'palette opened by QuickShare flag');
+    if (!initialPalette.querySelector('#palette-search')) throw Error('palette search missing');
+    initialPalette.querySelector('.palette-close').click();
+    await waitFor(() => !document.querySelector('.palette'), 'palette close button');
+    extraPeers = true;
+    const leftPeer = await waitFor(() => [...document.querySelectorAll('.peer')].find(el => el.textContent.includes('Left')), 'left peer listed');
+    leftPeer.querySelector('input[type=radio]').click();
+    await waitFor(() => [...document.querySelectorAll('.peer')].find(el => el.textContent.includes('Left'))?.querySelector('input').checked, 'left selected');
+    keyEvent(window, 'k', { metaKey: true });
+    const paletteMeta = await waitFor(() => document.querySelector('.palette'), 'Meta+K opens palette');
+    const optionTexts = palette => [...palette.querySelectorAll('[role=option]')].map(el => el.querySelector('.peer-label strong')?.textContent);
+    await waitFor(() => paletteMeta.querySelectorAll('[role=option]').length === 3, 'palette options ready');
+    if (JSON.stringify(optionTexts(paletteMeta)) !== JSON.stringify(['Right', 'Left', 'Beta'])) throw Error('palette favorite/recent/alpha order: ' + optionTexts(paletteMeta).join(','));
+    const metaOptions = [...paletteMeta.querySelectorAll('[role=option]')];
+    if (!metaOptions[0].textContent.includes('Favorite') || !metaOptions[1].textContent.includes('Recent')) throw Error('palette priority badges missing');
+    if (!metaOptions[0].getAttribute('aria-selected')?.includes('true')) throw Error('palette initial active option');
+    noOverflow('palette open');
+    keyEvent(paletteMeta, 'ArrowDown');
+    await waitFor(() => paletteMeta.querySelector('[role=option][aria-selected="true"]')?.textContent.includes('Left'), 'palette ArrowDown');
+    keyEvent(paletteMeta, 'ArrowDown');
+    await waitFor(() => paletteMeta.querySelector('[role=option][aria-selected="true"]')?.textContent.includes('Beta'), 'palette ArrowDown Beta');
+    keyEvent(paletteMeta, 'ArrowUp');
+    await waitFor(() => paletteMeta.querySelector('[role=option][aria-selected="true"]')?.textContent.includes('Left'), 'palette ArrowUp');
+    keyEvent(paletteMeta, 'Enter');
+    await waitFor(() => !document.querySelector('.palette'), 'palette Enter selects');
+    await waitFor(() => document.body.innerText.includes('Destination set to Left.'), 'palette selection announcement');
+    keyEvent(window, 'k', { ctrlKey: true });
+    const paletteCtrl = await waitFor(() => document.querySelector('.palette'), 'Control+K opens palette');
+    setInput(paletteCtrl.querySelector('#palette-search'), 'Bet');
+    await waitFor(() => paletteCtrl.querySelectorAll('[role=option]').length === 1, 'palette filtering');
+    keyEvent(paletteCtrl, 'Enter');
+    await waitFor(() => !document.querySelector('.palette'), 'filtered palette selection');
+    await waitFor(() => [...document.querySelectorAll('.peer')].find(el => el.textContent.includes('Beta'))?.querySelector('input').checked, 'Beta selected from palette');
+    keyEvent(window, 'k', { metaKey: true });
+    const paletteAgain = await waitFor(() => document.querySelector('.palette'), 'palette reopened for recents');
+    await waitFor(() => paletteAgain.querySelectorAll('[role=option]').length === 3, 'palette updated order');
+    if (JSON.stringify(optionTexts(paletteAgain)) !== JSON.stringify(['Right', 'Beta', 'Left'])) throw Error('palette recent order: ' + optionTexts(paletteAgain).join(','));
+    keyEvent(paletteAgain, 'Escape');
+    await waitFor(() => !document.querySelector('.palette'), 'Escape closes palette');
+
+    let confirmAnswer = true;
+    const confirms = [];
+    window.confirm = message => { confirms.push(message); return confirmAnswer; };
+
+    // Sync controls: grants, watches, dry-run preview and confirmed apply.
+    const syncPanel = await panelBySummary('Sync grants, watches and dry-run');
+    await waitFor(() => syncPanel.textContent.includes('No sync grants saved.'), 'sync panel loaded');
+    setInput(fieldIn(syncPanel, 'New grant name'), 'docs');
+    setSelect(fieldIn(syncPanel, 'New grant device'), 'Right');
+    setInput(fieldIn(syncPanel, 'New grant destination folder'), '/tmp/docs');
+    await clickIn(syncPanel, 'Add grant');
+    await waitFor(() => syncActions.some(a => JSON.stringify(a) === JSON.stringify(['add-grant', 'docs', 'Right', '/tmp/docs'])), 'grant add action');
+    await waitFor(() => syncPanel.textContent.includes('Destination folder: /tmp/docs'), 'grant displayed');
+    if (!syncPanel.textContent.includes('Fingerprint: ' + 'f'.repeat(64))) throw Error('grant fingerprint not literal');
+    setSelect(fieldIn(syncPanel, 'Watch device'), 'Right');
+    const watchGrantSelect = fieldIn(syncPanel, 'Watch grant');
+    await waitFor(() => [...watchGrantSelect.options].some(o => o.value === 'docs'), 'watch grant option');
+    setSelect(watchGrantSelect, 'docs');
+    setInput(fieldIn(syncPanel, 'Watch source folder'), '/tmp/source');
+    setInput(fieldIn(syncPanel, 'Watch interval (seconds)'), '120');
+    await clickIn(syncPanel, 'Start watch');
+    await waitFor(() => syncActions.some(a => JSON.stringify(a) === JSON.stringify(['add-watch', 'Right', 'docs', '/tmp/source', 120])), 'watch add action');
+    await waitFor(() => syncPanel.textContent.includes('Interval: 120 seconds · Status: Active'), 'watch listed');
+    await clickIn(syncPanel, 'Pause watch');
+    await waitFor(() => syncPanel.textContent.includes('Status: Paused'), 'watch paused');
+    if (!syncActions.some(a => a[0] === 'watch-action' && a[2] === 'pause')) throw Error('pause action missing');
+    await clickIn(syncPanel, 'Resume watch');
+    await waitFor(() => syncPanel.textContent.includes('Status: Active'), 'watch resumed');
+    if (!syncActions.some(a => a[0] === 'watch-action' && a[2] === 'resume')) throw Error('resume action missing');
+    confirmAnswer = false;
+    let actionCount = syncActions.length;
+    await clickIn(syncPanel, 'Remove watch');
+    await new Promise(resolve => setTimeout(resolve, 80));
+    if (syncActions.length !== actionCount) throw Error('remove watch ran without confirmation');
+    confirmAnswer = true;
+    await clickIn(syncPanel, 'Remove watch');
+    await waitFor(() => syncActions.some(a => a[0] === 'watch-action' && a[2] === 'remove'), 'watch remove action');
+    await waitFor(() => syncPanel.textContent.includes('No sync watches saved.'), 'watch removed');
+    setSelect(fieldIn(syncPanel, 'Sync device'), 'Right');
+    const syncGrantSelect = fieldIn(syncPanel, 'Sync grant');
+    setSelect(syncGrantSelect, 'docs');
+    setInput(fieldIn(syncPanel, 'Sync source folder'), '/tmp/source');
+    await clickIn(syncPanel, 'Preview sync (dry run)');
+    await waitFor(() => syncActions.some(a => JSON.stringify(a) === JSON.stringify(['sync', 'Right', 'docs', '/tmp/source', true])), 'dry-run action');
+    await waitFor(() => syncPanel.textContent.includes('Dry-run preview: docs → Right') && syncPanel.textContent.includes('notes/a.txt') && syncPanel.textContent.includes('create') && syncPanel.textContent.includes('Transmitted bytes: 12'), 'dry-run result literal');
+    confirmAnswer = false;
+    actionCount = syncActions.length;
+    await clickIn(syncPanel, 'Apply sync');
+    await new Promise(resolve => setTimeout(resolve, 80));
+    if (syncActions.length !== actionCount) throw Error('apply sync ran without confirmation');
+    if (!confirms.at(-1)?.includes('Files will be written on the remote device')) throw Error('apply confirmation wording');
+    confirmAnswer = true;
+    await clickIn(syncPanel, 'Apply sync');
+    await waitFor(() => syncActions.some(a => JSON.stringify(a) === JSON.stringify(['sync', 'Right', 'docs', '/tmp/source', false])), 'apply action');
+    await waitFor(() => syncPanel.textContent.includes('Applied sync: docs → Right') && syncPanel.textContent.includes('update') && syncPanel.textContent.includes('Transmitted bytes: 20'), 'apply result literal');
+    confirmAnswer = false;
+    actionCount = syncActions.length;
+    await clickIn(syncPanel, 'Revoke');
+    await new Promise(resolve => setTimeout(resolve, 80));
+    if (syncActions.length !== actionCount) throw Error('revoke ran without confirmation');
+    confirmAnswer = true;
+    await clickIn(syncPanel, 'Revoke');
+    await waitFor(() => syncActions.some(a => JSON.stringify(a) === JSON.stringify(['revoke-grant', 'docs'])), 'grant revoke action');
+    await waitFor(() => syncPanel.textContent.includes('No sync grants saved.'), 'grant revoked');
+
+    // Receiving settings: validate before IPC, save raw partials, display saved state.
+    const recvPanel = await panelBySummary('Receiving and conflict settings');
+    await waitFor(() => recvPanel.querySelector('.saved-state')?.textContent.includes('Saved conflict policy: reject'), 'config loaded');
+    setSelect(fieldIn(recvPanel, 'Conflict policy'), 'rename');
+    setInput(fieldIn(recvPanel, 'Default receiving dir'), 'relative/path');
+    const preserveTimes = fieldIn(recvPanel, 'Preserve modification times');
+    preserveTimes.click();
+    await clickIn(recvPanel, 'Save receiving settings');
+    await waitFor(() => recvPanel.querySelector('[role=alert]')?.textContent.includes('must be an absolute folder path'), 'receiving path validation');
+    if (configUpdates.length !== 0) throw Error('invalid receiving config sent to daemon');
+    setInput(fieldIn(recvPanel, 'Default receiving dir'), '/tmp/incoming');
+    await clickIn(recvPanel, 'Save receiving settings');
+    await waitFor(() => configUpdates.length === 1, 'receiving config saved');
+    const receivingPatch = JSON.parse(configUpdates[0]);
+    if (JSON.stringify(receivingPatch) !== JSON.stringify({ receiving: { conflict_policy: 'rename', default_dir: '/tmp/incoming', preserve_times: true, preserve_permissions: false } })) throw Error('unexpected receiving partial: ' + configUpdates[0]);
+    await waitFor(() => recvPanel.querySelector('.saved-state')?.textContent.includes('Saved conflict policy: rename') && recvPanel.querySelector('.saved-state')?.textContent.includes('/tmp/incoming') && recvPanel.querySelector('.saved-state')?.textContent.includes('Preserve times: on'), 'saved receiving state shown');
+    const rightDir = recvPanel.querySelector('input[aria-label="Receiving dir for Right"]');
+    if (!rightDir) throw Error('per-peer receiving field missing');
+    setInput(rightDir, 'relative');
+    const saveRight = recvPanel.querySelector('button[aria-label="Save receiving folder for Right"]');
+    saveRight.click();
+    await waitFor(() => recvPanel.querySelector('[role=alert]')?.textContent.includes('Receiving dir for Right must be an absolute folder path'), 'per-peer validation');
+    if (configUpdates.length !== 1) throw Error('invalid per-peer config sent to daemon');
+    setInput(rightDir, '/tmp/right');
+    saveRight.click();
+    await waitFor(() => configUpdates.length === 2, 'per-peer config saved');
+    if (JSON.stringify(JSON.parse(configUpdates[1])) !== JSON.stringify({ per_peer: { Right: { receiving_dir: '/tmp/right' } } })) throw Error('unexpected per-peer partial: ' + configUpdates[1]);
+    await waitFor(() => recvPanel.querySelector('.saved-state')?.textContent.includes('Right=/tmp/right'), 'saved per-peer state shown');
+
+    // Diagnostics: daemon status, peer preferred/fallback routes, doctor tools, platform.
+    const diagPanel = await panelBySummary('Network diagnostics and device details');
+    await waitFor(() => diagPanel.textContent.includes('127.0.0.1:3456') && diagPanel.textContent.includes('rsync'), 'diagnostics loaded');
+    const diagText = diagPanel.textContent;
+    for (const expected of ['0.1.0-dev', '9.9.9', '/tmp/state', 'linux/arm64', 'Local fixture', 'a'.repeat(64), 'Preferred route: 127.0.0.1:3456', 'Fallback routes: 192.168.1.5:42000', 'Daemon reachableYes']) {
+      if (!diagText.includes(expected)) throw Error('diagnostics missing ' + expected);
+    }
+    if (![...diagPanel.querySelectorAll('.tools-list li')].some(li => li.querySelector('code')?.textContent === 'rsync' && li.textContent.includes('Available')) ||
+        ![...diagPanel.querySelectorAll('.tools-list li')].some(li => li.querySelector('code')?.textContent === 'scp' && li.textContent.includes('Not found')) ||
+        diagPanel.querySelectorAll('.tools-list li').length !== 6) throw Error('doctor tool list mismatch');
+    const callsBeforeRefresh = diagCalls;
+    await clickIn(diagPanel, 'Refresh diagnostics');
+    await waitFor(() => diagCalls === callsBeforeRefresh + 1, 'diagnostics refresh');
+
+    // Native helpers: opt-in notifications, reveal inbox item, per-user login launch.
+    const nativePanel = await panelBySummary('Notifications, file manager and login launch');
+    await waitFor(() => nativePanel.textContent.includes('Install login launch'), 'autostart status loaded');
+    if (autostartCalls.length !== 0) throw Error('autostart changed without opt-in');
+    if (!nativePanel.textContent.includes('does not register a system-wide hotkey') || !nativePanel.textContent.includes('--quick-share')) throw Error('hotkey limitation docs missing in UI');
+    const notifyLabel = [...nativePanel.querySelectorAll('label')].find(l => l.textContent.includes('Show desktop notifications'));
+    const notifyToggle = notifyLabel.querySelector('input[type=checkbox]');
+    if (notifyToggle.checked) throw Error('notifications enabled by default');
+    notifyToggle.click();
+    await waitFor(() => localStorage.getItem('device-share-notifications') === '1', 'notification opt-in persisted');
+    inboxItems.push({ kind: 'text', path: 'inbox/note1', name: 'New note', sender: 'Left' });
+    await waitFor(() => notifyCalls.length === 1, 'new inbox item notification');
+    if (JSON.stringify(notifyCalls[0]) !== JSON.stringify(['New item received', 'New note from Left (text)'])) throw Error('unexpected notification text: ' + JSON.stringify(notifyCalls[0]));
+    await waitFor(() => nativePanel.textContent.includes('Desktop notification requested for New note.'), 'notification status message');
+    await click('Inbox');
+    const noteRow = await waitFor(() => [...document.querySelectorAll('.transfer li')].find(li => li.textContent.includes('New note')), 'new inbox row');
+    await clickIn(noteRow, 'Reveal in folder');
+    await waitFor(() => revealCalls.includes('inbox/note1'), 'reveal inbox action');
+    await waitFor(() => document.body.innerText.includes('Revealed received item in the file manager.'), 'reveal announcement');
+    notifyToggle.click();
+    await waitFor(() => localStorage.getItem('device-share-notifications') === '0', 'notification opt-out persisted');
+    inboxItems.push({ kind: 'text', path: 'inbox/note2', name: 'Second note' });
+    await waitFor(() => [...document.querySelectorAll('.transfer li')].some(li => li.textContent.includes('Second note')), 'second inbox row polled');
+    if (notifyCalls.length !== 1) throw Error('notification sent while opt-in was off');
+    const installButton = await waitFor(() => [...nativePanel.querySelectorAll('button')].find(el => el.textContent === 'Install login launch' && isEnabled(el)), 'install login launch');
+    confirmAnswer = false;
+    installButton.click();
+    await new Promise(resolve => setTimeout(resolve, 80));
+    if (autostartCalls.length !== 0) throw Error('autostart installed without confirmation');
+    confirmAnswer = true;
+    installButton.click();
+    await waitFor(() => autostartCalls.includes('install') && nativePanel.textContent.includes('Remove login launch'), 'autostart installed');
+    if (!confirms.at(-1)?.includes('/tmp/home/Library/LaunchAgents/deviceshare.desktop.plist')) throw Error('autostart confirmation missing path');
+    if (!nativePanel.textContent.includes('/tmp/home/Library/LaunchAgents/deviceshare.desktop.plist')) throw Error('autostart path not displayed');
+    await clickIn(nativePanel, 'Remove login launch');
+    await waitFor(() => autostartCalls.includes('remove') && nativePanel.textContent.includes('Install login launch'), 'autostart removed');
+
+    noOverflow('final');
     if (!document.querySelector('.device-note')?.textContent.includes('Reachability')) throw Error('missing trust/availability distinction');
     document.body.dataset.qa = 'pass';
   } catch (error) {
