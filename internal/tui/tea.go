@@ -22,6 +22,7 @@ type reply struct {
 type choice struct {
 	Label, Value string
 	Dir          bool
+	Search       string
 	Pin          string
 	Progress     *queueProgress
 }
@@ -38,6 +39,8 @@ type screen struct {
 	mode, dir, path    string
 	choices            []choice
 	trust              trustEditor
+	deviceQuery        string
+	deviceSearch       bool
 	width, height      int
 	color              bool
 	target             choice
@@ -65,6 +68,7 @@ func (m screen) load(route string) (screen, tea.Cmd) {
 }
 func (m screen) selectFrom(mode string) (screen, tea.Cmd) {
 	m.mode = mode
+	m.deviceQuery, m.deviceSearch = "", false
 	m.choices = nil
 	m.page = 0
 	m.request++
@@ -111,15 +115,16 @@ func (m screen) selectionCommand(mode string, id int) tea.Cmd {
 				return selection{id, mode, nil, e}
 			}
 			var data []struct {
-				Name, ID, Peer, Status, Fingerprint string
-				Progress                            *queueProgress
+				Name, ID, Peer, Status, Fingerprint, Address string
+				Endpoints                                    []string
+				Progress                                     *queueProgress
 			}
 			if e = json.Unmarshal(raw, &data); e != nil {
 				return selection{id, mode, nil, e}
 			}
 			for _, v := range data {
 				if route == "peers" {
-					rows = append(rows, choice{Label: v.Name, Value: v.Name, Pin: v.Fingerprint})
+					rows = append(rows, choice{Label: v.Name, Value: v.Name, Pin: v.Fingerprint, Search: v.Address + " " + strings.Join(v.Endpoints, " ")})
 				} else {
 					var progress *queueProgress
 					if v.Status == "sending" {
@@ -243,6 +248,20 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if m.mode != "" {
+			if m.mode == "devices" {
+				if x.String() == "/" && !m.deviceSearch {
+					m.deviceSearch = true
+					return m, nil
+				}
+				if m.deviceSearch && x.String() != "ctrl+c" {
+					return m.searchDeviceKey(x), nil
+				}
+				if x.String() == "esc" && m.deviceQuery != "" {
+					m.deviceQuery, m.page = "", 0
+					return m, nil
+				}
+			}
+			choices := m.visibleChoices()
 			switch x.String() {
 			case "ctrl+c":
 				return m, tea.Quit
@@ -262,7 +281,7 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.body = "Choose a view."
 				return m, nil
 			case "j", "down":
-				if m.page+1 < len(m.choices) {
+				if m.page+1 < len(choices) {
 					m.page++
 				}
 				return m, nil
@@ -272,8 +291,8 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				return m, nil
 			}
-			if len(m.choices) > m.page {
-				selected := m.choices[m.page]
+			if len(choices) > m.page {
+				selected := choices[m.page]
 				if m.mode == "queue actions" {
 					actions := map[string]string{"c": "cancel", "r": "retry", "a": "prioritize", "p": "pause", "u": "resume", "d": "discard"}
 					if act := actions[x.String()]; act != "" {
@@ -429,6 +448,13 @@ func (m screen) View() string {
 		if m.body != "" {
 			line(m.body)
 		}
+		choices := m.visibleChoices()
+		if m.mode == "devices" && (m.deviceQuery != "" || m.deviceSearch) {
+			line(fmt.Sprintf("Search: %q", m.deviceQuery))
+			if len(choices) == 0 && m.body == "" {
+				line("No devices match.")
+			}
+		}
 		rows := 14
 		if m.height > 0 && m.height-7 < rows {
 			rows = max(1, m.height-7)
@@ -437,8 +463,8 @@ func (m screen) View() string {
 			rows = min(rows, max(1, m.height-9))
 		}
 		base := m.page / rows * rows
-		for i := base; i < len(m.choices) && i < base+rows; i++ {
-			label := fmt.Sprintf("%q", m.choices[i].Label)
+		for i := base; i < len(choices) && i < base+rows; i++ {
+			label := fmt.Sprintf("%q", choices[i].Label)
 			if i == m.page {
 				fmt.Fprintln(&w, m.accent(m.fit("> "+label)))
 			} else {
@@ -449,6 +475,13 @@ func (m screen) View() string {
 			for _, detail := range progressLines(m.choices[m.page].Progress) {
 				line(detail)
 			}
+		}
+		if m.mode == "devices" {
+			if m.deviceSearch {
+				line("enter apply  esc clear")
+				return w.String()
+			}
+			line("/ search devices")
 		}
 		switch m.mode {
 		case "queue actions":
