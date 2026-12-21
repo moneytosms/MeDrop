@@ -117,3 +117,75 @@ func TestFileNoticeApprovalQueuesOneExplicitNativeTransfer(t *testing.T) {
 	}
 	t.Fatal("approved native transfer did not reach the receiver")
 }
+
+func TestFileNoticeRevocationDiscardsPartiallyStagedApproval(t *testing.T) {
+	sender, recipient := startDaemonPair(t)
+	post(t, sender, "/v1/clipboard/offer-file-ref", map[string]any{
+		"peer": "B", "target_fingerprint": recipient.status.Fingerprint, "file_ref": clipboardFileRef{Name: "revoked.txt", SizeBytes: 2},
+	}, 200)
+	var pulled clipboardReply
+	raw := post(t, recipient, "/v1/clipboard/pull", map[string]any{"peer": "A", "accept_file_ref": true, "requestable_file_ref": true}, 200)
+	if json.Unmarshal(raw, &pulled) != nil || pulled.FileRequest == nil {
+		t.Fatal("missing ticket")
+	}
+	post(t, recipient, clipboardFileRequestsPath, map[string]string{"peer": "A", "target_fingerprint": sender.status.Fingerprint, "token": pulled.FileRequest.Token}, 200)
+	_, raw = callControl(sender, http.MethodGet, clipboardFileRequestsPath, nil)
+	var rows []clipboardFileRequestNotice
+	if json.Unmarshal(raw, &rows) != nil || len(rows) != 1 {
+		t.Fatal("missing notice")
+	}
+	in, out := io.Pipe()
+	defer in.Close()
+	defer out.Close()
+	req, err := http.NewRequest(http.MethodPost, "http://"+sender.addr+clipboardFileRequestApprovePath+"?id="+rows[0].ID, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.ContentLength = 2
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(sender.token))
+	req.Header.Set("Content-Type", "application/octet-stream")
+	done := make(chan int, 1)
+	go func() {
+		client := http.Client{Timeout: 6 * time.Second}
+		res, err := client.Do(req)
+		if err != nil {
+			_ = in.CloseWithError(err)
+			done <- 0
+			return
+		}
+		_ = res.Body.Close()
+		done <- res.StatusCode
+	}()
+	if _, err = out.Write([]byte("a")); err != nil {
+		t.Fatal(err)
+	}
+	waitForSpool := func(count int) {
+		t.Helper()
+		for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+			entries, err := os.ReadDir(filepath.Join(sender.dir, ".stdin"))
+			if err == nil && len(entries) == count {
+				return
+			}
+		}
+		t.Fatalf("spool did not reach %d entries", count)
+	}
+	waitForSpool(1)
+	post(t, sender, "/v1/revoke", map[string]string{"name": "B"}, 200)
+	post(t, sender, "/v1/peers", recipient.status, 200)
+	if _, err = out.Write([]byte("b")); err != nil {
+		t.Fatal(err)
+	}
+	_ = out.Close()
+	select {
+	case got := <-done:
+		if got != 409 {
+			t.Fatalf("revoked approval committed: HTTP %d", got)
+		}
+	case <-time.After(7 * time.Second):
+		t.Fatal("approval did not finish")
+	}
+	waitForSpool(0)
+	if code, raw := callControl(sender, http.MethodGet, "/v1/queue", nil); code != 200 || string(bytes.TrimSpace(raw)) != "[]" {
+		t.Fatal("revoked approval left a queued job")
+	}
+}
