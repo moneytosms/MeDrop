@@ -179,6 +179,11 @@ func (m screen) submit(route string, p any) (screen, tea.Cmd) {
 func (m screen) Init() tea.Cmd { return nil }
 func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch x := msg.(type) {
+	case clipboardHistoryCleared:
+		if x.id == m.request && m.mode == clipboardHistoryClearing {
+			m.mode, m.body, m.page = "", x.body, 0
+		}
+		return m, nil
 	case syncPauseReply:
 		return m.onSyncPause(x), nil
 	case tea.WindowSizeMsg:
@@ -246,6 +251,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.KeyMsg:
+		if m.mode == clipboardHistoryConfirm || m.mode == clipboardHistoryClearing {
+			return m.clipboardHistoryClearKey(x)
+		}
 		if m.mode == syncPauseMode {
 			return m.syncPauseKey(x)
 		}
@@ -431,6 +439,11 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.loadNetworks()
 		case "S":
 			return m.openSettings()
+		case "c":
+			if m.title == clipboardHistoryTitle {
+				m.mode = clipboardHistoryConfirm
+				return m, nil
+			}
 		case "H":
 			return m.loadClipboardHistory()
 		case "down", "j":
@@ -489,6 +502,9 @@ func (m screen) fit(s string) string {
 }
 
 func (m screen) View() string {
+	if m.mode == clipboardHistoryConfirm || m.mode == clipboardHistoryClearing {
+		return m.clipboardHistoryClearView()
+	}
 	if m.mode == syncPauseMode {
 		return m.syncPauseView()
 	}
@@ -603,6 +619,7 @@ func (m screen) View() string {
 	}
 	line("")
 	if m.title == clipboardHistoryTitle {
+		line("c Clear stored history")
 		line("H Refresh  j/k Scroll  esc Back")
 		return w.String()
 	}
