@@ -79,7 +79,13 @@ func metadataDSN(path string) string {
 	q.Add("_pragma", "synchronous(FULL)")
 	q.Add("_pragma", "foreign_keys(ON)")
 	q.Set("_txlock", "immediate")
-	return (&url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: q.Encode()}).String()
+	uriPath := filepath.ToSlash(path)
+	// SQLite expects file:///C:/..., not file://C:/..., which it reads
+	// as a URI with the invalid authority C:. Leave UNC paths intact.
+	if len(filepath.VolumeName(path)) == 2 && len(uriPath) >= 3 && uriPath[1:3] == ":/" {
+		uriPath = "/" + uriPath
+	}
+	return (&url.URL{Scheme: "file", Path: uriPath, RawQuery: q.Encode()}).String()
 }
 
 // openStore opens (creating if necessary) the SQLite metadata database in dir
@@ -91,7 +97,10 @@ func openStore(dir string) (*sqliteStore, error) {
 	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
 		return nil, errors.New("state must be a real directory")
 	}
-	path := filepath.Join(dir, metadataDBName)
+	path, err := filepath.Abs(filepath.Join(dir, metadataDBName))
+	if err != nil {
+		return nil, fmt.Errorf("resolve metadata store path: %w", err)
+	}
 	// Create with owner-only permissions before SQLite opens the file, so the
 	// database never gets a permissive mode based on the process umask.
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)

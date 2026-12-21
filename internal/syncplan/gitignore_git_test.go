@@ -22,7 +22,7 @@ func TestGitIgnoreMatchesGitCLI(t *testing.T) {
 		{"neg", map[string]string{".gitignore": "*.log\n!important.log\ndir/\n!dir/keep.txt\n", "a.log": "x", "important.log": "x", "dir/keep.txt": "x", "dir/other": "x"}},
 		{"nested", map[string]string{".gitignore": "*.txt\nbuild/\n", "root.txt": "x", "root.md": "x", "sub/.gitignore": "!keep.txt\n*.md\n", "sub/a.txt": "x", "sub/keep.txt": "x", "sub/doc.md": "x", "sub/keep.md": "x", "sub/nested.png": "x", "sub/deep/keep.txt": "x", "sub/deep/other.txt": "x", "sub/deep/.gitignore": "/local.txt\n", "sub/deep/local.txt": "x", "other/doc.md": "x"}},
 		{"stars", map[string]string{".gitignore": "doc/**/tmp\n**/cache\nlogs/**\nabc/**\n", "doc/tmp": "x", "doc/a/b/tmp": "x", "doc/keep": "x", "cache/a": "x", "x/y/cache/z": "x", "logs/a/b": "x", "logs/keep": "x", "abc/x": "x"}},
-		{"esc", map[string]string{".gitignore": "\\#hash.txt\n\\!bang.txt\nfoo\\ \nspace.txt   \n?.dat\n[ab].cfg\n\\*literal\n", "#hash.txt": "x", "!bang.txt": "x", "foo ": "x", "space.txt": "x", "a.dat": "x", "aa.dat": "x", "a.cfg": "x", "c.cfg": "x", "*literal": "x", "literalx": "x"}},
+		{"esc", gitIgnoreEscapeTree()},
 		{"dironly", map[string]string{".gitignore": "cache/\n", "cache": "x", "other/cache": "x"}},
 	}
 	for _, tc := range cases {

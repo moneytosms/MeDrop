@@ -219,7 +219,9 @@ func TestResumeAfterInterruption(t *testing.T) {
 	raw := []byte("fixture cert")
 	fp := fingerprint(raw)
 	makeReceiver := func() *daemon {
-		return &daemon{dir: dir, root: root, inbound: make(chan struct{}, 4), active: map[string]struct{}{}, data: db{Peers: map[string]Peer{"peer": {Name: "peer", Fingerprint: fp}}}}
+		d := &daemon{dir: dir, root: root, inbound: make(chan struct{}, 4), active: map[string]struct{}{}, data: db{Peers: map[string]Peer{"peer": {Name: "peer", Fingerprint: fp}}}}
+		cleanupFixtureStore(t, d)
+		return d
 	}
 	d := makeReceiver()
 	request := func(method, body, offset string, length int64) *httptest.ResponseRecorder {
@@ -457,6 +459,7 @@ func TestRecoverAfterLinkBeforeMetadataCommit(t *testing.T) {
 				t.Fatal(e)
 			}
 			d := &daemon{dir: dir, root: root, inbound: make(chan struct{}, 4), active: map[string]struct{}{}, data: db{Peers: map[string]Peer{"peer": {Name: "peer", Fingerprint: fp}}}}
+			cleanupFixtureStore(t, d)
 			r := httptest.NewRequest("PUT", "https://local/peer/v1/"+id, nil)
 			r.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{{Raw: raw}}}
 			r.Header.Set("X-File", "642e747874")
@@ -486,6 +489,7 @@ func TestActivePauseStopsCurrentWorkerBeforeResume(t *testing.T) {
 		data:       db{Queue: []Job{{ID: "active", Status: "sending"}}},
 		jobCancels: map[string]context.CancelFunc{},
 	}
+	cleanupFixtureStore(t, d)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	d.jobCancels["active"] = cancel
