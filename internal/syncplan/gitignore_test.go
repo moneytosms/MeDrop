@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -31,6 +32,46 @@ func changedPaths(p Plan) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+func gitIgnoreEscapeTree() map[string]string {
+	files := map[string]string{
+		".gitignore": "\\#hash.txt\n\\!bang.txt\nfoo\\ \nspace.txt   \n?.dat\n[ab].cfg\n\\*literal\n",
+		"#hash.txt":  "x",
+		"!bang.txt":  "x",
+		"foo ":       "x",
+		"space.txt":  "x",
+		"a.dat":      "x",
+		"aa.dat":     "x",
+		"a.cfg":      "x",
+		"c.cfg":      "x",
+		"*literal":   "x",
+		"literalx":   "x",
+	}
+	if runtime.GOOS == "windows" {
+		// Win32 rejects a literal asterisk and can strip trailing spaces.
+		// Test both names directly in TestGitIgnoreEscapedNames.
+		delete(files, "*literal")
+		delete(files, "foo ")
+	}
+	return files
+}
+
+func TestGitIgnoreEscapedNames(t *testing.T) {
+	patterns := gitIgnoreEscapeTree()[".gitignore"]
+	rules, err := parseGitIgnore([]byte(patterns), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ignore := GitIgnore{rules: rules}
+	for name, want := range map[string]bool{
+		"*literal": true, "xliteral": false, "foo ": true, "foo": false,
+		"#hash.txt": true, "!bang.txt": true, "space.txt": true,
+	} {
+		if got := ignore.Ignore(name, false); got != want {
+			t.Errorf("ignore %q = %t, want %t", name, got, want)
+		}
+	}
 }
 
 func TestGitIgnoreRules(t *testing.T) {
@@ -115,21 +156,9 @@ func TestGitIgnoreRules(t *testing.T) {
 			want: []string{"abc", "keep"},
 		},
 		{
-			name: "escapes, trailing spaces, wildcards, character class",
-			files: map[string]string{
-				".gitignore": "\\#hash.txt\n\\!bang.txt\nfoo\\ \nspace.txt   \n?.dat\n[ab].cfg\n\\*literal\n",
-				"#hash.txt":  "x",
-				"!bang.txt":  "x",
-				"foo ":       "x",
-				"space.txt":  "x",
-				"a.dat":      "x",
-				"aa.dat":     "x",
-				"a.cfg":      "x",
-				"c.cfg":      "x",
-				"*literal":   "x",
-				"literalx":   "x",
-			},
-			want: []string{"aa.dat", "c.cfg", "literalx"},
+			name:  "escapes, trailing spaces, wildcards, character class",
+			files: gitIgnoreEscapeTree(),
+			want:  []string{"aa.dat", "c.cfg", "literalx"},
 		},
 		{
 			name: "directory-only pattern does not match a regular file",
