@@ -99,11 +99,16 @@ func TestLiveDesktopBridge(t *testing.T) {
 			t.Fatal(err)
 		}
 		pin := status(left).Fingerprint
-		err = left.call(t.Context(), "POST", "clipboard/offer-png", map[string]any{
-			"peer": "right", "target_fingerprint": status(right).Fingerprint, "png": payload.Bytes(),
-		}, nil, requestOptions{})
-		if err != nil {
+		source := filepath.Join(t.TempDir(), "offer.png")
+		if err := os.WriteFile(source, payload.Bytes(), 0600); err != nil {
 			t.Fatal(err)
+		}
+		receipt, err := left.offerClipboardPNG(t.Context(), "right", status(right).Fingerprint,
+			func() (string, error) { return source, nil }, func(path string, size int64) (bool, error) {
+				return path == source && size == int64(payload.Len()), nil
+			})
+		if err != nil || receipt == nil {
+			t.Fatalf("explicit offer through real daemon failed: %v", err)
 		}
 		if result, err := right.saveClipboardPNG(t.Context(), "left", pin, func() (string, error) { return "", nil }); err != nil || result.Saved {
 			t.Fatal("cancel did not leave the offer available")

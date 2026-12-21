@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"strconv"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -44,6 +45,24 @@ func (a *App) SaveClipboardPNG(peer, pin string) (ClipboardPNGSave, error) {
 		return runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
 			Title: "Save one-time clipboard PNG", DefaultFilename: "clipboard.png",
 		})
+	})
+}
+
+// OfferClipboardPNG shares only a file chosen and confirmed in native dialogs.
+func (a *App) OfferClipboardPNG(peer, pin string) (*ClipboardOfferReceipt, error) {
+	return a.offerClipboardPNG(a.ctx, peer, pin, func() (string, error) {
+		return runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
+			Title:   "Choose an existing PNG to offer",
+			Filters: []runtime.FileFilter{{DisplayName: "PNG images", Pattern: "*.png"}},
+		})
+	}, func(path string, size int64) (bool, error) {
+		answer, err := runtime.MessageDialog(a.ctx, runtime.MessageDialogOptions{
+			Type: runtime.QuestionDialog, Title: "Offer this PNG once?",
+			Message: fmt.Sprintf("Offer %s (%d bytes) to %s?\nDevice fingerprint: %s\nThe original bytes, including image metadata, will be shared. This replaces the previous offer.",
+				strconv.QuoteToASCII(path), size, strconv.QuoteToASCII(peer), pin),
+			Buttons: []string{"No", "Yes"}, DefaultButton: "No", CancelButton: "No",
+		})
+		return answer == "Yes", err
 	})
 }
 

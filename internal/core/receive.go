@@ -33,7 +33,7 @@ type receiveSettings struct {
 	configuredDir       string
 }
 
-func (d *daemon) snapshotReceiveSettings(peerName string) receiveSettings {
+func (d *daemon) snapshotReceiveSettings(peerName, pin string) receiveSettings {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	cfg := d.data.Config
@@ -42,7 +42,8 @@ func (d *daemon) snapshotReceiveSettings(peerName string) receiveSettings {
 		policy = "reject"
 	}
 	configured := cfg.Receiving.DefaultDir
-	if entry, ok := cfg.PerPeer[peerName]; ok && entry.ReceivingDir != "" {
+	if entry, ok := cfg.PerPeer[peerName]; ok && entry.ReceivingDir != "" &&
+		(entry.PeerFingerprint == "" || entry.PeerFingerprint == pin) {
 		configured = entry.ReceivingDir
 	}
 	return receiveSettings{
@@ -514,7 +515,7 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "peer permission denied", 403)
 		return
 	}
-	settings := d.snapshotReceiveSettings(p.Name)
+	settings := d.snapshotReceiveSettings(p.Name, fp)
 	dst, e := openReceiveDestination(d, settings, fp, id, a, string(name), relative)
 	if e != nil {
 		http.Error(w, "receiving directory unavailable", 507)

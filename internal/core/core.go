@@ -526,8 +526,14 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		}
 		revokedGrants := map[string]SyncGrant{}
 		oldBook := d.data.PeerBook
+		oldFolder := d.data.Config.PerPeer[p.Name]
+		removedPinnedFolder := false
 		if r.URL.Path == "/v1/revoke" {
 			delete(d.data.Peers, p.Name)
+			if exists && oldFolder.PeerFingerprint != "" {
+				delete(d.data.Config.PerPeer, p.Name)
+				removedPinnedFolder = true
+			}
 			d.data.PeerBook = oldBook.withoutPeer(p.Name)
 			for n, g := range d.data.Grants {
 				if g.Peer == p.Name {
@@ -559,6 +565,9 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		}
 		if e := d.save(); e != nil {
 			d.data.Config.Clipboard = oldClipboard
+			if removedPinnedFolder {
+				d.data.Config.PerPeer[p.Name] = oldFolder
+			}
 			if exists {
 				d.data.Peers[p.Name] = old
 			} else {

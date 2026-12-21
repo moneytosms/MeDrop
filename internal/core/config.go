@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"os"
@@ -23,7 +24,8 @@ type ReceivingSettings struct {
 
 // PeerReceiving configures a receiving directory override for one paired peer.
 type PeerReceiving struct {
-	ReceivingDir string `json:"receiving_dir"`
+	ReceivingDir    string `json:"receiving_dir"`
+	PeerFingerprint string `json:"peer_fingerprint,omitempty"`
 }
 
 // DaemonConfig is returned by GET /v1/config and persisted in the store.
@@ -79,6 +81,14 @@ func validConfigPeerName(name string) error {
 	return nil
 }
 
+func validReceivingFingerprint(pin string) bool {
+	if len(pin) != 64 || pin != strings.ToLower(pin) {
+		return false
+	}
+	_, err := hex.DecodeString(pin)
+	return err == nil
+}
+
 func validStoredDirValue(p string) error {
 	if !filepath.IsAbs(p) || len(p) > 4096 || strings.ContainsRune(p, 0) {
 		return errors.New("receiving directory must be an absolute path")
@@ -107,6 +117,9 @@ func validateStoredConfig(c DaemonConfig) error {
 	for name, entry := range c.PerPeer {
 		if err := validConfigPeerName(name); err != nil {
 			return err
+		}
+		if entry.PeerFingerprint != "" && !validReceivingFingerprint(entry.PeerFingerprint) {
+			return errors.New("invalid receiving peer fingerprint")
 		}
 		if entry.ReceivingDir != "" {
 			if err := validStoredDirValue(entry.ReceivingDir); err != nil {
@@ -168,7 +181,9 @@ type configReceivingPatch struct {
 }
 
 type configPerPeerPatch struct {
-	ReceivingDir *string `json:"receiving_dir"`
+	ReceivingDir            *string `json:"receiving_dir"`
+	ExpectedPeerFingerprint *string `json:"expected_peer_fingerprint"`
+	ExpectedReceivingDir    *string `json:"expected_receiving_dir"`
 }
 
 type configPatch struct {
@@ -231,8 +246,33 @@ func (d *daemon) controlConfig(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
+			previous := old.PerPeer[name]
+			guarded := entry.ExpectedPeerFingerprint != nil || entry.ExpectedReceivingDir != nil
+			var pin string
+			if guarded {
+				if entry.ExpectedPeerFingerprint == nil || entry.ExpectedReceivingDir == nil || entry.ReceivingDir == nil {
+					http.Error(w, "guarded folder update requires fingerprint, previous folder, and new folder", http.StatusBadRequest)
+					return
+				}
+				pin = strings.ToLower(*entry.ExpectedPeerFingerprint)
+				expectedDir := *entry.ExpectedReceivingDir
+				if !validReceivingFingerprint(pin) || expectedDir != "" && validStoredDirValue(expectedDir) != nil {
+					http.Error(w, "invalid receiving folder preconditions", http.StatusBadRequest)
+					return
+				}
+				peer, paired := d.data.Peers[name]
+				if !paired || peer.Fingerprint != pin || previous.ReceivingDir != expectedDir ||
+					previous.PeerFingerprint != "" && previous.PeerFingerprint != pin {
+					http.Error(w, "receiving peer or folder changed; reload before editing", http.StatusConflict)
+					return
+				}
+			}
 			if entry.ReceivingDir == nil {
 				continue
+			}
+			if !guarded && previous.PeerFingerprint != "" {
+				http.Error(w, "use a guarded update for this receiving folder", http.StatusConflict)
+				return
 			}
 			raw := *entry.ReceivingDir
 			if raw == "" {
@@ -248,7 +288,7 @@ func (d *daemon) controlConfig(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
-			next.PerPeer[name] = PeerReceiving{ReceivingDir: dir}
+			next.PerPeer[name] = PeerReceiving{ReceivingDir: dir, PeerFingerprint: pin}
 		}
 		if err := validateStoredConfig(next); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
