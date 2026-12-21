@@ -40,6 +40,7 @@ type screen struct {
 	mode, dir, path    string
 	choices            []choice
 	trust              trustEditor
+	settings           settingsEditor
 	deviceQuery        string
 	deviceSearch       bool
 	width, height      int
@@ -182,6 +183,8 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.page = min(m.page, len(m.scrollLines())-1)
 		}
 		return m, nil
+	case settingsReply:
+		return m.applySettingsReply(x), nil
 	case trustReply:
 		if x.id == m.request && m.mode == "trust" {
 			m.trust.peers = x.peers
@@ -239,6 +242,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.KeyMsg:
+		if m.mode == settingsMode {
+			return m.settingsKey(x)
+		}
 		if m.mode == "trust" {
 			return m.trustKey(x)
 		}
@@ -406,6 +412,8 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.load("status")
 		case "n":
 			return m.loadNetworks()
+		case "S":
+			return m.openSettings()
 		case "down", "j":
 			if m.page+1 < len(m.scrollLines()) {
 				m.page++
@@ -462,6 +470,9 @@ func (m screen) fit(s string) string {
 }
 
 func (m screen) View() string {
+	if m.mode == settingsMode {
+		return m.settingsView()
+	}
 	if m.mode == "trust" {
 		return m.trustView()
 	}
@@ -574,7 +585,7 @@ func (m screen) View() string {
 	}
 	line("p Devices  f Send  i Inbox  q Queue")
 	line("P Pair  T Trust  Q Queue actions  I Inbox details")
-	line("n Networks  g Sync grants  s Status")
+	line("n Networks  S Settings  g Sync grants  s Status")
 	line("j/k Scroll  x Quit")
 	return w.String()
 }
