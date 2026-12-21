@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import bindings.Bindings
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -71,6 +72,23 @@ class MainActivity : ComponentActivity() {
     private data class ClipboardPreview(val recipient: Recipient, val text: String)
     private data class PrivateImageRequest(val engine: bindings.Session, val revision: Int)
     private data class PrivateImageSelection(val request: PrivateImageRequest, val uri: Uri)
+    private data class PNGOfferRequest(
+        val engine: bindings.Session,
+        val recipient: Recipient,
+        val selection: Long,
+        val share: Long,
+    )
+    private data class PNGOfferSelection(val request: PNGOfferRequest, val uri: Uri)
+    private data class PNGOfferDraft(
+        val request: PNGOfferRequest,
+        val epoch: Long,
+        val label: String,
+        val bytes: ByteArray,
+        val digest: String,
+        val width: Int,
+        val height: Int,
+    )
+    private var dropPNGOfferReview: (() -> Unit)? = null
     private var foregroundGeneration = 0L
     private var selectedRecipient by mutableStateOf<Recipient?>(null)
     private var selectionEpoch by mutableLongStateOf(0)
@@ -136,6 +154,7 @@ class MainActivity : ComponentActivity() {
         privatePairEpoch++
         clipboardUiEpoch++
         clipboardSaveJob?.cancel()
+        dropPNGOfferReview?.invoke()
         privatePairResumed = false
         closePrivatePairing?.invoke()
         super.onPause()
@@ -146,6 +165,51 @@ class MainActivity : ComponentActivity() {
         foreground = false
         lan.stop()
         super.onStop()
+    }
+
+    private suspend fun readPNGOfferSelection(
+        selection: PNGOfferSelection,
+        epoch: Long,
+    ): PNGOfferDraft {
+        val uri = selection.uri
+        require(uri.scheme == "content")
+        val allocation = ByteArray((8 shl 20) + 1)
+        var payload: ByteArray? = null
+        try {
+            val size = requireNotNull(contentResolver.openInputStream(uri)).use { input ->
+                var count = 0
+                while (count < allocation.size) {
+                    currentCoroutineContext().ensureActive()
+                    val n = input.read(allocation, count, minOf(64 shl 10, allocation.size - count))
+                    if (n < 0) break
+                    require(n > 0)
+                    count += n
+                }
+                count
+            }
+            require(ClipboardImageIntegrity.validSize(size.toLong()))
+            val bytes = allocation.copyOf(size)
+            payload = bytes
+            // Pure verification using the same decoder and limits as the sender.
+            val meta = JSONObject(Bindings.inspectClipboardPNG(bytes))
+            val digest = meta.getString("digest")
+            val width = meta.getInt("width")
+            val height = meta.getInt("height")
+            require(ClipboardImageIntegrity.matches(bytes, meta.getLong("size"), digest) &&
+                width in 1..4096 && height in 1..4096 && width.toLong() * height <= (8L shl 20))
+            val display = runCatching {
+                contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                    if (it.moveToFirst()) it.getString(0) else null
+                }
+            }.getOrNull().orEmpty()
+            val label = display.asSequence().filterNot {
+                Character.isISOControl(it) || Character.getType(it) == Character.FORMAT.toInt()
+            }.take(100).joinToString("").trim().ifBlank { "Chosen PNG" }
+            return PNGOfferDraft(selection.request, epoch, label, bytes, digest, width, height).also { payload = null }
+        } finally {
+            allocation.fill(0)
+            payload?.fill(0)
+        }
     }
 
     private fun readPairQr(uri: Uri): String {
@@ -487,6 +551,73 @@ class MainActivity : ComponentActivity() {
         var clipboardConsent by remember { mutableStateOf<ClipboardDraft?>(null) }
         var clipboardReceipt by remember(session) { mutableStateOf<ClipboardReceipt?>(null) }
         var clipboardPreview by remember(recipient, session) { mutableStateOf<ClipboardPreview?>(null) }
+        var awaitingOfferPNG by rememberSaveable { mutableStateOf(false) }
+        var pendingOfferPNG by remember { mutableStateOf<PNGOfferRequest?>(null) }
+        var readyOfferPNG by remember { mutableStateOf<PNGOfferSelection?>(null) }
+        var offerPNGDraft by remember { mutableStateOf<PNGOfferDraft?>(null) }
+        var readingOfferPNG by remember { mutableStateOf(false) }
+
+        fun dropPNGDraft() {
+            offerPNGDraft?.bytes?.fill(0)
+            offerPNGDraft = null
+        }
+        fun offerTargetStillSelected(request: PNGOfferRequest): Boolean =
+            clipboardOpen && recipient == request.recipient && selectionEpoch == request.selection &&
+                shareRevision == request.share && TransferService.sessions.value === request.engine &&
+                trustedPeers.any { it.optString("name") == request.recipient.name &&
+                    it.optString("fingerprint") == request.recipient.pin }
+        DisposableEffect(Unit) {
+            dropPNGOfferReview = { dropPNGDraft() }
+            onDispose {
+                dropPNGDraft()
+                dropPNGOfferReview = null
+            }
+        }
+        val pickOfferPNG = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+            val request = pendingOfferPNG
+            pendingOfferPNG = null
+            awaitingOfferPNG = false
+            if (uri != null && request != null && offerTargetStillSelected(request)) {
+                // Provider result can arrive before onResume. Keep only the URI
+                // and original exact recipient until foreground review is possible.
+                readyOfferPNG = PNGOfferSelection(request, uri)
+            }
+        }
+        LaunchedEffect(selectionEpoch, shareRevision, session, clipboardOpen, destinationTrusted) {
+            pendingOfferPNG?.let { if (!offerTargetStillSelected(it)) pendingOfferPNG = null }
+            readyOfferPNG?.let { if (!offerTargetStillSelected(it.request)) readyOfferPNG = null }
+            offerPNGDraft?.let { if (!offerTargetStillSelected(it.request)) dropPNGDraft() }
+        }
+        LaunchedEffect(readyOfferPNG, privatePairResumed, clipboardUiEpoch, selectionEpoch, shareRevision, session, clipboardOpen) {
+            val selection = readyOfferPNG ?: return@LaunchedEffect
+            if (!privatePairResumed) return@LaunchedEffect
+            // Keep the selection key stable during the read, so Compose does
+            // not cancel its own effect. Any independent scope change is inert.
+            val epoch = clipboardUiEpoch
+            fun live() = privatePairResumed && clipboardUiEpoch == epoch && offerTargetStillSelected(selection.request)
+            if (!live()) {
+                readyOfferPNG = null
+                return@LaunchedEffect
+            }
+            readingOfferPNG = true
+            var prepared: PNGOfferDraft? = null
+            try {
+                withContext(Dispatchers.IO) { prepared = readPNGOfferSelection(selection, epoch) }
+                if (live()) {
+                    dropPNGDraft()
+                    offerPNGDraft = prepared
+                    prepared = null
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (live()) notice = "Could not review this PNG. Choose a supported image up to 8 MiB."
+            } finally {
+                prepared?.bytes?.fill(0)
+                if (readyOfferPNG === selection) readyOfferPNG = null
+                readingOfferPNG = false
+            }
+        }
         LaunchedEffect(foreground, clipboardOpen, destinationTrusted) {
             if (!foreground || !clipboardOpen || !destinationTrusted) {
                 clipboardPreview = null
@@ -927,12 +1058,37 @@ class MainActivity : ComponentActivity() {
                         richPreview = null
                         pendingPNG = null
                         readyPNG = null
+                        pendingOfferPNG = null
+                        readyOfferPNG = null
+                        dropPNGDraft()
                     }
                 }, enabled = !busy) { Text(if (clipboardOpen) "Hide one-time clipboard sharing" else "One-time clipboard sharing") }
                 if (clipboardOpen) {
-                    Text("Offer the text above for $destination to retrieve once within a minute. Pulling an offer shows a preview without changing your clipboard.",
+                    Text("Offer composer text or a selected PNG for $destination to retrieve once within a minute. Pulling an offer shows a preview without changing your clipboard.",
                         style = MaterialTheme.typography.bodySmall)
-                    TextButton(enabled = !busy && foreground && sharedText.isNotBlank(), onClick = {
+                    TextButton(enabled = !busy && privatePairResumed && !awaitingOfferPNG &&
+                        readyOfferPNG == null && !readingOfferPNG && offerPNGDraft == null &&
+                        clipboardConsent == null && !awaitingPNG && !savingPNG && !exporting, onClick = {
+                        if (!privatePairResumed || !clipboardOpen || busy || awaitingOfferPNG ||
+                            readyOfferPNG != null || readingOfferPNG || offerPNGDraft != null ||
+                            clipboardConsent != null || awaitingPNG || savingPNG || exporting) return@TextButton
+                        val chosen = recipient ?: return@TextButton
+                        val engine = TransferService.sessions.value ?: return@TextButton
+                        val request = PNGOfferRequest(engine, chosen, selectionEpoch, shareRevision)
+                        if (!offerTargetStillSelected(request)) return@TextButton
+                        pendingOfferPNG = request
+                        awaitingOfferPNG = true
+                        try {
+                            pickOfferPNG.launch("image/png")
+                        } catch (_: Exception) {
+                            pendingOfferPNG = null
+                            awaitingOfferPNG = false
+                            notice = "No system document picker is available. No offer was created."
+                        }
+                    }) { Text("Choose a PNG to offer…") }
+                    TextButton(enabled = !busy && foreground && sharedText.isNotBlank() &&
+                        !awaitingOfferPNG && readyOfferPNG == null && !readingOfferPNG && offerPNGDraft == null, onClick = {
+                        if (awaitingOfferPNG || readyOfferPNG != null || readingOfferPNG || offerPNGDraft != null) return@TextButton
                         val chosen = recipient ?: return@TextButton
                         val text = sharedText
                         if (text.toByteArray(Charsets.UTF_8).size > 65_536) notice = "One-time offers are limited to 64 KiB of text."
@@ -1032,6 +1188,60 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+            }
+            offerPNGDraft?.takeIf { privatePairResumed && it.epoch == clipboardUiEpoch &&
+                offerTargetStillSelected(it.request) }?.let { draft ->
+                val target = draft.request.recipient
+                AlertDialog(onDismissRequest = { dropPNGDraft() },
+                    title = { Text("Offer this PNG?") },
+                    text = { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(draft.label)
+                        Text("${draft.width} × ${draft.height} pixels · ${draft.bytes.size} bytes")
+                        Text("Trusted device: ${target.name}")
+                        Text(target.pin)
+                        Text("This replaces the current offer. The recipient must retrieve it; nothing is sent, saved, or copied automatically.")
+                    } },
+                    confirmButton = { TextButton(enabled = !busy && privatePairResumed &&
+                        draft.epoch == clipboardUiEpoch && offerTargetStillSelected(draft.request), onClick = {
+                        if (busy || offerPNGDraft !== draft || !privatePairResumed || draft.epoch != clipboardUiEpoch ||
+                            !offerTargetStillSelected(draft.request)) return@TextButton
+                        // Confirm transfers ownership of these exact staged bytes to
+                        // this coroutine, never to another draft or provider read.
+                        offerPNGDraft = null
+                        busy = true
+                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                            try {
+                                val receipt = withContext(Dispatchers.IO) {
+                                    withContext(Dispatchers.Main.immediate) {
+                                        require(privatePairResumed && draft.epoch == clipboardUiEpoch &&
+                                            offerTargetStillSelected(draft.request))
+                                    }
+                                    currentCoroutineContext().ensureActive()
+                                    require(TransferService.sessions.value === draft.request.engine)
+                                    val result = JSONObject(draft.request.engine.offerClipboardPNG(target.name, target.pin, draft.bytes))
+                                    require(result.getString("format") == "png" && result.getString("digest") == draft.digest &&
+                                        result.getInt("size") == draft.bytes.size && result.getInt("width") == draft.width &&
+                                        result.getInt("height") == draft.height)
+                                    val id = result.getString("offer_id")
+                                    require(id.length in 26..128 && id.all { it in 'A'..'Z' || it in '2'..'7' })
+                                    ClipboardReceipt(id, target, Instant.parse(result.getString("expires")))
+                                }
+                                if (TransferService.sessions.value === draft.request.engine) {
+                                    clipboardReceipt = receipt
+                                    notice = "One-time PNG offer created. It has not been sent."
+                                }
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                if (TransferService.sessions.value === draft.request.engine)
+                                    notice = "Could not confirm the PNG offer. Check offers before trying again."
+                            } finally {
+                                draft.bytes.fill(0)
+                                busy = false
+                            }
+                        }
+                    }) { Text("Create PNG offer") } },
+                    dismissButton = { TextButton(onClick = { dropPNGDraft() }) { Text("Cancel") } })
             }
             clipboardConsent?.let { draft ->
                 AlertDialog(onDismissRequest = { clipboardConsent = null },
