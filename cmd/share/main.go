@@ -71,6 +71,9 @@ func run(ctx context.Context, args []string) error {
 			_, err := fmt.Fprintln(os.Stdout, receiveUsage)
 			return err
 		}
+		if len(a) == 4 && a[1] == "accept" && a[3] == "--copy" {
+			return copyReceivedText(ctx, *state, *machine, a[2], os.Stdout, preflightReceiveClipboardWriter)
+		}
 		a, e = receiveCommand(a[1:])
 		if e != nil {
 			return e

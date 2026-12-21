@@ -3,8 +3,9 @@ package main
 import "errors"
 
 const receiveUsage = `usage: receive [inbox] | receive read TRANSFER_KEY | receive save TRANSFER_KEY DESTINATION
-       receive accept PEER [--save-png DESTINATION]
-Shows the inbox or explicitly pulls a clipboard offer; does not write the system clipboard.
+       receive accept PEER [--save-png DESTINATION | --copy]
+Shows the inbox or explicitly pulls a clipboard offer. Only --copy writes the system clipboard.
+Copy requires Linux Wayland and wl-copy, and writes text, HTML source or URLs as literal plain text.
 Saving uses a new file only. Reading an inbox message prints text to stdout.`
 
 // Delegate to the existing authenticated inbox and clipboard handlers so the

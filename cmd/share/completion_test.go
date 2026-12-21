@@ -48,6 +48,15 @@ COMP_WORDS=(share share "--u")
 COMP_CWORD=2
 _device_share_complete
 [[ "${COMPREPLY[*]}" == "--url --upload-dir" ]]
+COMP_WORDS=(share receive accept desk "--c")
+COMP_CWORD=4
+_device_share_complete
+[[ "${COMPREPLY[*]}" == "--copy" ]]
+COMP_WORDS=(share receive read message "--c")
+COMP_CWORD=4
+_device_share_complete || :
+[[ -z "${COMPREPLY[*]}" ]]
+
 COMP_WORDS=(share --state "/tmp/device name" watch "")
 COMP_CWORD=4
 _device_share_complete
