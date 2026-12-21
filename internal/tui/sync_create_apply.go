@@ -34,11 +34,12 @@ func (b *applyCreateBytes) take() []byte {
 func (b *applyCreateBytes) discard() { clear(b.take()) }
 
 type applyCreateDraft struct {
-	cancel   context.CancelFunc
-	ctx      context.Context
-	ticket   *client.PreparedCreate
-	snapshot *applyCreateBytes
-	review   client.ReviewedCreateRequest
+	cancel        context.CancelFunc
+	ctx           context.Context
+	ticket        *client.PreparedCreate
+	snapshot      *applyCreateBytes
+	review        client.ReviewedCreateRequest
+	suggestedSize *int64
 }
 
 type applyCreatePrepared struct {
@@ -82,7 +83,8 @@ func (m screen) prepareApplyCreate() (screen, tea.Cmd) {
 	return m, func() tea.Msg {
 		result := applyCreatePrepared{id: id}
 		observed, err := client.ReviewSyncCreate(ctx, state, q)
-		if err != nil || ctx.Err() != nil || *observed.Size > client.MaxReviewedCreateBytes {
+		if err != nil || ctx.Err() != nil || *observed.Size > client.MaxReviewedCreateBytes ||
+			a.suggestedSize != nil && *observed.Size != *a.suggestedSize {
 			return result
 		}
 		data, err := client.FreezeReviewedCreateFile(q.Source, q.Name, *observed.Size)
