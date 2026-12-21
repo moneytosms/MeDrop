@@ -8,23 +8,57 @@ Status record for the work waves. Specs are the source of truth for scope.
 
 ## Evidence and remaining boundaries
 
-Use the linked specs for acceptance, not the number of merged PRs. The rows below don't distinguish source, hosted builds, local runtime checks, and physical-device runs on their own. See [test evidence](../TEST-EVIDENCE.md) for that distinction.
+Use the linked specs for acceptance, not the number of merged PRs. See
+[test evidence](../TEST-EVIDENCE.md) for the distinction between automated
+checks, local runtime tests, and physical-device verification.
 
-- An Android private pairing card can be pasted or read locally by the camera. Both inputs only fill a draft; inspection, connection, and the manual trust decision are separate. Hosted checks built and verified its debug APK; that does not prove a pairing session on a phone or a physical camera scan.
-- The desktop can preview supported text offers, show saved local history on request, and use native selection plus confirmation for one-time file requests. Mocked WebView tests and paired Linux daemon tests are not tests of the installed native dialogs on every OS.
-- Terminal receiving grants are scoped and create-only, watch removal is explicit, and creating a paused watch does not synchronize anything until a separate resume. Disposable paired Linux PTY checks are not cross-device LAN/VPN evidence.
-- Terminal clipboard pulls consume a one-time offer from the explicitly selected paired fingerprint. They can show a short escaped preview only after another deliberate reveal and do not write to the system clipboard. Local history can be enabled or disabled independently.
-- Browser file and upload pages show a real session deadline when one is known and keep their no-JavaScript links and form. The upload page deliberately uses a same-origin referrer policy rather than cross-origin referrers because a stricter policy can make the browser send a null Origin. The receiver continues to check the real permitted origin on submission.
-- Android can preview a one-time PNG or bounded literal text from a pinned peer. Saving a PNG is a separate system document-picker action. An APK build and host tests are not proof of the picker, rotation, or device behavior. The disposable emulator PNG driver and optional hosted native-launch check have not run on Android.
-- Native automatic clipboard capture must remain unavailable wherever a trustworthy source cannot be confirmed. Desktop’s legacy, explicitly started foreground text forwarding is not a provenance-safe Wave 2 watcher. Manual sharing and the disabled-by-default local history are separate from native watching.
-- The CLI and terminal UI can check whether one destination name is absent under a pinned grant. This is a point-in-time metadata check, not permission to write.
-- A separate reviewed create is available on supported Linux devices. It freezes one file up to 16 MiB, shows the full recipient fingerprint, grant revision, name, size and digest, and requires a distinct confirmation. It creates only a new root-level filename; it does not apply a bulk dry-run, replace existing files, or delete anything. Android, macOS and Windows are not supported by this create path.
-- The Linux CLI and terminal UI also review batches of two to eight new
-  root-level files, up to 16 MiB total. The review freezes the approved bytes,
-  then creates files in order without replacing existing names. It stops at
-  the first unconfirmed result and distinguishes confirmed files, the
-  uncertain file, and files not attempted. It does not roll back or replay.
-- When available, the Result ID can confirm an earlier creation even after a lost reply or receiver restart. Lookup is read-only. A missing, expired or unavailable receipt means the outcome is unknown, not that the file did not arrive. Neither wave is a release claim.
+- Android private pairing cards can be pasted or scanned locally into a draft.
+  Inspection, connection, and trust remain separate. The CLI can inspect
+  pasted card text offline and export a private offer to a new QR image;
+  neither operation connects to a peer or changes trust.
+- The desktop can preview literal text or review a verified PNG's size and
+  dimensions. Pulling consumes the one-time offer, and the normal clipboard
+  history settings apply. A separate native Save exports to a new file without
+  replacing an existing one. Installed native dialogs are not verified by mock
+  WebView and paired Linux daemon tests.
+- Android can explicitly offer a locally selected PNG to a reviewed trusted
+  peer. It can also preview a PNG or bounded literal text from a pinned peer
+  and export a PNG through a separate system picker. Hosted APK and host tests
+  do not verify the installed picker, camera, or rotation. The earlier optional
+  hosted native run stopped before the emulator booted.
+- The CLI and terminal UI can check and explicitly accept literal text or
+  decline an exact pinned clipboard offer. A stale confirmation cannot consume
+  a replacement, and reviewed actions never fall back to legacy pull. The TUI
+  shows a bounded escaped preview only on request. System clipboard writes
+  require an explicit supported copy action.
+- Browser sharing shows the deadline when known and keeps native links and
+  forms usable without JavaScript. HTML upload results use `no-referrer`.
+  The active upload form uses `same-origin` to preserve a valid submission
+  Origin; the receiver still enforces its origin and size checks.
+- Reviewed clipboard resume rechecks the saved peer and fingerprint and only
+  changes the saved pause preference. Synthetic paired tests verify policy but
+  do not establish installed OS provenance. Portable automatic capture stays
+  unavailable without a trustworthy source; legacy opt-in desktop foreground
+  forwarding is not that watcher.
+- Terminal receiving grants are scoped. Creating a paused watch does not
+  synchronize anything until a separate resume. Local Linux terminal tests do
+  not verify cross-device LAN or VPN behavior.
+- The CLI and terminal UI can check whether one destination name is absent
+  under a pinned grant. The result is a point-in-time observation, not permission
+  to write. A separate reviewed create on supported Linux devices freezes one
+  file up to 16 MiB and reviews the fingerprint, grant revision, name, size,
+  and digest before confirmation. It creates only a new root-level filename
+  and does not apply a bulk dry-run, replace, or delete files. Android, macOS,
+  and Windows are not supported by this create path.
+- Reviewed Linux batches create two to eight new root-level files, up to 16 MiB
+  total. They stop on the first unconfirmed result and distinguish confirmed
+  files, the uncertain file, and files not attempted. Batch create is not
+  atomic and cannot roll back or replay. Generic reviewed replacement of an
+  existing file under concurrent external writers is not available.
+- When available, the Result ID can confirm an earlier creation even after a
+  lost reply or receiver restart. Lookup is read-only. A missing, expired, or
+  unavailable receipt means the outcome is unknown, not that the file did not
+  arrive. Neither wave is a release claim.
 
 ## Wave 2 specs
 
