@@ -32,14 +32,17 @@ type syncDraft struct {
 	applyCreate                  *applyCreateDraft
 	createName                   string
 	createPage                   int
+	previewLines                 []string
+	previewPage                  int
 	peers                        []syncDraftPeer
 	index                        int
 	phase, grant, source, notice string
 }
 type syncDraftResult struct {
-	id     int
-	peers  []syncDraftPeer
-	notice string
+	id           int
+	peers        []syncDraftPeer
+	notice       string
+	previewLines []string
 }
 
 func (m screen) openSyncDraft() (screen, tea.Cmd) {
@@ -83,30 +86,11 @@ func (m screen) runSyncDraft() (screen, tea.Cmd) {
 	m.syncDraft.phase, m.syncDraft.notice = "working", ""
 	return m, func() tea.Msg {
 		raw, err := client.Call(ctx, state, http.MethodPost, "sync", map[string]any{"peer": p.Name, "target_fingerprint": p.Pin, "grant": d.grant, "source": source, "dry_run": true})
-		var v struct {
-			Files []struct {
-				Status string `json:"status"`
-				Bytes  int64  `json:"bytes"`
-			} `json:"files"`
-			Bytes   int64    `json:"bytes"`
-			Deleted []string `json:"deleted"`
-			Error   string   `json:"error"`
+		if err != nil {
+			return syncDraftResult{id: id, notice: syncPreviewUnavailable}
 		}
-		fail := syncDraftResult{id: id, notice: "Preview unavailable. Check the sender folder, recipient and grant."}
-		if err != nil || json.Unmarshal(raw, &v) != nil || v.Error != "" || v.Files == nil || v.Bytes < 0 || len(v.Deleted) != 0 {
-			return fail
-		}
-		if len(v.Files) == 0 {
-			return syncDraftResult{id: id, notice: "No eligible local files."}
-		}
-		n := map[string]int{}
-		for _, row := range v.Files {
-			if row.Bytes < 0 || row.Status != "create" && row.Status != "update" && row.Status != "unchanged" {
-				return fail
-			}
-			n[row.Status]++
-		}
-		return syncDraftResult{id: id, notice: fmt.Sprintf("Create %d, update %d, unchanged %d.\nFull-file estimate: %d bytes.\nNo files sent or deleted.", n["create"], n["update"], n["unchanged"], v.Bytes)}
+		lines, notice := formatSyncPreview(raw)
+		return syncDraftResult{id: id, notice: notice, previewLines: lines}
 	}
 }
 
@@ -122,6 +106,7 @@ func (m screen) onSyncDraft(r syncDraftResult) screen {
 		}
 	}
 	m.syncDraft.phase, m.syncDraft.notice, m.syncDraft.createPage = "result", r.notice, 0
+	m.syncDraft.previewLines, m.syncDraft.previewPage = r.previewLines, 0
 	return m
 }
 
@@ -197,6 +182,8 @@ func (m screen) syncDraftKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 				*field += add
 			}
 		}
+	case "result":
+		return m.syncPreviewScroll(key), nil
 	case "confirm":
 		if key.String() == "y" {
 			if d.pausedWatch {
@@ -215,6 +202,9 @@ func (m screen) syncDraftView() string {
 	d := m.syncDraft
 	if d.oneCreate {
 		return m.oneCreateView()
+	}
+	if d.phase == "result" && len(d.previewLines) > 0 {
+		return m.syncPreviewView()
 	}
 	var b strings.Builder
 	line := func(s string) { fmt.Fprintln(&b, m.fit(s)) }
