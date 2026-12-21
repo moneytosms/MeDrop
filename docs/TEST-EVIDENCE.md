@@ -653,6 +653,23 @@ and nine Android host tests.
   Chromium upload form at 360 px. A 413 response left the inbox empty;
   deliberately returning to the form and choosing a smaller file saved
   exactly one file with the expected bytes.
+- [#148](https://github.com/moneytosms/MeDrop/pull/148) exercised the native
+  upload form from a built CLI over loopback TLS in Chromium at 360 px. An
+  invalid submission did not show sending status. On a valid submission,
+  the status appeared and the Send button was disabled while waiting for
+  confirmation. With JavaScript enabled or disabled, the server returned
+  201 and saved exactly one file with the expected bytes.
+- On main commit `c45a880b7e1530601719ea890f943a7ec10f75f9`, a separate
+  built-CLI loopback TLS Chromium run at 360 px displayed multiline literal
+  text without overflow. Both Copy actions passed the exact displayed
+  content to a deliberately denied clipboard mock and showed the manual
+  fallback; no real clipboard was read or written. The second loopback
+  origin received no request until the explicit Open click, and that
+  request carried no Referer header. With JavaScript disabled, the text
+  remained selectable, the Open link remained available, and the Copy
+  controls stayed hidden. The optional attachment link was present but
+  was not downloaded in this run. Neither browser run used physical
+  devices or verified cross-device networking.
 - [#130](https://github.com/moneytosms/MeDrop/pull/130) verified on two
   paired Linux daemons that an old grant revision cannot revoke its
   replacement, and removing the current grant leaves files intact.
