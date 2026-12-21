@@ -77,6 +77,16 @@ jobs:
           printf '%s\n' "$RUNNER_TEMP/go-mobile-bin" >> "$GITHUB_PATH"
       - name: Check Go Mobile bindings
         run: go test ./mobile/bindings
+      - name: Verify Android clipboard PNG byte guards
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$(mktemp -d "${RUNNER_TEMP:?}/android-clipboard-host.XXXXXX")"
+          trap 'rm -rf -- "$out"' EXIT
+          javac --release 17 -d "$out" \
+            mobile/android/app/src/main/java/dev/deviceshare/android/ClipboardImageIntegrity.java \
+            mobile/android/ClipboardImageIntegrityHostTest.java
+          java -cp "$out" dev.deviceshare.android.ClipboardImageIntegrityHostTest
       - name: Build and verify a local debug APK
         shell: bash
         run: |
