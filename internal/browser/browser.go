@@ -284,31 +284,35 @@ func registerUpload(mux *http.ServeMux, dir *os.Root, route, host string, deadli
 					return
 				}
 			}
+			acceptsHTML := wantsUploadHTML(r)
+			failUpload := func(status int, state, plain string) {
+				if acceptsHTML {
+					renderUploadResult(w, deadline, status, state)
+					return
+				}
+				http.Error(w, plain, status)
+			}
 			select {
 			case occupied <- struct{}{}:
 				defer func() { <-occupied }()
 			default:
-				http.Error(w, "upload busy", http.StatusTooManyRequests)
+				failUpload(http.StatusTooManyRequests, "busy", "upload busy")
 				return
 			}
 			if finished.Load() {
-				if wantsUploadHTML(r) {
-					renderUploadResult(w, deadline, http.StatusGone, "used")
-				} else {
-					http.Error(w, "upload already used", http.StatusGone)
-				}
+				failUpload(http.StatusGone, "used", "upload already used")
 				return
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, maxUpload+(8<<10))
 			defer r.Body.Close()
 			reader, e := r.MultipartReader()
 			if e != nil {
-				http.Error(w, "invalid upload", http.StatusBadRequest)
+				failUpload(http.StatusBadRequest, "invalid", "invalid upload")
 				return
 			}
 			part, e := reader.NextPart()
 			if e != nil || part.FormName() != "file" || part.FileName() == "" {
-				http.Error(w, "choose one file", http.StatusBadRequest)
+				failUpload(http.StatusBadRequest, "invalid", "choose one file")
 				return
 			}
 			name := strings.Map(func(x rune) rune {
@@ -326,7 +330,7 @@ func registerUpload(mux *http.ServeMux, dir *os.Root, route, host string, deadli
 			}
 			var nonce [12]byte
 			if _, e = rand.Read(nonce[:]); e != nil {
-				http.Error(w, "cannot start upload", http.StatusInternalServerError)
+				failUpload(http.StatusInternalServerError, "storage", "cannot start upload")
 				return
 			}
 			id := hex.EncodeToString(nonce[:])
@@ -334,7 +338,7 @@ func registerUpload(mux *http.ServeMux, dir *os.Root, route, host string, deadli
 			dst := "upload-" + id + "-" + name
 			f, e := dir.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 			if e != nil {
-				http.Error(w, "cannot save upload", http.StatusInternalServerError)
+				failUpload(http.StatusInternalServerError, "storage", "cannot save upload")
 				return
 			}
 			defer dir.Remove(tmp)
@@ -342,19 +346,19 @@ func registerUpload(mux *http.ServeMux, dir *os.Root, route, host string, deadli
 			syncErr := f.Sync()
 			closeErr := f.Close()
 			if count > maxUpload || copyErr != nil {
-				http.Error(w, "upload too large or interrupted", http.StatusRequestEntityTooLarge)
+				failUpload(http.StatusRequestEntityTooLarge, "too-large-or-interrupted", "upload too large or interrupted")
 				return
 			}
 			if _, e = reader.NextPart(); e != io.EOF {
-				http.Error(w, "choose one file", http.StatusBadRequest)
+				failUpload(http.StatusBadRequest, "invalid", "choose one file")
 				return
 			}
 			if syncErr != nil || closeErr != nil || dir.Link(tmp, dst) != nil {
-				http.Error(w, "cannot publish upload", http.StatusInternalServerError)
+				failUpload(http.StatusInternalServerError, "storage", "cannot publish upload")
 				return
 			}
 			finished.Store(true)
-			if wantsUploadHTML(r) {
+			if acceptsHTML {
 				renderUploadResult(w, deadline, http.StatusCreated, "received")
 				return
 			}
