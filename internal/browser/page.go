@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"time"
 )
 
 const shareCSS = `
@@ -100,6 +101,9 @@ var sharePage = template.Must(template.New("share").Parse(`<!doctype html>
  {{if .Remaining}}<p class="note">Download attempts left: {{.Remaining}}. Starting a download uses one attempt, even if it is interrupted.</p>{{end}}
  <p class="note">Only open files you trust.</p>
  {{end}}
+ {{if and (not .Content) (not .Expires.IsZero)}}
+ <p class="note">Expires at <time datetime="{{.Expires.UTC.Format "2006-01-02T15:04:05Z"}}">{{.Expires.UTC.Format "15:04:05"}} UTC</time>, or sooner if the sender stops sharing.</p>
+ {{end}}
 </main></html>`))
 
 func pageHeaders(w http.ResponseWriter) {
@@ -115,21 +119,22 @@ type pageData struct {
 	Name              string
 	Size              int64
 	Remaining         uint64
+	Expires           time.Time
 }
 
-func renderPage(w http.ResponseWriter, upload bool, name string, size int64) {
+func renderPage(w http.ResponseWriter, upload bool, name string, size int64, deadline time.Time) {
 	pageHeaders(w)
-	_ = sharePage.Execute(w, pageData{Upload: upload, Name: name, Size: size})
+	_ = sharePage.Execute(w, pageData{Upload: upload, Name: name, Size: size, Expires: deadline})
 }
 
-func renderLimitedPage(w http.ResponseWriter, r *http.Request, name string, size int64, remaining uint64) {
+func renderLimitedPage(w http.ResponseWriter, r *http.Request, name string, size int64, remaining uint64, deadline time.Time) {
 	w.Header().Del("Content-Disposition")
 	pageHeaders(w)
 	if remaining == 0 {
 		w.WriteHeader(http.StatusGone)
 	}
 	if r.Method != http.MethodHead {
-		_ = sharePage.Execute(w, pageData{Exhausted: remaining == 0, Name: name, Size: size, Remaining: remaining})
+		_ = sharePage.Execute(w, pageData{Exhausted: remaining == 0, Name: name, Size: size, Remaining: remaining, Expires: deadline})
 	}
 }
 
