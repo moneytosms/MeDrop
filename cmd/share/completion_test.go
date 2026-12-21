@@ -19,7 +19,7 @@ func TestBashCompletionNestedActions(t *testing.T) {
 COMP_WORDS=(share --state "/tmp/device name" --json pair remote "")
 COMP_CWORD=6
 _device_share_complete
-[[ "${COMPREPLY[*]}" == "start redeem status cancel" ]]
+[[ "${COMPREPLY[*]}" == "start redeem status cancel export-qr" ]]
 COMP_WORDS=(share clip auto "")
 COMP_CWORD=3
 _device_share_complete
