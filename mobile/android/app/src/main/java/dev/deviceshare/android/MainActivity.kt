@@ -61,6 +61,8 @@ class MainActivity : ComponentActivity() {
     private data class ClipboardDraft(val recipient: Recipient, val text: String, val revision: Long)
     private data class ClipboardReceipt(val id: String, val recipient: Recipient, val expires: Instant)
     private data class ClipboardPreview(val recipient: Recipient, val text: String)
+    private data class PrivateImageRequest(val engine: bindings.Session, val revision: Int)
+    private data class PrivateImageSelection(val request: PrivateImageRequest, val uri: Uri)
     private var foregroundGeneration = 0L
     private var recipient by mutableStateOf<Recipient?>(null)
     private var shareRevision = 0L
@@ -69,6 +71,7 @@ class MainActivity : ComponentActivity() {
     private var sharedText by mutableStateOf("")
     private var foreground by mutableStateOf(false)
     private var privatePairResumed by mutableStateOf(false)
+    private var privatePairEpoch = 0L
     private var closePrivatePairing: (() -> Unit)? = null
     private val stateDir get() = File(filesDir, "engine")
     private val clipboard get() = requireNotNull(getSystemService(ClipboardManager::class.java))
@@ -100,6 +103,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        privatePairEpoch++
         privatePairResumed = false
         closePrivatePairing?.invoke()
         super.onPause()
@@ -315,16 +319,29 @@ class MainActivity : ComponentActivity() {
         var pinConfirmed by remember { mutableStateOf(false) }
         var cardRevision by remember { mutableIntStateOf(0) }
         var pendingQr by remember { mutableStateOf<Int?>(null) }
+        var pendingPrivatePng by remember { mutableStateOf<PrivateImageRequest?>(null) }
+        var readyPrivatePng by remember { mutableStateOf<PrivateImageSelection?>(null) }
+        var privateSeed by remember { mutableStateOf("") }
         var readingQr by remember { mutableStateOf(false) }
         fun invalidateCard() {
             cardRevision++
+            readyPrivatePng = null
+            privateSeed = ""
             cardPreview = null
             pinConfirmed = false
         }
         val choosePairQr = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
             val revision = pendingQr
+            val privateRequest = pendingPrivatePng
             pendingQr = null
-            if (uri != null && pairingOpen && revision != null && revision == cardRevision) {
+            pendingPrivatePng = null
+            if (privateRequest != null) {
+                if (uri != null && pairingOpen && !privatePairOpen && cardRevision == privateRequest.revision &&
+                    TransferService.sessions.value === privateRequest.engine) {
+                    // The ActivityResult can arrive before onResume. Keep only this selected URI until resumed.
+                    readyPrivatePng = PrivateImageSelection(privateRequest, uri)
+                }
+            } else if (uri != null && pairingOpen && revision != null && revision == cardRevision) {
                 readingQr = true
                 scope.launch {
                     try {
@@ -345,6 +362,41 @@ class MainActivity : ComponentActivity() {
                     } finally {
                         readingQr = false
                     }
+                }
+            }
+        }
+
+        LaunchedEffect(readyPrivatePng, privatePairResumed) {
+            val selected = readyPrivatePng ?: return@LaunchedEffect
+            if (!privatePairResumed) return@LaunchedEffect
+            readyPrivatePng = null
+            val routedEpoch = privatePairEpoch
+            fun current() = privatePairResumed && routedEpoch == privatePairEpoch &&
+                pairingOpen && !privatePairOpen && cardRevision == selected.request.revision &&
+                TransferService.sessions.value === selected.request.engine
+            if (!current()) return@LaunchedEffect
+            readingQr = true
+            scope.launch {
+                try {
+                    val raw = withContext(Dispatchers.IO) {
+                        val candidate = readPairQr(selected.uri).trim()
+                        require(candidate.length in 1..1024)
+                        val local = JSONObject(Bindings.inspectPrivatePairCard(candidate))
+                        require(Instant.now().isBefore(Instant.parse(local.getString("expires_at"))))
+                        candidate
+                    }
+                    if (current()) {
+                        scannerOpen = false
+                        privateSeed = raw
+                        privatePairOpen = true
+                        notice = ""
+                    }
+                } catch (error: kotlinx.coroutines.CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    if (current()) notice = "Could not read this private pairing QR. Choose the original PNG or paste card text."
+                } finally {
+                    readingQr = false
                 }
             }
         }
@@ -895,7 +947,8 @@ class MainActivity : ComponentActivity() {
                 pairingOpen = !pairingOpen
             }) { Text(if (pairingOpen) "Hide pairing" else "Pair a device") }
             if (pairingOpen) {
-            TextButton(enabled = !busy && !readingQr && pendingQr == null && listening && privatePairResumed,
+            TextButton(enabled = !busy && !readingQr && pendingQr == null && pendingPrivatePng == null &&
+                readyPrivatePng == null && listening && privatePairResumed,
                 onClick = {
                     if (privatePairOpen) closePrivatePairing?.invoke()
                     invalidateCard()
@@ -907,6 +960,7 @@ class MainActivity : ComponentActivity() {
                     key(active) {
                         PrivatePairingPanel(
                             engine = active,
+                            initialDraft = privateSeed,
                             isCurrent = {
                                 privatePairResumed && privatePairOpen && pairingOpen &&
                                     TransferService.sessions.value === active
@@ -924,10 +978,25 @@ class MainActivity : ComponentActivity() {
                                 privatePairOpen = false
                             },
                         )
+                        SideEffect { if (privateSeed.isNotEmpty()) privateSeed = "" }
                     }
                 }
             } else {
-            TextButton(enabled=!busy && !readingQr && pendingQr == null, onClick={
+            TextButton(enabled = !busy && !readingQr && pendingQr == null && pendingPrivatePng == null &&
+                readyPrivatePng == null && listening && privatePairResumed && !scannerOpen, onClick = {
+                val active = TransferService.sessions.value ?: return@TextButton
+                invalidateCard()
+                notice = ""
+                pendingPrivatePng = PrivateImageRequest(active, cardRevision)
+                try {
+                    choosePairQr.launch("image/png")
+                } catch (_: android.content.ActivityNotFoundException) {
+                    pendingPrivatePng = null
+                    notice = "No image picker is available. Paste the private pairing card text instead."
+                }
+            }) { Text("Choose private QR PNG") }
+            TextButton(enabled=!busy && !readingQr && pendingQr == null && pendingPrivatePng == null &&
+                readyPrivatePng == null, onClick={
                 invalidateCard()
                 pairCardText = ""
                 peer = ""
@@ -942,7 +1011,8 @@ class MainActivity : ComponentActivity() {
                     notice = "No image picker is available. Paste the pairing card text instead."
                 }
             }) { Text(if (readingQr) "Reading QR image…" else "Choose QR image") }
-            TextButton(enabled = !busy && !readingQr && pendingQr == null, onClick = {
+            TextButton(enabled = !busy && !readingQr && pendingQr == null && pendingPrivatePng == null &&
+                readyPrivatePng == null, onClick = {
                 if (scannerOpen) {
                     scannerOpen = false
                 } else {

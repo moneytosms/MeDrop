@@ -59,7 +59,7 @@ final class PairQrImageHostTest {
         Arrays.fill(pixels, 0xffffffff);
         reject(ReaderException.class, () -> PairQrImage.decode(dim[0], dim[1], pixels));
         reject(IllegalArgumentException.class, () -> PairQrImage.decode(dim[0], dim[1], new int[1]));
-        System.out.println("Android QR JVM checks passed (live Go export, camera Y-plane frames, limits, malformed input and no-QR)");
+        System.out.println("Android QR JVM checks passed (Go fixture, camera Y-plane frames, limits, malformed input and no-QR)");
     }
 
     private static void reject(Class<? extends Exception> expected, Checked action) throws Exception {

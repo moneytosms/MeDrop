@@ -25,3 +25,6 @@ javac --release 17 -cp "$jar" -d "$d" mobile/android/PairQrImageHostTest.java \
     mobile/android/app/src/main/java/dev/deviceshare/android/PairQrImage.java \
     mobile/android/app/src/main/java/dev/deviceshare/android/PairQrFrame.java
 java -Djava.awt.headless=true -cp "$d:$jar" dev.deviceshare.android.PairQrImageHostTest "$d/card.png" "$d/card.txt"
+# No private listener or trust state is used for the v3 decoder fixture.
+go run ./mobile/android/testdata/privateqr "$d"
+java -Djava.awt.headless=true -cp "$d:$jar" dev.deviceshare.android.PairQrImageHostTest "$d/private.png" "$d/private.txt"

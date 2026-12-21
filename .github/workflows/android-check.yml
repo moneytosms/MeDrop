@@ -72,3 +72,12 @@ jobs:
           set -euo pipefail
           ./mobile/build-android.sh
           ./mobile/android/verify-apk.sh mobile/android/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Verify Android QR host decoder with legacy and private cards
+        shell: bash
+        run: |
+          set -euo pipefail
+          jar=$(find "$HOME/.gradle/caches/modules-2/files-2.1/com.google.zxing/core/3.5.4" \
+            -name core-3.5.4.jar -type f -print -quit)
+          test -n "$jar"
+          ./mobile/android/check-qr-host.sh "$jar"

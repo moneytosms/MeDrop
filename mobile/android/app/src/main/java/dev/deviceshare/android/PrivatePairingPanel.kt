@@ -25,6 +25,7 @@ private fun readPrivateIdentity(json: JSONObject, deadline: Instant) =
 @Composable
 internal fun PrivatePairingPanel(
     engine: Session,
+    initialDraft: String,
     isCurrent: () -> Boolean,
     registerCleanup: ((() -> Unit)?) -> Unit,
     onReview: (String, String, String) -> Unit,
@@ -36,8 +37,10 @@ internal fun PrivatePairingPanel(
     var disposed by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf("") }
-    var draft by remember { mutableStateOf("") }
+    var message by remember {
+        mutableStateOf(if (initialDraft.isNotBlank()) "Private card read locally. Select Inspect to review it." else "")
+    }
+    var draft by remember { mutableStateOf(initialDraft) }
     var localPin by remember(engine) { mutableStateOf("") }
     var preview by remember { mutableStateOf<PrivateIdentity?>(null) }
     var offer by remember { mutableStateOf<PrivateOffer?>(null) }
