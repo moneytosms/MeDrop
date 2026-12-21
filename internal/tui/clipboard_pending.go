@@ -1,0 +1,231 @@
+package tui
+
+import (
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"deviceshare/internal/client"
+	tea "github.com/charmbracelet/bubbletea"
+)
+
+const clipboardPendingMode = "Check or decline a clipboard offer"
+const clipboardPendingUnknown = "No pending offer could be confirmed."
+
+type clipboardPendingState struct {
+	phase, message string
+	peers          []syncDraftPeer
+	index          int
+	offer          *client.PendingClipboardOffer
+	ctx            context.Context
+	cancel         context.CancelFunc
+}
+
+type clipboardPendingMessage struct {
+	id       int
+	phase    string
+	peers    []syncDraftPeer
+	offer    *client.PendingClipboardOffer
+	declined bool
+}
+
+func (m screen) openClipboardPending() (screen, tea.Cmd) {
+	m.mode, m.choices = clipboardPendingMode, nil
+	ctx, cancel := context.WithCancel(m.ctx)
+	m.clipboardPending = clipboardPendingState{phase: "loading", ctx: ctx, cancel: cancel}
+	m.request++
+	id, state := m.request, m.state
+	return m, func() tea.Msg {
+		c, stop := context.WithTimeout(ctx, 4*time.Second)
+		defer stop()
+		raw, err := client.Call(c, state, http.MethodGet, "peers", nil)
+		var rows []syncDraftPeer
+		msg := clipboardPendingMessage{id: id, phase: "loading"}
+		if err != nil || !utf8.Valid(raw) || json.Unmarshal(raw, &rows) != nil {
+			return msg
+		}
+		seen := map[string]bool{}
+		for _, p := range rows {
+			if p.Name == "" || len(p.Name) > 100 || seen[p.Name] || len(p.Pin) != 64 || strings.ToLower(p.Pin) != p.Pin {
+				return msg
+			}
+			if _, err := hex.DecodeString(p.Pin); err != nil {
+				return msg
+			}
+			seen[p.Name] = true
+		}
+		msg.peers = rows
+		return msg
+	}
+}
+
+func (m screen) onClipboardPending(msg clipboardPendingMessage) screen {
+	d := &m.clipboardPending
+	if m.mode != clipboardPendingMode || m.request != msg.id || d.phase != msg.phase {
+		return m
+	}
+	switch msg.phase {
+	case "loading":
+		if len(msg.peers) > 0 {
+			d.phase, d.peers = "choose", msg.peers
+		} else {
+			d.phase, d.message = "result", "No eligible paired devices could be confirmed."
+		}
+	case "checking":
+		if msg.offer != nil {
+			d.phase, d.offer = "review", msg.offer
+		} else {
+			d.phase, d.message = "result", clipboardPendingUnknown
+		}
+	case "declining":
+		d.phase, d.offer = "result", nil
+		if msg.declined {
+			d.message = "Declined the checked clipboard offer."
+		} else {
+			d.message = "Decline was not confirmed. No pull was attempted."
+		}
+	}
+	return m
+}
+
+// Render the entire reviewed identity or don't allow the action. Quoted ASCII
+// can wrap safely, without terminal escapes or hiding any fingerprint digits.
+func (m screen) clipboardPendingIdentity() ([]string, bool) {
+	d := m.clipboardPending
+	if d.index < 0 || d.index >= len(d.peers) || m.width < 42 || m.height < 10 {
+		return nil, false
+	}
+	p := d.peers[d.index]
+	label := strconv.QuoteToASCII(p.Name)
+	if d.offer != nil {
+		label = d.offer.PeerLabel()
+		if label == "" {
+			return nil, false
+		}
+	}
+	width := m.width - 2
+	out := []string{}
+	for _, value := range []string{"Paired device: " + label, "Fingerprint: " + p.Pin} {
+		for len(value) > width {
+			out = append(out, value[:width])
+			value = value[width:]
+		}
+		out = append(out, value)
+	}
+	return out, len(out)+8 <= m.height
+}
+
+func (m screen) clipboardPendingKey(k tea.KeyMsg) (screen, tea.Cmd) {
+	d := &m.clipboardPending
+	if k.Paste {
+		return m, nil
+	}
+	switch k.String() {
+	case "esc", "ctrl+c":
+		if d.cancel != nil {
+			d.cancel()
+		}
+		m.request++
+		m.clipboardPending = clipboardPendingState{}
+		m.mode, m.title, m.body, m.page = "", "Overview", "Choose a view.", 0
+		if k.String() == "ctrl+c" {
+			return m, tea.Quit
+		}
+		return m, nil
+	}
+	switch d.phase {
+	case "choose":
+		switch k.String() {
+		case "down", "j":
+			if d.index+1 < len(d.peers) {
+				d.index++
+			}
+		case "up", "k":
+			if d.index > 0 {
+				d.index--
+			}
+		case "enter":
+			if _, fits := m.clipboardPendingIdentity(); fits {
+				d.phase = "check"
+			}
+		}
+	case "check":
+		if k.String() == "n" {
+			d.phase = "choose"
+			return m, nil
+		}
+		if k.String() == "enter" {
+			if _, fits := m.clipboardPendingIdentity(); !fits {
+				return m, nil
+			}
+			d.phase = "checking"
+			m.request++
+			id, ctx, state, p := m.request, d.ctx, m.state, d.peers[d.index]
+			return m, func() tea.Msg {
+				c, stop := context.WithTimeout(ctx, 8*time.Second)
+				defer stop()
+				return clipboardPendingMessage{id: id, phase: "checking", offer: client.CheckClipboardPendingPinned(c, state, p.Name, p.Pin)}
+			}
+		}
+	case "review":
+		if k.String() == "n" || k.String() == "enter" {
+			d.offer = nil
+			d.phase, d.message = "result", "Canceled. No clipboard content was pulled."
+			return m, nil
+		}
+		if k.Type == tea.KeyRunes && len(k.Runes) == 1 && k.Runes[0] == 'y' {
+			if _, fits := m.clipboardPendingIdentity(); !fits || d.offer == nil {
+				return m, nil
+			}
+			offer := d.offer
+			d.offer, d.phase = nil, "declining"
+			m.request++
+			id, ctx := m.request, d.ctx
+			return m, func() tea.Msg {
+				c, stop := context.WithTimeout(ctx, 8*time.Second)
+				defer stop()
+				return clipboardPendingMessage{id: id, phase: "declining", declined: offer.Decline(c)}
+			}
+		}
+	}
+	return m, nil
+}
+
+func (m screen) clipboardPendingView() string {
+	d := m.clipboardPending
+	var b strings.Builder
+	b.WriteString(m.fit(clipboardPendingMode) + "\n\n")
+	switch d.phase {
+	case "loading":
+		b.WriteString("Reading paired devices...\n")
+	case "checking":
+		b.WriteString("Checking only for a pending offer...\n")
+	case "declining":
+		b.WriteString("Waiting for decline confirmation...\n")
+	case "result":
+		b.WriteString(m.fit(d.message) + "\n")
+	case "choose", "check", "review":
+		if identity, fits := m.clipboardPendingIdentity(); fits {
+			for _, line := range identity {
+				b.WriteString(line + "\n")
+			}
+			switch d.phase {
+			case "choose":
+				b.WriteString("\n↑/↓ Choose a peer  Enter Review\n")
+			case "check":
+				b.WriteString("\nNo content will be read.\nEnter Check now  n Back\n")
+			case "review":
+				b.WriteString("\nPending offer confirmed for this peer.\ny Decline only this offer  n Cancel\n")
+			}
+		} else {
+			b.WriteString("Enlarge terminal to review the peer.\n")
+		}
+	}
+	b.WriteString(m.fit("Esc Close") + "\n")
+	return b.String()
+}

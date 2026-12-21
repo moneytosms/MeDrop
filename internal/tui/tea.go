@@ -47,6 +47,7 @@ type screen struct {
 	revokeGrant        grantRevokeState
 	clipboardPolicy    clipboardPolicyViewState
 	clipboardPull      clipboardPullState
+	clipboardPending   clipboardPendingState
 	fileApproval       fileApproval
 	historySetting     clipboardHistorySettingState
 	retention          retentionState
@@ -218,6 +219,8 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case syncPauseReply:
 		return m.onSyncPause(x), nil
+	case clipboardPendingMessage:
+		return m.onClipboardPending(x), nil
 	case clipboardPullReply:
 		return m.onClipboardPull(x), nil
 	case clipboardPolicyReply:
@@ -304,6 +307,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.mode == grantRevokeMode {
 			return m.grantRevokeKey(x)
+		}
+		if m.mode == clipboardPendingMode {
+			return m.clipboardPendingKey(x)
 		}
 		if m.mode == clipboardPullMode {
 			return m.clipboardPullKey(x)
@@ -565,6 +571,10 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.loadClipboardFileRequests()
 		case "L":
 			return m.openClipboardPull()
+		case "O":
+			if !x.Paste {
+				return m.openClipboardPending()
+			}
 		case "J":
 			return m.loadTransferHistory()
 		case "down", "j":
@@ -628,6 +638,9 @@ func (m screen) View() string {
 	}
 	if m.mode == grantRevokeMode {
 		return m.grantRevokeView()
+	}
+	if m.mode == clipboardPendingMode {
+		return m.clipboardPendingView()
 	}
 	if m.mode == clipboardPullMode {
 		return m.clipboardPullView()
@@ -805,6 +818,7 @@ func (m screen) View() string {
 	line("n Networks  S Settings  g Sync overview  s Status")
 	line("H Clipboard history  C Clipboard policy")
 	line("L Receive a clipboard offer  F File requests")
+	line("O Check or decline a pending clipboard offer")
 	line("J Recent transfers")
 	line("j/k Scroll  x Quit")
 	return w.String()

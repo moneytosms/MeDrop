@@ -64,6 +64,7 @@ func validPulledClipboard(reply clipboardReply, acceptPNG bool, capBytes int) bo
 // Caller holds d.mu. Replacement and expiration never reach the OS clipboard.
 func (d *daemon) armClipboardOfferLocked(o *clipboardOffer) {
 	d.clearClipboardOffer()
+	o.pendingGeneration = random()
 	d.clipboardOffer = o
 	o.timer = time.AfterFunc(time.Until(o.expires), func() {
 		d.mu.Lock()

@@ -4,6 +4,8 @@ import "errors"
 
 const receiveUsage = `usage: receive [inbox] | receive read TRANSFER_KEY | receive save TRANSFER_KEY DESTINATION
        receive accept PEER [--save-png DESTINATION | --copy]
+       receive pending PEER | receive decline PEER
+Pending checks only; decline requires an interactive confirmation.
 Shows the inbox or explicitly pulls a clipboard offer. Only --copy writes the system clipboard.
 Copy requires Linux Wayland and wl-copy, and writes text, HTML source or URLs as literal plain text.
 Saving uses a new file only. Reading an inbox message prints text to stdout.`
