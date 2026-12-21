@@ -42,7 +42,7 @@ func run(ctx context.Context, args []string) error {
 	state := f.String("state", filepath.Join(config, "device-share"), "daemon state directory")
 	machine := f.Bool("json", false, "compact JSON output")
 	f.Usage = func() {
-		fmt.Fprintln(f.Output(), "share [--state PATH] [--json] status|devices|peers|trust|peer-book|discover|inbox|queue|pair|revoke|send|send-group|text|clip|stop|tui|share|sync|scp|rsync|doctor|version|completion|sync-grants|watch|networks|config")
+		fmt.Fprintln(f.Output(), "share [--state PATH] [--json] status|devices|peers|trust|peer-book|discover|inbox|receive|queue|pair|revoke|send|send-group|text|clip|stop|tui|share|sync|scp|rsync|doctor|version|completion|sync-grants|watch|networks|config")
 		f.PrintDefaults()
 	}
 	if e = f.Parse(args); e != nil {
@@ -62,6 +62,16 @@ func run(ctx context.Context, args []string) error {
 			return err
 		}
 		a, e = trustCommand(a[1:])
+		if e != nil {
+			return e
+		}
+	}
+	if a[0] == "receive" {
+		if len(a) == 2 && (a[1] == "--help" || a[1] == "-h") {
+			_, err := fmt.Fprintln(os.Stdout, receiveUsage)
+			return err
+		}
+		a, e = receiveCommand(a[1:])
 		if e != nil {
 			return e
 		}
