@@ -477,6 +477,12 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.selectFrom("queue actions")
 		case "g":
 			return m.loadSyncReview()
+		case "r":
+			if m.title == syncReviewTitle && !x.Paste {
+				m, cmd := m.openSyncDraft()
+				m.syncDraft.receiptLookup = true
+				return m, cmd
+			}
 		case "R":
 			if m.title == syncReviewTitle {
 				return m.openGrantRevoke()
@@ -761,6 +767,7 @@ func (m screen) View() string {
 	}
 	if m.title == syncReviewTitle {
 		line("D Check one new file")
+		line("r Check create result")
 		if reviewedCreateAvailable() {
 			line("A Review and create one file")
 		}

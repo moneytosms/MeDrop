@@ -27,6 +27,9 @@ type syncDraftPeer struct {
 	Pin  string `json:"fingerprint"`
 }
 type syncDraft struct {
+	receiptLookup                bool
+	receiptID                    string
+	receiptCancel                context.CancelFunc
 	pausedWatch                  bool
 	oneCreate                    bool
 	applyCreate                  *applyCreateDraft
@@ -117,6 +120,9 @@ func (m screen) onSyncDraft(r syncDraftResult) screen {
 }
 
 func (m screen) syncDraftKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.syncDraft.receiptLookup {
+		return m.createReceiptKey(key)
+	}
 	if m.syncDraft.phase == "batch-applying" && !key.Paste &&
 		(key.Type == tea.KeyCtrlC || key.Type == tea.KeyEsc) {
 		return m.stopPreviewBatch(), nil
@@ -228,6 +234,9 @@ func (m screen) syncDraftKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 func (m screen) syncDraftView() string {
 	d := m.syncDraft
+	if d.receiptLookup {
+		return m.createReceiptView()
+	}
 	if d.oneCreate {
 		return m.oneCreateView()
 	}
