@@ -256,7 +256,7 @@ const maxUpload = 64 << 20
 
 func registerUpload(mux *http.ServeMux, dir *os.Root, route, host string, deadline time.Time) {
 	occupied := make(chan struct{}, 1)
-	finished := false
+	var finished atomic.Bool
 	mux.HandleFunc(route, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		// no-referrer can serialize Origin as null for browser form POSTs.
@@ -271,6 +271,10 @@ func registerUpload(mux *http.ServeMux, dir *os.Root, route, host string, deadli
 		}
 		switch r.Method {
 		case "GET":
+			if finished.Load() {
+				renderUploadResult(w, deadline, http.StatusGone, "used")
+				return
+			}
 			renderPage(w, true, "", 0, deadline)
 		case "POST":
 			if val := r.Header.Get("Origin"); val != "" {
@@ -287,8 +291,12 @@ func registerUpload(mux *http.ServeMux, dir *os.Root, route, host string, deadli
 				http.Error(w, "upload busy", http.StatusTooManyRequests)
 				return
 			}
-			if finished {
-				http.Error(w, "upload already used", http.StatusGone)
+			if finished.Load() {
+				if wantsUploadHTML(r) {
+					renderUploadResult(w, deadline, http.StatusGone, "used")
+				} else {
+					http.Error(w, "upload already used", http.StatusGone)
+				}
 				return
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, maxUpload+(8<<10))
@@ -345,8 +353,12 @@ func registerUpload(mux *http.ServeMux, dir *os.Root, route, host string, deadli
 				http.Error(w, "cannot publish upload", http.StatusInternalServerError)
 				return
 			}
+			finished.Store(true)
+			if wantsUploadHTML(r) {
+				renderUploadResult(w, deadline, http.StatusCreated, "received")
+				return
+			}
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-			finished = true
 			w.WriteHeader(http.StatusCreated)
 			io.WriteString(w, "File received.\n")
 		default:
