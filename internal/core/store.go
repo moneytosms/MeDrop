@@ -168,6 +168,7 @@ func (s *sqliteStore) ensureSchema() error {
 		`CREATE TABLE IF NOT EXISTS watches (id TEXT PRIMARY KEY, payload BLOB NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS peer_book (id INTEGER PRIMARY KEY, payload BLOB NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS config (id INTEGER PRIMARY KEY, payload BLOB NOT NULL)`,
+		clipboardHistorySchema,
 	}
 	for _, statement := range statements {
 		if _, err = tx.Exec(statement); err != nil {
@@ -518,6 +519,14 @@ func (s *sqliteStore) saveLocked(data db) error {
 	if err = syncAllTables(tx, s.cache, rows); err != nil {
 		return err
 	}
+	if !bytes.Equal(s.cache.config, rows.config) {
+		cfg := cloneConfig(data.Config)
+		normalizeConfig(&cfg)
+		if err := trimClipboardHistory(context.Background(), tx, cfg.Clipboard, time.Now()); err != nil {
+			return err
+		}
+	}
+
 	if _, err = tx.Exec(`INSERT INTO meta (key, value) VALUES ('initialized', '1') ON CONFLICT(key) DO UPDATE SET value = excluded.value`); err != nil {
 		return err
 	}

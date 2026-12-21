@@ -178,6 +178,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch x := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = x.Width, x.Height
+		if m.title == networkTitle {
+			m.page = min(m.page, len(m.scrollLines())-1)
+		}
 		return m, nil
 	case trustReply:
 		if x.id == m.request && m.mode == "trust" {
@@ -381,7 +384,14 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.selectFrom("queue actions")
 		case "g":
 			return m.load("sync/grants")
-		case "x", "esc", "ctrl+c":
+		case "esc":
+			if m.title == networkTitle {
+				m.request++
+				m.title, m.body, m.page = "Overview", "Choose a view.", 0
+				return m, nil
+			}
+			return m, tea.Quit
+		case "x", "ctrl+c":
 			return m, tea.Quit
 		case "p":
 			m.target = choice{}
@@ -394,8 +404,10 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.selectFrom("queue")
 		case "s":
 			return m.load("status")
+		case "n":
+			return m.loadNetworks()
 		case "down", "j":
-			if m.page+1 < len(strings.Split(m.body, "\n")) {
+			if m.page+1 < len(m.scrollLines()) {
 				m.page++
 			}
 		case "up", "k":
@@ -544,18 +556,26 @@ func (m screen) View() string {
 		line("j/k navigate  esc back")
 		return w.String()
 	}
-	lines := strings.Split(m.body, "\n")
-	end := min(len(lines), m.page+18)
+	lines := m.scrollLines()
+	start := min(m.page, max(0, len(lines)-1))
+	end := min(len(lines), start+18)
 	if m.height > 0 {
-		end = min(end, m.page+max(1, m.height-7))
+		end = min(end, start+max(1, m.height-7))
 	}
-	for _, s := range lines[min(m.page, end):end] {
+	for _, s := range lines[start:end] {
 		line(s)
 	}
 	line("")
+	if m.title == networkTitle {
+		line("n Refresh")
+		line("j/k Scroll")
+		line("esc Back  x Quit")
+		return w.String()
+	}
 	line("p Devices  f Send  i Inbox  q Queue")
 	line("P Pair  T Trust  Q Queue actions  I Inbox details")
-	line("g Sync grants  s Status  j/k Scroll  x Quit")
+	line("n Networks  g Sync grants  s Status")
+	line("j/k Scroll  x Quit")
 	return w.String()
 }
 func Terminal(ctx context.Context, state string, in *os.File, out io.Writer) error {

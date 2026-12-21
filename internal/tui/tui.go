@@ -14,7 +14,7 @@ import (
 
 func Run(ctx context.Context, state string, in io.Reader, out io.Writer) error {
 	s := bufio.NewScanner(in)
-	fmt.Fprintln(out, "Device sharing  |  p peers  i inbox  q queue  s status  x exit\n       send PEER PATH   text PEER MESSAGE")
+	fmt.Fprintln(out, "Device sharing  |  p peers  i inbox  q queue  s status  n networks  x exit\n       send PEER PATH   text PEER MESSAGE")
 	for {
 		fmt.Fprint(out, "> ")
 		if !s.Scan() {
@@ -48,6 +48,9 @@ func Run(ctx context.Context, state string, in io.Reader, out io.Writer) error {
 			route = "queue"
 		case "s":
 			route = "status"
+		case "n":
+			fmt.Fprintln(out, formatNetworkReport(client.InspectNetworks(ctx, state)))
+			continue
 		case "x":
 			return nil
 		default:

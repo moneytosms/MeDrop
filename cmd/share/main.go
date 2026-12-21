@@ -42,7 +42,7 @@ func run(ctx context.Context, args []string) error {
 	state := f.String("state", filepath.Join(config, "device-share"), "daemon state directory")
 	machine := f.Bool("json", false, "compact JSON output")
 	f.Usage = func() {
-		fmt.Fprintln(f.Output(), "share [--state PATH] [--json] status|devices|peers|peer-book|discover|inbox|queue|pair|revoke|send|send-group|text|clip|stop|tui|share|sync|scp|rsync|doctor|version|completion|sync-grants|watch|networks|config")
+		fmt.Fprintln(f.Output(), "share [--state PATH] [--json] status|devices|peers|trust|peer-book|discover|inbox|queue|pair|revoke|send|send-group|text|clip|stop|tui|share|sync|scp|rsync|doctor|version|completion|sync-grants|watch|networks|config")
 		f.PrintDefaults()
 	}
 	if e = f.Parse(args); e != nil {
@@ -55,6 +55,16 @@ func run(ctx context.Context, args []string) error {
 	if len(a) == 0 {
 		f.Usage()
 		return nil
+	}
+	if a[0] == "trust" {
+		if len(a) == 1 || len(a) == 2 && (a[1] == "-h" || a[1] == "--help" || a[1] == "help") {
+			_, err := fmt.Fprintln(os.Stdout, trustUsage)
+			return err
+		}
+		a, e = trustCommand(a[1:])
+		if e != nil {
+			return e
+		}
 	}
 	cmd := a[0]
 	m := "GET"
@@ -78,16 +88,7 @@ func run(ctx context.Context, args []string) error {
 		if len(a) != 1 {
 			return errors.New("usage: doctor")
 		}
-		diagnosticCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		defer cancel()
-		_, statusErr := client.Call(diagnosticCtx, *state, "GET", "status", nil)
-		support := map[string]bool{}
-		for _, tool := range []string{"scp", "rsync", "wl-paste", "xclip", "pbpaste", "powershell.exe"} {
-			_, err := exec.LookPath(tool)
-			support[tool] = err == nil
-		}
-		return json.NewEncoder(os.Stdout).Encode(map[string]any{"state_dir": *state, "daemon_reachable": statusErr == nil, "optional_tools": support, "os": runtime.GOOS, "arch": runtime.GOARCH})
-
+		return doctor(ctx, *state, os.Stdout)
 	case "discover":
 		if len(a) != 1 {
 			return errors.New("usage: discover")
@@ -339,6 +340,13 @@ func run(ctx context.Context, args []string) error {
 		m = "POST"
 		p = map[string]any{"peer": a[1], "paths": paths, "kind": "file", "include_hidden": includeHidden}
 	case "clip":
+		if len(a) == 2 && (a[1] == "--help" || a[1] == "-h") {
+			_, err := fmt.Fprintln(os.Stdout, clipUsage)
+			return err
+		}
+		if len(a) > 1 && a[1] == "offer-png" || len(a) > 3 && a[1] == "pull" {
+			return clipPNG(ctx, *state, *machine, a[1:], os.Stdout)
+		}
 		if len(a) == 3 && a[1] == "cancel" {
 			m, r, p = "POST", "clipboard/cancel", map[string]string{"offer_id": a[2]}
 			break
