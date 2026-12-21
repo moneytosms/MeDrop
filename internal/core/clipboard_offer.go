@@ -25,6 +25,7 @@ const clipboardLease = 60 * time.Second
 type clipboardOffer struct {
 	autoGeneration      uint64
 	id, peer, pin, text string
+	pendingGeneration   string
 	meta                clipboard.Metadata
 	png                 []byte
 	fileRef             *clipboardFileRef
