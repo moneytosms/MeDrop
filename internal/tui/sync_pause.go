@@ -44,7 +44,7 @@ func (m screen) loadSyncPause(id, action string) (screen, tea.Cmd) {
 	return m, func() tea.Msg {
 		reply := syncPauseReply{id: request, selected: id}
 		posted := false
-		if id != "" && (action == "pause" || action == "resume") {
+		if id != "" && (action == "pause" || action == "resume" || action == "remove") {
 			c, cancel := context.WithTimeout(ctx, 3*time.Second)
 			_, err := client.Call(c, state, http.MethodPost, "sync/watches", map[string]string{"action": action, "id": id})
 			cancel()
@@ -62,12 +62,17 @@ func (m screen) loadSyncPause(id, action string) (screen, tea.Cmd) {
 			return reply
 		}
 		sort.Slice(reply.rows, func(i, j int) bool { return reply.rows[i].ID < reply.rows[j].ID })
+		found := false
 		for i, row := range reply.rows {
 			if row.ID == "" || i > 0 && row.ID == reply.rows[i-1].ID {
 				reply.rows, reply.notice = nil, "Watch list unavailable."
 				return reply
 			}
-			if posted && row.ID == id {
+			if row.ID != id {
+				continue
+			}
+			found = true
+			if posted {
 				if action == "pause" && row.Paused {
 					reply.notice = "Watch is paused."
 				}
@@ -75,6 +80,9 @@ func (m screen) loadSyncPause(id, action string) (screen, tea.Cmd) {
 					reply.notice = "Watch is scheduled again."
 				}
 			}
+		}
+		if posted && action == "remove" && !found {
+			reply.notice = "Watch schedule removed. Files already synced are unchanged."
 		}
 		return reply
 	}
@@ -130,6 +138,10 @@ func (m screen) syncPauseKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if rows, index := m.syncPause.rows, m.syncPause.index; index < len(rows) && rows[index].Paused {
 			m.syncPause.pending, m.syncPause.action = rows[index].ID, "resume"
 		}
+	case "D":
+		if rows, index := m.syncPause.rows, m.syncPause.index; index < len(rows) {
+			m.syncPause.pending, m.syncPause.action = rows[index].ID, "remove"
+		}
 	}
 	return m, nil
 }
@@ -160,6 +172,10 @@ func (m screen) syncPauseView() string {
 				if row.Delete {
 					line("This watch can request deletions.")
 				}
+			} else if m.syncPause.action == "remove" {
+				line("Stop scheduling this watch?")
+				line("May stop an active sync.")
+				line("Files already synced stay as they are.")
 			} else {
 				line("May stop an active sync.")
 			}
@@ -171,6 +187,7 @@ func (m screen) syncPauseView() string {
 		} else {
 			line("u Resume")
 		}
+		line("D Stop scheduling")
 	} else if m.syncPause.notice == "" {
 		line("No outgoing watches.")
 	}
