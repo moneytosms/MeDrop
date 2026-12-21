@@ -34,6 +34,9 @@ type syncDraft struct {
 	createPage                   int
 	previewLines                 []string
 	previewPage                  int
+	previewPickIndex             int
+	previewCandidates            []syncPreviewCandidate
+	previewSource                string
 	peers                        []syncDraftPeer
 	index                        int
 	phase, grant, source, notice string
@@ -43,6 +46,7 @@ type syncDraftResult struct {
 	peers        []syncDraftPeer
 	notice       string
 	previewLines []string
+	candidates   []syncPreviewCandidate
 }
 
 func (m screen) openSyncDraft() (screen, tea.Cmd) {
@@ -83,14 +87,14 @@ func (m screen) runSyncDraft() (screen, tea.Cmd) {
 	p := d.peers[d.index]
 	m.request++
 	id, ctx, state := m.request, m.ctx, m.state
-	m.syncDraft.phase, m.syncDraft.notice = "working", ""
+	m.syncDraft.phase, m.syncDraft.notice, m.syncDraft.previewSource = "working", "", source
 	return m, func() tea.Msg {
 		raw, err := client.Call(ctx, state, http.MethodPost, "sync", map[string]any{"peer": p.Name, "target_fingerprint": p.Pin, "grant": d.grant, "source": source, "dry_run": true})
 		if err != nil {
 			return syncDraftResult{id: id, notice: syncPreviewUnavailable}
 		}
-		lines, notice := formatSyncPreview(raw)
-		return syncDraftResult{id: id, notice: notice, previewLines: lines}
+		lines, notice, candidates := decodeSyncPreview(raw)
+		return syncDraftResult{id: id, notice: notice, previewLines: lines, candidates: candidates}
 	}
 }
 
@@ -107,6 +111,7 @@ func (m screen) onSyncDraft(r syncDraftResult) screen {
 	}
 	m.syncDraft.phase, m.syncDraft.notice, m.syncDraft.createPage = "result", r.notice, 0
 	m.syncDraft.previewLines, m.syncDraft.previewPage = r.previewLines, 0
+	m.syncDraft.previewCandidates, m.syncDraft.previewPickIndex = r.candidates, 0
 	return m
 }
 
@@ -116,6 +121,10 @@ func (m screen) syncDraftKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, tea.Quit
 	}
 	if key.String() == "esc" {
+		if m.syncDraft.phase == "preview-pick" && !key.Paste {
+			m.syncDraft.phase = "result"
+			return m, nil
+		}
 		if m.syncDraft.applyCreate != nil && m.syncDraft.phase == "applying" {
 			return m, nil
 		}
@@ -182,7 +191,13 @@ func (m screen) syncDraftKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 				*field += add
 			}
 		}
+	case "preview-pick":
+		return m.syncPreviewPickKey(key), nil
 	case "result":
+		if !key.Paste && key.Type == tea.KeyRunes && string(key.Runes) == "p" && m.previewCanPick() && m.applyCreateFits() {
+			m.syncDraft.phase, m.syncDraft.previewPickIndex = "preview-pick", 0
+			return m, nil
+		}
 		return m.syncPreviewScroll(key), nil
 	case "confirm":
 		if key.String() == "y" {
@@ -202,6 +217,9 @@ func (m screen) syncDraftView() string {
 	d := m.syncDraft
 	if d.oneCreate {
 		return m.oneCreateView()
+	}
+	if d.phase == "preview-pick" {
+		return m.syncPreviewPickView()
 	}
 	if d.phase == "result" && len(d.previewLines) > 0 {
 		return m.syncPreviewView()

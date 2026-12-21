@@ -19,7 +19,7 @@ func TestSyncPreviewRowsBoundAndEscapeUntrustedNames(t *testing.T) {
 		files = append(files, map[string]any{"path": fmt.Sprintf("file%d", i), "status": "unchanged", "bytes": 0})
 	}
 	in, _ := json.Marshal(map[string]any{"files": files, "bytes": 56})
-	lines, notice := formatSyncPreview(in)
+	lines, notice, _ := decodeSyncPreview(in)
 	joined := strings.Join(lines, "\n")
 	for _, want := range []string{fmt.Sprintf("Create 4, update 0, unchanged %d.", len(files)-4),
 		"Full-file estimate: 56 bytes.", "No files sent or deleted.",
@@ -41,7 +41,7 @@ func TestSyncPreviewRowsBoundAndEscapeUntrustedNames(t *testing.T) {
 		`{"files":[],"deleted":["secret"],"bytes":0}`,
 		`{"files":[],"error":"secret","bytes":0}`,
 	} {
-		rows, n := formatSyncPreview([]byte(invalid))
+		rows, n, _ := decodeSyncPreview([]byte(invalid))
 		if rows != nil || n != syncPreviewUnavailable {
 			t.Errorf("unexpected invalid preview: %v %q", rows, n)
 		}
