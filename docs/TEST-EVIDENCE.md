@@ -617,3 +617,46 @@ was used, and no APK was rebuilt for this CLI/browser-only change.
 The final Linux script passed Go vet/race and all user-flow regressions,
 including six-way TLS download concurrency, native transfer/resume, PTY,
 and nine Android host tests.
+
+## Wave 2 and Wave 3 follow-up verification (Dec 21–22, 2026)
+
+- [#119](https://github.com/moneytosms/MeDrop/pull/119) verified exact file
+  delivery into the selected per-peer receiving folder through a Linux
+  terminal and paired local daemons. Clearing the setting left the delivered
+  file in place. The same batch verified the Android pinned PNG/text bridge
+  with running Go sessions. Desktop history clearing passed host bridge tests
+  and Chromium tests of a production frontend using a mocked Wails bridge.
+  The installed desktop confirmation dialog was not exercised.
+- [#120](https://github.com/moneytosms/MeDrop/pull/120) added Android foreground
+  preview and explicit PNG export to a new system document. The host integrity
+  tests covered exact bytes, changed bytes, and invalid size/digest. Android
+  CI built and verified the debug APK, including Kotlin and generated bindings.
+  This does not prove actual picker interaction or export behavior.
+- [#123](https://github.com/moneytosms/MeDrop/pull/123) added the operator-guided
+  disposable emulator PNG stage for preview, cancel, exact export comparison,
+  and same-name preservation. [#126](https://github.com/moneytosms/MeDrop/pull/126)
+  added the separate optional hosted native-launch and blank-trust check.
+  The combined host suite passed 17 tests with fresh local binaries and
+  synthetic data. Neither the operator-guided emulator stage nor the hosted
+  native-launch option has been run on an emulator.
+- [#123](https://github.com/moneytosms/MeDrop/pull/123),
+  [#126](https://github.com/moneytosms/MeDrop/pull/126), and
+  [#127](https://github.com/moneytosms/MeDrop/pull/127) exercised the
+  single-name destination check through paired Linux daemon, CLI and
+  terminal UI flows. The absent-name case reported metadata without adding a
+  queue item or destination file; an existing file stayed unchanged. There
+  is no source-content verification, reservation, transfer, or reviewed Apply
+  in this check. Physical LAN/VPN and native macOS/Windows interaction are
+  not established by these Linux tests.
+
+Open acceptance: installed Android clipboard preview and document export,
+rotation or stale picker callbacks, camera, physical Android, installed
+desktop dialogs and clipboard behavior, and cross-device LAN/VPN. The
+clipboard tests do not establish provenance-safe native automatic capture.
+
+To start the narrow Android launch check, open
+[Android build checks](https://github.com/moneytosms/MeDrop/actions/workflows/android-check.yml)
+with repository workflow access and manually run the workflow on
+`main` with `native_launch` enabled. This is a separate opt-in smoke:
+a green run would verify native install/launch and that a blank pairing draft
+cannot grant trust, not clipboard export, camera, or physical-device behavior.
