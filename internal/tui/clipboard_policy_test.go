@@ -23,7 +23,7 @@ func TestClipboardPolicyIsExplicitAndNeverDisplaysPin(t *testing.T) {
 				t.Error("unexpected config request")
 			}
 			configReads.Add(1)
-			fmt.Fprint(w, `{"clipboard":{"max_payload_bytes":1048576,"excluded_apps":["hidden-config-label"]}}`)
+			fmt.Fprint(w, `{"clipboard":{"max_payload_bytes":1048576,"sync_images":true,"sync_html":false,"sync_file_refs":true,"excluded_apps":["hidden-config-label"]}}`)
 			return
 		}
 		var q map[string]string
@@ -68,7 +68,7 @@ func TestClipboardPolicyIsExplicitAndNeverDisplaysPin(t *testing.T) {
 	}
 	for _, expected := range []string{"Text or literal HTML: 64 KiB max", "HTTP(S) URL: 2 KiB max",
 		"File reference: name and size only, no file bytes", "PNG: protocol max 8 MiB", "Local PNG setting: 1 MiB",
-		"Auto text policy cap: 64 KiB", "This watcher does not read the clipboard."} {
+		"Auto text policy cap: 64 KiB", "Saved auto formats:\nImages: on\nHTML: off\nFile references: on", "This watcher does not read the clipboard."} {
 		if !strings.Contains(view, expected) {
 			t.Errorf("missing %q: %q", expected, view)
 		}
@@ -80,6 +80,10 @@ func TestClipboardPolicyIsExplicitAndNeverDisplaysPin(t *testing.T) {
 		if _, cmd := ready.Update(key(forbidden)); cmd != nil {
 			t.Fatal("unsupported policy mutation")
 		}
+	}
+	narrow, _ := ready.Update(tea.WindowSizeMsg{Width: 48, Height: 24})
+	if !strings.Contains(narrow.View(), "Saved auto formats:\nImages: on\nHTML: off\nFile references: on") {
+		t.Fatalf("terminal resize hid a format: %q", narrow.View())
 	}
 	width, _ := ready.Update(tea.WindowSizeMsg{Width: 10, Height: 8})
 	for _, line := range strings.Split(width.View(), "\n") {
@@ -96,7 +100,8 @@ func TestClipboardPolicyIsExplicitAndNeverDisplaysPin(t *testing.T) {
 	}
 	done, _ := wait.Update(act())
 	if pauses.Load() != 1 || configReads.Load() != 1 || !strings.Contains(done.View(), "Policy: paused") ||
-		!strings.Contains(done.View(), "Local PNG setting: 1 MiB") {
+		!strings.Contains(done.View(), "Local PNG setting: 1 MiB") ||
+		!strings.Contains(done.View(), "Saved auto formats:\nImages: on\nHTML: off\nFile references: on") {
 		t.Fatal(done.View())
 	}
 	if _, cmd := done.Update(key('p')); cmd != nil {
@@ -123,19 +128,23 @@ func TestClipboardPolicyWithoutDaemonIsInert(t *testing.T) {
 
 func TestClipboardPolicyKeepsStatusWhenConfigCannotSupplyLimit(t *testing.T) {
 	for _, fixture := range []struct {
-		name  string
-		code  int
-		body  string
-		limit string
+		name    string
+		code    int
+		body    string
+		limit   string
+		formats string
 	}{
-		{"older_daemon_route_missing", 404, "private error", ""},
-		{"older_daemon_clipboard_missing", 200, `{}`, ""},
-		{"stale_out_of_bounds", 200, `{"clipboard":{"max_payload_bytes":8388609}}`, ""},
-		{"malformed", 200, `{"clipboard":{"max_payload_bytes":"private value"}}`, ""},
-		{"configured_below_text_protocol_cap", 200, `{"clipboard":{"max_payload_bytes":1000}}`, "1000 bytes"},
+		{"older_daemon_route_missing", 404, "private error", "", "Saved auto formats unavailable."},
+		{"older_daemon_clipboard_missing", 200, `{}`, "", "Saved auto formats unavailable."},
+		{"stale_out_of_bounds", 200, `{"clipboard":{"max_payload_bytes":8388609}}`, "", "Saved auto formats unavailable."},
+		{"malformed", 200, `{"clipboard":{"max_payload_bytes":"private value","sync_html":false}}`, "", "Saved auto formats:\nImages: unavailable\nHTML: off\nFile references: unavailable"},
+		{"configured_below_text_protocol_cap", 200, `{"clipboard":{"max_payload_bytes":1000,"sync_images":"private malformed","sync_html":null,"sync_file_refs":false}}`, "1000 bytes", "Saved auto formats:\nImages: unavailable\nHTML: unavailable\nFile references: off"},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
 			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Authorization") != "Bearer fixture" {
+					t.Error("unexpected authorization")
+				}
 				switch r.Method + " " + r.URL.RequestURI() {
 				case "POST /v1/clipboard/auto":
 					_, _ = fmt.Fprint(w, `{"auto_sync":false,"paused":false,"target_eligible":false,"runtime":"not_implemented"}`)
@@ -160,6 +169,9 @@ func TestClipboardPolicyKeepsStatusWhenConfigCannotSupplyLimit(t *testing.T) {
 			view := ready.View()
 			if !strings.Contains(view, "Policy: off") || !strings.Contains(view, "PNG: protocol max 8 MiB") || strings.Contains(view, "private") {
 				t.Fatalf("status/manual protocol values lost: %q", view)
+			}
+			if !strings.Contains(view, fixture.formats) {
+				t.Fatalf("unexpected saved formats: %q", view)
 			}
 			if fixture.limit == "" {
 				if !strings.Contains(view, "Local size setting unavailable.") || strings.Contains(view, "Auto text policy cap:") {
