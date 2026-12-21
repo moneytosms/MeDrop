@@ -14,11 +14,13 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-const clipboardPendingMode = "Check or decline a clipboard offer"
+const clipboardPendingMode = "Check a pending clipboard offer"
 const clipboardPendingUnknown = "No pending offer could be confirmed."
 
 type clipboardPendingState struct {
 	phase, message string
+	preview        string
+	revealed       bool
 	peers          []syncDraftPeer
 	index          int
 	offer          *client.PendingClipboardOffer
@@ -32,6 +34,8 @@ type clipboardPendingMessage struct {
 	peers    []syncDraftPeer
 	offer    *client.PendingClipboardOffer
 	declined bool
+	preview  string
+	accepted bool
 }
 
 func (m screen) openClipboardPending() (screen, tea.Cmd) {
@@ -81,6 +85,12 @@ func (m screen) onClipboardPending(msg clipboardPendingMessage) screen {
 			d.phase, d.offer = "review", msg.offer
 		} else {
 			d.phase, d.message = "result", clipboardPendingUnknown
+		}
+	case "accepting":
+		if msg.accepted {
+			d.phase, d.preview, d.revealed = "accepted", msg.preview, false
+		} else {
+			d.phase, d.message = "result", "Acceptance was not confirmed. The offer may have been consumed."
 		}
 	case "declining":
 		d.phase, d.offer = "result", nil
@@ -172,7 +182,41 @@ func (m screen) clipboardPendingKey(k tea.KeyMsg) (screen, tea.Cmd) {
 				return clipboardPendingMessage{id: id, phase: "checking", offer: client.CheckClipboardPendingPinned(c, state, p.Name, p.Pin)}
 			}
 		}
+	case "accepted":
+		if k.Type == tea.KeyRunes && len(k.Runes) == 1 && k.Runes[0] == 'p' && m.width >= 42 && m.height >= 10 {
+			d.revealed = true
+		}
+	case "accept-review":
+		if k.String() == "n" || k.String() == "enter" {
+			d.phase = "review"
+			return m, nil
+		}
+		if k.Type == tea.KeyRunes && len(k.Runes) == 1 && k.Runes[0] == 'y' {
+			if _, fits := m.clipboardPendingIdentity(); !fits || d.offer == nil {
+				return m, nil
+			}
+			offer := d.offer
+			d.offer, d.phase = nil, "accepting"
+			m.request++
+			id, ctx := m.request, d.ctx
+			return m, func() tea.Msg {
+				c, stop := context.WithTimeout(ctx, 8*time.Second)
+				defer stop()
+				text, ok := offer.AcceptText(c)
+				msg := clipboardPendingMessage{id: id, phase: "accepting", accepted: ok}
+				if ok {
+					msg.preview = clipboardTerminalExcerpt(text)
+				}
+				return msg
+			}
+		}
 	case "review":
+		if k.Type == tea.KeyRunes && len(k.Runes) == 1 && k.Runes[0] == 'a' {
+			if _, fits := m.clipboardPendingIdentity(); fits && d.offer != nil {
+				d.phase = "accept-review"
+			}
+			return m, nil
+		}
 		if k.String() == "n" || k.String() == "enter" {
 			d.offer = nil
 			d.phase, d.message = "result", "Canceled. No clipboard content was pulled."
@@ -207,9 +251,31 @@ func (m screen) clipboardPendingView() string {
 		b.WriteString("Checking only for a pending offer...\n")
 	case "declining":
 		b.WriteString("Waiting for decline confirmation...\n")
+	case "accepting":
+		b.WriteString("Waiting for exact offer acceptance...\n")
+	case "accepted":
+		b.WriteString(m.fit("Accepted as literal text. No OS clipboard.") + "\n")
+		if d.revealed {
+			width := m.width - 2
+			remaining := d.preview
+			if width >= 40 && m.height >= 10 {
+				for row := 0; remaining != "" && row < m.height-6; row++ {
+					n := min(width, len(remaining))
+					b.WriteString(remaining[:n] + "\n")
+					remaining = remaining[n:]
+				}
+				if remaining != "" {
+					b.WriteString("Enlarge for the full bounded preview.\n")
+				}
+			} else {
+				b.WriteString("Enlarge to see the bounded preview.\n")
+			}
+		} else {
+			b.WriteString("p Reveal a bounded preview\n")
+		}
 	case "result":
 		b.WriteString(m.fit(d.message) + "\n")
-	case "choose", "check", "review":
+	case "choose", "check", "review", "accept-review":
 		if identity, fits := m.clipboardPendingIdentity(); fits {
 			for _, line := range identity {
 				b.WriteString(line + "\n")
@@ -220,7 +286,9 @@ func (m screen) clipboardPendingView() string {
 			case "check":
 				b.WriteString("\nNo content will be read.\nEnter Check now  n Back\n")
 			case "review":
-				b.WriteString("\nPending offer confirmed for this peer.\ny Decline only this offer  n Cancel\n")
+				b.WriteString("\nPending offer confirmed for this peer.\na Review Accept text\ny Decline only this offer  n Cancel\n")
+			case "accept-review":
+				b.WriteString("\nConsumes only the checked offer.\nNo OS clipboard. Never opens links.\ny Accept as literal text  n Back\n")
 			}
 		} else {
 			b.WriteString("Enlarge terminal to review the peer.\n")

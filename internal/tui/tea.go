@@ -818,7 +818,7 @@ func (m screen) View() string {
 	line("n Networks  S Settings  g Sync overview  s Status")
 	line("H Clipboard history  C Clipboard policy")
 	line("L Receive a clipboard offer  F File requests")
-	line("O Check or decline a pending clipboard offer")
+	line("O Check a pending clipboard offer")
 	line("J Recent transfers")
 	line("j/k Scroll  x Quit")
 	return w.String()

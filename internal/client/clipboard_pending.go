@@ -59,7 +59,7 @@ func CheckClipboardPendingPinned(ctx context.Context, state, peer, pin string) *
 		return nil
 	}
 	a := &pendingClipboardAttempt{state: state, peer: peer, pin: pin}
-	result, generation := a.request(ctx, "clipboard/pending", "")
+	result, generation := decodeClipboardPendingReply(a.post(ctx, "clipboard/pending", "", pendingClipboardReplyLimit))
 	if result != "pending" {
 		return nil
 	}
@@ -75,21 +75,34 @@ func (o *PendingClipboardOffer) Decline(ctx context.Context) bool {
 		return false
 	}
 	a := o.attempt
-	result, _ := a.request(ctx, "clipboard/decline-pending", a.generation)
+	result, _ := decodeClipboardPendingReply(a.post(ctx, "clipboard/decline-pending", a.generation, pendingClipboardReplyLimit))
 	return result == "declined"
 }
 
-func (a *pendingClipboardAttempt) request(ctx context.Context, route, generation string) (string, string) {
+// AcceptText accepts exactly the checked generation after explicit user
+// confirmation and returns verified literal text. It shares Decline's single
+// attempt even when the handle is copied. False is unconfirmed, not proof an
+// offer was not consumed. Text may contain terminal controls: do not render it
+// as markup, open it as a URL, or write it to the clipboard from this method.
+func (o *PendingClipboardOffer) AcceptText(ctx context.Context) (string, bool) {
+	if o == nil || o.attempt == nil || !o.attempt.used.CompareAndSwap(false, true) {
+		return "", false
+	}
+	a := o.attempt
+	return decodeClipboardTextReply(a.post(ctx, "clipboard/accept-pending", a.generation, clipboardTextReplyLimit), true)
+}
+
+func (a *pendingClipboardAttempt) post(ctx context.Context, route, generation string, limit int) json.RawMessage {
 	payload := struct {
 		Peer       string `json:"peer"`
 		Pin        string `json:"target_fingerprint"`
 		Generation string `json:"generation,omitempty"`
 	}{a.peer, a.pin, generation}
-	raw, _, status, err := callWithReplyHeaders(ctx, a.state, http.MethodPost, route, payload, pendingClipboardReplyLimit, nil)
+	raw, _, status, err := callWithReplyHeaders(ctx, a.state, http.MethodPost, route, payload, limit, nil)
 	if err != nil || status != http.StatusOK {
-		return "", ""
+		return nil
 	}
-	return decodeClipboardPendingReply(raw)
+	return raw
 }
 
 func lowerHex64(s string) bool {

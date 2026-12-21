@@ -71,7 +71,7 @@ func run(ctx context.Context, args []string) error {
 			_, err := fmt.Fprintln(os.Stdout, receiveUsage)
 			return err
 		}
-		if len(a) >= 2 && (a[1] == "pending" || a[1] == "decline") {
+		if len(a) >= 2 && (a[1] == "pending" || a[1] == "decline" || a[1] == "accept-pending") {
 			return runReceivePending(ctx, *state, *machine,
 				term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd()), a[1:],
 				os.Stdin, os.Stdout, checkReceiveClipboardOffer)

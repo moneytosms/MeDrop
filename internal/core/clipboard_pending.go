@@ -10,9 +10,16 @@ import (
 )
 
 const (
-	peerClipboardPendingPath = "/peer/v1/clipboard/pending"
-	peerClipboardDeclinePath = "/peer/v1/clipboard/decline"
+	peerClipboardPendingPath       = "/peer/v1/clipboard/pending"
+	peerClipboardDeclinePath       = "/peer/v1/clipboard/decline"
+	peerClipboardAcceptPendingPath = "/peer/v1/clipboard/accept-pending"
 )
+
+type clipboardAcceptedPendingReply struct {
+	State string `json:"state"`
+	Text  string `json:"text"`
+	clipboard.Metadata
+}
 
 type clipboardPendingReply struct {
 	State      string `json:"state"`
@@ -54,7 +61,8 @@ func (d *daemon) receiveClipboardPending(w http.ResponseWriter, r *http.Request)
 	}
 	var generation string
 	decline := r.URL.Path == peerClipboardDeclinePath
-	if decline {
+	accept := r.URL.Path == peerClipboardAcceptPendingPath
+	if decline || accept {
 		if http.NewResponseController(w).SetReadDeadline(time.Now().Add(3*time.Second)) != nil {
 			emit(w, reply)
 			return
@@ -69,6 +77,7 @@ func (d *daemon) receiveClipboardPending(w http.ResponseWriter, r *http.Request)
 		emit(w, reply)
 		return
 	}
+	var accepted *clipboardAcceptedPendingReply
 	pin := fingerprint(r.TLS.PeerCertificates[0].Raw)
 	d.mu.Lock()
 	o := d.clipboardOffer
@@ -77,14 +86,44 @@ func (d *daemon) receiveClipboardPending(w http.ResponseWriter, r *http.Request)
 		(len(o.png) == 0 || len(o.png) <= clipboardPNGCap(d.data.Config.Clipboard)) &&
 		(o.fileRef == nil || o.meta.Size <= clipboardPNGCap(d.data.Config.Clipboard)) &&
 		(o.autoGeneration == 0 || d.clipboardAutoPolicyAllowsLocked(clipboard.AutoTarget{Name: o.peer, Fingerprint: pin}, o.autoGeneration, len(o.text))) {
-		if !decline {
+		if !decline && !accept {
 			reply = clipboardPendingReply{State: "pending", Generation: o.pendingGeneration}
 		} else if generation == o.pendingGeneration {
-			d.clearClipboardOffer()
-			reply.State = "declined"
+			if decline {
+				d.clearClipboardOffer()
+				reply.State = "declined"
+			} else if value, ok := acceptClipboardOfferText(o, clipboardPNGCap(d.data.Config.Clipboard)); ok && r.Context().Err() == nil && time.Now().Before(o.expires) {
+				accepted = &value
+				d.clearClipboardOffer()
+			}
 		}
 	}
 	d.mu.Unlock()
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(3 * time.Second))
+	if accepted != nil {
+		emit(w, accepted)
+		return
+	}
 	emit(w, reply)
+}
+
+// Caller holds d.mu. Never expose tickets, file references, image bytes or
+// data whose explicit typed metadata failed validation. Older text-only
+// offers have zero metadata and are safely promoted to typed literal text.
+func acceptClipboardOfferText(offer *clipboardOffer, limit int) (clipboardAcceptedPendingReply, bool) {
+	if len(offer.png) != 0 || offer.fileRef != nil || len(offer.text) > limit {
+		return clipboardAcceptedPendingReply{}, false
+	}
+	format := offer.meta.Format
+	if format == "" {
+		if offer.meta != (clipboard.Metadata{}) {
+			return clipboardAcceptedPendingReply{}, false
+		}
+		format = "text"
+	}
+	meta, err := clipboard.Describe(format, offer.text)
+	if err != nil || offer.meta.Format != "" && meta != offer.meta {
+		return clipboardAcceptedPendingReply{}, false
+	}
+	return clipboardAcceptedPendingReply{State: "accepted", Text: offer.text, Metadata: meta}, true
 }
