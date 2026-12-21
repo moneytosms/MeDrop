@@ -76,3 +76,12 @@ after the complete review is confirmed and stops at the first unconfirmed
 result. Earlier creations are not rolled back; later files are not sent.
 Result IDs allow read-only historical lookup. An unknown outcome does not
 permit automatic replay, replacement, or a fallback to normal sync.
+
+`share receive accept PEER --copy` is an explicit clipboard write on Linux
+Wayland and requires `wl-copy` and an available local session socket. It
+pulls one offer from the exact paired fingerprint, validates text, HTML
+source or an HTTP(S) URL, and passes the literal text to a fixed clipboard
+writer on stdin only. It never opens URLs or displays clipboard contents.
+Without `--copy`, receiving never writes the system clipboard. A failed
+copy can still have consumed the one-time offer; ask for a new offer rather
+than silently pulling again.
