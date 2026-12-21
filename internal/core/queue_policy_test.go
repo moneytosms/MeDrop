@@ -38,6 +38,7 @@ func TestQueueExpiryRollsBackWhenPersistenceFails(t *testing.T) {
 		t.Fatal("failed persistence did not roll back or active transfer was touched")
 	}
 	d.dir = t.TempDir()
+	cleanupFixtureStore(t, &d)
 	d.expireJobsLocked(now)
 	if d.data.Queue[0].Status != "expired" || d.data.Queue[1].Status != "sending" {
 		t.Fatal("expiry must apply only to waiting jobs")

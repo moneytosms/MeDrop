@@ -17,6 +17,7 @@ import (
 
 func TestStoreFreshPersistAndReopen(t *testing.T) {
 	dir := t.TempDir()
+	receiving := filepath.Join(dir, "receive")
 	st, err := openStore(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -33,7 +34,7 @@ func TestStoreFreshPersistAndReopen(t *testing.T) {
 	data.PeerBook.Favorites["B"] = "favorite"
 	data.Config = DaemonConfig{
 		Receiving: ReceivingSettings{ConflictPolicy: "rename", PreserveTimes: true},
-		PerPeer:   map[string]PeerReceiving{"B": {ReceivingDir: "/tmp/receive"}},
+		PerPeer:   map[string]PeerReceiving{"B": {ReceivingDir: receiving}},
 	}
 	if err := st.save(data); err != nil {
 		t.Fatal(err)
@@ -66,7 +67,7 @@ func TestStoreFreshPersistAndReopen(t *testing.T) {
 	if got.PeerBook.Favorites["B"] != "favorite" {
 		t.Fatalf("peer book not persisted: %+v", got.PeerBook)
 	}
-	if got.Config.Receiving.ConflictPolicy != "rename" || !got.Config.Receiving.PreserveTimes || got.Config.PerPeer["B"].ReceivingDir != "/tmp/receive" {
+	if got.Config.Receiving.ConflictPolicy != "rename" || !got.Config.Receiving.PreserveTimes || got.Config.PerPeer["B"].ReceivingDir != receiving {
 		t.Fatalf("config not persisted: %+v", got.Config)
 	}
 	info, err := os.Stat(filepath.Join(dir, metadataDBName))

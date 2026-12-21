@@ -49,3 +49,16 @@ func TestMetadataStoreFileURI(t *testing.T) {
 		t.Fatalf("SQLite did not open the intended file: %v", err)
 	}
 }
+
+// Inline daemon fixtures do not call Run, which normally closes the store.
+// Release any lazily opened SQLite handle before testing removes the directory.
+func cleanupFixtureStore(t *testing.T, d *daemon) {
+	t.Helper()
+	t.Cleanup(func() {
+		if d.store != nil {
+			if err := d.store.Close(); err != nil {
+				t.Errorf("close fixture metadata store: %v", err)
+			}
+		}
+	})
+}
