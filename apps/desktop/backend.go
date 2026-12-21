@@ -28,17 +28,19 @@ import (
 )
 
 type App struct {
-	daemon     string
-	startMu    sync.Mutex
-	approvalMu sync.Mutex
-	pngSaveMu  sync.Mutex
-	pngOfferMu sync.Mutex
-	historyMu  sync.Mutex
-	clip       clipboardSession
-	quick      bool
-	state      string
-	home       string
-	ctx        context.Context
+	daemon          string
+	startMu         sync.Mutex
+	approvalMu      sync.Mutex
+	pngSaveMu       sync.Mutex
+	pngOfferMu      sync.Mutex
+	historyMu       sync.Mutex
+	historySequence uint64
+	historyEntryIDs map[string]string
+	clip            clipboardSession
+	quick           bool
+	state           string
+	home            string
+	ctx             context.Context
 }
 type Overview struct {
 	Status json.RawMessage `json:"status"`

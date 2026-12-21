@@ -92,3 +92,74 @@ func TestDesktopClipboardHistoryReturnsOnlyBoundedExcerpts(t *testing.T) {
 		t.Fatal("raw daemon error leaked")
 	}
 }
+
+func TestRemoveDesktopClipboardHistoryEntryUsesOnlySelectedOpaqueKey(t *testing.T) {
+	const firstID = "AAAAAAAAAAAAAAAA"
+	const secondID = "BBBBBBBBBBBBBBBB"
+	var attempts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Header.Get("Authorization") != "Bearer desktop-fixture-token" || req.ContentLength != 0 {
+			t.Error("unexpected history request authentication or body")
+		}
+		if req.Method == http.MethodGet && req.URL.RequestURI() == "/v1/clipboard/history" {
+			_, _ = w.Write([]byte(`{"enabled":true,"entries":[
+			  {"id":"` + firstID + `","peer":"left","received":"2026-12-21T00:00:00Z","size":8,"format":"text"},
+			  {"id":"` + secondID + `","peer":"right","received":"2026-12-21T00:00:01Z","size":8,"format":"png"},
+			  {"id":"../private","removal_key":"untrusted","peer":"invalid","received":"2026-12-21T00:00:02Z","size":8,"format":"text"}
+			]}`))
+			return
+		}
+		if req.Method != http.MethodDelete || req.URL.RequestURI() != "/v1/clipboard/history/"+secondID {
+			t.Error("bridge targeted another record or clear-all")
+		}
+		switch attempts.Add(1) {
+		case 1:
+			_, _ = w.Write([]byte(`{"deleted":1}`))
+		case 2:
+			_, _ = w.Write([]byte(`{"deleted":2}`))
+		default:
+			http.Error(w, "private daemon detail", http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	app := daemonFixture(t, strings.TrimPrefix(server.URL, "http://"))
+	load := func() DesktopClipboardHistory {
+		t.Helper()
+		view, err := app.ClipboardHistory()
+		if err != nil || len(view.Entries) != 3 || view.Entries[0].RemovalKey == "" || view.Entries[1].RemovalKey == "" || view.Entries[2].RemovalKey != "" {
+			t.Fatalf("unexpected history view: %+v, %v", view, err)
+		}
+		encoded, _ := json.Marshal(view)
+		if strings.Contains(string(encoded), firstID) || strings.Contains(string(encoded), secondID) || strings.Contains(string(encoded), "private") {
+			t.Fatal("daemon IDs were exposed to the WebView")
+		}
+		return view
+	}
+	stale := load().Entries[1].RemovalKey
+	key := load().Entries[1].RemovalKey
+	if key == stale {
+		t.Fatal("reload reused the old view key")
+	}
+	neverPrompt := func() (bool, error) { t.Fatal("invalid key opened a native prompt"); return false, nil }
+	for _, invalid := range []string{"", stale, secondID, "../clipboard/history", "untrusted"} {
+		if result, err := app.removeClipboardHistoryEntry(t.Context(), invalid, neverPrompt); err == nil || result.Removed {
+			t.Fatal("invalid or old view key accepted")
+		}
+	}
+	if result, err := app.removeClipboardHistoryEntry(t.Context(), key, func() (bool, error) { return false, nil }); err != nil || result.Removed || attempts.Load() != 0 {
+		t.Fatal("cancel requested deletion")
+	}
+	yes := func() (bool, error) { return true, nil }
+	if result, err := app.removeClipboardHistoryEntry(t.Context(), key, yes); err != nil || !result.Removed || attempts.Load() != 1 {
+		t.Fatal("confirmed selected entry was not removed exactly once")
+	}
+	if result, err := app.removeClipboardHistoryEntry(t.Context(), key, neverPrompt); err == nil || result.Removed || attempts.Load() != 1 {
+		t.Fatal("already used view key retried deletion")
+	}
+	for range 2 {
+		key = load().Entries[1].RemovalKey
+		if result, err := app.removeClipboardHistoryEntry(t.Context(), key, yes); err == nil || result.Removed || strings.Contains(err.Error(), "private daemon detail") {
+			t.Fatal("invalid response was confirmed or leaked")
+		}
+	}
+}
