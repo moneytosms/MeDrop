@@ -31,6 +31,8 @@ type App struct {
 	daemon          string
 	startMu         sync.Mutex
 	approvalMu      sync.Mutex
+	pngReviewMu     sync.Mutex
+	pngReview       *stagedPNGReview
 	pngSaveMu       sync.Mutex
 	pngOfferMu      sync.Mutex
 	historyMu       sync.Mutex

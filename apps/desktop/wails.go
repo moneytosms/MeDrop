@@ -61,6 +61,15 @@ func (a *App) PollClipboardForwarding() error {
 	return a.forwardClipboard(a.PasteClipboard)
 }
 
+// SaveReviewedClipboardPNG opens a native chooser for the already verified PNG staged in memory for export.
+func (a *App) SaveReviewedClipboardPNG(key string) (bool, error) {
+	return a.saveReviewedClipboardPNG(a.ctx, key, func() (string, error) {
+		return runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+			Title: "Save verified clipboard PNG", DefaultFilename: "clipboard.png",
+		})
+	})
+}
+
 // SaveClipboardPNG chooses a local destination before pulling the one-time offer.
 func (a *App) SaveClipboardPNG(peer, pin string) (ClipboardPNGSave, error) {
 	return a.saveClipboardPNG(a.ctx, peer, pin, func() (string, error) {
