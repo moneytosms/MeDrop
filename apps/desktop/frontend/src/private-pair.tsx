@@ -1,4 +1,5 @@
 import {useEffect, useRef, useState} from 'react';
+import {PairCamera} from './pair-camera';
 
 export type PrivatePeer={name:string,address:string,fingerprint:string};
 type Offer={id:string,code:string,offer_card:string,expires_at:string,qr_png?:string};
@@ -25,13 +26,13 @@ function cancelQuietly(lease?:LiveOffer){
  if(lease)void lease.api.CancelPrivatePairing(lease.id).catch(()=>{});
 }
 
-export function PrivatePair({getAPI,disabled,localPin,onReview}:{getAPI:()=>PrivatePairAPI,disabled:boolean,localPin:string,onReview:(p:PrivatePeer)=>void}){
+export function PrivatePair({getAPI,disabled,localPin,onReview,cameraOpen,onCameraChange}:{getAPI:()=>PrivatePairAPI,disabled:boolean,localPin:string,onReview:(p:PrivatePeer)=>void,cameraOpen:boolean,onCameraChange:(open:boolean)=>void}){
  const [offer,setOffer]=useState<Offer>(),[peer,setPeer]=useState<PrivatePeer>(),[card,setCard]=useState(''),[busy,setBusy]=useState(false),[notice,setNotice]=useState('');
  const generation=useRef(0), live=useRef<LiveOffer|undefined>(undefined);
  useEffect(()=>()=>{generation.current++;const lease=live.current;live.current=undefined;cancelQuietly(lease);},[]);
  const clear=(message:string, reportFailure=false)=>{
   const g=++generation.current,lease=live.current;live.current=undefined;
-  setOffer(undefined);setPeer(undefined);setCard('');setBusy(false);setNotice(message);
+  onCameraChange(false);setOffer(undefined);setPeer(undefined);setCard('');setBusy(false);setNotice(message);
   if(lease)void lease.api.CancelPrivatePairing(lease.id).catch(()=>{
    if(reportFailure&&g===generation.current)setNotice('Could not confirm cancellation. The offer is still bounded by its expiry.');
   });
@@ -93,12 +94,18 @@ export function PrivatePair({getAPI,disabled,localPin,onReview}:{getAPI:()=>Priv
  };
  return <section className="permission-panel" aria-label="Private pairing">
   <h3>Private pairing</h3><p>Both devices must already use private addresses. Opening a listener or connecting does not grant trust.</p>
-  {!offer&&!peer&&<><button type="button" disabled={disabled||busy} onClick={()=>void start()}>Start temporary private listener</button>
-   <label>Private pairing card<textarea value={card} maxLength={1024} spellCheck={false} autoComplete="off" disabled={busy||disabled} onChange={e=>setCard(e.target.value)}/></label>
-   <label>Load private QR PNG<input type="file" accept="image/png" disabled={busy||disabled} onChange={e=>{
+  {!offer&&!peer&&<><button type="button" disabled={disabled||busy||cameraOpen} onClick={()=>void start()}>Start temporary private listener</button>
+   <label>Private pairing card<textarea value={card} maxLength={1024} spellCheck={false} autoComplete="off" disabled={busy||disabled||cameraOpen} onChange={e=>setCard(e.target.value)}/></label>
+   <label>Load private QR PNG<input type="file" accept="image/png" disabled={busy||disabled||cameraOpen} onChange={e=>{
     const file=e.currentTarget.files?.[0];e.currentTarget.value='';if(file)void importPNG(file);
    }}/></label>
-   <button type="button" disabled={disabled||busy||!card.trim()} onClick={()=>void connect()}>Connect using private card</button></>}
+   <button type="button" disabled={!cameraOpen&&(disabled||busy)} onClick={()=>{onCameraChange(!cameraOpen);setNotice('');}}>{cameraOpen?'Close private camera':'Scan private QR with camera'}</button>
+   {cameraOpen&&!disabled&&<PairCamera onCard={raw=>{
+    onCameraChange(false);
+    if(!isPrivateDraft(raw)){setCard('');setNotice('This is not a private v3 pairing card. Use a private PNG or paste its text.');return;}
+    setCard(raw);setNotice('Private card loaded. Review it and choose Connect.');
+   }}/>}
+   <button type="button" disabled={disabled||busy||cameraOpen||!card.trim()} onClick={()=>void connect()}>Connect using private card</button></>}
   {offer?.code&&<><p>Expires at <time dateTime={offer.expires_at}>{new Date(offer.expires_at).toLocaleTimeString()}</time></p><code>{offer.code}</code>
    {offer.qr_png&&/^[A-Za-z0-9+/=]{8,32768}$/.test(offer.qr_png)&&<img alt="Temporary private pairing QR" width={192} height={192} src={`data:image/png;base64,${offer.qr_png}`}/>}
    <button type="button" disabled={disabled} onClick={()=>void copy(offer.code)}>Copy code</button>
@@ -107,7 +114,7 @@ export function PrivatePair({getAPI,disabled,localPin,onReview}:{getAPI:()=>Priv
    <p>This device: <code style={{overflowWrap:'anywhere'}}>{localPin||'Unavailable'}</code></p>
    <p>{peer.name}: <code style={{overflowWrap:'anywhere'}}>{peer.fingerprint}</code></p>
    <button type="button" disabled={disabled||!/^([0-9a-f]{64})$/i.test(localPin)} onClick={()=>{if(offer&&Date.now()>=Date.parse(offer.expires_at)){clear('Private offer expired.');return;}onReview(peer);clear('Continue in the manual trust form below.');}}>Review in manual trust form</button></>}
-  {(offer||peer||busy)&&<button type="button" onClick={()=>clear('Private pairing closed.',true)}>Cancel private pairing</button>}
+  {(offer||peer||busy||cameraOpen)&&<button type="button" onClick={()=>clear('Private pairing closed.',true)}>Cancel private pairing</button>}
   {notice&&<p role="status">{notice}</p>}
  </section>;
 }
