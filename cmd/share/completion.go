@@ -25,7 +25,7 @@ func complete(shell string) error {
       -*) ;;
       daemon) options='start stop status'; break ;;
       history) options='list delete clear'; break ;;
-      clip) options='push offer offer-png cancel pull history'; break ;;
+      clip) options='push offer offer-png cancel pull history auto'; break ;;
       receive) options='inbox read save accept'; break ;;
       transfers) options='list cancel retry pause resume discard prioritize expire --peer --status'; break ;;
       config) options='show get set'; break ;;
@@ -41,7 +41,7 @@ complete -o bashdefault -o default -F _device_share_complete share
 `, commands, nativeSyncFlags, syncGrantFlags, trustActions)
 	case "zsh":
 		fmt.Printf("#compdef share\n_arguments '1:command:(%s)' '*::argument:->arguments'\n", commands)
-		fmt.Printf("if [[ $state == arguments ]]; then\n  case $words[1] in\n    daemon) compadd -- start stop status ;;\n    history) compadd -- list delete clear ;;\n    clip) compadd -- push offer offer-png cancel pull history ;;\n    receive) compadd -- inbox read save accept ;;\n    transfers) compadd -- list cancel retry pause resume discard prioritize expire --peer --status ;;\n    config) compadd -- show get set ;;\n    sync) compadd -- %s; _files ;;\n    sync-grants) compadd -- add revoke %s; _files ;;\n    trust) compadd -- %s ;;\n    *) _files ;;\n  esac\nfi\n", nativeSyncFlags, syncGrantFlags, trustActions)
+		fmt.Printf("if [[ $state == arguments ]]; then\n  case $words[1] in\n    daemon) compadd -- start stop status ;;\n    history) compadd -- list delete clear ;;\n    clip) compadd -- push offer offer-png cancel pull history auto ;;\n    receive) compadd -- inbox read save accept ;;\n    transfers) compadd -- list cancel retry pause resume discard prioritize expire --peer --status ;;\n    config) compadd -- show get set ;;\n    sync) compadd -- %s; _files ;;\n    sync-grants) compadd -- add revoke %s; _files ;;\n    trust) compadd -- %s ;;\n    *) _files ;;\n  esac\nfi\n", nativeSyncFlags, syncGrantFlags, trustActions)
 	case "fish":
 		for _, c := range strings.Fields(commands) {
 			fmt.Printf("complete -c share -n '__fish_use_subcommand' -a %s\n", c)
@@ -50,7 +50,7 @@ complete -o bashdefault -o default -F _device_share_complete share
 		fmt.Println("complete -c share -l json")
 		fmt.Println("complete -c share -n '__fish_seen_subcommand_from daemon' -a 'start stop status'")
 		fmt.Println("complete -c share -n '__fish_seen_subcommand_from history' -a 'list delete clear'")
-		fmt.Println("complete -c share -n '__fish_seen_subcommand_from clip' -a 'push offer offer-png cancel pull history'")
+		fmt.Println("complete -c share -n '__fish_seen_subcommand_from clip' -a 'push offer offer-png cancel pull history auto'")
 		fmt.Println("complete -c share -n '__fish_seen_subcommand_from receive' -a 'inbox read save accept'")
 		fmt.Println("complete -c share -n '__fish_seen_subcommand_from transfers' -a 'list cancel retry pause resume discard prioritize expire'")
 		fmt.Println("complete -c share -n '__fish_seen_subcommand_from transfers' -l peer -r")
