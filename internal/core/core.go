@@ -104,6 +104,7 @@ type db struct {
 }
 type daemon struct {
 	pairingOffers  pairingOffers
+	remotePairing  remotePairingControl
 	clipboardOffer *clipboardOffer
 	stdinMu        sync.Mutex
 	outgoingSyncMu sync.Mutex
@@ -269,6 +270,7 @@ func Run(ctx context.Context, dir, listen, name string) error {
 	token := random()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	d.remotePairing.ctx = ctx
 	ts := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{d.cert}, ClientAuth: tls.RequireAnyClientCert, VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
 		if e := validCert(raw); e != nil {
 			return e
@@ -401,6 +403,9 @@ func safeRelative(s string) bool {
 }
 func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 	switch r.URL.Path {
+	case "/v1/pair/remote/start", "/v1/pair/remote/redeem", "/v1/pair/remote/status", "/v1/pair/remote/cancel":
+		d.controlRemotePairing(w, r, self)
+		return
 	case "/v1/pair/offers", "/v1/pair/claim", "/v1/pair/offers/cancel":
 		d.controlPairingOffers(w, r, self)
 		return

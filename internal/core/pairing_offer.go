@@ -57,19 +57,9 @@ func (p *pairingOffers) create(now time.Time, ttl time.Duration, identity pairca
 	if err != nil {
 		return pairingOffer{}, http.StatusBadRequest
 	}
-	var entropy [10]byte
-	_, _ = rand.Read(entropy[:]) // crypto/rand.Read always fills the buffer or terminates.
-	var code [11]byte
-	code[5] = '-'
-	for i, b := range entropy {
-		slot := i
-		if slot >= 5 {
-			slot++
-		}
-		code[slot] = pairingCodeAlphabet[b&31]
-	}
+
 	expires := now.Add(ttl)
-	payload := paircard.OfferCard{Identity: identity, Code: string(code[:]), ExpiresAt: expires}
+	payload := paircard.OfferCard{Identity: identity, Code: newPairingCode(), ExpiresAt: expires}
 	qrCard, err := paircard.EncodeOffer(payload)
 	if err != nil {
 		return pairingOffer{}, http.StatusBadRequest
@@ -192,4 +182,19 @@ func (d *daemon) controlPairingOffers(w http.ResponseWriter, r *http.Request, se
 		w.Header().Set("Allow", "POST")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
+}
+
+func newPairingCode() string {
+	var entropy [10]byte
+	_, _ = rand.Read(entropy[:]) // crypto/rand.Read always fills the buffer or terminates.
+	var code [11]byte
+	code[5] = '-'
+	for i, b := range entropy {
+		slot := i
+		if slot >= 5 {
+			slot++
+		}
+		code[slot] = pairingCodeAlphabet[b&31]
+	}
+	return string(code[:])
 }

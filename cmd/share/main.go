@@ -42,7 +42,7 @@ func run(ctx context.Context, args []string) error {
 	state := f.String("state", filepath.Join(config, "device-share"), "daemon state directory")
 	machine := f.Bool("json", false, "compact JSON output")
 	f.Usage = func() {
-		fmt.Fprintln(f.Output(), "share [--state PATH] [--json] status|devices|peers|trust|peer-book|transfers|discover|inbox|receive|queue|pair|revoke|send|send-group|text|clip|stop|tui|share|sync|scp|rsync|doctor|version|completion|sync-grants|watch|networks|config|history")
+		fmt.Fprintln(f.Output(), "share [--state PATH] [--json] status|devices|peers|trust|peer-book|transfers|discover|inbox|receive|queue|pair|revoke|send|send-group|text|clip|stop|tui|share|sync|scp|rsync|doctor|version|completion|sync-grants|watch|networks|config|history|daemon")
 		f.PrintDefaults()
 	}
 	if e = f.Parse(args); e != nil {
@@ -90,6 +90,8 @@ func run(ctx context.Context, args []string) error {
 		}
 		fmt.Println("0.1.0-dev")
 		return nil
+	case "daemon":
+		return runDaemon(ctx, *state, *machine, a[1:], os.Stdout)
 	case "history":
 		return runClipboardHistory(ctx, *state, *machine, a[1:], os.Stdout)
 	case "config":
