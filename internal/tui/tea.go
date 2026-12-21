@@ -41,6 +41,7 @@ type screen struct {
 	choices            []choice
 	trust              trustEditor
 	settings           settingsEditor
+	syncPause          syncPauseEditor
 	clipboardPolicy    clipboardPolicyViewState
 	deviceQuery        string
 	deviceSearch       bool
@@ -179,6 +180,8 @@ func (m screen) submit(route string, p any) (screen, tea.Cmd) {
 func (m screen) Init() tea.Cmd { return nil }
 func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch x := msg.(type) {
+	case syncPauseReply:
+		return m.onSyncPause(x), nil
 	case clipboardPolicyReply:
 		if m.mode == clipboardPolicyMode && m.request == x.id {
 			m.clipboardPolicy = clipboardPolicyViewState{status: x.status, notice: x.notice}
@@ -249,6 +252,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.KeyMsg:
+		if m.mode == syncPauseMode {
+			return m.syncPauseKey(x)
+		}
 		if m.mode == clipboardPolicyMode {
 			return m.clipboardPolicyKey(x)
 		}
@@ -406,6 +412,10 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.selectFrom("queue actions")
 		case "g":
 			return m.loadSyncReview()
+		case "w":
+			if m.title == syncReviewTitle {
+				return m.openSyncPause()
+			}
 		case "esc":
 			if m.title == networkTitle || m.title == syncReviewTitle || m.title == clipboardHistoryTitle {
 				m.request++
@@ -490,6 +500,9 @@ func (m screen) fit(s string) string {
 }
 
 func (m screen) View() string {
+	if m.mode == syncPauseMode {
+		return m.syncPauseView()
+	}
 	if m.mode == clipboardPolicyMode {
 		return m.clipboardPolicyView()
 	}
@@ -608,7 +621,8 @@ func (m screen) View() string {
 		return w.String()
 	}
 	if m.title == syncReviewTitle {
-		line("g Refresh  j/k Scroll")
+		line("w Pause a watch  g Refresh")
+		line("j/k Scroll")
 		line("esc Back  x Quit")
 		return w.String()
 	}
