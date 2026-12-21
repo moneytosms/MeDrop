@@ -27,16 +27,18 @@ type clipboardOffer struct {
 	id, peer, pin, text string
 	meta                clipboard.Metadata
 	png                 []byte
+	fileRef             *clipboardFileRef
 	width, height       int
 	expires             time.Time
 	timer               *time.Timer
 }
 
 type clipboardReply struct {
-	Text   string `json:"text,omitempty"`
-	PNG    []byte `json:"png,omitempty"`
-	Width  int    `json:"width,omitempty"`
-	Height int    `json:"height,omitempty"`
+	Text    string            `json:"text,omitempty"`
+	FileRef *clipboardFileRef `json:"file_ref,omitempty"`
+	PNG     []byte            `json:"png,omitempty"`
+	Width   int               `json:"width,omitempty"`
+	Height  int               `json:"height,omitempty"`
 	clipboard.Metadata
 }
 
@@ -85,7 +87,12 @@ func (d *daemon) controlClipboard(w http.ResponseWriter, r *http.Request) {
 		d.controlClipboardPNGOffer(w, r)
 		return
 	}
+	if r.URL.Path == "/v1/clipboard/offer-file-ref" {
+		d.controlClipboardFileRefOffer(w, r)
+		return
+	}
 	var q struct {
+		AcceptFileRef     bool   `json:"accept_file_ref,omitempty"`
 		AcceptPNG         bool   `json:"accept_png,omitempty"`
 		Peer              string `json:"peer"`
 		TargetFingerprint string `json:"target_fingerprint,omitempty"`
@@ -107,9 +114,9 @@ func (d *daemon) controlClipboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Path == "/v1/clipboard/offer" {
-		if q.AcceptPNG {
+		if q.AcceptPNG || q.AcceptFileRef {
 			d.mu.Unlock()
-			http.Error(w, "accept_png is only available when pulling", http.StatusBadRequest)
+			http.Error(w, "format capabilities are only available when pulling", http.StatusBadRequest)
 			return
 		}
 		meta, err := clipboard.Describe(q.Format, q.Text)
@@ -171,6 +178,9 @@ func (d *daemon) controlClipboard(w http.ResponseWriter, r *http.Request) {
 	if q.AcceptPNG {
 		req.Header.Set(clipboardPNGHint, strconv.Itoa(capBytes))
 	}
+	if q.AcceptFileRef {
+		req.Header.Set(clipboardFileRefHint, strconv.Itoa(min(capBytes, clipboardFileRefWireLimit)))
+	}
 	res, err := c.Do(req)
 	if err != nil {
 		http.Error(w, "clipboard peer unavailable", http.StatusBadGateway)
@@ -183,7 +193,15 @@ func (d *daemon) controlClipboard(w http.ResponseWriter, r *http.Request) {
 	}
 	reply := clipboardReply{}
 	body, err := io.ReadAll(io.LimitReader(res.Body, int64(wireLimit)+1))
-	if err != nil || len(body) > wireLimit || !utf8.Valid(body) || json.Unmarshal(body, &reply) != nil || !validPulledClipboard(reply, q.AcceptPNG, capBytes) {
+	if err != nil || len(body) > wireLimit || !utf8.Valid(body) || json.Unmarshal(body, &reply) != nil {
+		http.Error(w, "invalid clipboard peer reply", http.StatusBadGateway)
+		return
+	}
+	valid := validPulledClipboard(reply, q.AcceptPNG, capBytes)
+	if reply.Format == clipboardFileRefFormat {
+		valid = validPulledFileRef(reply, q.AcceptFileRef, capBytes)
+	}
+	if !valid {
 		http.Error(w, "invalid clipboard peer reply", http.StatusBadGateway)
 		return
 	}
@@ -195,9 +213,9 @@ func (d *daemon) controlClipboard(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "peer identity or incoming permission changed", http.StatusForbidden)
 		return
 	}
-	if len(reply.PNG) > currentCap {
+	if len(reply.PNG) > currentCap || reply.FileRef != nil && reply.Size > currentCap {
 		d.mu.Unlock()
-		http.Error(w, "clipboard image exceeds receiving limit", http.StatusBadGateway)
+		http.Error(w, "clipboard payload exceeds receiving limit", http.StatusBadGateway)
 		return
 	}
 	historyErr := d.recordClipboardPullLocked(r.Context(), current.Name, reply)
@@ -272,9 +290,14 @@ func (d *daemon) receiveClipboard(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if o.fileRef != nil && (o.meta.Size > requestedClipboardFileRefCap(r) || o.meta.Size > clipboardPNGCap(d.data.Config.Clipboard)) {
+		d.mu.Unlock()
+		http.NotFound(w, r)
+		return
+	}
 	d.clearClipboardOffer()
 	d.mu.Unlock()
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Second))
 	// Consume before responding, avoiding replay even when delivery is interrupted.
-	emit(w, clipboardReply{Text: o.text, PNG: o.png, Width: o.width, Height: o.height, Metadata: o.meta})
+	emit(w, clipboardReply{Text: o.text, FileRef: o.fileRef, PNG: o.png, Width: o.width, Height: o.height, Metadata: o.meta})
 }

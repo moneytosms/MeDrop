@@ -19,7 +19,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -187,23 +186,19 @@ func run(ctx context.Context, args []string) error {
 			p = map[string]string{"action": a[1], "id": a[2]}
 			break
 		}
-		if (len(a) == 5 || len(a) == 6) && a[1] == "add" {
-			src, err := filepath.Abs(a[4])
+		if a[1] == "add" {
+			payload, err := parseWatchAdd(a[2:])
+			if errors.Is(err, flag.ErrHelp) {
+				_, err := fmt.Fprintln(os.Stdout, watchUsage)
+				return err
+			}
 			if err != nil {
 				return err
 			}
-			seconds := 60
-			if len(a) == 6 {
-				seconds, err = strconv.Atoi(a[5])
-				if err != nil || seconds <= 0 {
-					return errors.New("interval must be positive seconds")
-				}
-			}
-			m = "POST"
-			p = map[string]any{"action": "add", "peer": a[2], "grant": a[3], "source": src, "interval_seconds": seconds}
+			m, p = "POST", payload
 			break
 		}
-		return errors.New("usage: watch list | add PEER GRANT ROOT [INTERVAL_SECONDS] | pause|resume|remove ID")
+		return errors.New(watchUsage)
 	case "sync-grants":
 		r = "sync/grants"
 		if len(a) == 3 && a[1] == "revoke" {

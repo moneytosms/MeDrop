@@ -95,6 +95,7 @@ func TestRemoteSyncContracts(t *testing.T) {
 
 func TestWatchContract(t *testing.T) {
 	state, source := t.TempDir(), t.TempDir()
+	requests := make(chan map[string]any, 8)
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/sync/watches" || r.Header.Get("Authorization") != "Bearer watch-token" {
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
@@ -110,6 +111,7 @@ func TestWatchContract(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Error(err)
 		}
+		requests <- body
 		switch body["action"] {
 		case "add":
 			if body["peer"] != "peer" || body["grant"] != "docs" || body["source"] != source || body["interval_seconds"] != float64(120) {
@@ -130,12 +132,24 @@ func TestWatchContract(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, a := range [][]string{{"list"}, {"add", "peer", "docs", source, "120"}, {"pause", "watch-id"}, {"resume", "watch-id"}, {"remove", "watch-id"}} {
+	for _, a := range [][]string{{"list"}, {"add", "peer", "docs", source, "120"}, {"add", "--gitignore", "--delete", "--preserve-times", "--preserve-permissions", "peer", "docs", source, "120"}, {"pause", "watch-id"}, {"resume", "watch-id"}, {"remove", "watch-id"}} {
 		if err := run(context.Background(), append([]string{"--state", state, "watch"}, a...)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if err := run(context.Background(), []string{"--state", state, "watch", "add", "peer", "docs", source, "0"}); err == nil {
 		t.Fatal("accepted invalid interval")
+	}
+	legacy, explicit := <-requests, <-requests
+	for _, key := range []string{"gitignore", "delete", "preserve_times", "preserve_mode"} {
+		if _, found := legacy[key]; found || explicit[key] != true {
+			t.Fatalf("unexpected flag state for %s: %v %v", key, legacy, explicit)
+		}
+	}
+	if err := run(context.Background(), []string{"--state", state, "watch", "add", "--bad-option", "peer", "docs", source}); err == nil {
+		t.Fatal("accepted an unknown watch option")
+	}
+	if len(requests) != 3 {
+		t.Fatal("invalid options reached the daemon")
 	}
 }
