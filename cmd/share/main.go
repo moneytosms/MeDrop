@@ -43,7 +43,7 @@ func run(ctx context.Context, args []string) error {
 	state := f.String("state", filepath.Join(config, "device-share"), "daemon state directory")
 	machine := f.Bool("json", false, "compact JSON output")
 	f.Usage = func() {
-		fmt.Fprintln(f.Output(), "share [--state PATH] [--json] status|devices|peers|peer-book|discover|inbox|queue|pair|revoke|send|send-group|text|clip|stop|tui|share|sync|scp|rsync|doctor|version|completion|sync-grants|watch")
+		fmt.Fprintln(f.Output(), "share [--state PATH] [--json] status|devices|peers|peer-book|discover|inbox|queue|pair|revoke|send|send-group|text|clip|stop|tui|share|sync|scp|rsync|doctor|version|completion|sync-grants|watch|networks")
 		f.PrintDefaults()
 	}
 	if e = f.Parse(args); e != nil {
@@ -71,6 +71,8 @@ func run(ctx context.Context, args []string) error {
 		}
 		fmt.Println("0.1.0-dev")
 		return nil
+	case "networks":
+		return networks(ctx, *state, *machine, a[1:])
 	case "doctor":
 		if len(a) != 1 {
 			return errors.New("usage: doctor")

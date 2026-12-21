@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-const commands = "status devices peers peer-book discover inbox queue pair revoke send send-group text url clip stop tui share sync sync-grants watch scp rsync doctor version completion"
+const commands = "status devices peers peer-book discover inbox queue pair revoke send send-group text url clip stop tui share sync sync-grants watch scp rsync doctor version completion networks"
 
 func complete(shell string) error {
 	switch shell {
