@@ -42,7 +42,7 @@ func run(ctx context.Context, args []string) error {
 	state := f.String("state", filepath.Join(config, "device-share"), "daemon state directory")
 	machine := f.Bool("json", false, "compact JSON output")
 	f.Usage = func() {
-		fmt.Fprintln(f.Output(), "share [--state PATH] [--json] status|devices|peers|peer-book|discover|inbox|queue|pair|revoke|send|send-group|text|clip|stop|tui|share|sync|scp|rsync|doctor|version|completion|sync-grants|watch|networks|config")
+		fmt.Fprintln(f.Output(), "share [--state PATH] [--json] status|devices|peers|trust|peer-book|discover|inbox|queue|pair|revoke|send|send-group|text|clip|stop|tui|share|sync|scp|rsync|doctor|version|completion|sync-grants|watch|networks|config")
 		f.PrintDefaults()
 	}
 	if e = f.Parse(args); e != nil {
@@ -55,6 +55,16 @@ func run(ctx context.Context, args []string) error {
 	if len(a) == 0 {
 		f.Usage()
 		return nil
+	}
+	if a[0] == "trust" {
+		if len(a) == 1 || len(a) == 2 && (a[1] == "-h" || a[1] == "--help" || a[1] == "help") {
+			_, err := fmt.Fprintln(os.Stdout, trustUsage)
+			return err
+		}
+		a, e = trustCommand(a[1:])
+		if e != nil {
+			return e
+		}
 	}
 	cmd := a[0]
 	m := "GET"
