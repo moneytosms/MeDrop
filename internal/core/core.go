@@ -110,7 +110,11 @@ type daemon struct {
 	clipboardAutoGeneration uint64
 	stdinMu                 sync.Mutex
 	outgoingSyncMu          sync.Mutex
+	syncCreateLocalMu       sync.Mutex
+	syncCreateLocal         map[string]localSyncCreateTicket
+	syncCreateLocalBusy     int
 	syncReviewMu            sync.Mutex
+	syncCreates             syncCreateRecords
 	watchID                 string
 	watchCancel             context.CancelFunc
 	syncMu                  sync.Mutex
@@ -292,6 +296,10 @@ func Run(ctx context.Context, dir, listen, name string) error {
 			d.receiveClipboard(w, r)
 			return
 		}
+		if r.URL.Path == peerSyncPrepareCreatePath || r.URL.Path == peerSyncApplyCreatePath {
+			d.receiveGuardedSyncCreate(w, r)
+			return
+		}
 		if r.URL.Path == peerSyncCreateReviewPath {
 			d.receiveSyncCreateReview(w, r)
 			return
@@ -340,6 +348,7 @@ func Run(ctx context.Context, dir, listen, name string) error {
 	_ = control.Shutdown(shutdown)
 	_ = peer.Shutdown(shutdown)
 	_ = peer.Close()
+	d.syncCreates.close()
 	<-jobs
 	<-watchDone
 	<-historyDone
@@ -443,6 +452,10 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 	}
 	if r.URL.Path == syncGrantRevokePath {
 		d.controlSyncGrantRevoke(w, r)
+		return
+	}
+	if r.URL.Path == localSyncPrepareCreatePath || r.URL.Path == localSyncApplyCreatePath {
+		d.controlReviewedSyncCreate(w, r)
 		return
 	}
 	if r.URL.Path == syncCreateReviewPath {

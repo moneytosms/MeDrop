@@ -192,6 +192,12 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onGrantRevoke(x), nil
 	case receiverGrantReply:
 		return m.onReceiverGrant(x), nil
+	case applyCreatePrepared:
+		return m.onApplyCreatePrepared(x)
+	case applyCreateExpired:
+		return m.onApplyCreateExpired(x), nil
+	case applyCreateFinished:
+		return m.onApplyCreateFinished(x), nil
 	case syncDraftResult:
 		return m.onSyncDraft(x), nil
 	case clipboardHistorySettingReply:
@@ -211,6 +217,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.WindowSizeMsg:
+		if d := m.syncDraft.applyCreate; d != nil && (m.width != x.Width || m.height != x.Height) {
+			m.syncDraft.createPage = 0
+		}
 		m.width, m.height = x.Width, x.Height
 		if m.title == networkTitle || m.title == syncReviewTitle || m.title == transferHistoryTitle || m.title == clipboardFileRequestsTitle {
 			m.page = min(m.page, len(m.scrollLines())-1)
@@ -466,6 +475,10 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			if m.title == syncReviewTitle {
 				return m.openReceiverGrant()
+			}
+		case "A":
+			if m.title == syncReviewTitle && !x.Paste && reviewedCreateAvailable() {
+				return m.openApplyCreateDraft()
 			}
 		case "D":
 			if m.title == syncReviewTitle && !x.Paste {
@@ -736,6 +749,9 @@ func (m screen) View() string {
 	}
 	if m.title == syncReviewTitle {
 		line("D Check one new file")
+		if reviewedCreateAvailable() {
+			line("A Review and create one file")
+		}
 		line("w Manage watches  d Preview sync")
 		line("a Create receiving grant")
 		line("R Revoke receiving grant")

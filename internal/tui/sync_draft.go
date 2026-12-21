@@ -29,6 +29,7 @@ type syncDraftPeer struct {
 type syncDraft struct {
 	pausedWatch                  bool
 	oneCreate                    bool
+	applyCreate                  *applyCreateDraft
 	createName                   string
 	createPage                   int
 	peers                        []syncDraftPeer
@@ -126,14 +127,21 @@ func (m screen) onSyncDraft(r syncDraftResult) screen {
 
 func (m screen) syncDraftKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if key.String() == "ctrl+c" {
+		m.endApplyCreate()
 		return m, tea.Quit
 	}
 	if key.String() == "esc" {
+		if m.syncDraft.applyCreate != nil && m.syncDraft.phase == "applying" {
+			return m, nil
+		}
+		m.endApplyCreate()
 		return m.loadSyncReview()
 	}
 	d := &m.syncDraft
 	if d.oneCreate {
 		switch d.phase {
+		case "apply-review", "preparing", "applying":
+			return m.applyCreateKey(key)
 		case "source", "basename", "confirm", "result":
 			return m.oneCreateKey(key)
 		}

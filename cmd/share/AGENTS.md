@@ -51,3 +51,12 @@ Use `share --json sync-grants` to inspect the receiving grant and its
 `revision`, then `share sync-grants revoke --revision REVISION NAME`
 to remove only that reviewed revision. Refresh if the daemon cannot
 confirm it. The reviewed operation never falls back to name-only removal.
+
+On supported Linux devices, `share sync --apply-create NAME --peer ALIAS
+--fingerprint FULL_PIN --grant GRANT SOURCE_DIR` is a separate interactive
+one-file create. It holds up to 16 MiB in memory and shows the pinned grant,
+revision, exact file name, byte count and digest before confirmation. It
+cannot replace an existing file. The operation needs Linux with openat2,
+procfs and receiving filesystems supporting anonymous temporary files and
+hard links. There is no fallback to broader synchronization. An uncertain
+receipt requires inspecting the receiving device; do not repeat blindly.
