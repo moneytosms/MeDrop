@@ -22,8 +22,10 @@ type reply struct {
 type choice struct {
 	Label, Value string
 	Dir          bool
+	Search       string
 	Pin          string
 	Progress     *queueProgress
+	Receipt      *client.InboxReceipt
 }
 type selection struct {
 	id      int
@@ -38,9 +40,13 @@ type screen struct {
 	mode, dir, path    string
 	choices            []choice
 	trust              trustEditor
+	deviceQuery        string
+	deviceSearch       bool
 	width, height      int
 	color              bool
 	target             choice
+	inboxTarget        choice
+	inboxDestination   string
 }
 
 func (m screen) load(route string) (screen, tea.Cmd) {
@@ -65,6 +71,7 @@ func (m screen) load(route string) (screen, tea.Cmd) {
 }
 func (m screen) selectFrom(mode string) (screen, tea.Cmd) {
 	m.mode = mode
+	m.deviceQuery, m.deviceSearch = "", false
 	m.choices = nil
 	m.page = 0
 	m.request++
@@ -76,6 +83,19 @@ func (m screen) selectFrom(mode string) (screen, tea.Cmd) {
 func (m screen) selectionCommand(mode string, id int) tea.Cmd {
 	return func() tea.Msg {
 		rows := []choice{}
+		if mode == "inbox" {
+			entries, err := client.InboxReceipts(m.ctx, m.state)
+			if err != nil {
+				return selection{id, mode, nil, err}
+			}
+			for i := len(entries) - 1; i >= 0; i-- {
+				item := entries[i]
+				if item.Key != "" {
+					rows = append(rows, choice{Label: item.Name + " · " + item.Sender, Value: item.Key, Receipt: &item})
+				}
+			}
+			return selection{id, mode, rows, nil}
+		}
 		if mode == "files" {
 			f, e := os.Open(m.dir)
 			if e != nil {
@@ -111,15 +131,16 @@ func (m screen) selectionCommand(mode string, id int) tea.Cmd {
 				return selection{id, mode, nil, e}
 			}
 			var data []struct {
-				Name, ID, Peer, Status, Fingerprint string
-				Progress                            *queueProgress
+				Name, ID, Peer, Status, Fingerprint, Address string
+				Endpoints                                    []string
+				Progress                                     *queueProgress
 			}
 			if e = json.Unmarshal(raw, &data); e != nil {
 				return selection{id, mode, nil, e}
 			}
 			for _, v := range data {
 				if route == "peers" {
-					rows = append(rows, choice{Label: v.Name, Value: v.Name, Pin: v.Fingerprint})
+					rows = append(rows, choice{Label: v.Name, Value: v.Name, Pin: v.Fingerprint, Search: v.Address + " " + strings.Join(v.Endpoints, " ")})
 				} else {
 					var progress *queueProgress
 					if v.Status == "sending" {
@@ -218,6 +239,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.mode == "trust" {
 			return m.trustKey(x)
 		}
+		if m.mode == "inbox save" {
+			return m.inboxSaveKey(x)
+		}
 		if m.mode == "device" {
 			switch x.String() {
 			case "ctrl+c":
@@ -235,6 +259,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m.selectFrom("files")
 			case "i":
 				m.target = choice{}
+				return m.selectFrom("inbox")
+			case "I":
+				m.target = choice{}
 				return m.load("inbox")
 			case "T":
 				m.target = choice{}
@@ -242,7 +269,29 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
+		if m.mode == "inbox" {
+			switch x.String() {
+			case "T":
+				return m.beginTrust(trustList)
+			case "I":
+				return m.load("inbox")
+			}
+		}
 		if m.mode != "" {
+			if m.mode == "devices" {
+				if x.String() == "/" && !m.deviceSearch {
+					m.deviceSearch = true
+					return m, nil
+				}
+				if m.deviceSearch && x.String() != "ctrl+c" {
+					return m.searchDeviceKey(x), nil
+				}
+				if x.String() == "esc" && m.deviceQuery != "" {
+					m.deviceQuery, m.page = "", 0
+					return m, nil
+				}
+			}
+			choices := m.visibleChoices()
 			switch x.String() {
 			case "ctrl+c":
 				return m, tea.Quit
@@ -262,7 +311,7 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.body = "Choose a view."
 				return m, nil
 			case "j", "down":
-				if m.page+1 < len(m.choices) {
+				if m.page+1 < len(choices) {
 					m.page++
 				}
 				return m, nil
@@ -272,8 +321,8 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				return m, nil
 			}
-			if len(m.choices) > m.page {
-				selected := m.choices[m.page]
+			if len(choices) > m.page {
+				selected := choices[m.page]
 				if m.mode == "queue actions" {
 					actions := map[string]string{"c": "cancel", "r": "retry", "a": "prioritize", "p": "pause", "u": "resume", "d": "discard"}
 					if act := actions[x.String()]; act != "" {
@@ -285,6 +334,12 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					return m.chooseDestination()
 				}
 				if x.String() == "enter" {
+					if m.mode == "inbox" && selected.Receipt != nil {
+						m.mode = "inbox save"
+						m.title, m.body = "Save inbox copy", ""
+						m.inboxTarget, m.inboxDestination = selected, ""
+						return m, nil
+					}
 					if m.mode == "devices" {
 						m.mode = "device"
 						m.title = "Selected device"
@@ -332,6 +387,8 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.target = choice{}
 			return m.selectFrom("devices")
 		case "i":
+			return m.selectFrom("inbox")
+		case "I":
 			return m.load("inbox")
 		case "q":
 			return m.selectFrom("queue")
@@ -413,6 +470,13 @@ func (m screen) View() string {
 		line("esc  Back to devices")
 		return w.String()
 	}
+	if m.mode == "inbox save" {
+		line(fmt.Sprintf("Item: %q", m.inboxTarget.Label))
+		line("Destination file (new name only):")
+		line(fmt.Sprintf("> %q", m.inboxDestination))
+		line("enter Save copy  ctrl+u Clear  esc Back")
+		return w.String()
+	}
 	if m.mode != "" {
 		if m.mode == "files" {
 			line(fmt.Sprintf("%q", m.dir))
@@ -429,6 +493,13 @@ func (m screen) View() string {
 		if m.body != "" {
 			line(m.body)
 		}
+		choices := m.visibleChoices()
+		if m.mode == "devices" && (m.deviceQuery != "" || m.deviceSearch) {
+			line(fmt.Sprintf("Search: %q", m.deviceQuery))
+			if len(choices) == 0 && m.body == "" {
+				line("No devices match.")
+			}
+		}
 		rows := 14
 		if m.height > 0 && m.height-7 < rows {
 			rows = max(1, m.height-7)
@@ -437,8 +508,8 @@ func (m screen) View() string {
 			rows = min(rows, max(1, m.height-9))
 		}
 		base := m.page / rows * rows
-		for i := base; i < len(m.choices) && i < base+rows; i++ {
-			label := fmt.Sprintf("%q", m.choices[i].Label)
+		for i := base; i < len(choices) && i < base+rows; i++ {
+			label := fmt.Sprintf("%q", choices[i].Label)
 			if i == m.page {
 				fmt.Fprintln(&w, m.accent(m.fit("> "+label)))
 			} else {
@@ -450,6 +521,13 @@ func (m screen) View() string {
 				line(detail)
 			}
 		}
+		if m.mode == "devices" {
+			if m.deviceSearch {
+				line("enter apply  esc clear")
+				return w.String()
+			}
+			line("/ search devices")
+		}
 		switch m.mode {
 		case "queue actions":
 			line("c cancel  p pause  u resume")
@@ -458,6 +536,8 @@ func (m screen) View() string {
 			line("enter open / send  s send folder")
 		case "devices":
 			line("enter open device")
+		case "inbox":
+			line("enter Save a verified copy  I Details")
 		case "choose peer":
 			line("enter send to selected peer")
 		}
@@ -474,7 +554,7 @@ func (m screen) View() string {
 	}
 	line("")
 	line("p Devices  f Send  i Inbox  q Queue")
-	line("P Pair  T Trust  Q Queue actions")
+	line("P Pair  T Trust  Q Queue actions  I Inbox details")
 	line("g Sync grants  s Status  j/k Scroll  x Quit")
 	return w.String()
 }

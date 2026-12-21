@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -27,18 +28,19 @@ type PeerReceiving struct {
 
 // DaemonConfig is returned by GET /v1/config and persisted in the store.
 type DaemonConfig struct {
+	Clipboard ClipboardSettings        `json:"clipboard"`
 	Receiving ReceivingSettings        `json:"receiving"`
 	PerPeer   map[string]PeerReceiving `json:"per_peer"`
 }
 
 func defaultDaemonConfig() DaemonConfig {
-	return DaemonConfig{
-		Receiving: ReceivingSettings{ConflictPolicy: "reject"},
-		PerPeer:   map[string]PeerReceiving{},
-	}
+	var c DaemonConfig
+	normalizeConfig(&c)
+	return c
 }
 
 func normalizeConfig(c *DaemonConfig) {
+	normalizeClipboardConfig(&c.Clipboard)
 	if c.Receiving.ConflictPolicy == "" {
 		c.Receiving.ConflictPolicy = "reject"
 	}
@@ -48,7 +50,9 @@ func normalizeConfig(c *DaemonConfig) {
 }
 
 func cloneConfig(c DaemonConfig) DaemonConfig {
-	out := DaemonConfig{Receiving: c.Receiving, PerPeer: make(map[string]PeerReceiving, len(c.PerPeer))}
+	out := c
+	out.PerPeer = make(map[string]PeerReceiving, len(c.PerPeer))
+	out.Clipboard.ExcludedApps = slices.Clone(c.Clipboard.ExcludedApps)
 	for name, value := range c.PerPeer {
 		out.PerPeer[name] = value
 	}
@@ -110,7 +114,7 @@ func validateStoredConfig(c DaemonConfig) error {
 			}
 		}
 	}
-	return nil
+	return validateClipboardConfig(c.Clipboard)
 }
 
 func canonicalStateDir(dir string) string {
@@ -168,6 +172,7 @@ type configPerPeerPatch struct {
 }
 
 type configPatch struct {
+	Clipboard *clipboardConfigPatch         `json:"clipboard"`
 	Receiving *configReceivingPatch         `json:"receiving"`
 	PerPeer   map[string]configPerPeerPatch `json:"per_peer"`
 }
@@ -190,6 +195,9 @@ func (d *daemon) controlConfig(w http.ResponseWriter, r *http.Request) {
 		old := cloneConfig(d.data.Config)
 		normalizeConfig(&old)
 		next := cloneConfig(old)
+		if patch.Clipboard != nil {
+			patch.Clipboard.apply(&next.Clipboard)
+		}
 		if patch.Receiving != nil {
 			if patch.Receiving.ConflictPolicy != nil {
 				if !validConflictPolicy(*patch.Receiving.ConflictPolicy) {
