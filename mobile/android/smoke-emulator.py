@@ -224,7 +224,7 @@ def clipboard_png_stage(adb, cli, android_meta, cleanup, root, prefix):
     sentinel_file = root / f"{stem}-sentinel"
     sentinel_file.write_bytes(sentinel)
     pulled = root / f"{stem}-readback"
-    matching = re.compile(rf"{re.escape(stem)}(?: \([1-9][0-9]*\))?\.png")
+    matching = re.compile(rf"{re.escape(stem)}(?: ?\([1-9][0-9]*\))?\.png")
 
     def downloads():
         return {entry for entry in adb("shell", "ls", "-1", DOWNLOADS).decode().splitlines()

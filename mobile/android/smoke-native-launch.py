@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Bounded native launch/blank-pairing smoke for a fresh disposable AVD only."""
+
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import re
+import subprocess
+import time
+import xml.etree.ElementTree as ET
+
+PACKAGE = "dev.deviceshare.android"
+UI_FILE = "/data/local/tmp/device-share-native-launch.xml"
+MAX_UI_BYTES = 1 << 20
+
+
+def require(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def bounds(node):
+    match = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
+    require(match is not None, "invalid UI bounds")
+    x1, y1, x2, y2 = map(int, match.groups())
+    require(0 <= x1 < x2 <= 4096 and 0 <= y1 < y2 <= 4096, "unusable UI bounds")
+    return x1, y1, x2, y2
+
+
+def parse_ui(raw):
+    require(len(raw) <= MAX_UI_BYTES and b"<!" not in raw, "unsupported UI hierarchy")
+    try:
+        tree = ET.fromstring(raw)
+    except ET.ParseError:
+        raise RuntimeError("Android returned an unreadable UI hierarchy") from None
+    require(tree.tag == "hierarchy", "unexpected UI hierarchy")
+    return tree
+
+
+def find_control(tree, label):
+    parents = {child: parent for parent in tree.iter() for child in parent}
+    matches = [n for n in tree.iter("node") if n.get("package") == PACKAGE
+               and label in (n.get("text"), n.get("content-desc"))]
+    require(len(matches) <= 1, "ambiguous Android UI selector")
+    if not matches:
+        return None
+    label_node = target = matches[0]
+    while target.get("clickable") != "true":
+        parent = parents.get(target)
+        if parent is None or parent.tag != "node" or parent.get("package") != PACKAGE:
+            break
+        target = parent
+    return label_node, target
+
+
+def verify_app_ui(adb):
+    def find(label, scroll=False):
+        for _ in range(5):
+            adb("shell", "uiautomator", "dump", UI_FILE)
+            raw = adb("exec-out", "head", "-c", str(MAX_UI_BYTES + 1), UI_FILE)
+            tree = parse_ui(raw)
+            match = find_control(tree, label)
+            if match:
+                return match
+            if scroll:
+                containers = [n for n in tree.iter("node") if n.get("package") == PACKAGE
+                              and n.get("scrollable") == "true"]
+                if len(containers) == 1:
+                    x1, y1, x2, y2 = bounds(containers[0])
+                    x = str((x1 + x2) // 2)
+                    adb("shell", "input", "swipe", x, str((y1 + 3*y2) // 4), x,
+                        str((3*y1 + y2) // 4), "350")
+            time.sleep(0.3)
+        # Do not emit the hierarchy or app text.
+        raise RuntimeError(f"expected Android UI control was not observed: {label}")
+
+    try:
+        find("Connection settings")
+        _, button = find("Pair a device", scroll=True)
+        require(button.get("enabled") == "true" and button.get("clickable") == "true",
+                "pairing entry point was not actionable")
+        x1, y1, x2, y2 = bounds(button)
+        adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+        find("Hide pairing")
+        label, trust = find("Trust verified peer", scroll=True)
+        require(label.get("enabled") == "false" or trust.get("enabled") == "false",
+                "blank pairing draft permitted approval")
+    finally:
+        try:
+            adb("shell", "rm", "-f", "--", UI_FILE)
+        except (RuntimeError, OSError, subprocess.SubprocessError):
+            pass  # The disposable AVD is separately torn down by the workflow.
+
+
+def run(args):
+    require(re.fullmatch(r"emulator-[0-9]{4,5}", args.serial), "disposable emulator serial required")
+    require(re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", args.avd), "exact AVD name required")
+    require(re.fullmatch(r"[0-9a-f]{64}", args.sha256), "exact APK SHA-256 required")
+    require(args.apk.is_file() and args.apk.suffix == ".apk", "debug APK required")
+    with args.apk.open("rb") as source:
+        require(hashlib.file_digest(source, "sha256").hexdigest() == args.sha256, "APK SHA mismatch")
+    env = {key: val for key, val in os.environ.items() if key not in {
+        "ADB_SERVER_SOCKET", "ANDROID_SERIAL", "ANDROID_ADB_SERVER_ADDRESS", "ANDROID_ADB_SERVER_PORT",
+    }}
+
+    def adb(*parts, timeout=15):
+        cmd = [args.adb, "-H", "127.0.0.1", "-P", "5037", "-s", args.serial, *parts]
+        result = subprocess.run(cmd, capture_output=True, timeout=timeout, env=env)
+        require(result.returncode == 0, f"ADB {parts[0]} failed")
+        return result.stdout
+
+    adb("wait-for-device", timeout=90)
+    require(adb("emu", "avd", "name").decode().splitlines() == [args.avd, "OK"], "unexpected AVD")
+    require(adb("shell", "getprop", "ro.kernel.qemu").strip() == b"1", "emulator required")
+    deadline = time.monotonic() + 90
+    while adb("shell", "getprop", "sys.boot_completed").strip() != b"1":
+        require(time.monotonic() < deadline, "Android boot timed out")
+        time.sleep(1)
+    packages = adb("shell", "pm", "list", "packages", PACKAGE).splitlines()
+    require(("package:" + PACKAGE).encode() not in packages, "fresh installation required")
+    require(b"Success" in adb("install", str(args.apk), timeout=60), "debug APK install failed")
+    launched = adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity", timeout=30)
+    require(b"Status: ok" in launched, "native app launch failed")
+    verify_app_ui(adb)
+    print(f"PASS: native launch and disabled trust for blank pairing draft; APK SHA-256 {args.sha256}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--adb", required=True)
+    parser.add_argument("--serial", required=True)
+    parser.add_argument("--avd", required=True)
+    parser.add_argument("--apk", type=Path, required=True)
+    parser.add_argument("--sha256", required=True)
+    try:
+        run(parser.parse_args())
+    except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as err:
+        # ADB stderr and dumps can include content. Do not print them.
+        detail = str(err) if isinstance(err, RuntimeError) else type(err).__name__
+        parser.exit(1, f"native Android smoke failed: {detail}\n")
+
+
+if __name__ == "__main__":
+    main()
