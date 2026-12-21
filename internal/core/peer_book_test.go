@@ -23,6 +23,7 @@ func TestPeerEditPreconditions(t *testing.T) {
 	d := &daemon{dir: t.TempDir(), data: db{Peers: map[string]Peer{"peer": {
 		Name: "peer", Address: "127.0.0.1:9000", Fingerprint: pin, Endpoints: []string{"127.0.0.1:9001"},
 	}}}}
+	cleanupFixtureStore(t, d)
 	call := func(route, body string, want int) {
 		t.Helper()
 		w := httptest.NewRecorder()
@@ -44,6 +45,7 @@ func TestPeerEditPreconditions(t *testing.T) {
 func TestFavoritePinGuardsStaleActions(t *testing.T) {
 	pin, stale := strings.Repeat("a", 64), strings.Repeat("b", 64)
 	d := &daemon{dir: t.TempDir(), data: db{Peers: map[string]Peer{"home": {Name: "home", Fingerprint: pin}}}}
+	cleanupFixtureStore(t, d)
 	post := func(action, target string, expected int) {
 		t.Helper()
 		w := httptest.NewRecorder()

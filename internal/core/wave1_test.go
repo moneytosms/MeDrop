@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 
 func TestStoreFreshPersistAndReopen(t *testing.T) {
 	dir := t.TempDir()
+	receiving := filepath.Join(dir, "receive")
 	st, err := openStore(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -32,7 +34,7 @@ func TestStoreFreshPersistAndReopen(t *testing.T) {
 	data.PeerBook.Favorites["B"] = "favorite"
 	data.Config = DaemonConfig{
 		Receiving: ReceivingSettings{ConflictPolicy: "rename", PreserveTimes: true},
-		PerPeer:   map[string]PeerReceiving{"B": {ReceivingDir: "/tmp/receive"}},
+		PerPeer:   map[string]PeerReceiving{"B": {ReceivingDir: receiving}},
 	}
 	if err := st.save(data); err != nil {
 		t.Fatal(err)
@@ -65,14 +67,15 @@ func TestStoreFreshPersistAndReopen(t *testing.T) {
 	if got.PeerBook.Favorites["B"] != "favorite" {
 		t.Fatalf("peer book not persisted: %+v", got.PeerBook)
 	}
-	if got.Config.Receiving.ConflictPolicy != "rename" || !got.Config.Receiving.PreserveTimes || got.Config.PerPeer["B"].ReceivingDir != "/tmp/receive" {
+	if got.Config.Receiving.ConflictPolicy != "rename" || !got.Config.Receiving.PreserveTimes || got.Config.PerPeer["B"].ReceivingDir != receiving {
 		t.Fatalf("config not persisted: %+v", got.Config)
 	}
 	info, err := os.Stat(filepath.Join(dir, metadataDBName))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm()&0077 != 0 {
+	// Windows FileMode does not expose ACLs. Keep the POSIX mode check on Unix.
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0 {
 		t.Fatalf("metadata database is not owner-only: %v", info.Mode().Perm())
 	}
 }
@@ -210,8 +213,8 @@ func TestIdentityFileFallbackAndMissingKeyRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0600 {
-		t.Fatalf("private key file mode: %v", info.Mode().Perm())
+	if !info.Mode().IsRegular() || !observedModeMatches(info.Mode(), 0600) {
+		t.Fatalf("private key file mode: %v", info.Mode())
 	}
 	second, err := loadIdentity(dir, nil)
 	if err != nil {
@@ -489,6 +492,10 @@ func TestReceiveMetadataParsingAndApply(t *testing.T) {
 	if err := root.WriteFile("f", []byte("x"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	// Start read-only, so applying metadata changes an observable bit on Windows too.
+	if err := root.Chmod("f", 0400); err != nil {
+		t.Fatal(err)
+	}
 	if err := applyStagedMetadata(root, "f", meta, settings); err != nil {
 		t.Fatal(err)
 	}
@@ -496,7 +503,7 @@ func TestReceiveMetadataParsingAndApply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0755 {
+	if !observedModeMatches(info.Mode(), 0755) {
 		t.Fatalf("mode not applied: %o", info.Mode().Perm())
 	}
 	want := time.Unix(0, 1700000000000000000).UTC()

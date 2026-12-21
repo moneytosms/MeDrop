@@ -99,13 +99,21 @@ func TestConfigControlRoutes(t *testing.T) {
 
 func TestConfigUpdateAcceptsAbsoluteFolders(t *testing.T) {
 	session, records := fakeControl(t)
-	folder := filepath.Join(t.TempDir(), "incoming")
-	payload := `{"receiving":{"default_dir":"` + folder + `"},"per_peer":{"Office":{"receiving_dir":"` + folder + `/office"}}}`
-	if _, err := session.UpdateConfig(payload); err != nil {
+	folder := filepath.Join(t.TempDir(), "incoming # % with spaces")
+	payload, err := json.Marshal(map[string]any{
+		"receiving": map[string]string{"default_dir": folder},
+		"per_peer": map[string]map[string]string{
+			"Office": {"receiving_dir": filepath.Join(folder, "office")},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.UpdateConfig(string(payload)); err != nil {
 		t.Fatal(err)
 	}
 	seen := records()
-	if len(seen) != 1 || seen[0].Body != payload {
+	if len(seen) != 1 || seen[0].Body != string(payload) {
 		t.Fatalf("absolute folder update was not forwarded unchanged: %+v", seen)
 	}
 }

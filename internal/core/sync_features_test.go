@@ -499,7 +499,7 @@ func TestNativeSyncPreserveMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0600 {
+	if !observedModeMatches(info.Mode(), 0600) {
 		t.Fatalf("metadata applied without grant permission: %o", info.Mode().Perm())
 	}
 	if sameModTime(info.ModTime(), mt) {
@@ -529,7 +529,7 @@ func TestNativeSyncPreserveMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0751 || !sameModTime(info.ModTime(), mt) {
+	if !observedModeMatches(info.Mode(), 0751) || !sameModTime(info.ModTime(), mt) {
 		t.Fatalf("metadata not preserved: mode=%o mtime=%v", info.Mode().Perm(), info.ModTime())
 	}
 	if got, _ := os.ReadFile(dstFile); string(got) != "v2" {
@@ -575,7 +575,7 @@ func TestNativeSyncPreserveMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0740 || !sameModTime(info.ModTime(), bigMt) {
+	if !observedModeMatches(info.Mode(), 0740) || !sameModTime(info.ModTime(), bigMt) {
 		t.Fatalf("delta metadata not preserved: mode=%o mtime=%v", info.Mode().Perm(), info.ModTime())
 	}
 
@@ -597,7 +597,7 @@ func TestNativeSyncPreserveMetadata(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.Mode()&os.ModeSetuid != 0 || got.Mode().Perm() != 0755 {
+			if got.Mode()&os.ModeSetuid != 0 || !observedModeMatches(got.Mode(), 0755) {
 				t.Fatalf("unsafe destination mode: %v", got.Mode())
 			}
 		}

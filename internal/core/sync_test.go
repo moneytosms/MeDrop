@@ -54,6 +54,7 @@ func TestSyncRejectsStalePlanAndUnverifiedBody(t *testing.T) {
 }
 func TestOptInWatchBackoffAfterPeerRevocation(t *testing.T) {
 	d := daemon{dir: t.TempDir(), data: db{Watches: map[string]SyncWatch{"x": {ID: "x", Peer: "revoked", Grant: "valid", Fingerprint: "pinned", Interval: 60}}}}
+	cleanupFixtureStore(t, &d)
 	before := time.Now()
 	d.watchStep(context.Background(), before)
 	w := d.data.Watches["x"]

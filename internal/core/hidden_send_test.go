@@ -21,6 +21,7 @@ func TestHiddenSendOptIn(t *testing.T) {
 		}
 	}
 	d := daemon{dir: t.TempDir(), data: db{Peers: map[string]Peer{"peer": {Name: "peer", Fingerprint: "test"}}}}
+	cleanupFixtureStore(t, &d)
 	submit := func(path string, hidden bool, want int) Job {
 		t.Helper()
 		b, _ := json.Marshal(map[string]any{"peer": "peer", "paths": []string{path}, "include_hidden": hidden})
