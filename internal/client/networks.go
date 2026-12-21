@@ -83,7 +83,7 @@ func InspectNetworks(ctx context.Context, state string) NetworkReport {
 	defer cancel()
 	raw, err := Call(local, state, "GET", "status", nil)
 	if err != nil {
-		report.Warnings = append(report.Warnings, "Daemon unavailable. Local interfaces are still shown.")
+		report.Warnings = append(report.Warnings, "Daemon unavailable.")
 		return report
 	}
 	var status NetworkPeer
