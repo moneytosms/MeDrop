@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/url"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -99,12 +98,7 @@ func (m screen) confirmGrantRevoke() (screen, tea.Cmd) {
 	return m, func() tea.Msg {
 		c, cancel := context.WithTimeout(ctx, 6*time.Second)
 		defer cancel()
-		route := "sync/grants/" + url.PathEscape(item.Name) + "?" + url.Values{"expected_revision": {item.Revision}}.Encode()
-		raw, err := client.Call(c, state, http.MethodDelete, route, nil)
-		var receipt struct {
-			OK bool `json:"ok"`
-		}
-		if err != nil || json.Unmarshal(raw, &receipt) != nil || !receipt.OK {
+		if err := client.RevokeReviewedSyncGrant(c, state, item.Name, item.Revision); err != nil {
 			return grantRevokeReply{id: id, notice: "Could not confirm removal. Refresh first."}
 		}
 		return grantRevokeReply{id: id, notice: "Reviewed grant revoked. Files were not deleted."}
@@ -141,7 +135,9 @@ func (m screen) grantRevokeKey(key tea.KeyMsg) (screen, tea.Cmd) {
 		case "n":
 			d.phase = "choose"
 		case "y":
-			return m.confirmGrantRevoke()
+			if !key.Paste {
+				return m.confirmGrantRevoke()
+			}
 		}
 	}
 	return m, nil

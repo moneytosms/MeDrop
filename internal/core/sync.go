@@ -311,29 +311,34 @@ func (d *daemon) controlSync(w http.ResponseWriter, r *http.Request) {
 			}
 			expected = strings.ToLower(values[0])
 		}
-		d.syncMu.Lock()
-		defer d.syncMu.Unlock()
-		d.mu.Lock()
-		defer d.mu.Unlock()
-		old, exists := d.data.Grants[n]
-		if expected != "" && (!exists || old.Revision != expected) {
-			http.Error(w, "receiving grant changed; refresh before removing it", http.StatusConflict)
-			return
-		}
-		if !exists {
-			http.NotFound(w, r)
-			return
-		}
-		delete(d.data.Grants, n)
-		if e := d.save(); e != nil {
-			d.data.Grants[n] = old
-			http.Error(w, "could not revoke grant", 500)
-			return
-		}
-		d.removeSyncManifest(n)
-		emit(w, map[string]bool{"ok": true})
+		d.revokeSyncGrant(w, r, n, expected)
 	}
 }
+
+func (d *daemon) revokeSyncGrant(w http.ResponseWriter, r *http.Request, n, expected string) {
+	d.syncMu.Lock()
+	defer d.syncMu.Unlock()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	old, exists := d.data.Grants[n]
+	if expected != "" && (!exists || old.Revision != expected) {
+		http.Error(w, "receiving grant changed; refresh before removing it", http.StatusConflict)
+		return
+	}
+	if !exists {
+		http.NotFound(w, r)
+		return
+	}
+	delete(d.data.Grants, n)
+	if e := d.save(); e != nil {
+		d.data.Grants[n] = old
+		http.Error(w, "could not revoke grant", http.StatusInternalServerError)
+		return
+	}
+	d.removeSyncManifest(n)
+	emit(w, map[string]bool{"ok": true})
+}
+
 func under(parent, path string) bool {
 	r, e := filepath.Rel(parent, path)
 	return e == nil && (r == "." || filepath.IsLocal(r))
