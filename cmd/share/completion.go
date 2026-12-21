@@ -18,7 +18,7 @@ const clipboardAutoActions = "status pause resume clear select"
 const clipboardActions = "push offer offer-png offer-file-ref cancel pull request-file requests history auto"
 const clipboardRequestActions = "list dismiss send"
 const clipboardFormats = "text html url"
-const privatePairingActions = "start redeem status cancel"
+const privatePairingActions = "start redeem status cancel export-qr"
 const browserShareFlags = "--text --url --listen --cert --key --qr --download-limit --upload-dir"
 
 func complete(shell string) error {
@@ -161,7 +161,7 @@ end`)
 		fmt.Fprintln(out, "complete -c share -n '__fish_seen_subcommand_from clip; and __fish_seen_subcommand_from pull' -l save-png -r")
 		fmt.Fprintf(out, "complete -c share -n '__fish_seen_subcommand_from clip; and __fish_seen_subcommand_from auto' -a '%s'\n", clipboardAutoActions)
 		fmt.Fprintln(out, "complete -c share -n '__fish_seen_subcommand_from pair; and not __fish_seen_subcommand_from remote' -a remote")
-		fmt.Fprintf(out, "complete -c share -n '__fish_seen_subcommand_from pair; and __fish_seen_subcommand_from remote; and not __fish_seen_subcommand_from start redeem status cancel' -a '%s'\n", privatePairingActions)
+		fmt.Fprintf(out, "complete -c share -n '__fish_seen_subcommand_from pair; and __fish_seen_subcommand_from remote; and not __fish_seen_subcommand_from %s' -a '%s'\n", privatePairingActions, privatePairingActions)
 		fmt.Fprintln(out, "complete -c share -n '__fish_seen_subcommand_from pair; and __fish_seen_subcommand_from remote; and __fish_seen_subcommand_from start redeem' -l allow-private")
 		// The first share is the command name and is excluded by the helper.
 		for _, flag := range strings.Fields(browserShareFlags) {
