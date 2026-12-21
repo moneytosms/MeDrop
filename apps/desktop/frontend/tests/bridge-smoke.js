@@ -10,6 +10,11 @@ let favoriteNames = [];
 const inboxItems = [{ kind: 'clipboard', path: 'inbox/item', name: 'Received text' }];
 let sentOffers = 0;
 let clipboardReads = 0;
+let historyCalls = 0;
+let loadedHistory = {enabled:false,entries:[{peer:'stray-while-off',preview:'stray-off-excerpt'}]};
+let pendingHistory = null;
+let delayHistory = false;
+let failHistory = false;
 let previewFixture = {format:'html',text:'<b>offered preview</b>'};
 const receiptA = "A".repeat(26), receiptB = "B".repeat(26), receiptC = "C".repeat(26);
 const syncActions = [];
@@ -39,6 +44,12 @@ window.go = { main: { App: {
     inbox: clone(inboxItems),
     queue: [{ id: 'p1', status: 'paused', name: 'Paused sample' }, ...(transfer ? [transfer] : [])],
   }),
+  ClipboardHistory: async () => {
+    historyCalls++;
+    if (failHistory) throw Error('raw-daemon-secret');
+    if (delayHistory) return new Promise(resolve => { pendingHistory = resolve; });
+    return clone(loadedHistory);
+  },
   PeerBook: async () => ({favorites: [...favoriteNames], groups: {Home: ['Right']}}),
   SetFavorite: async (name, pin, enabled) => { actions.push(['favorite', name, pin, enabled]); favoriteNames = enabled ? [...new Set([...favoriteNames, name])] : favoriteNames.filter(x => x !== name); },
   OfferClipboard: async (...args) => { actions.push(['offer', ...args]); return {offer_id:[receiptA, receiptB, receiptC][sentOffers++], expires: '2027-01-01T00:00:00Z'}; },
@@ -601,6 +612,37 @@ addEventListener('load', async () => {
     if (!nativePanel.textContent.includes('/tmp/home/Library/LaunchAgents/deviceshare.desktop.plist')) throw Error('autostart path not displayed');
     await clickIn(nativePanel, 'Remove login launch');
     await waitFor(() => autostartCalls.includes('remove') && nativePanel.textContent.includes('Install login launch'), 'autostart removed');
+
+    const history = await panelBySummary('Saved clipboard history');
+    const historyReadCount = clipboardReads, historyActionCount = actions.length;
+    if (historyCalls) throw Error('opened history automatically');
+    await clickIn(history,'Load saved history');
+    await waitFor(()=>history.textContent.includes('Clipboard history is off.'),'history disabled');
+    if (history.textContent.includes('stray-while-off')) throw Error('disabled history displayed a row');
+    loadedHistory = {enabled:true,entries:[]};
+    await clickIn(history,'Reload saved history');
+    await waitFor(()=>history.textContent.includes('No saved clipboard entries.'),'history empty');
+    loadedHistory = {enabled:true,entries:[{peer:'history-fixture',format:'html',size:22,received:'2026-12-21T00:00:00Z',preview:'<b>saved excerpt</b>',digest:'raw-digest'}]};
+    await clickIn(history,'Reload saved history');
+    await waitFor(()=>history.textContent.includes('history-fixture'),'history metadata');
+    if (history.textContent.includes('saved excerpt</b>') || history.textContent.includes('raw-digest')) throw Error('history leaked before reveal');
+    await clickIn(history,'Reveal saved excerpt');
+    const excerpt=await waitFor(()=>history.querySelector('pre'),'history excerpt');
+    if (excerpt.textContent!=='<b>saved excerpt</b>' || excerpt.querySelector('b,a') || clipboardReads!==historyReadCount || actions.length!==historyActionCount) throw Error('history performed an implicit action');
+    delayHistory=true;
+    await clickIn(history,'Reload saved history');
+    await waitFor(()=>pendingHistory,'history request waiting');
+    history.querySelector('summary').click();
+    await waitFor(()=>!history.open && !history.querySelector('pre'),'history closed');
+    pendingHistory(clone(loadedHistory));delayHistory=false;
+    history.querySelector('summary').click();
+    await waitFor(()=>history.querySelector('button')?.textContent==='Load saved history','history close forgets results');
+    if (history.textContent.includes('history-fixture')) throw Error('late history response repopulated closed panel');
+    failHistory=true;
+    await clickIn(history,'Load saved history');
+    await waitFor(()=>history.textContent.includes('Saved clipboard history is unavailable.'),'history generic failure');
+    if (history.textContent.includes('raw-daemon-secret')) throw Error('history leaked raw failure');
+    history.querySelector('summary').click();
 
     noOverflow('final');
     if (!document.querySelector('.device-note')?.textContent.includes('Reachability')) throw Error('missing trust/availability distinction');
