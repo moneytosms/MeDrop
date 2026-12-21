@@ -441,6 +441,10 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		d.controlClipboard(w, r)
 		return
 	}
+	if r.URL.Path == syncGrantRevokePath {
+		d.controlSyncGrantRevoke(w, r)
+		return
+	}
 	if r.URL.Path == syncCreateReviewPath {
 		d.controlSyncCreateReview(w, r)
 		return

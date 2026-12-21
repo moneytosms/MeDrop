@@ -201,8 +201,23 @@ func run(ctx context.Context, args []string) error {
 		}
 		return errors.New(watchUsage)
 	case "sync-grants":
+		const usage = "usage: sync-grants [add [--allow-delete] [--allow-metadata] NAME PEER LOCAL_ROOT | revoke [--revision REVISION] NAME]"
 		r = "sync/grants"
-		if len(a) == 3 && a[1] == "revoke" {
+		if len(a) >= 2 && a[1] == "revoke" {
+			if len(a) == 3 && (a[2] == "--help" || a[2] == "-h") {
+				_, err := fmt.Fprintln(os.Stdout, usage)
+				return err
+			}
+			if len(a) == 5 && a[2] == "--revision" {
+				if err := client.RevokeReviewedSyncGrant(ctx, *state, a[4], a[3]); err != nil {
+					return err
+				}
+				_, err := fmt.Fprintln(os.Stdout, `{"ok":true}`)
+				return err
+			}
+			if len(a) != 3 || strings.HasPrefix(a[2], "-") {
+				return errors.New(usage)
+			}
 			if strings.TrimSpace(a[2]) == "" || strings.ContainsAny(a[2], "/\\") || a[2] == "." || a[2] == ".." {
 				return errors.New("invalid grant name")
 			}
@@ -212,7 +227,7 @@ func run(ctx context.Context, args []string) error {
 		}
 		if len(a) != 1 {
 			if a[1] != "add" {
-				return errors.New("usage: sync-grants [add [--allow-delete] [--allow-metadata] NAME PEER LOCAL_ROOT | revoke NAME]")
+				return errors.New(usage)
 			}
 			grant, e := parseSyncGrant(a[2:])
 			if e != nil {

@@ -18,7 +18,7 @@ import (
 func TestTerminalRevokeSendsOnlyTheReviewedGrantRevision(t *testing.T) {
 	pin, rev := strings.Repeat("a", 64), strings.Repeat("b", 64)
 	var requests atomic.Int32
-	var stale atomic.Bool
+	var status atomic.Int32
 	folder := t.TempDir()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer fixture" {
@@ -27,13 +27,15 @@ func TestTerminalRevokeSendsOnlyTheReviewedGrantRevision(t *testing.T) {
 		switch r.Method + " " + r.URL.Path {
 		case "GET /v1/sync/grants":
 			_ = json.NewEncoder(w).Encode([]currentGrant{{Name: "docs", Peer: "sender", Root: folder, Pin: pin, Revision: rev}})
-		case "DELETE /v1/sync/grants/docs":
+		case "POST /v1/sync/revoke-grant":
 			requests.Add(1)
-			if r.URL.RawQuery != "expected_revision="+rev || r.ContentLength != 0 {
+			var body map[string]string
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || r.URL.RawQuery != "" ||
+				len(body) != 2 || body["name"] != "docs" || body["expected_revision"] != rev {
 				t.Error("unbound revision revoke")
 			}
-			if stale.Load() {
-				http.Error(w, "private failure", 409)
+			if code := status.Load(); code != 0 {
+				http.Error(w, "private failure", int(code))
 				return
 			}
 			fmt.Fprint(w, `{"ok":true}`)
@@ -66,6 +68,11 @@ func TestTerminalRevokeSendsOnlyTheReviewedGrantRevision(t *testing.T) {
 	if _, cmd := review.Update(key("n")); cmd != nil {
 		t.Fatal("decline revoked a grant")
 	}
+	pasted := key("y")
+	pasted.Paste = true
+	if _, cmd := review.Update(pasted); cmd != nil {
+		t.Fatal("pasted confirmation revoked a grant")
+	}
 	busy, send := review.Update(key("y"))
 	if send == nil {
 		t.Fatal("explicit confirmation failed")
@@ -77,10 +84,15 @@ func TestTerminalRevokeSendsOnlyTheReviewedGrantRevision(t *testing.T) {
 	if requests.Load() != 1 || !strings.Contains(done.View(), "Reviewed grant revoked.") {
 		t.Fatal(done.View())
 	}
-	stale.Store(true)
-	busy, send = review.Update(key("y"))
-	result, _ := busy.Update(send())
-	if !strings.Contains(result.View(), "Could not confirm removal") || strings.Contains(result.View(), "private failure") {
-		t.Fatal("a stale or private error was shown as a successful result")
+	for _, code := range []int32{http.StatusConflict, http.StatusNotFound} {
+		status.Store(code)
+		busy, send = review.Update(key("y"))
+		result, _ := busy.Update(send())
+		if !strings.Contains(result.View(), "Could not confirm removal") || strings.Contains(result.View(), "private failure") {
+			t.Fatal("a stale or private error was shown as a successful result")
+		}
+	}
+	if requests.Load() != 3 {
+		t.Fatal("expected exactly one request per confirmation")
 	}
 }
