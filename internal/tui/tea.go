@@ -225,6 +225,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onClipboardPull(x), nil
 	case clipboardPolicyReply:
 		if m.mode == clipboardPolicyMode && m.request == x.id {
+			if m.clipboardPolicy.resumeCancel != nil {
+				m.clipboardPolicy.resumeCancel()
+			}
 			m.clipboardPolicy = clipboardPolicyViewState{status: x.status, notice: x.notice}
 		}
 		return m, nil
