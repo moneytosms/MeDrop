@@ -43,7 +43,7 @@ func run(ctx context.Context, args []string) error {
 	state := f.String("state", filepath.Join(config, "device-share"), "daemon state directory")
 	machine := f.Bool("json", false, "compact JSON output")
 	f.Usage = func() {
-		fmt.Fprintln(f.Output(), "share [--state PATH] [--json] status|devices|peers|peer-book|discover|inbox|queue|pair|revoke|send|send-group|text|clip|stop|tui|share|sync|scp|rsync|doctor|version|completion|sync-grants|watch")
+		fmt.Fprintln(f.Output(), "share [--state PATH] [--json] status|devices|peers|peer-book|discover|inbox|queue|pair|revoke|send|send-group|text|clip|stop|tui|share|sync|scp|rsync|doctor|version|completion|sync-grants|watch|networks")
 		f.PrintDefaults()
 	}
 	if e = f.Parse(args); e != nil {
@@ -71,6 +71,8 @@ func run(ctx context.Context, args []string) error {
 		}
 		fmt.Println("0.1.0-dev")
 		return nil
+	case "networks":
+		return networks(ctx, *state, *machine, a[1:])
 	case "doctor":
 		if len(a) != 1 {
 			return errors.New("usage: doctor")
@@ -195,15 +197,18 @@ func run(ctx context.Context, args []string) error {
 			break
 		}
 		if len(a) != 1 {
-			if len(a) != 5 || a[1] != "add" {
-				return errors.New("usage: sync-grants [add NAME PEER LOCAL_ROOT | revoke NAME]")
+			if a[1] != "add" {
+				return errors.New("usage: sync-grants [add [--allow-delete] [--allow-metadata] NAME PEER LOCAL_ROOT | revoke NAME]")
 			}
-			abs, e := filepath.Abs(a[4])
+			grant, e := parseSyncGrant(a[2:])
 			if e != nil {
 				return e
 			}
+			if grant == nil { // --help
+				return nil
+			}
 			m = "POST"
-			p = map[string]string{"name": a[2], "peer": a[3], "root": abs}
+			p = grant
 		}
 	case "sync", "rsync", "scp":
 		opts := flag.NewFlagSet(cmd, flag.ContinueOnError)
@@ -212,15 +217,22 @@ func run(ctx context.Context, args []string) error {
 		grant := opts.String("grant", "", "preapproved grant on destination (native sync)")
 		hidden := opts.Bool("include-hidden", false, "include hidden paths (native sync)")
 		ignore := opts.String("ignore-file", "", "plain exclude globs file (native sync)")
+		var tune nativeSyncOptions
+		if cmd == "sync" {
+			tune.addFlags(opts)
+		}
 		excludes := []string{}
 		opts.Func("exclude", "exclude a matching path (repeatable; native sync)", func(x string) error { excludes = append(excludes, x); return nil })
 		if e := opts.Parse(a[1:]); e != nil {
+			if e == flag.ErrHelp {
+				return nil
+			}
 			return e
 		}
 		xy := opts.Args()
 		if *peer != "" || *grant != "" {
 			if cmd != "sync" || *peer == "" || *grant == "" || len(xy) != 1 || *hidden {
-				return errors.New("usage: sync --peer NAME --grant GRANT [--dry-run] [--ignore-file FILE] [--exclude GLOB] SOURCE")
+				return errors.New("usage: sync --peer NAME --grant GRANT [--dry-run] [--gitignore] [--delete] [--preserve-times] [--preserve-permissions] [--ignore-file FILE] [--exclude GLOB] SOURCE")
 			}
 			abs, e := filepath.Abs(xy[0])
 			if e != nil {
@@ -232,11 +244,15 @@ func run(ctx context.Context, args []string) error {
 			}
 			m = "POST"
 			request := map[string]any{"peer": *peer, "grant": *grant, "source": abs, "dry_run": *dry}
+			tune.apply(request)
 			if len(excludes) != 0 {
 				request["exclude"] = excludes
 			}
 			p = request
 			break
+		}
+		if tune != (nativeSyncOptions{}) {
+			return errors.New("gitignore, delete and preserve options require native sync with --peer and --grant")
 		}
 		if len(xy) != 2 {
 			return errors.New("usage: sync|rsync|scp [--dry-run] SOURCE DESTINATION")

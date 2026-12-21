@@ -1,0 +1,106 @@
+package client
+
+import (
+	"context"
+	"encoding/json"
+	"net"
+	"net/netip"
+	"slices"
+	"strings"
+	"time"
+)
+
+type NetworkInterface struct {
+	Name      string   `json:"name"`
+	Up        bool     `json:"up"`
+	Loopback  bool     `json:"loopback"`
+	Addresses []string `json:"addresses"`
+	Warning   string   `json:"warning,omitempty"`
+}
+
+type NetworkPeer struct {
+	Name        string   `json:"name"`
+	Address     string   `json:"address"`
+	Endpoints   []string `json:"endpoints,omitempty"`
+	Fingerprint string   `json:"fingerprint"`
+}
+
+type NetworkReport struct {
+	DaemonReachable bool               `json:"daemon_reachable"`
+	Listener        *NetworkPeer       `json:"listener,omitempty"`
+	ListenScope     string             `json:"listen_scope"`
+	Interfaces      []NetworkInterface `json:"interfaces"`
+	Peers           []NetworkPeer      `json:"configured_peers"`
+	Warnings        []string           `json:"warnings,omitempty"`
+}
+
+func addressScope(endpoint string) string {
+	host, _, err := net.SplitHostPort(endpoint)
+	if err != nil {
+		return "unknown"
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return "unknown"
+	}
+	ip = ip.Unmap()
+	switch {
+	case ip.IsLoopback():
+		return "loopback"
+	case ip.IsUnspecified():
+		return "wildcard"
+	default:
+		return "non-loopback"
+	}
+}
+
+// InspectNetworks uses OS interface metadata and the authenticated local
+// daemon API. It never discovers, probes or alters configured endpoints.
+func InspectNetworks(ctx context.Context, state string) NetworkReport {
+	report := NetworkReport{ListenScope: "unknown", Interfaces: []NetworkInterface{}, Peers: []NetworkPeer{}}
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		report.Warnings = append(report.Warnings, "Could not list local interfaces.")
+	}
+	for _, link := range interfaces {
+		item := NetworkInterface{
+			Name: link.Name, Up: link.Flags&net.FlagUp != 0, Loopback: link.Flags&net.FlagLoopback != 0,
+			Addresses: []string{},
+		}
+		addresses, err := link.Addrs()
+		if err != nil {
+			item.Warning = "Could not list this interface's addresses."
+		}
+		for _, addr := range addresses {
+			item.Addresses = append(item.Addresses, addr.String())
+		}
+		slices.Sort(item.Addresses)
+		report.Interfaces = append(report.Interfaces, item)
+	}
+	slices.SortFunc(report.Interfaces, func(a, b NetworkInterface) int { return strings.Compare(a.Name, b.Name) })
+
+	local, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	raw, err := Call(local, state, "GET", "status", nil)
+	if err != nil {
+		report.Warnings = append(report.Warnings, "Daemon unavailable.")
+		return report
+	}
+	var status NetworkPeer
+	if err := json.Unmarshal(raw, &status); err != nil || status.Address == "" {
+		report.Warnings = append(report.Warnings, "Daemon returned an invalid network status.")
+		return report
+	}
+	report.DaemonReachable = true
+	report.Listener = &status
+	report.ListenScope = addressScope(status.Address)
+	raw, err = Call(local, state, "GET", "peers", nil)
+	var peers []NetworkPeer
+	if err != nil || json.Unmarshal(raw, &peers) != nil {
+		report.Warnings = append(report.Warnings, "Configured peers could not be read.")
+		return report
+	}
+	report.Peers = append(report.Peers, peers...)
+	slices.SortFunc(report.Peers, func(a, b NetworkPeer) int { return strings.Compare(a.Name, b.Name) })
+	return report
+}

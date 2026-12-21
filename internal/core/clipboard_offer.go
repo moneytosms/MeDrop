@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -12,19 +13,24 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"deviceshare/internal/clipboard"
 )
 
-const clipboardLimit = 64 << 10
+const clipboardLimit = clipboard.MaxTextBytes
+const clipboardWireLimit = clipboardLimit*6 + 1024
 const clipboardLease = 60 * time.Second
 
 type clipboardOffer struct {
 	id, peer, pin, text string
+	meta                clipboard.Metadata
 	expires             time.Time
 	timer               *time.Timer
 }
 
 type clipboardReply struct {
 	Text string `json:"text"`
+	clipboard.Metadata
 }
 
 // Caller holds d.mu. The offer is never persisted or read from the OS.
@@ -37,8 +43,21 @@ func (d *daemon) clearClipboardOffer() {
 	}
 }
 
-func validClipboardText(s string) bool {
-	return s != "" && len(s) <= clipboardLimit && utf8.ValidString(s)
+// Validate the raw JSON before decoding because encoding/json replaces
+// malformed UTF-8 by default. Both byte bounds and unknown-field handling
+// remain independent of the advertised format.
+func decodeClipboardRequest(w http.ResponseWriter, r *http.Request, q any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, clipboardWireLimit)
+	body, err := io.ReadAll(r.Body)
+	if err == nil && utf8.Valid(body) && json.Valid(body) {
+		decoder := json.NewDecoder(bytes.NewReader(body))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(q) == nil {
+			return true
+		}
+	}
+	http.Error(w, "invalid clipboard payload", http.StatusBadRequest)
+	return false
 }
 
 func (d *daemon) controlClipboard(w http.ResponseWriter, r *http.Request) {
@@ -55,9 +74,9 @@ func (d *daemon) controlClipboard(w http.ResponseWriter, r *http.Request) {
 		Peer              string `json:"peer"`
 		TargetFingerprint string `json:"target_fingerprint,omitempty"`
 		Text              string `json:"text,omitempty"`
+		Format            string `json:"format,omitempty"`
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, clipboardLimit*6+1024)
-	if !decode(w, r, &q) {
+	if !decodeClipboardRequest(w, r, &q) {
 		return
 	}
 	d.mu.Lock()
@@ -72,13 +91,14 @@ func (d *daemon) controlClipboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Path == "/v1/clipboard/offer" {
-		if !validClipboardText(q.Text) {
+		meta, err := clipboard.Describe(q.Format, q.Text)
+		if err != nil {
 			d.mu.Unlock()
-			http.Error(w, "provide 1 to 65536 bytes of UTF-8 text", http.StatusBadRequest)
+			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 		d.clearClipboardOffer()
-		o := &clipboardOffer{id: rand.Text(), peer: p.Name, pin: p.Fingerprint, text: q.Text, expires: time.Now().Add(clipboardLease)}
+		o := &clipboardOffer{id: rand.Text(), peer: p.Name, pin: p.Fingerprint, text: q.Text, meta: meta, expires: time.Now().Add(clipboardLease)}
 		d.clipboardOffer = o
 		o.timer = time.AfterFunc(clipboardLease, func() {
 			d.mu.Lock()
@@ -91,12 +111,13 @@ func (d *daemon) controlClipboard(w http.ResponseWriter, r *http.Request) {
 		emit(w, struct {
 			OfferID string    `json:"offer_id"`
 			Expires time.Time `json:"expires"`
-		}{o.id, o.expires})
+			clipboard.Metadata
+		}{o.id, o.expires, meta})
 		return
 	}
-	if q.Text != "" {
+	if q.Text != "" || q.Format != "" {
 		d.mu.Unlock()
-		http.Error(w, "pull does not accept text", http.StatusBadRequest)
+		http.Error(w, "pull does not accept clipboard payloads", http.StatusBadRequest)
 		return
 	}
 	if !p.allows("clipboard") {
@@ -140,8 +161,8 @@ func (d *daemon) controlClipboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply := clipboardReply{}
-	body, err := io.ReadAll(io.LimitReader(res.Body, clipboardLimit*6+1025))
-	if err != nil || len(body) > clipboardLimit*6+1024 || json.Unmarshal(body, &reply) != nil || !validClipboardText(reply.Text) {
+	body, err := io.ReadAll(io.LimitReader(res.Body, clipboardWireLimit+1))
+	if err != nil || len(body) > clipboardWireLimit || !utf8.Valid(body) || json.Unmarshal(body, &reply) != nil || !reply.Metadata.Verify(reply.Text) {
 		http.Error(w, "invalid clipboard peer reply", http.StatusBadGateway)
 		return
 	}
@@ -212,5 +233,5 @@ func (d *daemon) receiveClipboard(w http.ResponseWriter, r *http.Request) {
 	d.mu.Unlock()
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Second))
 	// Consume before responding, avoiding replay even when delivery is interrupted.
-	emit(w, clipboardReply{Text: o.text})
+	emit(w, clipboardReply{Text: o.text, Metadata: o.meta})
 }

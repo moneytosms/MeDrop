@@ -24,3 +24,15 @@ A nonzero browser download cap requires explicit HTTPS. The preview and
 metadata requests are not downloads. Count an accepted full-body attempt
 before serving any bytes, including on interruption. Never recycle an
 attempt based on a socket error, and keep the upload capability independent.
+
+Native sync uses the receiver's existing scoped grant. Grant deletion and
+metadata only with explicit receiver-side opt-ins:
+
+```sh
+share sync-grants add --allow-delete --allow-metadata project sender ./destination
+share sync --peer receiver --grant project --gitignore --delete --preserve-times --preserve-permissions --dry-run ./source
+```
+
+Review the dry run before removing `--dry-run`. Receiver-side approval is
+still enforced by the daemon; sender flags alone cannot delete files. Local
+sync and SCP/Rsync compatibility retain their existing options.

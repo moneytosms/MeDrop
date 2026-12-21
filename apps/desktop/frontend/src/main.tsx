@@ -1,6 +1,7 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import './style.css';
+import {PairCamera} from './pair-camera';
 
 type Permissions = {files:boolean,text:boolean,clipboard:boolean};
 type Peer = {name:string,address:string,fingerprint:string,endpoints?:string[],permissions?:Permissions};
@@ -494,6 +495,7 @@ function App(){
  const [selected,setSelected]=useState('');const [selectedPin,setSelectedPin]=useState('');const [filter,setFilter]=useState('');const search=useRef<HTMLInputElement>(null);const [paths,setPaths]=useState<string[]>([]);
  const [message,setMessage]=useState('');const [compose,setCompose]=useState<'files'|'text'|'clipboard'>('files');
  const [panel,setPanel]=useState<'inbox'|'queue'>('queue');const [showPair,setShowPair]=useState(false);
+ const [camera,setCamera]=useState(false);
  const [preview,setPreview]=useState<{path:string,text:string}>();
  const [name,setName]=useState('');const [addr,setAddr]=useState('');const [pin,setPin]=useState('');
  const [card,setCard]=useState('');const [verified,setVerified]=useState(false);
@@ -589,8 +591,8 @@ function App(){
    if(action==='discard'&&!window.confirm('Remove this record from the queue? Received files are not affected.'))return;
    void act(async()=>{await bridge().QueueAction(id,action);setAnnouncement({cancel:'Transfer cancelled.',retry:'Transfer queued for retry.',prioritize:'Transfer moved to the front.',discard:'Queue record removed.',pause:'Transfer paused.',resume:'Transfer queued to resume.'}[action]);});
   };
- const previewCard=(image?:File)=>{setVerified(false);void act(async()=>{
-    const raw=image ? await (await import('./qr-image')).readPairingPNG(image) : card;
+ const previewCard=(image?:File, scanned?:string)=>{setCamera(false);setVerified(false);void act(async()=>{
+    const raw=image ? await (await import('./qr-image')).readPairingPNG(image) : scanned ?? card;
     const v=await bridge().PreviewPairCard(raw);
     setCard(raw);setName(v.name);setAddr(v.address);setPin(v.fingerprint);setVerified(false);
     setAnnouncement('Card preview loaded. No trust has been granted.');
@@ -610,8 +612,8 @@ function App(){
   {forward&&<aside className="connection" role="status">Clipboard forwarding to {forward.name} while this window is focused. <button disabled={busy} onClick={()=>void act(stopForward)}>Stop forwarding</button></aside>}
   <main>
    <section className="devices" aria-labelledby="devices">
-    <div className="section-title"><div><small className="eyebrow">01 · DESTINATION</small><h2 id="devices">Choose a device</h2></div><button onClick={()=>{setShowPair(x=>!x);setVerified(false)}} disabled={busy} aria-expanded={showPair}>{showPair?'Close pairing':'＋ Pair'}</button></div>
-    {showPair&&<form onSubmit={e=>{e.preventDefault();if(!verified)return;void act(async()=>{await bridge().Pair(name.trim(),addr.trim(),pin.trim());setShowPair(false);setSelected(name.trim());setSelectedPin(pin.trim().toLowerCase());setName('');setAddr('');setPin('');setCard('');setVerified(false);setAnnouncement('Peer saved. Pair back on the other device.');})}}>
+    <div className="section-title"><div><small className="eyebrow">01 · DESTINATION</small><h2 id="devices">Choose a device</h2></div><button onClick={()=>{setShowPair(x=>!x);setCamera(false);setVerified(false)}} disabled={busy} aria-expanded={showPair}>{showPair?'Close pairing':'＋ Pair'}</button></div>
+    {showPair&&<form onSubmit={e=>{e.preventDefault();if(!verified||camera)return;void act(async()=>{await bridge().Pair(name.trim(),addr.trim(),pin.trim());setShowPair(false);setSelected(name.trim());setSelectedPin(pin.trim().toLowerCase());setName('');setAddr('');setPin('');setCard('');setVerified(false);setAnnouncement('Peer saved. Pair back on the other device.');})}}>
      <p>Compare fingerprints on a trusted channel before pairing. Both devices must add each other.</p>
      <label>Pairing card text<input value={card} maxLength={1024} onChange={e=>{setCard(e.target.value);setVerified(false)}} spellCheck={false} placeholder="deviceshare://pair?…" /></label>
      <label>Pairing QR image (PNG)<input type="file" accept="image/png,.png" disabled={busy||!!connectionError} onChange={e=>{
@@ -619,11 +621,16 @@ function App(){
      }}/></label>
      <button type="button" disabled={!card.trim()||busy||!!connectionError} onClick={()=>previewCard()}>Preview pairing card</button>
 
+     <button type="button" disabled={!camera&&(busy||!!connectionError)} onClick={()=>{
+       setCamera(!camera);setVerified(false);
+     }}>{camera?'Close camera':'Scan pairing QR with camera'}</button>
+     {camera&&<PairCamera onCard={raw=>previewCard(undefined,raw)} />}
+
      <label>Device name<input value={name} onChange={e=>{setName(e.target.value);setVerified(false)}} required /></label>
      <label>Address and port<input value={addr} placeholder="192.168.1.20:42000" onChange={e=>{setAddr(e.target.value);setVerified(false)}} spellCheck={false} required /></label>
      <label>Certificate fingerprint<input value={pin} onChange={e=>{setPin(e.target.value);setVerified(false)}} spellCheck={false} required /></label>
-     <label><input type="checkbox" checked={verified} disabled={busy} onChange={e=>setVerified(e.target.checked)} /> I compared the complete fingerprint on a separate trusted channel</label>
-     <button className="primary" disabled={busy||!!connectionError||!verified||!/^([0-9a-f]{64})$/i.test(pin.trim())}>Save trusted device</button>
+     <label><input type="checkbox" checked={verified} disabled={busy||camera} onChange={e=>setVerified(e.target.checked)} /> I compared the complete fingerprint on a separate trusted channel</label>
+     <button className="primary" disabled={busy||camera||!!connectionError||!verified||!/^([0-9a-f]{64})$/i.test(pin.trim())}>Save trusted device</button>
     </form>}
     <label className="sr" htmlFor="device-filter">Find a device</label>
     <div className="find-row">

@@ -66,8 +66,8 @@ Use **Pair** to enter a device's address and full certificate fingerprint
 manually, or paste the text from an existing pairing card and click **Preview
 pairing card**. The preview is untrusted. Compare the complete fingerprint on
 a separate trusted channel, check the confirmation, then save; perform the
-reverse pairing on the other device. This workflow imports text only; it
-does not scan QR images or implement one-time codes.
+reverse pairing on the other device. QR image and camera inputs are also supported. This workflow does not
+implement one-time codes.
 
 Select a trusted device to change what it may send you or to remove trust.
 Permission changes preserve the saved routes, and stale actions cannot act on
@@ -99,3 +99,13 @@ then set `PAIR_CARD_PNG` and `PAIR_CARD_TEXT` (absolute paths) for
 `tests/run-browser-smoke.sh`. The test decodes the actual PNG and tests UI
 gating with a mocked Wails bridge; verify the real bridge and native picker
 separately.
+
+### Live pairing QR
+
+Open **Pair**, then **Scan pairing QR with camera**. The camera starts only
+after this click and decodes locally with the existing Apache-2.0 jsQR bundle.
+A scan only previews the card. Compare the full fingerprint before saving.
+Close the scanner when finished; it also stops on a scan, when the pairing
+panel closes, or after one minute. If the WebView cannot access a camera,
+import a PNG or paste the card. Camera permissions and behavior still need
+verification in native Wails builds on macOS, Windows and Linux.
