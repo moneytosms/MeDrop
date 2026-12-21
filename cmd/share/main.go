@@ -308,6 +308,9 @@ func run(ctx context.Context, args []string) error {
 	case "share":
 		return browserShare(ctx, a[1:], os.Stdin, os.Stdout, os.Stderr)
 	case "pair":
+		if len(a) > 1 && a[1] == "remote" {
+			return runRemotePairCLI(ctx, *state, *machine, a[2:], os.Stdin, os.Stdout)
+		}
 		if len(a) < 4 {
 			return errors.New("usage: pair NAME HOST:PORT VERIFIED_FINGERPRINT [ALTERNATE_ENDPOINT...] (verify out of band, on both devices)")
 		}
