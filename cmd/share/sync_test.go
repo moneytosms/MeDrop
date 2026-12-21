@@ -153,3 +153,13 @@ func TestWatchContract(t *testing.T) {
 		t.Fatal("invalid options reached the daemon")
 	}
 }
+
+func TestWatchHelpDoesNotRequireDaemon(t *testing.T) {
+	dir := t.TempDir()
+	for _, subcommand := range [][]string{{"--help"}, {"-h"}, {"add", "--help"}} {
+		args := append([]string{"--state", dir, "watch"}, subcommand...)
+		if err := run(context.Background(), args); err != nil {
+			t.Fatalf("watch %v tried to use the daemon or failed: %v", subcommand, err)
+		}
+	}
+}
