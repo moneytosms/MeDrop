@@ -22,16 +22,18 @@ const (
 // ClipboardSettings is local policy only. Recording these preferences does
 // not start a clipboard watcher, grant a peer permission, or store payloads.
 type ClipboardSettings struct {
-	AutoSync          bool     `json:"auto_sync"`
-	SyncImages        bool     `json:"sync_images"`
-	SyncHTML          bool     `json:"sync_html"`
-	SyncFileRefs      bool     `json:"sync_file_refs"`
-	MaxPayloadBytes   int      `json:"max_payload_bytes"`
-	HistoryEnabled    bool     `json:"history_enabled"`
-	HistoryLimit      int      `json:"history_limit"`
-	HistoryTTLSeconds int      `json:"history_ttl_seconds"`
-	ExcludedApps      []string `json:"excluded_apps"`
-	Paused            bool     `json:"paused"`
+	AutoTargetPeer        string   `json:"auto_target_peer,omitempty"`
+	AutoTargetFingerprint string   `json:"auto_target_fingerprint,omitempty"`
+	AutoSync              bool     `json:"auto_sync"`
+	SyncImages            bool     `json:"sync_images"`
+	SyncHTML              bool     `json:"sync_html"`
+	SyncFileRefs          bool     `json:"sync_file_refs"`
+	MaxPayloadBytes       int      `json:"max_payload_bytes"`
+	HistoryEnabled        bool     `json:"history_enabled"`
+	HistoryLimit          int      `json:"history_limit"`
+	HistoryTTLSeconds     int      `json:"history_ttl_seconds"`
+	ExcludedApps          []string `json:"excluded_apps"`
+	Paused                bool     `json:"paused"`
 }
 
 // Older configuration rows have no clipboard object. A zero in a loaded
@@ -76,6 +78,11 @@ func validateClipboardConfig(c ClipboardSettings) error {
 			return errors.New("clipboard excluded_apps contains a duplicate app label")
 		}
 		seen[key] = true
+	}
+	if c.AutoTargetPeer != "" || c.AutoTargetFingerprint != "" {
+		if validConfigPeerName(c.AutoTargetPeer) != nil || !validClipboardAutoPin(c.AutoTargetFingerprint) {
+			return errors.New("clipboard auto-target requires a peer and full fingerprint")
+		}
 	}
 	return nil
 }
