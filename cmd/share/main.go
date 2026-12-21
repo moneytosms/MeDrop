@@ -42,7 +42,7 @@ func run(ctx context.Context, args []string) error {
 	state := f.String("state", filepath.Join(config, "device-share"), "daemon state directory")
 	machine := f.Bool("json", false, "compact JSON output")
 	f.Usage = func() {
-		fmt.Fprintln(f.Output(), "share [--state PATH] [--json] status|devices|peers|trust|peer-book|discover|inbox|queue|pair|revoke|send|send-group|text|clip|stop|tui|share|sync|scp|rsync|doctor|version|completion|sync-grants|watch|networks|config")
+		fmt.Fprintln(f.Output(), "share [--state PATH] [--json] status|devices|peers|trust|peer-book|transfers|discover|inbox|receive|queue|pair|revoke|send|send-group|text|clip|stop|tui|share|sync|scp|rsync|doctor|version|completion|sync-grants|watch|networks|config|history")
 		f.PrintDefaults()
 	}
 	if e = f.Parse(args); e != nil {
@@ -66,6 +66,16 @@ func run(ctx context.Context, args []string) error {
 			return e
 		}
 	}
+	if a[0] == "receive" {
+		if len(a) == 2 && (a[1] == "--help" || a[1] == "-h") {
+			_, err := fmt.Fprintln(os.Stdout, receiveUsage)
+			return err
+		}
+		a, e = receiveCommand(a[1:])
+		if e != nil {
+			return e
+		}
+	}
 	cmd := a[0]
 	m := "GET"
 	r := cmd
@@ -80,6 +90,8 @@ func run(ctx context.Context, args []string) error {
 		}
 		fmt.Println("0.1.0-dev")
 		return nil
+	case "history":
+		return runClipboardHistory(ctx, *state, *machine, a[1:], os.Stdout)
 	case "config":
 		return runConfig(ctx, *state, *machine, a[1:], os.Stdout)
 	case "networks":
@@ -120,6 +132,8 @@ func run(ctx context.Context, args []string) error {
 		default:
 			return errors.New("usage: peer-book [favorite NAME | unfavorite NAME | set-group GROUP PEER... | remove-group GROUP]")
 		}
+	case "transfers":
+		return runTransfers(ctx, *state, *machine, a[1:], os.Stdout)
 	case "queue":
 		if len(a) == 4 && a[1] == "expire" {
 			m = "POST"
@@ -340,6 +354,9 @@ func run(ctx context.Context, args []string) error {
 		m = "POST"
 		p = map[string]any{"peer": a[1], "paths": paths, "kind": "file", "include_hidden": includeHidden}
 	case "clip":
+		if len(a) > 1 && a[1] == "history" {
+			return runClipboardHistory(ctx, *state, *machine, a[2:], os.Stdout)
+		}
 		if len(a) == 2 && (a[1] == "--help" || a[1] == "-h") {
 			_, err := fmt.Fprintln(os.Stdout, clipUsage)
 			return err
