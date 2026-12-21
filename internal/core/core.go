@@ -113,8 +113,10 @@ type daemon struct {
 	syncCreateLocalMu       sync.Mutex
 	syncCreateLocal         map[string]localSyncCreateTicket
 	syncCreateLocalBusy     int
+	localCreateBatches      localCreateBatches
 	syncReviewMu            sync.Mutex
 	syncCreates             syncCreateRecords
+	syncCreateBatches       syncCreateBatches
 	watchID                 string
 	watchCancel             context.CancelFunc
 	syncMu                  sync.Mutex
@@ -296,6 +298,10 @@ func Run(ctx context.Context, dir, listen, name string) error {
 			d.receiveClipboard(w, r)
 			return
 		}
+		if r.URL.Path == peerSyncPrepareBatchPath || r.URL.Path == peerSyncApplyBatchPath {
+			d.receiveSyncCreateBatch(w, r)
+			return
+		}
 		if r.URL.Path == peerSyncCreateResultPath {
 			d.receiveSyncCreateResult(w, r)
 			return
@@ -355,6 +361,7 @@ func Run(ctx context.Context, dir, listen, name string) error {
 	_ = peer.Shutdown(shutdown)
 	_ = peer.Close()
 	d.syncCreates.close()
+	d.syncCreateBatches.close()
 	<-jobs
 	<-watchDone
 	<-historyDone
@@ -463,6 +470,10 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 	}
 	if r.URL.Path == localSyncCreateResultPath {
 		d.controlSyncCreateResult(w, r)
+		return
+	}
+	if r.URL.Path == localPrepareCreateBatch || r.URL.Path == localApplyCreateBatch {
+		d.controlReviewedCreateBatch(w, r)
 		return
 	}
 	if r.URL.Path == localSyncPrepareCreatePath || r.URL.Path == localSyncApplyCreatePath {

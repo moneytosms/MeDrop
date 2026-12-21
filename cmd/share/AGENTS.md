@@ -68,3 +68,11 @@ to check the paired recipient's historical receipt without re-sending.
 `unknown`. Confirmation is historical, not proof the file is still present.
 Unknown is not proof that nothing was created. Older daemons do not offer
 a receipt ID; check the destination directly before retrying.
+
+The separate interactive `share sync --apply-create-batch --create-file NAME
+--create-file NAME --peer ALIAS --fingerprint FULL_PIN --grant GRANT DIR`
+reviews 2–8 new root-level files, with at most 16 MiB total. It sends only
+after the complete review is confirmed and stops at the first unconfirmed
+result. Earlier creations are not rolled back; later files are not sent.
+Result IDs allow read-only historical lookup. An unknown outcome does not
+permit automatic replay, replacement, or a fallback to normal sync.

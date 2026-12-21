@@ -42,3 +42,43 @@ func TestFreezeReviewedCreateFile(t *testing.T) {
 		t.Fatal("accepted changed size")
 	}
 }
+
+func TestReviewedBatchSourceDirectoryStaysAnchored(t *testing.T) {
+	base := t.TempDir()
+	dir := filepath.Join(base, "selected")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"one.txt", "two.txt"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	names := []string{"one.txt", "two.txt"}
+	sizes := []int64{7, 7}
+	files, err := FreezeReviewedCreateBatch(dir, names, sizes)
+	if err != nil || len(files) != 2 || string(files[0]) != names[0] || string(files[1]) != names[1] {
+		t.Fatalf("batch freeze: %q %v", files, err)
+	}
+	if _, err := FreezeReviewedCreateBatch(dir, names, []int64{MaxReviewedCreateBytes, 1}); err == nil {
+		t.Fatal("accepted aggregate above the cap")
+	}
+	parent, err := openReviewedCreateSource(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(parent)
+	if err := os.Rename(dir, filepath.Join(base, "moved")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, names[1]), []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := freezeReviewedCreateAt(parent, names[1], sizes[1])
+	if err != nil || string(got) != names[1] {
+		t.Fatalf("held directory not used: %q %v", got, err)
+	}
+}
