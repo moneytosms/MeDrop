@@ -186,6 +186,19 @@ addEventListener('load', async () => {
     if (document.body.innerText.includes('23456-ABCDE')) throw Error('late offer displayed after close');
     await click('＋ Pair');
     const privateCard=await waitFor(()=>document.querySelector('section[aria-label="Private pairing"] textarea'),'private card input');
+    let finishCamera, stoppedTracks=0;
+    Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:()=>new Promise(resolve=>{finishCamera=resolve;})}});
+    await click('Scan private QR with camera');
+    await waitFor(()=>typeof finishCamera==='function','explicit camera request');
+    await click('Close private camera');
+    finishCamera({getTracks:()=>[{stop:()=>{stoppedTracks++;}}]});
+    await waitFor(()=>stoppedTracks===1,'late camera stream stopped');
+    Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:async()=>{throw Error('permission denied');}}});
+    await click('Scan private QR with camera');
+    await waitFor(()=>document.body.innerText.includes('Camera unavailable or permission denied.'),'private camera fallback');
+    if(privatePairCalls.some(x=>x[0]==='redeem'))throw Error('camera initiated private connection');
+    await click('Close private camera');
+    delete navigator.mediaDevices;
     const sample = await fetch('/private-pair-smoke.png');
     if (sample.ok) {
       const bytes = await sample.blob();

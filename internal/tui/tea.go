@@ -657,7 +657,7 @@ func (m screen) View() string {
 		return w.String()
 	}
 	if m.title == syncReviewTitle {
-		line("w Pause a watch  d Preview sync")
+		line("w Manage watches  d Preview sync")
 		line("g Refresh")
 		line("j/k Scroll")
 		line("esc Back  x Quit")
