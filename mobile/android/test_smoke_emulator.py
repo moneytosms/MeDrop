@@ -3,11 +3,13 @@ import importlib.util
 import json
 import os
 from argparse import Namespace
+from contextlib import ExitStack
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+from urllib.parse import urlencode
 
 spec = importlib.util.spec_from_file_location("smoke_emulator", Path(__file__).with_name("smoke-emulator.py"))
 smoke = importlib.util.module_from_spec(spec)
@@ -53,6 +55,72 @@ class EmulatorSmokeTests(unittest.TestCase):
                     smoke.accepted(args)
             self.assertEqual(5, output.call_count)
             consent.assert_not_called()
+
+    def test_private_qr_fixture_requires_fresh_exact_synthetic_input(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            png = root / "private.png"
+            png.write_bytes(b"\x89PNG\r\n\x1a\n")
+            fields = {"v": "3", "name": "Synthetic private QR", "addr": "192.168.1.22:9876",
+                      "claim_addr": "192.168.1.22:9877", "sha256": smoke.PRIVATE_PIN,
+                      "code": "ABCDE-FG234", "exp": "1060"}
+            card = root / "private.txt"
+            card.write_text("deviceshare://pair?" + urlencode(fields), encoding="ascii")
+            self.assertEqual(smoke.private_fixture(root, 1000), (png, 1060))
+            for now in (900, 1060, 1061):
+                with self.subTest(now=now), self.assertRaisesRegex(RuntimeError, "expired|freshly"):
+                    smoke.private_fixture(root, now)
+            fields["sha256"] = "b" * 64
+            card.write_text("deviceshare://pair?" + urlencode(fields), encoding="ascii")
+            with self.assertRaisesRegex(RuntimeError, "repository synthetic"):
+                smoke.private_fixture(root, 1000)
+            card.write_bytes(b"\xff")
+            with self.assertRaisesRegex(RuntimeError, "^invalid synthetic private QR fixture$"):
+                smoke.private_fixture(root, 1000)
+
+    def test_private_ui_wrong_confirmation_fails(self):
+        with patch("builtins.input", return_value="OTHER"), \
+                self.assertRaisesRegex(RuntimeError, "operator did not confirm"):
+            smoke.confirm_private_ui("DRAFT", "Test instruction")
+
+    def test_private_qr_missing_generator_fails_before_adb(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(smoke, "output") as output:
+            apk = Path(tmp) / "test.apk"
+            apk.write_bytes(b"APK fixture")
+            args = Namespace(serial="emulator-5554", apk=apk, sha256=smoke.digest_file(apk),
+                             daemon=Path("/bin/sh"), cli=Path("/bin/sh"),
+                             private_qr_generator=Path(tmp) / "missing")
+            with self.assertRaisesRegex(RuntimeError, "executable repository private QR"):
+                smoke.accepted(args)
+            output.assert_not_called()
+
+    def test_private_stage_uses_only_fixture_file_adb_operations(self):
+        confirmations = []
+        def confirm(answer, instruction):
+            confirmations.append(answer)
+
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as cleanup, \
+                patch.object(smoke, "output") as output, \
+                patch.object(smoke, "private_fixture", return_value=(Path(tmp) / "fixture.png", 1060)), \
+                patch.object(smoke, "confirm_private_ui", side_effect=confirm), \
+                patch.object(smoke, "step"), patch("builtins.print"), patch.object(smoke.time, "time", return_value=1000):
+            adb = Mock()
+            meta = Mock(return_value={"Peers": {}, "Queue": [], "Inbox": []})
+            smoke.private_qr_stage(adb, meta, cleanup, Path(tmp), "synthetic", Path("/bin/sh"))
+            self.assertEqual(confirmations, ["BACK", "DRAFT", "INSPECTED", "CLEARED"])
+            self.assertEqual(meta.call_count, 5)
+            output.assert_called_once()
+            cleanup.close()
+            self.assertEqual([args.args[:2] for args in adb.call_args_list],
+                             [("shell", "test"), ("push", str(Path(tmp) / "fixture.png")), ("shell", "rm")])
+
+    def test_private_stage_stops_when_peer_metadata_changes(self):
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as cleanup, \
+                patch.object(smoke, "output") as output, patch.object(smoke, "confirm_private_ui"):
+            meta = Mock(side_effect=[{}, {"Peers": {"unexpected": {}}}])
+            with self.assertRaisesRegex(RuntimeError, "changed peers"):
+                smoke.private_qr_stage(Mock(), meta, cleanup, Path(tmp), "synthetic", Path("/bin/sh"))
+            output.assert_not_called()
 
     def test_host_alias_refuses_non_loopback_and_invalid_ports(self):
         self.assertEqual(smoke.alias_for("127.0.0.1:23456"), "10.0.2.2:23456")

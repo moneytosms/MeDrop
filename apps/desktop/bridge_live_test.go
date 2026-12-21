@@ -1,9 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
 	"net"
 	"net/url"
 	"os"
@@ -86,6 +89,41 @@ func TestLiveDesktopBridge(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	t.Run("verified PNG via paired daemons", func(t *testing.T) {
+		var payload bytes.Buffer
+		if err := png.Encode(&payload, image.NewRGBA(image.Rect(0, 0, 2, 1))); err != nil {
+			t.Fatal(err)
+		}
+		before, err := right.Snapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		pin := status(left).Fingerprint
+		err = left.call(t.Context(), "POST", "clipboard/offer-png", map[string]any{
+			"peer": "right", "target_fingerprint": status(right).Fingerprint, "png": payload.Bytes(),
+		}, nil, requestOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result, err := right.saveClipboardPNG(t.Context(), "left", pin, func() (string, error) { return "", nil }); err != nil || result.Saved {
+			t.Fatal("cancel did not leave the offer available")
+		}
+		target := filepath.Join(t.TempDir(), "fixture.png")
+		if result, err := right.saveClipboardPNG(t.Context(), "left", pin, func() (string, error) { return target, nil }); err != nil || !result.Saved {
+			t.Fatalf("failed to save through real daemon: %v", err)
+		}
+		got, err := os.ReadFile(target)
+		if err != nil || !bytes.Equal(got, payload.Bytes()) {
+			t.Fatal("saved PNG bytes differ")
+		}
+		if result, err := right.saveClipboardPNG(t.Context(), "left", pin, func() (string, error) { return target + ".again", nil }); err == nil || result.Saved {
+			t.Fatal("already-consumed offer was saved again")
+		}
+		after, err := right.Snapshot()
+		if err != nil || !bytes.Equal(before.Inbox, after.Inbox) || !bytes.Equal(before.Queue, after.Queue) {
+			t.Fatal("direct PNG save changed inbox or queue")
+		}
+	})
 	note := "desktop bridge e2e — received exactly"
 	livePin := status(right).Fingerprint
 	stalePin := strings.Repeat("0", 64)

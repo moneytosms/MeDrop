@@ -38,6 +38,15 @@ func (a *App) PollClipboardForwarding() error {
 	return a.forwardClipboard(a.PasteClipboard)
 }
 
+// SaveClipboardPNG chooses a local destination before pulling the one-time offer.
+func (a *App) SaveClipboardPNG(peer, pin string) (ClipboardPNGSave, error) {
+	return a.saveClipboardPNG(a.ctx, peer, pin, func() (string, error) {
+		return runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+			Title: "Save one-time clipboard PNG", DefaultFilename: "clipboard.png",
+		})
+	})
+}
+
 // SaveInbox opens a native destination chooser; an existing file is never replaced.
 func (a *App) SaveInbox(path string) (bool, error) {
 	item, err := a.exportRecord(path)

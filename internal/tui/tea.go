@@ -209,7 +209,7 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case tea.WindowSizeMsg:
 		m.width, m.height = x.Width, x.Height
-		if m.title == networkTitle || m.title == syncReviewTitle || m.title == transferHistoryTitle {
+		if m.title == networkTitle || m.title == syncReviewTitle || m.title == transferHistoryTitle || m.title == clipboardFileRequestsTitle {
 			m.page = min(m.page, len(m.scrollLines())-1)
 		}
 		return m, nil
@@ -471,7 +471,7 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m.openPausedWatchDraft()
 			}
 		case "esc":
-			if m.title == networkTitle || m.title == syncReviewTitle || m.title == clipboardHistoryTitle || m.title == transferHistoryTitle {
+			if m.title == networkTitle || m.title == syncReviewTitle || m.title == clipboardHistoryTitle || m.title == transferHistoryTitle || m.title == clipboardFileRequestsTitle {
 				m.request++
 				m.title, m.body, m.page = "Overview", "Choose a view.", 0
 				return m, nil
@@ -507,6 +507,8 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.loadClipboardHistory()
 		case "C":
 			return m.loadClipboardPolicy(false)
+		case "F":
+			return m.loadClipboardFileRequests()
 		case "L":
 			return m.openClipboardPull()
 		case "J":
@@ -701,6 +703,10 @@ func (m screen) View() string {
 		line(s)
 	}
 	line("")
+	if m.title == clipboardFileRequestsTitle {
+		line("F Refresh  j/k Scroll  esc Back")
+		return w.String()
+	}
 	if m.title == transferHistoryTitle {
 		line("J Refresh  j/k Scroll  esc Back")
 		return w.String()
@@ -731,7 +737,7 @@ func (m screen) View() string {
 	line("P Pair  T Trust  Q Queue actions  I Inbox details")
 	line("n Networks  S Settings  g Sync overview  s Status")
 	line("H Clipboard history  C Clipboard policy")
-	line("L Receive a clipboard offer")
+	line("L Receive a clipboard offer  F File requests")
 	line("J Recent transfers")
 	line("j/k Scroll  x Quit")
 	return w.String()
