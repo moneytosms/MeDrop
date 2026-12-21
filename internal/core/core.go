@@ -410,6 +410,10 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		d.controlPairingOffers(w, r, self)
 		return
 	}
+	if r.URL.Path == clipboardAutoPath {
+		d.controlClipboardAuto(w, r)
+		return
+	}
 	if r.URL.Path == clipboardHistoryPath || strings.HasPrefix(r.URL.Path, clipboardHistoryPath+"/") {
 		d.controlClipboardHistory(w, r)
 		return
@@ -533,7 +537,14 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 			}
 			d.data.Peers[p.Name] = p
 		}
+		oldClipboard := d.data.Config.Clipboard
+		if oldClipboard.AutoTargetPeer == p.Name && !d.clipboardAutoEligible(p.Name, oldClipboard.AutoTargetFingerprint) {
+			d.data.Config.Clipboard.AutoTargetPeer = ""
+			d.data.Config.Clipboard.AutoTargetFingerprint = ""
+			d.data.Config.Clipboard.Paused = true
+		}
 		if e := d.save(); e != nil {
+			d.data.Config.Clipboard = oldClipboard
 			if exists {
 				d.data.Peers[p.Name] = old
 			} else {
