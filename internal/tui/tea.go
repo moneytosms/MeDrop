@@ -221,6 +221,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.syncDraft.createPage = 0
 		}
 		m.width, m.height = x.Width, x.Height
+		if m.mode == syncDraftMode && len(m.syncDraft.previewLines) > 0 {
+			m.syncDraft.previewPage = 0
+		}
 		if m.title == networkTitle || m.title == syncReviewTitle || m.title == transferHistoryTitle || m.title == clipboardFileRequestsTitle {
 			m.page = min(m.page, len(m.scrollLines())-1)
 		}
