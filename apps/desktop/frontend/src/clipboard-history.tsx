@@ -1,0 +1,58 @@
+import {useEffect,useRef,useState} from 'react';
+
+type HistoryEntry = {peer:string,format:string,size:number,received:string,preview?:string};
+export type ClipboardHistoryView = {enabled:boolean,entries:HistoryEntry[]};
+
+export function ClipboardHistoryPanel({load,offline}:{load:()=>Promise<ClipboardHistoryView>,offline:boolean}) {
+ const [open,setOpen]=useState(false);
+ const [working,setWorking]=useState(false);
+ const [failed,setFailed]=useState(false);
+ const [data,setData]=useState<ClipboardHistoryView>();
+ const [revealed,setRevealed]=useState<number>();
+ const version=useRef(0);
+ const active=useRef(false);
+ const occupied=useRef(false);
+ useEffect(()=>()=>{version.current++;active.current=false;},[]);
+ function clear(){
+  version.current++;
+  occupied.current=false;
+  setData(undefined);setRevealed(undefined);setFailed(false);setWorking(false);
+ }
+ async function inspect(){
+  if(offline||!active.current||occupied.current)return;
+  clear();
+  const attempt=version.current;
+  occupied.current=true;setWorking(true);
+  try{
+   const value=await load();
+   if(version.current===attempt&&active.current)setData(value);
+  }catch{
+   if(version.current===attempt&&active.current)setFailed(true);
+  }finally{
+   if(version.current===attempt){occupied.current=false;setWorking(false);}
+  }
+ }
+ return <details className="permission-panel" open={open}>
+  <summary onClick={event=>{
+   event.preventDefault();
+   active.current=!active.current;
+   setOpen(active.current);
+   if(!active.current)clear();
+  }}>Saved clipboard history</summary>
+  {open&&<>
+   <p className="muted">History is off by default. Saved excerpts can contain private text. This view doesn’t read your current clipboard.</p>
+   <button type="button" disabled={offline||working} onClick={()=>void inspect()}>{data||failed?'Reload saved history':'Load saved history'}</button>
+   {working&&<p role="status">Loading saved history…</p>}
+   {failed&&<p role="alert">Saved clipboard history is unavailable.</p>}
+   {data&&!data.enabled&&<p role="status">Clipboard history is off.</p>}
+   {data?.enabled&&(data.entries.length===0?<p role="status">No saved clipboard entries.</p>:
+    <ul className="transfer">{data.entries.map((entry,i)=><li key={i}>
+     <div><strong>{entry.peer||'Paired device'}</strong><small>{entry.format.toUpperCase()} · {entry.size.toLocaleString()} bytes · {new Date(entry.received).toLocaleString()}</small></div>
+     {entry.preview&&entry.format!=='png'&&<button type="button" aria-expanded={revealed===i} onClick={()=>setRevealed(revealed===i?undefined:i)}>
+      {revealed===i?'Hide saved excerpt':'Reveal saved excerpt'}
+     </button>}
+     {revealed===i&&entry.preview&&entry.format!=='png'&&<pre className="inbox-preview">{entry.preview}</pre>}
+    </li>)}</ul>)}
+  </>}
+ </details>;
+}

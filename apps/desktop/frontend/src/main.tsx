@@ -4,6 +4,7 @@ import './style.css';
 import {PairCamera} from './pair-camera';
 import {PairOffer, type PairingOffer} from './pair-offer';
 import {PrivatePair, type PrivatePairAPI} from './private-pair';
+import {ClipboardHistoryPanel, type ClipboardHistoryView} from './clipboard-history';
 
 type Permissions = {files:boolean,text:boolean,clipboard:boolean};
 type Peer = {name:string,address:string,fingerprint:string,endpoints?:string[],permissions?:Permissions};
@@ -32,6 +33,7 @@ type Diagnostics = {
 };
 type AutostartStatus = {supported:boolean,installed:boolean,path:string,platform:string,message:string};
 type Backend = PrivatePairAPI & {
+ ClipboardHistory():Promise<ClipboardHistoryView>;
  PeerBook():Promise<PeerBook>; SetFavorite(peer:string,pin:string,enabled:boolean):Promise<void>;
  OfferClipboard(peer:string,pin:string,text:string):Promise<OfferReceipt>;
  OfferTypedClipboard(peer:string,pin:string,format:OfferFormat,text:string):Promise<OfferReceipt>;
@@ -710,6 +712,7 @@ function App(){
       <div className="submit"><span>{peer?'Destination: '+peer.name:'Select a device to continue'}</span>
       <button className="primary" disabled={busy||!!connectionError||!peer||(compose==='files'?!paths.length:!message)} onClick={()=>void send()}>{busy?'Working…':'Send'}</button></div>
       {actionError&&<p role="alert" className="error">{actionError}</p>}<p className="announcement" role="status">{announcement}</p>
+      <ClipboardHistoryPanel load={()=>bridge().ClipboardHistory()} offline={!!connectionError}/>
     </section>
     <section className="activity" aria-labelledby="activity"><div className="section-title"><div><small className="eyebrow">03 · HISTORY</small><h2 id="activity">Activity</h2></div><div className="switch" role="group" aria-label="Activity view">
      <button aria-pressed={panel==='queue'} onClick={()=>{setPreview(undefined);setPanel('queue')}}>Queue</button><button aria-pressed={panel==='inbox'} onClick={()=>setPanel('inbox')}>Inbox</button>
