@@ -88,5 +88,6 @@ func (d *daemon) controlClipboardAuto(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	d.invalidateClipboardAutoLocked(prior)
 	emit(w, clipboardAutoStatus{Enabled: next.AutoSync, Paused: next.Paused, Peer: next.AutoTargetPeer, Fingerprint: next.AutoTargetFingerprint, Eligible: d.clipboardAutoEligible(next.AutoTargetPeer, next.AutoTargetFingerprint), Runtime: "not_implemented"})
 }

@@ -260,6 +260,7 @@ func (d *daemon) controlConfig(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "could not save config", http.StatusInternalServerError)
 			return
 		}
+		d.invalidateClipboardAutoLocked(old.Clipboard)
 		emit(w, next)
 	default:
 		w.Header().Set("Allow", "GET, POST")

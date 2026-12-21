@@ -180,7 +180,7 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch x := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = x.Width, x.Height
-		if m.title == networkTitle {
+		if m.title == networkTitle || m.title == syncReviewTitle {
 			m.page = min(m.page, len(m.scrollLines())-1)
 		}
 		return m, nil
@@ -396,9 +396,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "Q":
 			return m.selectFrom("queue actions")
 		case "g":
-			return m.load("sync/grants")
+			return m.loadSyncReview()
 		case "esc":
-			if m.title == networkTitle {
+			if m.title == networkTitle || m.title == syncReviewTitle {
 				m.request++
 				m.title, m.body, m.page = "Overview", "Choose a view.", 0
 				return m, nil
@@ -587,6 +587,11 @@ func (m screen) View() string {
 		line(s)
 	}
 	line("")
+	if m.title == syncReviewTitle {
+		line("g Refresh  j/k Scroll")
+		line("esc Back  x Quit")
+		return w.String()
+	}
 	if m.title == networkTitle {
 		line("n Refresh")
 		line("j/k Scroll")
@@ -595,7 +600,7 @@ func (m screen) View() string {
 	}
 	line("p Devices  f Send  i Inbox  q Queue")
 	line("P Pair  T Trust  Q Queue actions  I Inbox details")
-	line("n Networks  S Settings  g Sync grants  s Status")
+	line("n Networks  S Settings  g Sync overview  s Status")
 	line("j/k Scroll  x Quit")
 	return w.String()
 }
