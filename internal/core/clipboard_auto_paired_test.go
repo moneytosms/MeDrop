@@ -124,13 +124,17 @@ func TestClipboardAutoSessionWithPairedPull(t *testing.T) {
 	absent(selected)
 	update(func(c *ClipboardSettings) { c.AutoTargetFingerprint = selected.status.Fingerprint })
 	run(&clipboard.AutoGate{}, 2, baseline, func() {
-		raw, _ := json.Marshal(selected.status)
-		req := httptest.NewRequest(http.MethodPost, "/v1/revoke", strings.NewReader(string(raw)))
-		out := httptest.NewRecorder()
-		d.control(out, req, p)
-		if out.Code != http.StatusOK {
-			t.Fatalf("test revocation did not complete: %d", out.Code)
-		}
+		// Model a committed revocation while the synthetic adapter is reading.
+		// Production revoke persistence is covered separately; putting SQLite
+		// inside the source's fixed deadline makes this assertion I/O-dependent.
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		before := d.data.Config.Clipboard
+		delete(d.data.Peers, "B")
+		d.data.Config.Clipboard.AutoTargetPeer = ""
+		d.data.Config.Clipboard.AutoTargetFingerprint = ""
+		d.data.Config.Clipboard.Paused = true
+		d.invalidateClipboardAutoLocked(before)
 	}, 2, 0)
 	if code, _ := pull(selected); code != http.StatusBadGateway {
 		t.Fatalf("revoked receiver unexpectedly reached peer: %d", code)
