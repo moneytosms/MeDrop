@@ -467,6 +467,10 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.title == syncReviewTitle {
 				return m.openReceiverGrant()
 			}
+		case "D":
+			if m.title == syncReviewTitle && !x.Paste {
+				return m.openOneCreateDraft()
+			}
 		case "d":
 			if m.title == syncReviewTitle {
 				return m.openSyncDraft()
@@ -731,6 +735,7 @@ func (m screen) View() string {
 		return w.String()
 	}
 	if m.title == syncReviewTitle {
+		line("D Check one new file")
 		line("w Manage watches  d Preview sync")
 		line("a Create receiving grant")
 		line("R Revoke receiving grant")

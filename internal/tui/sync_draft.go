@@ -28,6 +28,9 @@ type syncDraftPeer struct {
 }
 type syncDraft struct {
 	pausedWatch                  bool
+	oneCreate                    bool
+	createName                   string
+	createPage                   int
 	peers                        []syncDraftPeer
 	index                        int
 	phase, grant, source, notice string
@@ -117,7 +120,7 @@ func (m screen) onSyncDraft(r syncDraftResult) screen {
 			return m
 		}
 	}
-	m.syncDraft.phase, m.syncDraft.notice = "result", r.notice
+	m.syncDraft.phase, m.syncDraft.notice, m.syncDraft.createPage = "result", r.notice, 0
 	return m
 }
 
@@ -129,6 +132,12 @@ func (m screen) syncDraftKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.loadSyncReview()
 	}
 	d := &m.syncDraft
+	if d.oneCreate {
+		switch d.phase {
+		case "source", "basename", "confirm", "result":
+			return m.oneCreateKey(key)
+		}
+	}
 	switch d.phase {
 	case "choose":
 		switch key.String() {
@@ -196,6 +205,9 @@ func (m screen) syncDraftKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 func (m screen) syncDraftView() string {
 	d := m.syncDraft
+	if d.oneCreate {
+		return m.oneCreateView()
+	}
 	var b strings.Builder
 	line := func(s string) { fmt.Fprintln(&b, m.fit(s)) }
 	if d.pausedWatch {
