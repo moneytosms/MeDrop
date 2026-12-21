@@ -11,6 +11,7 @@ import secrets
 import subprocess
 import tempfile
 import time
+from urllib.parse import parse_qs, urlsplit
 
 PACKAGE = "dev.deviceshare.android"
 DOWNLOADS = "/sdcard/Download"
@@ -117,6 +118,83 @@ def step(text):
     input("\n" + text + "\nPress Enter when done (Ctrl-C aborts): ")
 
 
+PRIVATE_PIN = "a" * 64
+
+
+def private_fixture(directory, now):
+    card, png = directory / "private.txt", directory / "private.png"
+    require(not card.is_symlink() and not png.is_symlink() and
+            card.is_file() and 1 <= card.stat().st_size <= 1025 and png.is_file() and
+            8 <= png.stat().st_size <= 4 * 1024 * 1024, "invalid synthetic private QR fixture")
+    with png.open("rb") as source:
+        require(source.read(8) == b"\x89PNG\r\n\x1a\n", "invalid synthetic private QR PNG")
+    try:
+        uri = urlsplit(card.read_text(encoding="ascii").strip())
+        fields = parse_qs(uri.query, strict_parsing=True, max_num_fields=7)
+    except (UnicodeError, ValueError):
+        # Don't expose the raw card through parse diagnostics.
+        raise RuntimeError("invalid synthetic private QR fixture") from None
+    expiry = fields.pop("exp", [""])
+    expected = {"v": ["3"], "name": ["Synthetic private QR"], "addr": ["192.168.1.22:9876"],
+                "claim_addr": ["192.168.1.22:9877"], "sha256": [PRIVATE_PIN],
+                "code": ["ABCDE-FG234"]}
+    require(uri.scheme == "deviceshare" and uri.netloc == "pair" and not uri.path and not uri.fragment
+            and fields == expected, "not the repository synthetic v3 fixture")
+    require(len(expiry) == 1 and re.fullmatch(r"[0-9]{1,12}", expiry[0]), "invalid synthetic QR expiry")
+    end = int(expiry[0])
+    require(now < end <= now + 90, "synthetic QR fixture expired or was not freshly generated")
+    return png, end
+
+
+def private_metadata(record):
+    return record.get("Peers") or {}, record.get("Queue") or [], record.get("Inbox") or []
+
+
+def confirm_private_ui(answer, instruction):
+    # Operator observation only. Android UI dumps capture the card text.
+    require(input(f"\n{instruction}\nType {answer} only if observed: ").strip() == answer,
+            "operator did not confirm the expected private QR screen")
+
+
+def private_qr_stage(adb, android_meta, cleanup, root, prefix, generator):
+    baseline = private_metadata(android_meta())
+    require(baseline == ({}, [], []), "private QR stage needs empty synthetic Android state")
+    remote_png = f"{DOWNLOADS}/{prefix}-private.png"
+
+    def unchanged():
+        require(private_metadata(android_meta()) == baseline,
+                "private QR action changed peers, queue or inbox")
+
+    adb("shell", "test", "!", "-e", remote_png)
+    confirm_private_ui("BACK", "Open Pair a device, tap Choose private QR PNG, then Back without selecting. "
+                       "Confirm you returned to manual pairing with no private draft.")
+    unchanged()
+
+    fixture_dir = root / "private-qr"
+    fixture_dir.mkdir()
+    output(str(generator.resolve()), str(fixture_dir.resolve()))
+    png, deadline = private_fixture(fixture_dir, time.time())
+    cleanup.callback(adb, "shell", "rm", "-f", "--", remote_png)
+    adb("push", str(png), remote_png)
+    confirm_private_ui("DRAFT", f"Choose {Path(remote_png).name} using Choose private QR PNG. "
+                       "Confirm the notice 'Private card read locally. Select Inspect to review it.' "
+                       "and that Connect is not shown. Do not open a listener.")
+    require(time.time() < deadline, "synthetic private QR expired before inspection")
+    unchanged()
+
+    confirm_private_ui("INSPECTED", "Tap Inspect card without connecting. Confirm the unverified "
+                       "Synthetic private QR name, 64 lowercase a characters as its fingerprint, "
+                       "and Connect using this private card. Do not tap Connect.")
+    require(time.time() < deadline, "synthetic private QR expired before review")
+    unchanged()
+
+    confirm_private_ui("CLEARED", "Tap Cancel private pairing. Confirm the empty Private pairing card "
+                       "input, 'Private pairing cancelled.' notice, and that Connect is no longer shown.")
+    unchanged()
+    step("Return to manual pairing. The file-transfer smoke will continue.")
+    print("PASS: operator-confirmed native PNG draft, inspection and cancel; no peer/queue/inbox changes")
+
+
 def accepted(args):
     require(re.fullmatch(r"emulator-[0-9]+", args.serial), "only local emulator-N serials are allowed")
     require(args.apk.is_file() and args.apk.suffix == ".apk", "select an existing debug APK")
@@ -124,6 +202,11 @@ def accepted(args):
     require(apk_sha == fingerprint(args.sha256), "APK does not match expected SHA-256")
     require(all(path.is_file() and os.access(path, os.X_OK) for path in (args.daemon, args.cli)),
             "provide executable daemon and CLI binaries")
+
+    qr_generator = getattr(args, "private_qr_generator", None)
+    if qr_generator is not None:
+        require(qr_generator.is_file() and os.access(qr_generator, os.X_OK),
+                "provide an executable repository private QR fixture generator")
 
     def adb(*parts):
         return output(args.adb, "-H", "127.0.0.1", "-P", "5037", "-s", args.serial, *parts)
@@ -190,6 +273,8 @@ def accepted(args):
              "Check that Sharing is on and the shown listen address matches.")
         guest_pin = fingerprint(input("Copy the guest fingerprint shown locally in Connection settings: "))
         require(guest_pin != host_pin, "guest and host must have separate identities")
+        if qr_generator is not None:
+            private_qr_stage(adb, android_meta, cleanup, root, prefix, qr_generator)
         # The peer socket is guest loopback; forward only this port on the selected
         # emulator through the local adb server, never a public listener or VPN.
         forwarded = adb("forward", "--no-rebind", "tcp:0", f"tcp:{guest_port}").decode().strip()
@@ -284,6 +369,8 @@ def main():
     parser.add_argument("--daemon", type=Path, required=True)
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--adb", default="adb")
+    parser.add_argument("--private-qr-generator", type=Path,
+                        help="opt in to private PNG UI smoke using the repository synthetic fixture generator")
     try:
         accepted(parser.parse_args())
     except (RuntimeError, OSError, ValueError, EOFError, KeyboardInterrupt, subprocess.SubprocessError) as exc:

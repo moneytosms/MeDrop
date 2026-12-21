@@ -19,6 +19,7 @@ let requestLoads = 0;
 let approveResult;
 const approvalArgs = [];
 let previewFixture = {format:'html',text:'<b>offered preview</b>'};
+let pngSaveFixture = {saved:false};
 const receiptA = "A".repeat(26), receiptB = "B".repeat(26), receiptC = "C".repeat(26);
 const syncActions = [];
 const configUpdates = [];
@@ -67,6 +68,7 @@ window.go = { main: { App: {
   CancelClipboardOffer: async (id) => { actions.push(['cancel-offer', id]); return id === receiptB; },
   OfferTypedClipboard: async (...args) => { actions.push(['typed-offer', ...args]); return {offer_id:receiptA, expires:'2027-01-01T00:00:00Z'}; },
   PullClipboardPreview: async (...args) => { actions.push(['pull', ...args]); return clone(previewFixture); },
+  SaveClipboardPNG: async (...args) => { actions.push(['save-clipboard-png', ...args]); return clone(pngSaveFixture); },
   StartPairingOffer: async () => {
     pairingOfferCalls.push(['start']);
     return {id:'pair-offer-test', code:'ABCDE-FG234', offer_card:'deviceshare://pair?v=2&code=ABCDE-FG234',
@@ -396,6 +398,18 @@ addEventListener('load', async () => {
     const inertURL = await waitFor(() => [...document.querySelectorAll('.inbox-preview')].find(x=>x.textContent===previewFixture.text), 'inert URL preview');
     if (inertURL.querySelector('a') || clipboardReads !== readsBeforeTyped || actions.length !== actionsBeforeTyped + 2) throw Error('preview opened, copied, or read clipboard without a click');
     await click('Dismiss preview');
+    const pngButton = 'Choose where to save offered PNG';
+    await click(pngButton);
+    if (JSON.stringify(actions.at(-1)) !== JSON.stringify(['save-clipboard-png','Right','b'.repeat(64)])) throw Error('PNG save bridge received more than the pinned peer');
+    if (document.body.innerText.includes('Offered PNG saved.')) throw Error('cancelled picker claimed a save');
+    pngSaveFixture = {saved:false,preview:{format:'html', text:'<em>text fallback</em>'}};
+    await click(pngButton);
+    const fallback = await waitFor(() => [...document.querySelectorAll('.inbox-preview')].find(x=>x.textContent===pngSaveFixture.preview.text), 'literal text fallback');
+    if (fallback.querySelector('em')) throw Error('text received during a PNG save was rendered as markup');
+    pngSaveFixture = {saved:true};
+    await click(pngButton);
+    await waitFor(()=>document.body.innerText.includes('Offered PNG saved.'), 'PNG save acknowledgement');
+    if (clipboardReads!==readsBeforeTyped || actions.slice(actionsBeforeTyped+2).some(x=>x[0]!=='save-clipboard-png')) throw Error('PNG save read, opened or copied content');
     await click("Queue");
     const row = () => [...document.querySelectorAll('.transfer li')].find(x=>x.textContent.includes('Progress sample'));
     transfer = {id:'sending-1', status:'sending', name:'Progress sample'};

@@ -113,6 +113,38 @@ paths available. The PNG also decodes locally. **Use these details** fills the
 form without trusting the peer. Compare the full fingerprint through a trusted
 channel, then explicitly confirm and tap **Trust verified peer**.
 
+### Private pairing on Android
+
+A private pairing card is different from a standard device QR. On the receiving
+phone, open **Pair a device**, then use **Choose private QR PNG** or
+**Scan private pairing QR**, or paste the private card as text. Keep private cards
+off public channels and use them before their deadline.
+
+Importing or scanning a card only fills a draft. Use **Inspect card without
+connecting** to review it locally. **Connect using this private card** is a
+separate step that contacts the other device; connecting does not trust it.
+Compare the full fingerprint with the other device through a trusted channel
+before granting trust and receiving permissions. Cancel or wait for expiry if
+you are unsure. Camera permission is optional; the PNG and text paths still work
+without it.
+
+To check the local flow on a disposable Android device, start with an empty peer
+list and a fresh test card:
+
+1. Open the private PNG picker and go back without selecting. No card should be
+   filled. Pick the fresh private QR PNG and confirm that it fills only a draft.
+2. Inspect without connecting. Compare the displayed fingerprint to the test
+   fixture. Cancel without pressing Connect and check that the draft, peers,
+   queue and inbox remain unchanged apart from clearing the draft.
+3. Repeat with the camera. Deny CAMERA once and verify that the PNG and text
+   options remain available. With permission, scan a fresh card, leave the app
+   and return, and verify that the camera stopped and no trust was added.
+4. On two test devices only, exercise Connect and the separate trust decision.
+   Check that a connection never grants peer permissions by itself. Record the
+   Android versions, network and device model for this separate check.
+
+The hosted APK and JVM QR checks do not run these Android UI or device steps.
+
 ### Receiving settings
 
 While sharing, **Receiving settings** loads the shared daemon's `GET /v1/config`
@@ -135,8 +167,8 @@ daemon errors. If the embedded engine predates `/v1/config`, the section reports
 that receiving settings are unavailable.
 
 Run `sh mobile/android/check-qr-host.sh /path/to/core-3.5.4.jar` with JDK 17+
-and Go for host checks against a real terminal export, including camera Y-plane
-decoding with padded rows and interleaved pixels. This does not exercise
+and Go for host checks against a real terminal export and a synthetic private
+card, including camera Y-plane decoding with padded rows and interleaved pixels. This does not exercise
 Android Files, BitmapFactory, CameraX, Compose, or Activity recreation.
 
 ### One-time clipboard text
@@ -210,6 +242,16 @@ python3 mobile/android/smoke-emulator.py \
   --apk /absolute/path/app-debug.apk --sha256 EXPECTED_SHA256 \
   --daemon /absolute/path/shared --cli /absolute/path/share
 ```
+
+To exercise the private QR PNG picker before the ordinary transfer steps, build
+the synthetic fixture generator with
+`go build -o /absolute/path/privateqr ./mobile/android/testdata/privateqr` and
+add `--private-qr-generator /absolute/path/privateqr` to the command. Use only
+the generator from this checkout. It creates a fresh one-minute test card.
+Confirm the displayed draft, inspection and cancellation prompts without
+pressing Connect. The driver checks that the disposable app's peer list, queue,
+and inbox stay unchanged; it does not dump the screen, confirm a connection,
+or exercise the camera.
 
 The host daemon and guest app each listen on their own IPv4 loopback.
 For Android → host, the app uses Android Emulator’s

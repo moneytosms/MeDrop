@@ -31,6 +31,7 @@ type App struct {
 	daemon     string
 	startMu    sync.Mutex
 	approvalMu sync.Mutex
+	pngSaveMu  sync.Mutex
 	clip       clipboardSession
 	quick      bool
 	state      string
@@ -67,8 +68,9 @@ func (e *daemonHTTPError) Error() string {
 }
 
 type requestOptions struct {
-	timeout time.Duration
-	accept  map[int]bool
+	timeout    time.Duration
+	accept     map[int]bool
+	replyLimit int
 }
 
 // errorDetail keeps a bounded, single-line literal summary of a local daemon error.
@@ -185,8 +187,11 @@ func (a *App) call(ctx context.Context, method, route string, payload any, resul
 	if result == nil {
 		return nil
 	}
-	const limit = 2 << 20
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	limit := opts.replyLimit
+	if limit <= 0 {
+		limit = 2 << 20
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
 	if err != nil {
 		return errors.New("cannot read daemon response")
 	}
