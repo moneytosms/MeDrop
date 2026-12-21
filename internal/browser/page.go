@@ -221,6 +221,9 @@ func wantsUploadHTML(r *http.Request) bool {
 
 func renderUploadResult(w http.ResponseWriter, deadline time.Time, status int, state string) {
 	pageHeaders(w)
+	// Result documents have no form. Their retry links need not disclose
+	// the capability in a referrer; the fresh form sets its own policy.
+	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.WriteHeader(status)
 	_ = sharePage.Execute(w, pageData{Upload: true, UploadState: state, Expires: deadline})
 }

@@ -48,12 +48,12 @@ func TestBrowserUploadFeedbackKeepsUsedLinkClosed(t *testing.T) {
 	created := send("text/html, application/xhtml+xml")
 	if created.Code != http.StatusCreated || !strings.Contains(created.Body.String(), "<h1>File received</h1>") ||
 		strings.Contains(created.Body.String(), "<form") || strings.Contains(created.Body.String(), "<script") ||
-		created.Header().Get("Referrer-Policy") != "same-origin" {
+		created.Header().Get("Referrer-Policy") != "no-referrer" {
 		t.Fatal("browser receipt did not reflect one completed upload")
 	}
 	w = httptest.NewRecorder()
 	mux.ServeHTTP(w, form)
-	if w.Code != http.StatusGone || !strings.Contains(w.Body.String(), "Upload link already used") || strings.Contains(w.Body.String(), "<form") {
+	if w.Code != http.StatusGone || w.Header().Get("Referrer-Policy") != "no-referrer" || !strings.Contains(w.Body.String(), "Upload link already used") || strings.Contains(w.Body.String(), "<form") {
 		t.Fatal("used browser link still offers upload")
 	}
 	plain := send("text/html;q=0, text/plain")
@@ -120,7 +120,7 @@ func TestBrowserUploadFailureFeedbackDoesNotConsumeLink(t *testing.T) {
 				t.Fatalf("unexpected browser upload feedback (status %d)", html.Code)
 			}
 			for header, value := range map[string]string{
-				"Cache-Control": "no-store", "Referrer-Policy": "same-origin",
+				"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
 				"X-Content-Type-Options": "nosniff", "Content-Type": "text/html; charset=utf-8",
 			} {
 				if html.Header().Get(header) != value {
@@ -137,7 +137,7 @@ func TestBrowserUploadFailureFeedbackDoesNotConsumeLink(t *testing.T) {
 
 			get := httptest.NewRecorder()
 			mux.ServeHTTP(get, httptest.NewRequest(http.MethodGet, "https://"+host+path+"?", nil))
-			if get.Code != http.StatusOK || !strings.Contains(get.Body.String(), `method="post"`) {
+			if get.Code != http.StatusOK || get.Header().Get("Referrer-Policy") != "same-origin" || !strings.Contains(get.Body.String(), `method="post"`) {
 				t.Fatal("a failed request closed the upload capability")
 			}
 			entries, err := os.ReadDir(folder)
