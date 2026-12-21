@@ -14,12 +14,13 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-const syncPauseMode = "Pause sync watch"
+const syncPauseMode = "Manage sync watch"
 
 type syncPauseEditor struct {
 	rows    []syncReviewWatch
 	index   int
 	pending string
+	action  string
 	busy    bool
 	notice  string
 }
@@ -33,22 +34,22 @@ type syncPauseReply struct {
 func (m screen) openSyncPause() (screen, tea.Cmd) {
 	m.mode = syncPauseMode
 	m.syncPause = syncPauseEditor{}
-	return m.loadSyncPause("")
+	return m.loadSyncPause("", "")
 }
 
-func (m screen) loadSyncPause(id string) (screen, tea.Cmd) {
+func (m screen) loadSyncPause(id, action string) (screen, tea.Cmd) {
 	m.request++
-	m.syncPause.busy, m.syncPause.pending = true, ""
+	m.syncPause.busy, m.syncPause.pending, m.syncPause.action = true, "", ""
 	ctx, state, request := m.ctx, m.state, m.request
 	return m, func() tea.Msg {
 		reply := syncPauseReply{id: request, selected: id}
 		posted := false
-		if id != "" {
+		if id != "" && (action == "pause" || action == "resume") {
 			c, cancel := context.WithTimeout(ctx, 3*time.Second)
-			_, err := client.Call(c, state, http.MethodPost, "sync/watches", map[string]string{"action": "pause", "id": id})
+			_, err := client.Call(c, state, http.MethodPost, "sync/watches", map[string]string{"action": action, "id": id})
 			cancel()
 			posted = err == nil
-			reply.notice = "Could not confirm pause. Refresh before retrying."
+			reply.notice = "Could not confirm " + action + ". Refresh before retrying."
 		}
 		c, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
@@ -66,8 +67,13 @@ func (m screen) loadSyncPause(id string) (screen, tea.Cmd) {
 				reply.rows, reply.notice = nil, "Watch list unavailable."
 				return reply
 			}
-			if posted && row.ID == id && row.Paused {
-				reply.notice = "Watch is paused."
+			if posted && row.ID == id {
+				if action == "pause" && row.Paused {
+					reply.notice = "Watch is paused."
+				}
+				if action == "resume" && !row.Paused {
+					reply.notice = "Watch is scheduled again."
+				}
 			}
 		}
 		return reply
@@ -97,9 +103,9 @@ func (m screen) syncPauseKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.syncPause.pending != "" {
 		switch key.String() {
 		case "n", "esc":
-			m.syncPause.pending = ""
+			m.syncPause.pending, m.syncPause.action = "", ""
 		case "y":
-			return m.loadSyncPause(m.syncPause.pending)
+			return m.loadSyncPause(m.syncPause.pending, m.syncPause.action)
 		}
 		return m, nil
 	}
@@ -107,7 +113,7 @@ func (m screen) syncPauseKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "esc":
 		return m.loadSyncReview()
 	case "r":
-		return m.loadSyncPause("")
+		return m.loadSyncPause("", "")
 	case "j", "down":
 		if m.syncPause.index+1 < len(m.syncPause.rows) {
 			m.syncPause.index++
@@ -118,7 +124,11 @@ func (m screen) syncPauseKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "p":
 		if rows, index := m.syncPause.rows, m.syncPause.index; index < len(rows) && !rows[index].Paused {
-			m.syncPause.pending = rows[index].ID
+			m.syncPause.pending, m.syncPause.action = rows[index].ID, "pause"
+		}
+	case "u":
+		if rows, index := m.syncPause.rows, m.syncPause.index; index < len(rows) && rows[index].Paused {
+			m.syncPause.pending, m.syncPause.action = rows[index].ID, "resume"
 		}
 	}
 	return m, nil
@@ -145,12 +155,21 @@ func (m screen) syncPauseView() string {
 			line("Paused")
 		}
 		if m.syncPause.pending != "" {
-			line("May stop an active sync.")
+			if m.syncPause.action == "resume" {
+				line("Resume can start a sync now.")
+				if row.Delete {
+					line("This watch can request deletions.")
+				}
+			} else {
+				line("May stop an active sync.")
+			}
 			line("y Confirm   n/esc Back")
 			return b.String()
 		}
 		if !row.Paused {
 			line("p Pause")
+		} else {
+			line("u Resume")
 		}
 	} else if m.syncPause.notice == "" {
 		line("No outgoing watches.")
