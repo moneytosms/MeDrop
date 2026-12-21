@@ -35,6 +35,7 @@ type SyncGrant struct {
 }
 type SyncRequest struct {
 	expectedFingerprint string
+	TargetFingerprint   string   `json:"target_fingerprint,omitempty"`
 	Peer                string   `json:"peer"`
 	Grant               string   `json:"grant"`
 	Source              string   `json:"source"`
@@ -198,10 +199,14 @@ func (d *daemon) controlSync(w http.ResponseWriter, r *http.Request) {
 		}
 		emit(w, a)
 	case "POST /v1/sync/grants":
-		var g SyncGrant
-		if !decode(w, r, &g) {
+		var request struct {
+			SyncGrant
+			RequireNew bool `json:"require_new,omitempty"`
+		}
+		if !decode(w, r, &request) {
 			return
 		}
+		g := request.SyncGrant
 		if !grantName.MatchString(g.Name) {
 			http.Error(w, "invalid grant name", 400)
 			return
@@ -245,6 +250,10 @@ func (d *daemon) controlSync(w http.ResponseWriter, r *http.Request) {
 			d.data.Grants = map[string]SyncGrant{}
 		}
 		old, exists := d.data.Grants[g.Name]
+		if request.RequireNew && exists {
+			http.Error(w, "grant already exists", http.StatusConflict)
+			return
+		}
 		if !exists && len(d.data.Grants) >= 64 {
 			http.Error(w, "grant limit", 507)
 			return
@@ -388,7 +397,10 @@ func (d *daemon) runSync(r *http.Request, q SyncRequest) (SyncResult, error) {
 	d.mu.Lock()
 	p, ok := d.data.Peers[q.Peer]
 	d.mu.Unlock()
-	if !ok || q.expectedFingerprint != "" && q.expectedFingerprint != p.Fingerprint {
+	if q.TargetFingerprint != "" && (!q.DryRun || !validSyncDigest(q.TargetFingerprint)) {
+		return ans, errors.New("an explicit target pin requires a dry run and a valid fingerprint")
+	}
+	if !ok || q.expectedFingerprint != "" && q.expectedFingerprint != p.Fingerprint || q.TargetFingerprint != "" && q.TargetFingerprint != p.Fingerprint {
 		return ans, errors.New("unknown peer or scheduled peer identity changed")
 	}
 	src, e := localSyncRoot(q.Source)
