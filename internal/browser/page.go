@@ -25,12 +25,37 @@ input::file-selector-button{font:inherit;padding:.25rem .6rem;margin-right:.6rem
 :focus-visible{outline:3px solid var(--blue);outline-offset:3px}
 .file{overflow-wrap:anywhere;border:1px solid var(--line);border-radius:.75rem;padding:.85rem}
 .note{margin:1rem 0 0;font-size:.875rem}
+.shared{margin-top:1.25rem;min-width:0}
+.shared h2{font-size:1rem;margin:0 0 .45rem}
+.shared pre{white-space:pre-wrap;max-height:18rem;overflow:auto;margin:0;font:inherit;unicode-bidi:plaintext}
+.shared .url{display:block;overflow-wrap:anywhere;word-break:break-word;unicode-bidi:isolate}
+.shared time{white-space:nowrap}
+.copy[hidden]{display:none}
+.copy{background:var(--bg);color:var(--ink);border:1px solid var(--line)}
 @media(prefers-color-scheme:dark){:root{--ink:#e6efff;--sub:#b4c7e6;--bg:#101a2a;--card:#18263b;--blue:#89b9ff;--line:#3b5276}}
+`
+
+const copyShareJS = `
+if (navigator.clipboard && navigator.clipboard.writeText) {
+ for (const button of document.querySelectorAll("button[data-copy]")) {
+  button.hidden = false;
+  button.addEventListener("click", async () => {
+   const status = document.getElementById("copy-status");
+   const source = document.getElementById(button.dataset.copy);
+   try {
+    await navigator.clipboard.writeText(source.textContent);
+    status.textContent = "Copied.";
+   } catch (_) {
+    status.textContent = "Could not access the clipboard. Select the content to copy it.";
+   }
+  });
+ }
+}
 `
 
 var sharePage = template.Must(template.New("share").Parse(`<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{if .Upload}}Send{{else}}Receive{{end}} a file · Device Share</title>
+<title>{{if .Upload}}Send a file{{else if .Content}}Receive shared content{{else}}Receive a file{{end}} · Device Share</title>
 <style>` + shareCSS + `</style>
 <main>
  <div class="badge" aria-hidden="true"><svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2"><circle cx="32" cy="32" r="28" opacity=".25"/><circle cx="32" cy="32" r="20" opacity=".5"/><circle cx="32" cy="32" r="11"/><circle cx="32" cy="32" r="3" fill="currentColor" stroke="none"/></svg></div>
@@ -39,6 +64,33 @@ var sharePage = template.Must(template.New("share").Parse(`<!doctype html>
  <h1>Send a file</h1><p>Choose one file up to 64 MiB to send to the device that shared this link.</p>
  <form method="post" enctype="multipart/form-data"><label for="file">File to send</label><input id="file" name="file" type="file" required><button class="action">Send file</button></form>
  <p class="note">This temporary link accepts one file.</p>
+ {{else if .Content}}
+ <h1>Shared with you</h1><p>View the content below. Nothing opens or downloads until you choose it.</p>
+ {{if .Content.Text}}<section class="shared" aria-labelledby="text-title">
+  <h2 id="text-title">Text</h2>
+  <pre class="file" tabindex="0"><span id="shared-text">{{.Content.Text}}</span></pre>
+  <button class="action copy" type="button" data-copy="shared-text" hidden>Copy text</button>
+ </section>{{end}}
+ {{if .Content.URL}}<section class="shared" aria-labelledby="link-title">
+  <h2 id="link-title">Link</h2>
+  <div class="file"><bdi class="url" id="shared-url">{{.Content.URL}}</bdi></div>
+  <a class="action" href="{{.Content.URL}}" target="_blank" rel="noopener noreferrer">Open link</a>
+  <button class="action copy" type="button" data-copy="shared-url" hidden>Copy link</button>
+ </section>{{end}}
+ {{if or .Content.Text .Content.URL}}
+ <p id="copy-status" class="note" role="status">You can select the content to copy it manually.</p>
+ <script>` + copyShareJS + `</script>
+ {{end}}
+ {{if .Name}}<section class="shared" aria-labelledby="file-title">
+  <h2 id="file-title">File</h2><div class="file"><strong>{{.Name}}</strong><br>{{.Size}} bytes</div>
+  {{if and .Limited (not .Remaining)}}
+  <p class="note">No file download attempts remain. Ask the sender for a new link.</p>
+  {{else}}
+  <a class="action" href="?download=1">Download file</a>
+  {{if .Limited}}<p class="note">Download attempts left: {{.Remaining}}. An interrupted download still counts.</p>{{end}}
+  {{end}}
+ </section>{{end}}
+ <p class="note">Expires at <time datetime="{{.Content.Expires.UTC.Format "2006-01-02T15:04:05Z"}}">{{.Content.Expires.UTC.Format "15:04:05"}} UTC</time>, or sooner if the sender stops sharing.</p>
  {{else if .Exhausted}}
  <h1>Download unavailable</h1><p>This link has no download attempts left. Ask the sender for a new link.</p>
  {{else}}
@@ -58,6 +110,8 @@ func pageHeaders(w http.ResponseWriter) {
 
 type pageData struct {
 	Upload, Exhausted bool
+	Limited           bool
+	Content           *contentPreview
 	Name              string
 	Size              int64
 	Remaining         uint64
@@ -76,5 +130,14 @@ func renderLimitedPage(w http.ResponseWriter, r *http.Request, name string, size
 	}
 	if r.Method != http.MethodHead {
 		_ = sharePage.Execute(w, pageData{Exhausted: remaining == 0, Name: name, Size: size, Remaining: remaining})
+	}
+}
+
+func renderContentPage(w http.ResponseWriter, r *http.Request, data pageData) {
+	pageHeaders(w)
+	digest := sha256.Sum256([]byte(copyShareJS))
+	w.Header().Set("Content-Security-Policy", w.Header().Get("Content-Security-Policy")+"; script-src 'sha256-"+base64.StdEncoding.EncodeToString(digest[:])+"'")
+	if r.Method != http.MethodHead {
+		_ = sharePage.Execute(w, data)
 	}
 }
