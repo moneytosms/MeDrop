@@ -42,6 +42,7 @@ type screen struct {
 	trust              trustEditor
 	settings           settingsEditor
 	syncPause          syncPauseEditor
+	clipboardPolicy    clipboardPolicyViewState
 	deviceQuery        string
 	deviceSearch       bool
 	width, height      int
@@ -179,11 +180,21 @@ func (m screen) submit(route string, p any) (screen, tea.Cmd) {
 func (m screen) Init() tea.Cmd { return nil }
 func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch x := msg.(type) {
+	case clipboardHistoryCleared:
+		if x.id == m.request && m.mode == clipboardHistoryClearing {
+			m.mode, m.body, m.page = "", x.body, 0
+		}
+		return m, nil
 	case syncPauseReply:
 		return m.onSyncPause(x), nil
+	case clipboardPolicyReply:
+		if m.mode == clipboardPolicyMode && m.request == x.id {
+			m.clipboardPolicy = clipboardPolicyViewState{status: x.status, notice: x.notice}
+		}
+		return m, nil
 	case tea.WindowSizeMsg:
 		m.width, m.height = x.Width, x.Height
-		if m.title == networkTitle || m.title == syncReviewTitle {
+		if m.title == networkTitle || m.title == syncReviewTitle || m.title == transferHistoryTitle {
 			m.page = min(m.page, len(m.scrollLines())-1)
 		}
 		return m, nil
@@ -246,8 +257,14 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.KeyMsg:
+		if m.mode == clipboardHistoryConfirm || m.mode == clipboardHistoryClearing {
+			return m.clipboardHistoryClearKey(x)
+		}
 		if m.mode == syncPauseMode {
 			return m.syncPauseKey(x)
+		}
+		if m.mode == clipboardPolicyMode {
+			return m.clipboardPolicyKey(x)
 		}
 		if m.mode == queueConfirmMode {
 			return m.queueConfirmKey(x)
@@ -408,7 +425,7 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m.openSyncPause()
 			}
 		case "esc":
-			if m.title == networkTitle || m.title == syncReviewTitle || m.title == clipboardHistoryTitle {
+			if m.title == networkTitle || m.title == syncReviewTitle || m.title == clipboardHistoryTitle || m.title == transferHistoryTitle {
 				m.request++
 				m.title, m.body, m.page = "Overview", "Choose a view.", 0
 				return m, nil
@@ -431,8 +448,17 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.loadNetworks()
 		case "S":
 			return m.openSettings()
+		case "c":
+			if m.title == clipboardHistoryTitle {
+				m.mode = clipboardHistoryConfirm
+				return m, nil
+			}
 		case "H":
 			return m.loadClipboardHistory()
+		case "C":
+			return m.loadClipboardPolicy(false)
+		case "J":
+			return m.loadTransferHistory()
 		case "down", "j":
 			if m.page+1 < len(m.scrollLines()) {
 				m.page++
@@ -489,8 +515,14 @@ func (m screen) fit(s string) string {
 }
 
 func (m screen) View() string {
+	if m.mode == clipboardHistoryConfirm || m.mode == clipboardHistoryClearing {
+		return m.clipboardHistoryClearView()
+	}
 	if m.mode == syncPauseMode {
 		return m.syncPauseView()
+	}
+	if m.mode == clipboardPolicyMode {
+		return m.clipboardPolicyView()
 	}
 	if m.mode == queueConfirmMode {
 		return m.queueConfirmView()
@@ -602,7 +634,12 @@ func (m screen) View() string {
 		line(s)
 	}
 	line("")
+	if m.title == transferHistoryTitle {
+		line("J Refresh  j/k Scroll  esc Back")
+		return w.String()
+	}
 	if m.title == clipboardHistoryTitle {
+		line("c Clear stored history")
 		line("H Refresh  j/k Scroll  esc Back")
 		return w.String()
 	}
@@ -621,7 +658,9 @@ func (m screen) View() string {
 	line("p Devices  f Send  i Inbox  q Queue")
 	line("P Pair  T Trust  Q Queue actions  I Inbox details")
 	line("n Networks  S Settings  g Sync overview  s Status")
-	line("H Clipboard history  j/k Scroll  x Quit")
+	line("H Clipboard history  C Clipboard policy")
+	line("J Recent transfers")
+	line("j/k Scroll  x Quit")
 	return w.String()
 }
 func Terminal(ctx context.Context, state string, in *os.File, out io.Writer) error {

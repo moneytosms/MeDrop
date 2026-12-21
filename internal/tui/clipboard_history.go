@@ -61,3 +61,55 @@ func describeClipboardHistory(ctx context.Context, state string) string {
 	}
 	return strings.TrimSuffix(b.String(), "\n")
 }
+
+const clipboardHistoryConfirm = "confirm clipboard history clear"
+const clipboardHistoryClearing = "clearing clipboard history"
+
+type clipboardHistoryCleared struct {
+	id   int
+	body string
+}
+
+func (m screen) clipboardHistoryClearKey(key tea.KeyMsg) (screen, tea.Cmd) {
+	if key.Type == tea.KeyCtrlC {
+		return m, tea.Quit
+	}
+	if m.mode != clipboardHistoryConfirm {
+		return m, nil
+	}
+	switch key.String() {
+	case "n", "esc":
+		m.mode = ""
+	case "y":
+		m.request++
+		m.mode = clipboardHistoryClearing
+		id, ctx, state := m.request, m.ctx, m.state
+		return m, func() tea.Msg {
+			c, cancel := context.WithTimeout(ctx, 3*time.Second)
+			raw, err := client.Call(c, state, http.MethodDelete, "clipboard/history", nil)
+			cancel()
+			var result struct {
+				Deleted *int64 `json:"deleted"`
+			}
+			notice := "Could not confirm deletion."
+			if err == nil && json.Unmarshal(raw, &result) == nil && result.Deleted != nil && *result.Deleted >= 0 {
+				notice = fmt.Sprintf("Deleted entries: %d.", *result.Deleted)
+			}
+			refresh, cancel := context.WithTimeout(ctx, 3*time.Second)
+			defer cancel()
+			return clipboardHistoryCleared{id: id, body: notice + "\n\n" + describeClipboardHistory(refresh, state)}
+		}
+	}
+	return m, nil
+}
+
+func (m screen) clipboardHistoryClearView() string {
+	lines := []string{"Clipboard history", "Clearing local history..."}
+	if m.mode == clipboardHistoryConfirm {
+		lines = []string{"Clipboard history", "Delete stored entries?", "This cannot be undone.", "y Delete all", "n / esc Cancel"}
+	}
+	for i := range lines {
+		lines[i] = m.fit(lines[i])
+	}
+	return strings.Join(lines, "\n") + "\n"
+}
