@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -51,4 +52,18 @@ func (a *App) SaveInbox(path string) (bool, error) {
 		return false, err
 	}
 	return true, nil
+}
+
+// ApproveClipboardFileRequest accepts only an opaque notice identifier.
+func (a *App) ApproveClipboardFileRequest(noticeID string) (DesktopClipboardFileApproval, error) {
+	return a.approveClipboardFileRequest(a.ctx, noticeID, func() (string, error) {
+		return runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{Title: "Choose the requested local file"})
+	}, func(notice DesktopClipboardFileNotice) (bool, error) {
+		result, err := runtime.MessageDialog(a.ctx, runtime.MessageDialogOptions{
+			Type: runtime.QuestionDialog, Title: "Queue this file for sending?",
+			Message: fmt.Sprintf("Send %q (%d bytes) to %q? Only this file will be queued.", notice.FileRef.Name, notice.FileRef.Size, notice.Peer),
+			Buttons: []string{"No", "Yes"}, DefaultButton: "No", CancelButton: "No",
+		})
+		return result == "Yes", err
+	})
 }

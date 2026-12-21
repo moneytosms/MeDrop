@@ -5,6 +5,7 @@ import {PairCamera} from './pair-camera';
 import {PairOffer, type PairingOffer} from './pair-offer';
 import {PrivatePair, type PrivatePairAPI} from './private-pair';
 import {ClipboardHistoryPanel, type ClipboardHistoryView} from './clipboard-history';
+import {FileRequestsPanel, type FileRequestAPI} from './clipboard-file-requests';
 
 type Permissions = {files:boolean,text:boolean,clipboard:boolean};
 type Peer = {name:string,address:string,fingerprint:string,endpoints?:string[],permissions?:Permissions};
@@ -32,7 +33,7 @@ type Diagnostics = {
  os:string,arch:string,status:DaemonStatus,peers:DiagnosticPeer[],optional_tools:Record<string,boolean>;
 };
 type AutostartStatus = {supported:boolean,installed:boolean,path:string,platform:string,message:string};
-type Backend = PrivatePairAPI & {
+type Backend = PrivatePairAPI & FileRequestAPI & {
  ClipboardHistory():Promise<ClipboardHistoryView>;
  PeerBook():Promise<PeerBook>; SetFavorite(peer:string,pin:string,enabled:boolean):Promise<void>;
  OfferClipboard(peer:string,pin:string,text:string):Promise<OfferReceipt>;
@@ -695,6 +696,7 @@ function App(){
     {peer&&!forward&&<details className="permission-panel"><summary>Automatic clipboard forwarding</summary><p className="muted">Sends new plain text up to 4 KiB to this device’s inbox only while this window is focused. Off on restart. Clipboard apps can put passwords on the clipboard; there is no reliable secret detection.</p><button disabled={busy||!!connectionError} onClick={()=>void act(async()=>{await bridge().StartClipboardForwarding(peer.name,peer.fingerprint);setForward({name:peer.name,pin:peer.fingerprint});})}>Start forwarding new clipboard text</button></details>}
     {peer&&<details className="permission-panel"><summary>Receive permissions</summary><p className="muted">Choose what {peer.name} can send to this device. This does not change what you can send to them.</p><fieldset disabled={busy||!!connectionError}><legend className="sr">Allow incoming content</legend>{(['files','text','clipboard'] as const).map(key=><label key={key}><input type="checkbox" checked={permissions[key]} onChange={e=>setPermission(key,e.target.checked)}/>{key==='files'?'Files and folders':key==='text'?'Text and URLs':'Clipboard'}</label>)}</fieldset></details>}
     {peer&&<button className="danger" disabled={busy||!!connectionError} onClick={()=>{if(window.confirm('Remove trust for '+peer.name+'?'))void act(async()=>{await bridge().Revoke(peer.name,peer.fingerprint);setSelected('');setAnnouncement('Device trust removed.')})}}>Remove trust</button>}
+    <FileRequestsPanel api={bridge} offline={!!connectionError}/>
     {data?.status.fingerprint&&<details><summary>This device’s identity</summary><small>{data.status.address}</small><code>{data.status.fingerprint}</code><button onClick={()=>void act(async()=>{await bridge().CopyText(data.status.fingerprint);setAnnouncement('Fingerprint copied.')})}>Copy fingerprint</button></details>}
    </section>
    <div className="workspace">
