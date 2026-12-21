@@ -189,14 +189,20 @@ func (d *daemon) controlClipboard(w http.ResponseWriter, r *http.Request) {
 	d.mu.Lock()
 	current, ok := d.data.Peers[q.Peer]
 	currentCap := clipboardPNGCap(d.data.Config.Clipboard)
-	d.mu.Unlock()
 	if !ok || current.Fingerprint != p.Fingerprint || !current.allows("clipboard") {
+		d.mu.Unlock()
 		http.Error(w, "peer identity or incoming permission changed", http.StatusForbidden)
 		return
 	}
 	if len(reply.PNG) > currentCap {
+		d.mu.Unlock()
 		http.Error(w, "clipboard image exceeds receiving limit", http.StatusBadGateway)
 		return
+	}
+	historyErr := d.recordClipboardPullLocked(r.Context(), current.Name, reply)
+	d.mu.Unlock()
+	if historyErr != nil {
+		w.Header().Set("X-DeviceShare-Clipboard-History", "unavailable")
 	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Second))
 	emit(w, reply)
