@@ -171,6 +171,24 @@ func TestLiveDesktopBridge(t *testing.T) {
 		if result, err := right.saveClipboardPNG(t.Context(), "left", pin, func() (string, error) { return target + ".again", nil }); err == nil || result.Saved {
 			t.Fatal("already-consumed offer was saved again")
 		}
+		if _, err := left.offerClipboardPNG(t.Context(), "right", status(right).Fingerprint, func() (string, error) { return source, nil }, func(string, int64) (bool, error) { return true, nil }); err != nil {
+			t.Fatal(err)
+		}
+		review, err := right.reviewClipboardPNG(t.Context(), "left", pin)
+		if err != nil || review.Width != 2 || review.Height != 1 || review.Size != payload.Len() {
+			t.Fatalf("real PNG metadata review: %+v %v", review, err)
+		}
+		reviewedTarget := filepath.Join(t.TempDir(), "reviewed.png")
+		if _, err := os.Lstat(reviewedTarget); !os.IsNotExist(err) {
+			t.Fatal("review wrote a file")
+		}
+		if ok, err := right.saveReviewedClipboardPNG(t.Context(), review.Key, func() (string, error) { return reviewedTarget, nil }); err != nil || !ok {
+			t.Fatalf("real reviewed save: %v %v", ok, err)
+		}
+		saved, err := os.ReadFile(reviewedTarget)
+		if err != nil || !bytes.Equal(saved, payload.Bytes()) {
+			t.Fatal("reviewed file bytes differ")
+		}
 		after, err := right.Snapshot()
 		if err != nil || !bytes.Equal(before.Inbox, after.Inbox) || !bytes.Equal(before.Queue, after.Queue) {
 			t.Fatal("direct PNG save changed inbox or queue")
