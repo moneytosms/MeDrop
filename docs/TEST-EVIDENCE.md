@@ -649,6 +649,50 @@ and nine Android host tests.
   in this check. Physical LAN/VPN and native macOS/Windows interaction are
   not established by these Linux tests.
 
+- [#129](https://github.com/moneytosms/MeDrop/pull/129) exercised a real
+  Chromium upload form at 360 px. A 413 response left the inbox empty;
+  deliberately returning to the form and choosing a smaller file saved
+  exactly one file with the expected bytes.
+- [#130](https://github.com/moneytosms/MeDrop/pull/130) verified on two
+  paired Linux daemons that an old grant revision cannot revoke its
+  replacement, and removing the current grant leaves files intact.
+  CLI/TUI contract tests cover a missing reviewed endpoint without falling
+  back to name-only removal.
+- [#131](https://github.com/moneytosms/MeDrop/pull/131) verified exact
+  one-entry history deletion through the Linux desktop bridge. Cancel
+  preserved both entries, and confirmation did not change the neighboring
+  entry or clipboard configuration. The production UI was tested with a
+  mocked Wails bridge, not an installed native dialog.
+- [#132](https://github.com/moneytosms/MeDrop/pull/132) exercised one-file
+  Apply in the Linux CLI and TUI using real PTYs and two local daemons.
+  Pasted confirmation and cancellation wrote nothing; explicit confirmation
+  sent the frozen bytes even after the original source changed. Receiver
+  tests covered no-replace and stale grant/root rejection. This is not bulk
+  Apply or a cross-device test. [#133](https://github.com/moneytosms/MeDrop/pull/133)
+  verified platform selection and cross-built the Android arm64 Go bindings
+  with reviewed create disabled; it did not build or install a new APK.
+- [#134](https://github.com/moneytosms/MeDrop/pull/134) exercised the read-only
+  receipt lookup after a dropped reply and receiver restart. It confirmed
+  historical creation without retransmitting; canceled and revoked results
+  remained unknown. A positive receipt is not current file presence. A
+  missing receipt cannot resolve the interval between file publication and
+  receipt commit.
+
+- [#135](https://github.com/moneytosms/MeDrop/pull/135) exercised the terminal
+  dry-run file list with two local Linux daemons. It showed create, update
+  and unchanged estimates and scrolled to a nested relative path without
+  modifying a file or a transfer queue.
+- [#136](https://github.com/moneytosms/MeDrop/pull/136) exercised the terminal
+  display of manual clipboard protocol limits versus a lower configured local
+  limit. The Linux terminal test did not read clipboard contents or change
+  configuration or queues. It does not establish native watcher support.
+
+- [#137](https://github.com/moneytosms/MeDrop/pull/137) linked an eligible
+  preview row to a fresh create review. On two local Linux daemons, choosing
+  a row and preparing it wrote nothing. A destination file that appeared
+  after preview was refused and preserved. The separate, unpasted Create
+  confirmation sent only the verified bytes.
+
 Open acceptance: installed Android clipboard preview and document export,
 rotation or stale picker callbacks, camera, physical Android, installed
 desktop dialogs and clipboard behavior, and cross-device LAN/VPN. The
