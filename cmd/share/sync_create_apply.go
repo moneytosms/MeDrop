@@ -93,6 +93,7 @@ func maybeSyncCreateApply(ctx context.Context, state string, machine bool, opts 
 
 type syncCreateConfirmation struct {
 	prompt string
+	action string
 	width  int
 	height int
 	page   int
@@ -132,7 +133,11 @@ func (m syncCreateConfirmation) View() string {
 	if m.page < len(pages)-1 {
 		return fmt.Sprintf("%s\n\n%d/%d  Right: next page  Esc: cancel\n", page, m.page+1, len(pages))
 	}
-	return fmt.Sprintf("%s\n\n%d/%d  y: create this file\nEnter, n, or Esc cancels.\n", page, m.page+1, len(pages))
+	action := m.action
+	if action == "" {
+		action = "create this file"
+	}
+	return fmt.Sprintf("%s\n\n%d/%d  y: %s\nEnter, n, or Esc cancels.\n", page, m.page+1, len(pages), action)
 }
 
 func (m syncCreateConfirmation) Update(msg tea.Msg) (tea.Model, tea.Cmd) {

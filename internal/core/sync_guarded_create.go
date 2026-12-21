@@ -285,16 +285,20 @@ func (d *daemon) applyGuardedSyncCreate(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	defer d.syncCreates.done(record)
+	d.applyGuardedSyncCreateRecord(w, r, record, nil)
+}
+
+func (d *daemon) applyGuardedSyncCreateRecord(w http.ResponseWriter, r *http.Request, record *syncCreateRecord, success func()) bool {
 	if r.ContentLength != record.Size || len(r.TransferEncoding) != 0 {
 		http.Error(w, "reviewed size differs", http.StatusBadRequest)
-		return
+		return false
 	}
 	d.mu.Lock()
-	g, allowed := d.reviewedCreateGrant(record.syncCreateSelection, pin)
+	g, allowed := d.reviewedCreateGrant(record.syncCreateSelection, record.pin)
 	d.mu.Unlock()
 	if !allowed || g != record.grant || r.Context().Err() != nil {
 		http.Error(w, "grant unavailable or changed", http.StatusConflict)
-		return
+		return false
 	}
 	deadline := time.Now().Add(guardedCreateReadTimeout)
 	if record.expires.Before(deadline) {
@@ -302,19 +306,19 @@ func (d *daemon) applyGuardedSyncCreate(w http.ResponseWriter, r *http.Request, 
 	}
 	if http.NewResponseController(w).SetReadDeadline(deadline) != nil {
 		http.Error(w, "bounded upload unavailable", http.StatusServiceUnavailable)
-		return
+		return false
 	}
 	stage, err := stageGuardedCreate(record.dir)
 	if err != nil {
 		http.Error(w, "safe staging unavailable", http.StatusServiceUnavailable)
-		return
+		return false
 	}
 	defer stage.Close()
 	digest := sha256.New()
 	n, err := io.Copy(io.MultiWriter(stage, digest), io.LimitReader(r.Body, record.Size))
 	if err != nil || n != record.Size || hex.EncodeToString(digest.Sum(nil)) != record.SHA256 || stage.Sync() != nil {
 		http.Error(w, "reviewed contents could not be verified", http.StatusUnprocessableEntity)
-		return
+		return false
 	}
 	if err := d.publishGuardedSyncCreate(r.Context(), record, stage); err != nil {
 		if errors.Is(err, errGuardedCreatePublicationUnknown) {
@@ -322,17 +326,21 @@ func (d *daemon) applyGuardedSyncCreate(w http.ResponseWriter, r *http.Request, 
 		} else {
 			http.Error(w, "reviewed create rejected", http.StatusConflict)
 		}
-		return
+		return false
 	}
 	if record.dir.Sync() != nil {
 		// Link succeeded. Never remove the published file or assert a retry is safe.
 		http.Error(w, "file linked but persistence could not be confirmed", http.StatusInternalServerError)
-		return
+		return false
 	}
 	d.recordSyncCreateResult(r.Context(), record)
+	if success != nil {
+		success()
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	emit(w, map[string]bool{"created": true})
+	return true
 }
 
 func (d *daemon) publishGuardedSyncCreate(ctx context.Context, record *syncCreateRecord, stage *os.File) error {

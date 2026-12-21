@@ -248,10 +248,20 @@ func run(ctx context.Context, args []string) error {
 		ignore := opts.String("ignore-file", "", "plain exclude globs file (native sync)")
 		var tune nativeSyncOptions
 		var reviewCreate, reviewPin, applyCreate, createResult string
+		var applyBatch bool
+		var createFiles []string
 		if cmd == "sync" {
 			tune.addFlags(opts)
 			opts.StringVar(&reviewCreate, "review-create", "", "check one root-level name without sending a file")
 			opts.StringVar(&applyCreate, "apply-create", "", "review and explicitly create one new file on a paired Linux recipient")
+			opts.BoolVar(&applyBatch, "apply-create-batch", false, "review and explicitly create 2 to 8 new files on a paired Linux recipient")
+			opts.Func("create-file", "root-level file for --apply-create-batch (repeatable)", func(name string) error {
+				if len(createFiles) >= client.MaxReviewedCreateBatchItems {
+					return errors.New("reviewed create batch only accepts up to 8 files")
+				}
+				createFiles = append(createFiles, name)
+				return nil
+			})
 			opts.StringVar(&createResult, "create-result", "", "look up a historical reviewed-create result without sending a file")
 			opts.StringVar(&reviewPin, "fingerprint", "", "full paired recipient fingerprint for an explicit sync review, create, or result lookup")
 		}
@@ -264,6 +274,10 @@ func run(ctx context.Context, args []string) error {
 			return e
 		}
 		xy := opts.Args()
+		if consumed, err := maybeSyncCreateBatch(ctx, *state, *machine, opts, xy,
+			applyBatch, *peer, *grant, reviewPin, createFiles, os.Stdin, os.Stdout); consumed {
+			return err
+		}
 		if consumed, err := maybeSyncCreateResult(ctx, *state, *machine, opts, xy,
 			*peer, reviewPin, createResult, os.Stdout); consumed {
 			return err

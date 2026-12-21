@@ -51,9 +51,13 @@ func (q SyncCreateReviewRequest) valid() bool {
 		!strings.ContainsFunc(q.Peer, unicode.IsControl) && validSyncCreatePin(q.Pin) &&
 		syncCreateGrantName.MatchString(q.Grant) && filepath.IsAbs(q.Source) &&
 		filepath.Clean(q.Source) == q.Source && len(q.Source) <= 4096 && !strings.ContainsRune(q.Source, 0) &&
-		q.Name != "" && len(q.Name) <= 240 && utf8.ValidString(q.Name) && !strings.HasPrefix(q.Name, ".") &&
-		!strings.ContainsAny(q.Name, "/\\:\x00<>\"|?*") && strings.TrimRight(q.Name, " .") == q.Name &&
-		!strings.ContainsFunc(q.Name, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) })
+		validSyncCreateReviewName(q.Name)
+}
+
+func validSyncCreateReviewName(name string) bool {
+	return name != "" && len(name) <= 240 && utf8.ValidString(name) && !strings.HasPrefix(name, ".") &&
+		!strings.ContainsAny(name, "/\\:\x00<>\"|?*") && strings.TrimRight(name, " .") == name &&
+		!strings.ContainsFunc(name, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) })
 }
 
 // ReviewSyncCreate checks metadata only; it does not write or authorize an upload.
