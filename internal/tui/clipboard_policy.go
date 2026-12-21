@@ -23,7 +23,7 @@ type clipboardPolicyStatus struct {
 	Eligible      *bool  `json:"target_eligible"`
 	Runtime       string `json:"runtime"`
 	RuntimeReason string `json:"runtime_reason,omitempty"`
-	payloadLimit  int
+	config        clipboardPolicyConfig
 }
 
 type clipboardPolicyReply struct {
@@ -39,9 +39,9 @@ type clipboardPolicyViewState struct {
 }
 
 func (m screen) loadClipboardPolicy(pause bool) (screen, tea.Cmd) {
-	var lastLimit int
+	var lastConfig clipboardPolicyConfig
 	if prior := m.clipboardPolicy.status; prior != nil {
-		lastLimit = prior.payloadLimit
+		lastConfig = prior.config
 	}
 	m.mode, m.title, m.choices = clipboardPolicyMode, clipboardPolicyMode, nil
 	m.clipboardPolicy = clipboardPolicyViewState{busy: true}
@@ -65,10 +65,10 @@ func (m screen) loadClipboardPolicy(pause bool) (screen, tea.Cmd) {
 		}
 		reply := clipboardPolicyReply{id: id, status: &s}
 		if !pause {
-			s.payloadLimit = readClipboardPolicyLimit(c, state)
+			s.config = readClipboardPolicyConfig(c, state)
 		}
 		if pause {
-			s.payloadLimit = lastLimit
+			s.config = lastConfig
 			reply.notice = "Pause not confirmed. Refresh before retrying."
 			if *s.Paused {
 				reply.notice = "Clipboard policy paused."
@@ -78,22 +78,66 @@ func (m screen) loadClipboardPolicy(pause bool) (screen, tea.Cmd) {
 	}
 }
 
-// Read only the effective daemon size preference. Older daemons, bad values,
-// and an unavailable settings route must not remove the policy status.
-func readClipboardPolicyLimit(ctx context.Context, state string) int {
+type clipboardPolicyConfig struct {
+	payloadLimit int
+	images       *bool
+	html         *bool
+	fileRefs     *bool
+}
+
+// Read only the saved size preference and format flags. Missing or malformed
+// fields are unavailable independently and do not replace watcher status.
+func readClipboardPolicyConfig(ctx context.Context, state string) clipboardPolicyConfig {
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 	raw, err := client.Call(ctx, state, http.MethodGet, "config", nil)
 	var config struct {
 		Clipboard struct {
-			MaxPayloadBytes int `json:"max_payload_bytes"`
+			MaxPayloadBytes json.RawMessage `json:"max_payload_bytes"`
+			SyncImages      json.RawMessage `json:"sync_images"`
+			SyncHTML        json.RawMessage `json:"sync_html"`
+			SyncFileRefs    json.RawMessage `json:"sync_file_refs"`
 		} `json:"clipboard"`
 	}
-	if err != nil || json.Unmarshal(raw, &config) != nil ||
-		config.Clipboard.MaxPayloadBytes < 1 || config.Clipboard.MaxPayloadBytes > clipboard.MaxPNGBytes {
-		return 0
+	if err != nil || json.Unmarshal(raw, &config) != nil {
+		return clipboardPolicyConfig{}
 	}
-	return config.Clipboard.MaxPayloadBytes
+	clipboardConfig := config.Clipboard
+	var limit int
+	if json.Unmarshal(clipboardConfig.MaxPayloadBytes, &limit) != nil || limit < 1 || limit > clipboard.MaxPNGBytes {
+		limit = 0
+	}
+	return clipboardPolicyConfig{
+		payloadLimit: limit,
+		images:       clipboardPolicyBool(clipboardConfig.SyncImages),
+		html:         clipboardPolicyBool(clipboardConfig.SyncHTML),
+		fileRefs:     clipboardPolicyBool(clipboardConfig.SyncFileRefs),
+	}
+}
+
+func clipboardPolicyBool(raw json.RawMessage) *bool {
+	var value *bool
+	if json.Unmarshal(raw, &value) != nil {
+		return nil
+	}
+	return value
+}
+
+func (c clipboardPolicyConfig) savedFormats() []string {
+	if c.images == nil && c.html == nil && c.fileRefs == nil {
+		return []string{"Saved auto formats unavailable."}
+	}
+	label := func(v *bool) string {
+		switch {
+		case v == nil:
+			return "unavailable"
+		case *v:
+			return "on"
+		default:
+			return "off"
+		}
+	}
+	return []string{"Saved auto formats:", "Images: " + label(c.images), "HTML: " + label(c.html), "File references: " + label(c.fileRefs)}
 }
 
 func clipboardPolicyBytes(n int) string {
@@ -165,6 +209,9 @@ func (m screen) clipboardPolicyView() string {
 		default:
 			line("Native watcher status unknown.")
 		}
+		for _, row := range s.config.savedFormats() {
+			line(row)
+		}
 		if *s.Enabled && !*s.Paused {
 			line("p Pause")
 		}
@@ -175,9 +222,9 @@ func (m screen) clipboardPolicyView() string {
 	line("File reference: name and size only, no file bytes")
 	line("PNG: protocol max " + clipboardPolicyBytes(clipboard.MaxPNGBytes))
 	line(fmt.Sprintf("PNG: %d px/edge, %d pixels max", clipboard.MaxPNGDimension, clipboard.MaxPNGPixels))
-	if status := m.clipboardPolicy.status; status != nil && status.payloadLimit > 0 {
-		line("Local PNG setting: " + clipboardPolicyBytes(status.payloadLimit) + "; peer/client may limit further")
-		line("Auto text policy cap: " + clipboardPolicyBytes(min(status.payloadLimit, clipboard.MaxTextBytes)) + " (not watcher status)")
+	if status := m.clipboardPolicy.status; status != nil && status.config.payloadLimit > 0 {
+		line("Local PNG setting: " + clipboardPolicyBytes(status.config.payloadLimit) + "; peer/client may limit further")
+		line("Auto text policy cap: " + clipboardPolicyBytes(min(status.config.payloadLimit, clipboard.MaxTextBytes)) + " (not watcher status)")
 	} else {
 		line("Local size setting unavailable.")
 	}
