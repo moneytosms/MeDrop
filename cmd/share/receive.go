@@ -1,0 +1,27 @@
+package main
+
+import "errors"
+
+const receiveUsage = `usage: receive [inbox] | receive read TRANSFER_KEY | receive save TRANSFER_KEY DESTINATION
+       receive accept PEER [--save-png DESTINATION]
+Shows the inbox or explicitly pulls a clipboard offer; does not write the system clipboard.
+Saving uses a new file only. Reading an inbox message prints text to stdout.`
+
+// Delegate to the existing authenticated inbox and clipboard handlers so the
+// same confinement, verification, no-overwrite and one-time offer rules apply.
+func receiveCommand(args []string) ([]string, error) {
+	switch {
+	case len(args) == 0 || len(args) == 1 && args[0] == "inbox":
+		return []string{"inbox"}, nil
+	case len(args) == 2 && (args[0] == "read" || args[0] == "accept"):
+		if args[0] == "read" {
+			return []string{"inbox", "read", args[1]}, nil
+		}
+		return []string{"clip", "pull", args[1]}, nil
+	case len(args) == 3 && args[0] == "save":
+		return []string{"inbox", "save", args[1], args[2]}, nil
+	case len(args) == 4 && args[0] == "accept" && args[2] == "--save-png":
+		return []string{"clip", "pull", args[1], args[2], args[3]}, nil
+	}
+	return nil, errors.New(receiveUsage)
+}
