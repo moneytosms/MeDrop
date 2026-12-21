@@ -34,11 +34,12 @@ type clipboardOffer struct {
 }
 
 type clipboardReply struct {
-	Text    string            `json:"text,omitempty"`
-	FileRef *clipboardFileRef `json:"file_ref,omitempty"`
-	PNG     []byte            `json:"png,omitempty"`
-	Width   int               `json:"width,omitempty"`
-	Height  int               `json:"height,omitempty"`
+	Text        string                      `json:"text,omitempty"`
+	FileRef     *clipboardFileRef           `json:"file_ref,omitempty"`
+	FileRequest *clipboardFileRequestTicket `json:"file_request,omitempty"`
+	PNG         []byte                      `json:"png,omitempty"`
+	Width       int                         `json:"width,omitempty"`
+	Height      int                         `json:"height,omitempty"`
 	clipboard.Metadata
 }
 
@@ -73,6 +74,27 @@ func decodeClipboardRequestLimit(w http.ResponseWriter, r *http.Request, q any, 
 	return false
 }
 
+func (d *daemon) clipboardPeerClient(pin string) (*http.Client, *http.Transport) {
+	t := &http.Transport{
+		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{d.cert},
+			InsecureSkipVerify: true, // Exact certificate pin is verified in the TLS handshake below.
+			VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
+				if err := validCert(raw); err != nil {
+					return err
+				}
+				if fingerprint(raw[0]) != pin {
+					return errors.New("paired certificate mismatch")
+				}
+				return nil
+			}},
+		DialContext:         (&net.Dialer{Timeout: 4 * time.Second}).DialContext,
+		TLSHandshakeTimeout: 5 * time.Second,
+		DisableKeepAlives:   true,
+	}
+	c := &http.Client{Transport: t, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return c, t
+}
+
 func (d *daemon) controlClipboard(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method != http.MethodPost {
@@ -92,14 +114,19 @@ func (d *daemon) controlClipboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var q struct {
-		AcceptFileRef     bool   `json:"accept_file_ref,omitempty"`
-		AcceptPNG         bool   `json:"accept_png,omitempty"`
-		Peer              string `json:"peer"`
-		TargetFingerprint string `json:"target_fingerprint,omitempty"`
-		Text              string `json:"text,omitempty"`
-		Format            string `json:"format,omitempty"`
+		RequestableFileRef bool   `json:"requestable_file_ref,omitempty"`
+		AcceptFileRef      bool   `json:"accept_file_ref,omitempty"`
+		AcceptPNG          bool   `json:"accept_png,omitempty"`
+		Peer               string `json:"peer"`
+		TargetFingerprint  string `json:"target_fingerprint,omitempty"`
+		Text               string `json:"text,omitempty"`
+		Format             string `json:"format,omitempty"`
 	}
 	if !decodeClipboardRequest(w, r, &q) {
+		return
+	}
+	if q.RequestableFileRef && !q.AcceptFileRef {
+		http.Error(w, "file request negotiation requires explicit file reference acceptance", http.StatusBadRequest)
 		return
 	}
 	d.mu.Lock()
@@ -152,24 +179,8 @@ func (d *daemon) controlClipboard(w http.ResponseWriter, r *http.Request) {
 		wireLimit = max(wireLimit, pngWireLimit(capBytes))
 	}
 
-	t := &http.Transport{
-		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{d.cert},
-			InsecureSkipVerify: true, // Exact certificate pin is verified in the TLS handshake below.
-			VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
-				if err := validCert(raw); err != nil {
-					return err
-				}
-				if fingerprint(raw[0]) != p.Fingerprint {
-					return errors.New("paired certificate mismatch")
-				}
-				return nil
-			}},
-		DialContext:         (&net.Dialer{Timeout: 4 * time.Second}).DialContext,
-		TLSHandshakeTimeout: 5 * time.Second,
-		DisableKeepAlives:   true,
-	}
+	c, t := d.clipboardPeerClient(p.Fingerprint)
 	defer t.CloseIdleConnections()
-	c := &http.Client{Transport: t, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, peerURL(p.Address, "/peer/v1/clipboard/pull"), nil)
 	if err != nil {
 		http.Error(w, "invalid peer endpoint", http.StatusBadGateway)
@@ -180,6 +191,9 @@ func (d *daemon) controlClipboard(w http.ResponseWriter, r *http.Request) {
 	}
 	if q.AcceptFileRef {
 		req.Header.Set(clipboardFileRefHint, strconv.Itoa(min(capBytes, clipboardFileRefWireLimit)))
+	}
+	if q.RequestableFileRef {
+		req.Header.Set(clipboardFileRequestHint, "1")
 	}
 	res, err := c.Do(req)
 	if err != nil {
@@ -200,6 +214,9 @@ func (d *daemon) controlClipboard(w http.ResponseWriter, r *http.Request) {
 	valid := validPulledClipboard(reply, q.AcceptPNG, capBytes)
 	if reply.Format == clipboardFileRefFormat {
 		valid = validPulledFileRef(reply, q.AcceptFileRef, capBytes)
+	}
+	if reply.FileRequest != nil && (!q.RequestableFileRef || reply.FileRef == nil || !validClipboardRequestID(reply.FileRequest.Token) || !time.Now().Before(reply.FileRequest.Expires) || reply.FileRequest.Expires.After(time.Now().Add(clipboardLease))) {
+		valid = false
 	}
 	if !valid {
 		http.Error(w, "invalid clipboard peer reply", http.StatusBadGateway)
@@ -295,9 +312,10 @@ func (d *daemon) receiveClipboard(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	ticket := d.offerFileRequestTicketLocked(r, o)
 	d.clearClipboardOffer()
 	d.mu.Unlock()
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Second))
 	// Consume before responding, avoiding replay even when delivery is interrupted.
-	emit(w, clipboardReply{Text: o.text, FileRef: o.fileRef, PNG: o.png, Width: o.width, Height: o.height, Metadata: o.meta})
+	emit(w, clipboardReply{Text: o.text, FileRef: o.fileRef, FileRequest: ticket, PNG: o.png, Width: o.width, Height: o.height, Metadata: o.meta})
 }
