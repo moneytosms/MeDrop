@@ -178,6 +178,10 @@ func run(ctx context.Context, args []string) error {
 		}
 		return complete(a[1])
 	case "watch":
+		if len(a) == 2 && (a[1] == "--help" || a[1] == "-h") {
+			_, err := fmt.Fprintln(os.Stdout, watchUsage)
+			return err
+		}
 		r = "sync/watches"
 		if len(a) == 1 || len(a) == 2 && a[1] == "list" {
 			break
