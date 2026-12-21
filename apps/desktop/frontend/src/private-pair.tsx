@@ -1,7 +1,7 @@
 import {useEffect, useRef, useState} from 'react';
 
 export type PrivatePeer={name:string,address:string,fingerprint:string};
-type Offer={id:string,code:string,offer_card:string,expires_at:string};
+type Offer={id:string,code:string,offer_card:string,expires_at:string,qr_png?:string};
 type Status={status:string,peer?:PrivatePeer,expires_at?:string};
 export type PrivatePairAPI={
  StartPrivatePairing(allow:boolean):Promise<Offer>;
@@ -11,6 +11,15 @@ export type PrivatePairAPI={
  CopyText(text:string):Promise<void>;
 };
 type LiveOffer={id:string,api:PrivatePairAPI};
+
+function isPrivateDraft(raw:string){
+ if(new TextEncoder().encode(raw).length>1024)return false;
+ try{
+  const url=new URL(raw),keys=['v','name','addr','sha256','code','exp','claim_addr'];
+  return url.protocol==='deviceshare:'&&url.host==='pair'&&!url.pathname&&!url.username&&!url.password&&!url.hash
+    &&url.searchParams.size===keys.length&&keys.every(key=>url.searchParams.getAll(key).length===1)&&url.searchParams.get('v')==='3';
+ }catch{return false;}
+}
 
 function cancelQuietly(lease?:LiveOffer){
  if(lease)void lease.api.CancelPrivatePairing(lease.id).catch(()=>{});
@@ -39,7 +48,7 @@ export function PrivatePair({getAPI,disabled,localPin,onReview}:{getAPI:()=>Priv
     const result=await lease.api.PrivatePairingStatus(lease.id);
     if(!active())return;
     if(result.status==='waiting'){timer=setTimeout(()=>void poll(),750);return;}
-    if(result.status==='verify_fingerprints_on_both_devices'&&result.peer){setPeer(result.peer);setOffer(current=>current&&{...current,code:'',offer_card:''});return;}
+    if(result.status==='verify_fingerprints_on_both_devices'&&result.peer){setPeer(result.peer);setOffer(current=>current&&{...current,code:'',offer_card:'',qr_png:undefined});return;}
     clear('Private offer is no longer available.');
    }catch{if(active())clear('Private offer status could not be confirmed.');}
   };
@@ -53,6 +62,17 @@ export function PrivatePair({getAPI,disabled,localPin,onReview}:{getAPI:()=>Priv
    if(g!==generation.current){cancelQuietly({id:result.id,api});return;}
    live.current={id:result.id,api};setOffer(result);
   }catch{if(g===generation.current)setNotice('Could not start the temporary listener. Check the daemon’s private address.');}
+  finally{if(g===generation.current)setBusy(false);}
+ };
+ const importPNG=async(file:File)=>{
+  const g=++generation.current;setBusy(true);setCard('');setNotice('');
+  try{
+   const {readPairingPNG}=await import('./qr-image');
+   const raw=(await readPairingPNG(file)).trim();
+   if(g!==generation.current)return;
+   if(!isPrivateDraft(raw)){setNotice('Choose a PNG containing a private v3 pairing card.');return;}
+   setCard(raw);setNotice('Private card loaded. Review it and choose Connect.');
+  }catch{if(g===generation.current)setNotice('Could not read a private pairing card. Paste the text instead.');}
   finally{if(g===generation.current)setBusy(false);}
  };
  const connect=async()=>{
@@ -75,8 +95,12 @@ export function PrivatePair({getAPI,disabled,localPin,onReview}:{getAPI:()=>Priv
   <h3>Private pairing</h3><p>Both devices must already use private addresses. Opening a listener or connecting does not grant trust.</p>
   {!offer&&!peer&&<><button type="button" disabled={disabled||busy} onClick={()=>void start()}>Start temporary private listener</button>
    <label>Private pairing card<textarea value={card} maxLength={1024} spellCheck={false} autoComplete="off" disabled={busy||disabled} onChange={e=>setCard(e.target.value)}/></label>
+   <label>Load private QR PNG<input type="file" accept="image/png" disabled={busy||disabled} onChange={e=>{
+    const file=e.currentTarget.files?.[0];e.currentTarget.value='';if(file)void importPNG(file);
+   }}/></label>
    <button type="button" disabled={disabled||busy||!card.trim()} onClick={()=>void connect()}>Connect using private card</button></>}
   {offer?.code&&<><p>Expires at <time dateTime={offer.expires_at}>{new Date(offer.expires_at).toLocaleTimeString()}</time></p><code>{offer.code}</code>
+   {offer.qr_png&&/^[A-Za-z0-9+/=]{8,32768}$/.test(offer.qr_png)&&<img alt="Temporary private pairing QR" width={192} height={192} src={`data:image/png;base64,${offer.qr_png}`}/>}
    <button type="button" disabled={disabled} onClick={()=>void copy(offer.code)}>Copy code</button>
    <button type="button" disabled={disabled} onClick={()=>void copy(offer.offer_card)}>Copy private card</button></>}
   {peer&&<><p>Compare both full fingerprints on a separate trusted channel. Then review and save on each device.</p>

@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	qrcode "github.com/skip2/go-qrcode"
 )
 
 var meshClaimRange = netip.MustParsePrefix("100.64.0.0/10")
@@ -128,4 +130,14 @@ func ParseRemoteOffer(text string) (RemoteOfferCard, error) {
 		return RemoteOfferCard{}, err
 	}
 	return c, nil
+}
+
+// RemoteOfferPNG encodes the same canonical private card as the text form.
+// Callers must show it only for a live, explicitly authorized offer.
+func RemoteOfferPNG(offer RemoteOfferCard) ([]byte, error) {
+	card, err := EncodeRemoteOffer(offer)
+	if err != nil {
+		return nil, err
+	}
+	return qrcode.Encode(card, qrcode.Medium, 384)
 }

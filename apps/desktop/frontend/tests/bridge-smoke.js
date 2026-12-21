@@ -186,8 +186,21 @@ addEventListener('load', async () => {
     if (document.body.innerText.includes('23456-ABCDE')) throw Error('late offer displayed after close');
     await click('＋ Pair');
     const privateCard=await waitFor(()=>document.querySelector('section[aria-label="Private pairing"] textarea'),'private card input');
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(privateCard,privateFixture().offer_card);
-    privateCard.dispatchEvent(new Event('input',{bubbles:true}));
+    const sample = await fetch('/private-pair-smoke.png');
+    if (sample.ok) {
+      const bytes = await sample.blob();
+      const expected = (await (await fetch('/private-pair-smoke.txt')).text()).trim();
+      const privateSection = privateCard.closest('section');
+      const selector = await waitFor(() => privateSection.querySelector('input[type=file]'), 'private PNG input');
+      const dt = new DataTransfer();
+      dt.items.add(new File([bytes], 'private-pair.png', {type:'image/png'}));
+      selector.files = dt.files;
+      selector.dispatchEvent(new Event('change',{bubbles:true}));
+      await waitFor(() => privateCard.value === expected, 'private QR loaded as draft');
+    } else {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(privateCard,privateFixture().offer_card);
+      privateCard.dispatchEvent(new Event('input',{bubbles:true}));
+    }
     if(privatePairCalls.some(x=>x[0]==='redeem'))throw Error('paste caused private connection');
     await click('Connect using private card');
     await waitFor(()=>document.body.innerText.includes('f'.repeat(64))&&document.body.innerText.includes('e'.repeat(64)),'full private fingerprints');
@@ -215,7 +228,7 @@ addEventListener('load', async () => {
     const save = [...document.querySelectorAll('form button')].find(x => x.textContent === 'Save trusted device');
     if (!save?.disabled || actions.length !== 3) throw Error('preview granted trust');
     const image = await waitFor(() => {
-      const field = document.querySelector('input[type=file][accept*="image/png"]');
+      const field = document.querySelector('input[type=file][accept="image/png,.png"]');
       return isEnabled(field) ? field : undefined;
     }, 'ready QR image input');
     const selectFile = (file) => {
