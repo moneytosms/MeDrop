@@ -24,6 +24,7 @@ type remotePairingOfferView struct {
 	ID      string    `json:"id"`
 	Card    string    `json:"offer_card"`
 	Code    string    `json:"code"`
+	QRPNG   []byte    `json:"qr_png,omitempty"`
 	Expires time.Time `json:"expires_at"`
 }
 type remotePairingStatusView struct {
@@ -54,7 +55,7 @@ func (p *remotePairingControl) activeLocked(now time.Time) bool {
 func pairingIdentity(self Peer) paircard.Card {
 	return paircard.Card{Name: self.Name, Address: self.Address, Fingerprint: self.Fingerprint}
 }
-func (d *daemon) startRemotePairing(self Peer, ttl time.Duration) (remotePairingOfferView, int) {
+func (d *daemon) startRemotePairing(self Peer, ttl time.Duration, showQR bool) (remotePairingOfferView, int) {
 	p := &d.remotePairing
 	bind, err := remotePairBind(self.Address)
 	if err != nil || p.ctx == nil || p.ctx.Err() != nil {
@@ -80,6 +81,14 @@ func (d *daemon) startRemotePairing(self Peer, ttl time.Duration) (remotePairing
 		_ = raw.Close()
 		return remotePairingOfferView{}, http.StatusBadRequest
 	}
+	var qr []byte
+	if showQR {
+		qr, err = paircard.RemoteOfferPNG(offer)
+		if err != nil {
+			_ = raw.Close()
+			return remotePairingOfferView{}, http.StatusServiceUnavailable
+		}
+	}
 	lease, err := newRemotePairLease(d.cert, card, now)
 	if err != nil {
 		_ = raw.Close()
@@ -92,7 +101,7 @@ func (d *daemon) startRemotePairing(self Peer, ttl time.Duration) (remotePairing
 	}
 	id := rand.Text()
 	p.id, p.lease, p.stop = id, lease, stop
-	return remotePairingOfferView{id, card, offer.Code, offer.ExpiresAt}, http.StatusCreated
+	return remotePairingOfferView{ID: id, Card: card, Code: offer.Code, Expires: offer.ExpiresAt, QRPNG: qr}, http.StatusCreated
 }
 
 func (d *daemon) controlRemotePairing(w http.ResponseWriter, r *http.Request, self Peer) {
@@ -106,8 +115,9 @@ func (d *daemon) controlRemotePairing(w http.ResponseWriter, r *http.Request, se
 	switch r.URL.Path {
 	case "/v1/pair/remote/start":
 		var q struct {
-			Allow bool `json:"allow_private_listener"`
-			TTL   *int `json:"ttl_seconds,omitempty"`
+			Allow  bool `json:"allow_private_listener"`
+			TTL    *int `json:"ttl_seconds,omitempty"`
+			ShowQR bool `json:"show_qr,omitempty"`
 		}
 		if !decode(w, r, &q) {
 			return
@@ -120,7 +130,7 @@ func (d *daemon) controlRemotePairing(w http.ResponseWriter, r *http.Request, se
 			http.Error(w, "Explicit private listener approval and a 30–300 second expiry are required.", 400)
 			return
 		}
-		offer, status := d.startRemotePairing(self, time.Duration(ttl)*time.Second)
+		offer, status := d.startRemotePairing(self, time.Duration(ttl)*time.Second, q.ShowQR)
 		if status != http.StatusCreated {
 			http.Error(w, "Could not start a private pairing offer. Check the private transfer bind or cancel the current offer.", status)
 			return
