@@ -42,7 +42,7 @@ func run(ctx context.Context, args []string) error {
 	state := f.String("state", filepath.Join(config, "device-share"), "daemon state directory")
 	machine := f.Bool("json", false, "compact JSON output")
 	f.Usage = func() {
-		fmt.Fprintln(f.Output(), "share [--state PATH] [--json] status|devices|peers|trust|peer-book|discover|inbox|queue|pair|revoke|send|send-group|text|clip|stop|tui|share|sync|scp|rsync|doctor|version|completion|sync-grants|watch|networks|config")
+		fmt.Fprintln(f.Output(), "share [--state PATH] [--json] status|devices|peers|trust|peer-book|transfers|discover|inbox|queue|pair|revoke|send|send-group|text|clip|stop|tui|share|sync|scp|rsync|doctor|version|completion|sync-grants|watch|networks|config")
 		f.PrintDefaults()
 	}
 	if e = f.Parse(args); e != nil {
@@ -120,6 +120,8 @@ func run(ctx context.Context, args []string) error {
 		default:
 			return errors.New("usage: peer-book [favorite NAME | unfavorite NAME | set-group GROUP PEER... | remove-group GROUP]")
 		}
+	case "transfers":
+		return runTransfers(ctx, *state, *machine, a[1:], os.Stdout)
 	case "queue":
 		if len(a) == 4 && a[1] == "expire" {
 			m = "POST"
