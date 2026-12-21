@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"github.com/charmbracelet/x/term"
 	"io"
+	"net"
 	"net/url"
 	"os"
 	"os/exec"
@@ -364,11 +365,20 @@ func run(ctx context.Context, args []string) error {
 	case "share":
 		return browserShare(ctx, a[1:], os.Stdin, os.Stdout, os.Stderr)
 	case "pair":
+		if len(a) > 1 && a[1] == "inspect" {
+			// Preserve manual pairing for an existing alias named "inspect".
+			if len(a) < 4 {
+				return pairInspect(*machine, a[2:], os.Stdin, os.Stdout, time.Now())
+			}
+			if _, _, err := net.SplitHostPort(a[2]); err != nil {
+				return pairInspect(*machine, a[2:], os.Stdin, os.Stdout, time.Now())
+			}
+		}
 		if len(a) > 1 && a[1] == "remote" {
 			return runRemotePairCLI(ctx, *state, *machine, a[2:], os.Stdin, os.Stdout)
 		}
 		if len(a) < 4 {
-			return errors.New("usage: pair NAME HOST:PORT VERIFIED_FINGERPRINT [ALTERNATE_ENDPOINT...] (verify out of band, on both devices)")
+			return errors.New("usage: pair NAME HOST:PORT VERIFIED_FINGERPRINT [ALTERNATE_ENDPOINT...] (verify out of band, on both devices) | pair inspect - | pair remote --help")
 		}
 		m = "POST"
 		r = "peers"
