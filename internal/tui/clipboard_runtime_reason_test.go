@@ -14,7 +14,7 @@ func TestClipboardPolicyExplainsOnlyKnownUnavailableReason(t *testing.T) {
 	m := screen{width: 80, clipboardPolicy: clipboardPolicyViewState{status: policy}}
 	rendered := m.clipboardPolicyView()
 	if !strings.Contains(rendered, "Native watcher unavailable.") ||
-		!strings.Contains(rendered, "No automatic clipboard reads.") {
+		!strings.Contains(rendered, "This watcher does not read the clipboard.") {
 		t.Fatal("missing no-watcher explanation")
 	}
 	policy.RuntimeReason = "unknown-private-fixture"

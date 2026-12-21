@@ -16,8 +16,16 @@ import (
 )
 
 func TestClipboardPolicyIsExplicitAndNeverDisplaysPin(t *testing.T) {
-	var calls, pauses atomic.Int32
+	var calls, pauses, configReads atomic.Int32
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.RequestURI() == "/v1/config" {
+			if r.Header.Get("Authorization") != "Bearer fixture" || r.ContentLength != 0 {
+				t.Error("unexpected config request")
+			}
+			configReads.Add(1)
+			fmt.Fprint(w, `{"clipboard":{"max_payload_bytes":1048576,"excluded_apps":["hidden-config-label"]}}`)
+			return
+		}
 		var q map[string]string
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/clipboard/auto" || r.Header.Get("Authorization") != "Bearer fixture" ||
 			json.NewDecoder(r.Body).Decode(&q) != nil || len(q) != 1 {
@@ -54,9 +62,19 @@ func TestClipboardPolicyIsExplicitAndNeverDisplaysPin(t *testing.T) {
 	reply := load()
 	ready, _ := loading.Update(reply)
 	view := ready.View()
-	if calls.Load() != 1 || pauses.Load() != 0 || !strings.Contains(view, "Native watcher unavailable.") ||
+	if calls.Load() != 1 || pauses.Load() != 0 || configReads.Load() != 1 || !strings.Contains(view, "Native watcher unavailable.") ||
 		strings.Contains(view, "private-pin") || strings.Contains(view, "\x1b") || !strings.Contains(view, `phone\x1b`) {
 		t.Fatalf("unexpected policy state: %q", view)
+	}
+	for _, expected := range []string{"Text or literal HTML: 64 KiB max", "HTTP(S) URL: 2 KiB max",
+		"File reference: name and size only, no file bytes", "PNG: protocol max 8 MiB", "Local PNG setting: 1 MiB",
+		"Auto text policy cap: 64 KiB", "This watcher does not read the clipboard."} {
+		if !strings.Contains(view, expected) {
+			t.Errorf("missing %q: %q", expected, view)
+		}
+	}
+	if strings.Contains(view, "hidden-config-label") || strings.Contains(view, "No automatic clipboard reads.") {
+		t.Fatalf("policy view leaked config or made a system-wide claim: %q", view)
 	}
 	for _, forbidden := range []rune{'u', 'y'} {
 		if _, cmd := ready.Update(key(forbidden)); cmd != nil {
@@ -77,7 +95,8 @@ func TestClipboardPolicyIsExplicitAndNeverDisplaysPin(t *testing.T) {
 		t.Fatal("duplicate pause while waiting")
 	}
 	done, _ := wait.Update(act())
-	if pauses.Load() != 1 || !strings.Contains(done.View(), "Policy: paused") {
+	if pauses.Load() != 1 || configReads.Load() != 1 || !strings.Contains(done.View(), "Policy: paused") ||
+		!strings.Contains(done.View(), "Local PNG setting: 1 MiB") {
 		t.Fatal(done.View())
 	}
 	if _, cmd := done.Update(key('p')); cmd != nil {
@@ -99,5 +118,56 @@ func TestClipboardPolicyWithoutDaemonIsInert(t *testing.T) {
 	}
 	if _, cmd := ready.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'p'}}); cmd != nil {
 		t.Fatal("failed read allowed pause")
+	}
+}
+
+func TestClipboardPolicyKeepsStatusWhenConfigCannotSupplyLimit(t *testing.T) {
+	for _, fixture := range []struct {
+		name  string
+		code  int
+		body  string
+		limit string
+	}{
+		{"older_daemon_route_missing", 404, "private error", ""},
+		{"older_daemon_clipboard_missing", 200, `{}`, ""},
+		{"stale_out_of_bounds", 200, `{"clipboard":{"max_payload_bytes":8388609}}`, ""},
+		{"malformed", 200, `{"clipboard":{"max_payload_bytes":"private value"}}`, ""},
+		{"configured_below_text_protocol_cap", 200, `{"clipboard":{"max_payload_bytes":1000}}`, "1000 bytes"},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method + " " + r.URL.RequestURI() {
+				case "POST /v1/clipboard/auto":
+					_, _ = fmt.Fprint(w, `{"auto_sync":false,"paused":false,"target_eligible":false,"runtime":"not_implemented"}`)
+				case "GET /v1/config":
+					w.WriteHeader(fixture.code)
+					_, _ = fmt.Fprint(w, fixture.body)
+				default:
+					t.Error("policy view requested unexpected content or mutation")
+					http.NotFound(w, r)
+				}
+			}))
+			defer s.Close()
+			state := t.TempDir()
+			for name, value := range map[string]string{"control.addr": strings.TrimPrefix(s.URL, "http://"), "control.token": "fixture"} {
+				if err := os.WriteFile(filepath.Join(state, name), []byte(value), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			m := screen{ctx: context.Background(), state: state}
+			busy, load := m.loadClipboardPolicy(false)
+			ready, _ := busy.Update(load())
+			view := ready.View()
+			if !strings.Contains(view, "Policy: off") || !strings.Contains(view, "PNG: protocol max 8 MiB") || strings.Contains(view, "private") {
+				t.Fatalf("status/manual protocol values lost: %q", view)
+			}
+			if fixture.limit == "" {
+				if !strings.Contains(view, "Local size setting unavailable.") || strings.Contains(view, "Auto text policy cap:") {
+					t.Fatalf("unavailable config advertised a guessed limit: %q", view)
+				}
+			} else if !strings.Contains(view, "Local PNG setting: "+fixture.limit) || !strings.Contains(view, "Auto text policy cap: "+fixture.limit) {
+				t.Fatalf("effective local cap not displayed: %q", view)
+			}
+		})
 	}
 }

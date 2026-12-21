@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"deviceshare/internal/client"
+	"deviceshare/internal/clipboard"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -22,6 +23,7 @@ type clipboardPolicyStatus struct {
 	Eligible      *bool  `json:"target_eligible"`
 	Runtime       string `json:"runtime"`
 	RuntimeReason string `json:"runtime_reason,omitempty"`
+	payloadLimit  int
 }
 
 type clipboardPolicyReply struct {
@@ -37,6 +39,10 @@ type clipboardPolicyViewState struct {
 }
 
 func (m screen) loadClipboardPolicy(pause bool) (screen, tea.Cmd) {
+	var lastLimit int
+	if prior := m.clipboardPolicy.status; prior != nil {
+		lastLimit = prior.payloadLimit
+	}
 	m.mode, m.title, m.choices = clipboardPolicyMode, clipboardPolicyMode, nil
 	m.clipboardPolicy = clipboardPolicyViewState{busy: true}
 	m.request++
@@ -58,7 +64,11 @@ func (m screen) loadClipboardPolicy(pause bool) (screen, tea.Cmd) {
 			return clipboardPolicyReply{id: id, notice: notice}
 		}
 		reply := clipboardPolicyReply{id: id, status: &s}
+		if !pause {
+			s.payloadLimit = readClipboardPolicyLimit(c, state)
+		}
 		if pause {
+			s.payloadLimit = lastLimit
 			reply.notice = "Pause not confirmed. Refresh before retrying."
 			if *s.Paused {
 				reply.notice = "Clipboard policy paused."
@@ -66,6 +76,34 @@ func (m screen) loadClipboardPolicy(pause bool) (screen, tea.Cmd) {
 		}
 		return reply
 	}
+}
+
+// Read only the effective daemon size preference. Older daemons, bad values,
+// and an unavailable settings route must not remove the policy status.
+func readClipboardPolicyLimit(ctx context.Context, state string) int {
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	raw, err := client.Call(ctx, state, http.MethodGet, "config", nil)
+	var config struct {
+		Clipboard struct {
+			MaxPayloadBytes int `json:"max_payload_bytes"`
+		} `json:"clipboard"`
+	}
+	if err != nil || json.Unmarshal(raw, &config) != nil ||
+		config.Clipboard.MaxPayloadBytes < 1 || config.Clipboard.MaxPayloadBytes > clipboard.MaxPNGBytes {
+		return 0
+	}
+	return config.Clipboard.MaxPayloadBytes
+}
+
+func clipboardPolicyBytes(n int) string {
+	if n > 0 && n%(1<<20) == 0 {
+		return fmt.Sprintf("%d MiB", n>>20)
+	}
+	if n > 0 && n%(1<<10) == 0 {
+		return fmt.Sprintf("%d KiB", n>>10)
+	}
+	return fmt.Sprintf("%d bytes", n)
 }
 
 func (m screen) clipboardPolicyKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -122,7 +160,7 @@ func (m screen) clipboardPolicyView() string {
 			line("Native watcher unavailable.")
 			if s.RuntimeReason == "source_provenance_unavailable" {
 				line("Clipboard source cannot be verified safely.")
-				line("No automatic clipboard reads.")
+				line("This watcher does not read the clipboard.")
 			}
 		default:
 			line("Native watcher status unknown.")
@@ -130,6 +168,18 @@ func (m screen) clipboardPolicyView() string {
 		if *s.Enabled && !*s.Paused {
 			line("p Pause")
 		}
+	}
+	line("Manual offers (with a compatible peer/client):")
+	line("Text or literal HTML: " + clipboardPolicyBytes(clipboard.MaxTextBytes) + " max")
+	line("HTTP(S) URL: 2 KiB max")
+	line("File reference: name and size only, no file bytes")
+	line("PNG: protocol max " + clipboardPolicyBytes(clipboard.MaxPNGBytes))
+	line(fmt.Sprintf("PNG: %d px/edge, %d pixels max", clipboard.MaxPNGDimension, clipboard.MaxPNGPixels))
+	if status := m.clipboardPolicy.status; status != nil && status.payloadLimit > 0 {
+		line("Local PNG setting: " + clipboardPolicyBytes(status.payloadLimit) + "; peer/client may limit further")
+		line("Auto text policy cap: " + clipboardPolicyBytes(min(status.payloadLimit, clipboard.MaxTextBytes)) + " (not watcher status)")
+	} else {
+		line("Local size setting unavailable.")
 	}
 	line("r Refresh  esc Back")
 	return b.String()
