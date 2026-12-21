@@ -33,7 +33,7 @@ func TestClipboardPolicyIsExplicitAndNeverDisplaysPin(t *testing.T) {
 		default:
 			t.Error("unexpected mutation")
 		}
-		fmt.Fprintf(w, `{"auto_sync":true,"paused":%t,"peer":"phone\u001b[31m","target_eligible":true,"runtime":"not_implemented","fingerprint":"private-pin"}`, pauses.Load() > 0)
+		fmt.Fprintf(w, `{"auto_sync":true,"paused":%t,"peer":"phone\u001b[31m","target_eligible":true,"runtime":"not_implemented","runtime_reason":"source_provenance_unavailable","fingerprint":"private-pin"}`, pauses.Load() > 0)
 	}))
 	defer s.Close()
 	state := t.TempDir()
