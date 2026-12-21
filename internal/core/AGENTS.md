@@ -15,3 +15,10 @@ Run `go test -race -timeout 45s ./internal/core`. Tests run paired daemons on lo
 - `POST /v1/sync/grants` takes `name`, paired `peer` alias, and a receiver-local absolute `root`. `GET` lists grants, `DELETE /v1/sync/grants/<name>` revokes one. Revoking a peer revokes its grants. Grants are pinned to the verified peer fingerprint and never printed to remote clients.
 - `POST /v1/sync` takes `peer`, `grant`, `source` and `dry_run`. A dry run plans without writes and estimates changed bytes, not delta traffic. An actual sync reports transmitted literal file bytes, excluding signatures, framing and TLS. No destination deletes or credential synchronization. Dotfiles and symlinks are not copied.
 - Each file is staged, digest-verified, and compared again to the previewed old digest before atomic publication. A local filesystem writer independent of the daemon is not locked by that comparison. Sync batches are not transactions: already committed files remain when a later file fails. Retry skips identical files. Hidden random staging files can remain after a power loss; remove only verified stale `.device-share-*` artifacts while daemon is stopped.
+
+On Windows, new identity fallback files are protected with current-user
+DPAPI, not with a claim that Go file modes configure NTFS ACLs. Keep the
+state directory private. Protected fallback files are not portable across
+user profiles; downgrade to a build without this format cannot read them.
+A verified matching plaintext fallback is upgraded without re-keying. Old
+copies and backups of plaintext keys are not erased by this migration.

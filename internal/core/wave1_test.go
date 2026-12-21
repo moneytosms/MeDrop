@@ -245,7 +245,7 @@ func TestIdentityLegacyMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	keyPEM, err := os.ReadFile(filepath.Join(src, identityKeyFile))
+	keyPEM, _, err := readFallbackKey(src)
 	if err != nil {
 		t.Fatal(err)
 	}
