@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -14,7 +15,8 @@ import (
 func TestPairingOffersExpiryCancelAndRateLimit(t *testing.T) {
 	var offers pairingOffers
 	now := time.Now()
-	first, status := offers.create(now, 30*time.Second, "card")
+	identity := paircard.Card{Name: "Test device", Address: "127.0.0.1:9911", Fingerprint: strings.Repeat("a", 64)}
+	first, status := offers.create(now, 30*time.Second, identity)
 	if status != 201 || len(first.Code) != 11 || first.Code[5] != '-' {
 		t.Fatal("invalid offer")
 	}
@@ -23,17 +25,17 @@ func TestPairingOffersExpiryCancelAndRateLimit(t *testing.T) {
 			t.Fatal("ambiguous code character")
 		}
 	}
-	if _, status := offers.create(now, time.Minute, "card"); status != 409 {
+	if _, status := offers.create(now, time.Minute, identity); status != 409 {
 		t.Fatal("replaced active offer")
 	}
 	if offers.cancel(now, "wrong id") || !offers.cancel(now, first.ID) {
 		t.Fatal("cancel did not require the active ID")
 	}
-	if _, status := offers.create(now, time.Minute, "card"); status != 429 {
+	if _, status := offers.create(now, time.Minute, identity); status != 429 {
 		t.Fatal("missing creation throttle")
 	}
 	now = now.Add(pairingCreateDelay)
-	second, status := offers.create(now, 30*time.Second, "card")
+	second, status := offers.create(now, 30*time.Second, identity)
 	if status != 201 || offers.cancel(now, first.ID) {
 		t.Fatal("stale cancellation affected new offer")
 	}
@@ -41,7 +43,7 @@ func TestPairingOffersExpiryCancelAndRateLimit(t *testing.T) {
 		t.Fatal("expired offer was claimable")
 	}
 	now = now.Add(31 * time.Second)
-	third, status := offers.create(now, time.Minute, "card")
+	third, status := offers.create(now, time.Minute, identity)
 	if status != 201 {
 		t.Fatal("could not create offer after expiry")
 	}
@@ -77,6 +79,28 @@ func TestPairingControlConcurrentClaimNeverAddsTrust(t *testing.T) {
 	self, err := paircard.Parse(offer.Card)
 	if err != nil || self.Fingerprint != receiver.status.Fingerprint {
 		t.Fatal("offer does not contain the actual local v1 card")
+	}
+	v2, err := paircard.ParseOffer(offer.OfferCard)
+	if err != nil || v2.Identity != self || v2.Code != offer.Code || !v2.ExpiresAt.Equal(offer.ExpiresAt.Truncate(time.Second)) {
+		t.Fatal("v2 offer did not reproduce this device and one-time code")
+	}
+	wantPNG, err := paircard.OfferPNG(v2)
+	if err != nil || len(offer.QRPNG) == 0 || !bytes.Equal(wantPNG, offer.QRPNG) {
+		t.Fatal("missing or incorrect offer QR")
+	}
+	preview, err := json.Marshal(map[string]string{"card": offer.OfferCard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, body = callControl(receiver, http.MethodPost, "/v1/pair-card/preview", preview)
+	var view struct {
+		paircard.Card
+		Version   int       `json:"version"`
+		ExpiresAt time.Time `json:"expires_at"`
+	}
+	if code != 200 || json.Unmarshal(body, &view) != nil || view.Card != self || view.Version != 2 ||
+		!view.ExpiresAt.Equal(v2.ExpiresAt) || bytes.Contains(body, []byte(offer.Code)) {
+		t.Fatal("preview did not return just the v2 identity and expiry")
 	}
 	candidate, err := paircard.Encode(paircard.Card{Name: "New device", Address: "127.0.0.1:2", Fingerprint: strings.Repeat("a", 64)})
 	if err != nil {

@@ -2,6 +2,7 @@ package core
 
 import (
 	"net/http"
+	"time"
 
 	"deviceshare/internal/paircard"
 )
@@ -18,9 +19,20 @@ func previewPairCard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	card, err := paircard.Parse(request.Card)
+	if err == nil {
+		emit(w, card)
+		return
+	}
+	offer, err := paircard.ParseOffer(request.Card)
 	if err != nil {
 		http.Error(w, "Invalid or unsupported pairing card.", http.StatusBadRequest)
 		return
 	}
-	emit(w, card)
+	// Do not return or record the single-use code in a preview. The client
+	// keeps the original card if the operator later elects to redeem it.
+	emit(w, struct {
+		paircard.Card
+		Version   int       `json:"version"`
+		ExpiresAt time.Time `json:"expires_at"`
+	}{offer.Identity, 2, offer.ExpiresAt})
 }

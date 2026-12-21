@@ -1,3 +1,4 @@
+const pairingOfferCalls = [];
 const actions = [];
 let transfer;
 let extraPeers = false;
@@ -37,6 +38,13 @@ window.go = { main: { App: {
   OfferClipboard: async (...args) => { actions.push(['offer', ...args]); return {offer_id:[receiptA, receiptB, receiptC][sentOffers++], expires: '2027-01-01T00:00:00Z'}; },
   CancelClipboardOffer: async (id) => { actions.push(['cancel-offer', id]); return id === receiptB; },
   PullClipboard: async (...args) => { actions.push(['pull', ...args]); return '<b>offered preview</b>'; },
+  StartPairingOffer: async () => {
+    pairingOfferCalls.push(['start']);
+    return {id:'pair-offer-test', code:'ABCDE-FG234', offer_card:'deviceshare://pair?v=2&code=ABCDE-FG234',
+      qr_png:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aHRsAAAAASUVORK5CYII=',
+      expires_at:new Date(Date.now()+120000).toISOString()};
+  },
+  CancelPairingOffer: async id => { pairingOfferCalls.push(['cancel',id]); },
   PreviewPairCard: async (raw) => {
     const u = new URL(raw);
     const f = u.searchParams;
@@ -151,6 +159,15 @@ addEventListener('load', async () => {
       throw Error('unexpected bridge actions or preview');
     }
     await click('＋ Pair');
+    if (pairingOfferCalls.length) throw Error('opening pairing started an offer automatically');
+    await click('Show one-time code and QR');
+    await waitFor(() => document.querySelector('img[alt="Scan this private pairing QR"]') &&
+      document.body.innerText.includes('ABCDE-FG234'), 'pairing offer rendered');
+    await click('Cancel offer');
+    await waitFor(() => document.body.innerText.includes('Pairing offer closed.') &&
+      !document.querySelector('img[alt="Scan this private pairing QR"]'), 'pairing offer cleared');
+    if (JSON.stringify(pairingOfferCalls) !== JSON.stringify([['start'],['cancel','pair-offer-test']]) ||
+      actions.length !== 3) throw Error('pairing offer changed trust or cancelled the wrong offer');
     const card = await waitFor(() => document.querySelector('input[placeholder^="deviceshare:"]'), 'pair card');
     const setInput = (input, value) => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
