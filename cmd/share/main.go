@@ -356,6 +356,9 @@ func run(ctx context.Context, args []string) error {
 		m = "POST"
 		p = map[string]any{"peer": a[1], "paths": paths, "kind": "file", "include_hidden": includeHidden}
 	case "clip":
+		if len(a) > 1 && a[1] == "auto" {
+			return runClipAuto(ctx, *state, *machine, a[2:], os.Stdout)
+		}
 		if len(a) > 1 && a[1] == "history" {
 			return runClipboardHistory(ctx, *state, *machine, a[2:], os.Stdout)
 		}
