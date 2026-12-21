@@ -103,25 +103,26 @@ type db struct {
 	Config   DaemonConfig `json:"Config,omitempty"`
 }
 type daemon struct {
-	pairingOffers  pairingOffers
-	remotePairing  remotePairingControl
-	clipboardOffer *clipboardOffer
-	stdinMu        sync.Mutex
-	outgoingSyncMu sync.Mutex
-	watchID        string
-	watchCancel    context.CancelFunc
-	syncMu         sync.Mutex
-	mu             sync.Mutex
-	storeMu        sync.Mutex
-	store          *sqliteStore
-	dir            string
-	data           db
-	cert           tls.Certificate
-	inbound        chan struct{}
-	root           *os.Root
-	active         map[string]struct{}
-	jobCancels     map[string]context.CancelFunc
-	outbound       *transferProgress // One worker; belongs to the current job.
+	pairingOffers           pairingOffers
+	remotePairing           remotePairingControl
+	clipboardOffer          *clipboardOffer
+	clipboardAutoGeneration uint64
+	stdinMu                 sync.Mutex
+	outgoingSyncMu          sync.Mutex
+	watchID                 string
+	watchCancel             context.CancelFunc
+	syncMu                  sync.Mutex
+	mu                      sync.Mutex
+	storeMu                 sync.Mutex
+	store                   *sqliteStore
+	dir                     string
+	data                    db
+	cert                    tls.Certificate
+	inbound                 chan struct{}
+	root                    *os.Root
+	active                  map[string]struct{}
+	jobCancels              map[string]context.CancelFunc
+	outbound                *transferProgress // One worker; belongs to the current job.
 }
 
 func fingerprint(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
@@ -557,6 +558,7 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 			http.Error(w, "could not save peer", 500)
 			return
 		}
+		d.invalidateClipboardAutoLocked(oldClipboard)
 		if r.URL.Path == "/v1/revoke" && exists {
 			if d.clipboardOffer != nil && d.clipboardOffer.pin == old.Fingerprint {
 				d.clearClipboardOffer()

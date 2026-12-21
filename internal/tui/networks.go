@@ -25,7 +25,7 @@ func (m screen) loadNetworks() (screen, tea.Cmd) {
 // Wrap it so addresses and full local fingerprints remain readable at narrow widths.
 func (m screen) scrollLines() []string {
 	lines := strings.Split(m.body, "\n")
-	if m.title != networkTitle {
+	if m.title != networkTitle && m.title != syncReviewTitle {
 		return lines
 	}
 	width := m.width

@@ -23,6 +23,7 @@ const clipboardWireLimit = clipboardLimit*6 + 1024
 const clipboardLease = 60 * time.Second
 
 type clipboardOffer struct {
+	autoGeneration      uint64
 	id, peer, pin, text string
 	meta                clipboard.Metadata
 	png                 []byte
@@ -256,6 +257,12 @@ func (d *daemon) receiveClipboard(w http.ResponseWriter, r *http.Request) {
 		o = nil
 	}
 	if o == nil || o.pin != pin || d.data.Peers[o.peer].Fingerprint != pin {
+		d.mu.Unlock()
+		http.NotFound(w, r)
+		return
+	}
+	if o.autoGeneration != 0 && !d.clipboardAutoPolicyAllowsLocked(clipboard.AutoTarget{Name: o.peer, Fingerprint: o.pin}, o.autoGeneration, len(o.text)) {
+		d.clearClipboardOffer()
 		d.mu.Unlock()
 		http.NotFound(w, r)
 		return
