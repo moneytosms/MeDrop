@@ -24,6 +24,22 @@ COMP_WORDS=(share clip auto "")
 COMP_CWORD=3
 _device_share_complete
 [[ "${COMPREPLY[*]}" == "status pause resume clear select" ]]
+COMP_WORDS=(share clip "re")
+COMP_CWORD=2
+_device_share_complete
+[[ "${COMPREPLY[*]}" == "request-file requests" ]]
+COMP_WORDS=(share clip requests "")
+COMP_CWORD=3
+_device_share_complete
+[[ "${COMPREPLY[*]}" == "list dismiss send" ]]
+COMP_WORDS=(share clip pull paired "--")
+COMP_CWORD=4
+_device_share_complete
+[[ "${COMPREPLY[*]}" == "--allow-file-ref --save-png" ]]
+COMP_WORDS=(share clip offer paired "--format" "h")
+COMP_CWORD=5
+_device_share_complete
+[[ "${COMPREPLY[*]}" == "html" ]]
 COMP_WORDS=(share pair remote redeem "--a")
 COMP_CWORD=4
 _device_share_complete
@@ -47,7 +63,7 @@ func TestOtherShellsAdvertiseNestedActions(t *testing.T) {
 			if err := writeCompletion(&script, shell); err != nil {
 				t.Fatal(err)
 			}
-			for _, want := range []string{clipboardAutoActions, privatePairingActions, "allow-private", "upload-dir"} {
+			for _, want := range []string{clipboardAutoActions, clipboardActions, clipboardRequestActions, clipboardFormats, privatePairingActions, "allow-private", "upload-dir", "allow-file-ref", "save-png"} {
 				if !strings.Contains(script.String(), want) {
 					t.Fatalf("missing %q", want)
 				}
