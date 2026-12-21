@@ -22,6 +22,35 @@ type DesktopClipboardHistoryEntry struct {
 	Preview  string    `json:"preview,omitempty"`
 }
 
+type DesktopClipboardHistoryClear struct {
+	Cleared bool `json:"cleared"`
+	Deleted int  `json:"deleted"`
+}
+
+func (a *App) clearClipboardHistory(ctx context.Context, confirm func() (bool, error)) (DesktopClipboardHistoryClear, error) {
+	var result DesktopClipboardHistoryClear
+	unavailable := errors.New("could not confirm the saved clipboard history was cleared")
+	if !a.historyMu.TryLock() {
+		return result, unavailable
+	}
+	defer a.historyMu.Unlock()
+	ok, err := confirm()
+	if err != nil {
+		return result, unavailable
+	}
+	if !ok {
+		return result, nil
+	}
+	var wire struct {
+		Deleted *int `json:"deleted"`
+	}
+	if err := a.request(ctx, http.MethodDelete, "clipboard/history", nil, &wire); err != nil ||
+		wire.Deleted == nil || *wire.Deleted < 0 {
+		return result, unavailable
+	}
+	return DesktopClipboardHistoryClear{Cleared: true, Deleted: *wire.Deleted}, nil
+}
+
 // ClipboardHistory projects saved local metadata and excerpts, without
 // reading the system clipboard or exposing record IDs, digests or payloads.
 func (a *App) ClipboardHistory() (DesktopClipboardHistory, error) {
