@@ -23,7 +23,7 @@ func PullClipboardTextForCopy(ctx context.Context, state, peer string) (string, 
 	}
 	raw, _, status, err := callWithReplyHeaders(ctx, state, http.MethodPost, "clipboard/pull", map[string]string{
 		"peer": peer, "target_fingerprint": pin,
-	}, clipboard.MaxTextBytes*6+1024, nil)
+	}, clipboardTextReplyLimit, nil)
 	if err != nil || status != http.StatusOK {
 		return "", errors.New("could not confirm receipt of a text offer; the offer may have been consumed")
 	}
@@ -35,7 +35,15 @@ func PullClipboardTextForCopy(ctx context.Context, state, peer string) (string, 
 }
 
 func decodeClipboardTextForCopy(raw []byte) (string, bool) {
-	if !utf8.Valid(raw) {
+	return decodeClipboardTextReply(raw, false)
+}
+
+const clipboardTextReplyLimit = clipboard.MaxTextBytes*6 + 1024
+
+// Checked accepts require a success state and all canonical metadata fields.
+// The pre-existing copy path accepts the historical text-only shape as well.
+func decodeClipboardTextReply(raw []byte, accepting bool) (string, bool) {
+	if len(raw) > clipboardTextReplyLimit || !utf8.Valid(raw) {
 		return "", false
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
@@ -44,7 +52,8 @@ func decodeClipboardTextForCopy(raw []byte) (string, bool) {
 		return "", false
 	}
 	var body struct {
-		Text *string `json:"text"`
+		Text  *string `json:"text"`
+		State string  `json:"state"`
 		clipboard.Metadata
 	}
 	seen := map[string]bool{}
@@ -57,6 +66,11 @@ func decodeClipboardTextForCopy(raw []byte) (string, bool) {
 		seen[name] = true
 		var dst any
 		switch name {
+		case "state":
+			if !accepting {
+				return "", false
+			}
+			dst = &body.State
 		case "text":
 			dst = &body.Text
 		case "format":
@@ -77,10 +91,17 @@ func decodeClipboardTextForCopy(raw []byte) (string, bool) {
 	if err != nil || last != json.Delim('}') || d.Decode(new(any)) != io.EOF || body.Text == nil || strings.ContainsRune(*body.Text, 0) {
 		return "", false
 	}
-	if len(seen) != 1 && (len(seen) != 4 || body.Format == "") {
+	if accepting {
+		if len(seen) != 5 || body.State != "accepted" || body.Format == "" {
+			return "", false
+		}
+	} else if len(seen) != 1 && (len(seen) != 4 || body.Format == "") {
 		return "", false
 	}
 	// Describe/Verify admit text, HTML source and HTTP(S) URLs. Legacy text
 	// has no digest, so Verify enforces only the supported text constraints.
-	return *body.Text, body.Metadata.Verify(*body.Text)
+	if !body.Metadata.Verify(*body.Text) {
+		return "", false
+	}
+	return *body.Text, true
 }

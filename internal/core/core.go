@@ -294,7 +294,7 @@ func Run(ctx context.Context, dir, listen, name string) error {
 			d.receiveClipboardFileRequest(w, r)
 			return
 		}
-		if r.URL.Path == peerClipboardPendingPath || r.URL.Path == peerClipboardDeclinePath {
+		if r.URL.Path == peerClipboardPendingPath || r.URL.Path == peerClipboardDeclinePath || r.URL.Path == peerClipboardAcceptPendingPath {
 			d.receiveClipboardPending(w, r)
 			return
 		}
@@ -446,6 +446,10 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		return
 	case "/v1/pair/offers", "/v1/pair/claim", "/v1/pair/offers/cancel":
 		d.controlPairingOffers(w, r, self)
+		return
+	}
+	if r.URL.Path == localClipboardAcceptPendingPath {
+		d.controlAcceptClipboardPending(w, r)
 		return
 	}
 	if r.URL.Path == localClipboardPendingPath || r.URL.Path == localClipboardDeclinePendingPath {
