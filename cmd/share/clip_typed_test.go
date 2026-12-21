@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"deviceshare/internal/client"
-	"deviceshare/internal/clipboard"
+	clipdata "deviceshare/internal/clipboard"
 )
 
 func TestTypedClipboardUsesPinnedTargetAndInertInput(t *testing.T) {
@@ -32,7 +32,7 @@ func TestTypedClipboardUsesPinnedTargetAndInertInput(t *testing.T) {
 			if json.NewDecoder(r.Body).Decode(&q) != nil || q["peer"] != "Desk" || q["target_fingerprint"] != pin || q["format"] != "html" || q["text"] != "<b>fixture</b>" {
 				t.Error("wrong typed request")
 			}
-			meta, _ := clipboard.Describe(q["format"], q["text"])
+			meta, _ := clipdata.Describe(q["format"], q["text"])
 			_ = json.NewEncoder(w).Encode(client.TypedClipboardOffer{OfferID: "fixture", Expires: time.Now().Add(time.Minute), Metadata: meta})
 		default:
 			t.Error("unexpected route")
@@ -49,7 +49,7 @@ func TestTypedClipboardUsesPinnedTargetAndInertInput(t *testing.T) {
 	if err := clipTyped(t.Context(), state, true, []string{"Desk", "--format", "html", "-"}, strings.NewReader("<b>fixture</b>"), &b); err != nil || !json.Valid(b.Bytes()) {
 		t.Fatalf("receipt %q %v", b.String(), err)
 	}
-	for _, pair := range [][2]string{{"url", "file:///tmp/test"}, {"text", "\x00"}, {"png", "fixture"}, {"html", strings.Repeat("a", clipboard.MaxTextBytes+1)}} {
+	for _, pair := range [][2]string{{"url", "file:///tmp/test"}, {"text", "\x00"}, {"png", "fixture"}, {"html", strings.Repeat("a", clipdata.MaxTextBytes+1)}} {
 		if err := clipTyped(t.Context(), state, true, []string{"Desk", "--format", pair[0], "-"}, strings.NewReader(pair[1]), &b); err == nil {
 			t.Fatal("invalid offer accepted")
 		}
