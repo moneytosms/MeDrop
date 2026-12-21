@@ -97,11 +97,26 @@ async function eventually(fn) {
   stage = 'wait for receipt';
   await eventually(async () => {
     const { result } = await call('Runtime.evaluate', {
-      expression: "document.body?.innerText.trim()", returnByValue: true
+      expression: "document.querySelector('h1')?.textContent", returnByValue: true
     });
-    if (result.value && !result.value.includes('Send a file') && result.value !== 'File received.') {
-      throw Error('Unexpected browser response: ' + result.value.slice(0, 80));
+    if (result.value && result.value !== 'Send a file' && result.value !== 'File received') {
+      throw Error('Unexpected browser heading: ' + result.value.slice(0, 80));
     }
-    return result.value === 'File received.';
+    return result.value === 'File received';
+  });
+  stage = 'verify inert receipt';
+  const { result: receipt } = await call('Runtime.evaluate', {
+    expression: "document.querySelector('main').textContent.includes('This link cannot accept another one.') && !document.querySelector('form, script') && document.documentElement.scrollWidth === innerWidth",
+    returnByValue: true
+  });
+  if (!receipt.value) throw Error('The receipt must fit the viewport without another upload form');
+  stage = 'reopen the used upload link as a GET';
+  await call('Page.navigate', { url: target });
+  await eventually(async () => {
+    const { result } = await call('Runtime.evaluate', {
+      expression: "document.querySelector('h1')?.textContent === 'Upload link already used' && !document.querySelector('form, script')",
+      returnByValue: true
+    });
+    return result.value;
   });
 })().then(() => finish(), finish);
