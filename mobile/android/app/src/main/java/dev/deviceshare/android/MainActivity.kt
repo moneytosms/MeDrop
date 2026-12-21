@@ -50,6 +50,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import bindings.Bindings
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -91,7 +94,8 @@ class MainActivity : ComponentActivity() {
         val payload: bindings.ClipboardPreview,
     )
     private data class PNGSaveSelection(val preview: RichClipboardPreview, val uri: Uri)
-    private var shareRevision = 0L
+    private var shareRevision by mutableLongStateOf(0)
+    private var clipboardSaveJob: Job? = null
     private var sharedUris by mutableStateOf<List<Uri>>(emptyList())
     private val lan by lazy { LanDiscovery(requireNotNull(getSystemService(NsdManager::class.java))) }
     private var sharedText by mutableStateOf("")
@@ -131,6 +135,7 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         privatePairEpoch++
         clipboardUiEpoch++
+        clipboardSaveJob?.cancel()
         privatePairResumed = false
         closePrivatePairing?.invoke()
         super.onPause()
@@ -272,40 +277,47 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /**
-     * Completed staged copies are removed; queued, active, paused, failed and
-     * cancelled jobs keep their sources because they can still be retried.
-     * Recent entries are left alone so an in-flight picker cannot race cleanup.
-     */
     private suspend fun saveClipboardPNG(selection: PNGSaveSelection, current: () -> Boolean) =
         withContext(Dispatchers.IO) {
             val (preview, uri) = selection
             require(uri.scheme == "content" && DocumentsContract.isDocumentUri(this@MainActivity, uri))
-            val peers = JSONArray(preview.engine.call("GET", "peers", ""))
-            require((0 until peers.length()).any { i ->
-                val peer = peers.getJSONObject(i)
-                peer.optString("name") == preview.recipient.name &&
-                    peer.optString("fingerprint") == preview.recipient.pin &&
-                    (peer.optJSONObject("permissions")?.optBoolean("clipboard") ?: peer.isNull("permissions"))
-            })
+            fun requireLivePeer() {
+                val peers = JSONArray(preview.engine.call("GET", "peers", ""))
+                require((0 until peers.length()).any { i ->
+                    val peer = peers.getJSONObject(i)
+                    peer.optString("name") == preview.recipient.name &&
+                        peer.optString("fingerprint") == preview.recipient.pin &&
+                        (peer.optJSONObject("permissions")?.optBoolean("clipboard") ?: peer.isNull("permissions"))
+                })
+            }
             val payload = preview.payload
             require(payload.format() == "png" && ClipboardImageIntegrity.validSize(payload.size()))
             val bytes = payload.png()
             require(ClipboardImageIntegrity.matches(bytes, payload.size(), payload.digest()))
+            requireLivePeer()
             withContext(Dispatchers.Main.immediate) { require(current()) }
             // CreateDocument chooses a new target. Refuse a nonempty or
             // uninspectable descriptor and never request a truncating mode.
             val descriptor = requireNotNull(contentResolver.openFileDescriptor(uri, "rw"))
             ParcelFileDescriptor.AutoCloseOutputStream(descriptor).use { output ->
+                requireLivePeer()
                 withContext(Dispatchers.Main.immediate) { require(current()) }
                 val status = Os.fstat(descriptor.fileDescriptor)
                 require(OsConstants.S_ISREG(status.st_mode) && status.st_size == 0L &&
                     output.channel.size() == 0L)
                 output.channel.position(0L)
-                output.write(bytes)
+                for (offset in bytes.indices step (64 * 1024)) {
+                    currentCoroutineContext().ensureActive()
+                    output.write(bytes, offset, minOf(64 * 1024, bytes.size - offset))
+                }
             }
         }
 
+    /**
+     * Completed staged copies are removed; queued, active, paused, failed and
+     * cancelled jobs keep their sources because they can still be retried.
+     * Recent entries are left alone so an in-flight picker cannot race cleanup.
+     */
     private fun stagedCleanup(jobs: List<JSONObject>, manual: Boolean): String {
         val root = File(filesDir, "outbox")
         if (!root.isDirectory) return "{}"
@@ -545,7 +557,7 @@ class MainActivity : ComponentActivity() {
                 else readyPNG = PNGSaveSelection(preview, uri)
             }
         }
-        LaunchedEffect(clipboardUiEpoch, selectionEpoch, session, clipboardOpen, destinationTrusted) {
+        LaunchedEffect(clipboardUiEpoch, selectionEpoch, shareRevision, session, clipboardOpen, destinationTrusted) {
             richPreview?.let { if (it.uiEpoch != clipboardUiEpoch || !stillSelected(it)) richPreview = null }
             pendingPNG?.let { if (!stillSelected(it)) pendingPNG = null }
             readyPNG?.let { if (!stillSelected(it.preview)) readyPNG = null }
@@ -569,17 +581,16 @@ class MainActivity : ComponentActivity() {
                 return@LaunchedEffect
             }
             val saveEpoch = clipboardUiEpoch
+            fun current() = privatePairResumed && clipboardUiEpoch == saveEpoch && stillSelected(selected.preview)
             savingPNG = true
-            scope.launch {
+            clipboardSaveJob = scope.launch {
                 try {
-                    saveClipboardPNG(selected) {
-                        privatePairResumed && clipboardUiEpoch == saveEpoch && stillSelected(selected.preview)
-                    }
-                    notice = "Saved verified PNG."
+                    saveClipboardPNG(selected, ::current)
+                    if (current()) notice = "Saved verified PNG."
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    notice = "Could not save the verified PNG. If the picker created a document, check it before using it."
+                    if (current()) notice = "Could not save the verified PNG. If the picker created a document, check it before using it."
                 } finally {
                     savingPNG = false
                 }
