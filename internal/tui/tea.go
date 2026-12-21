@@ -43,6 +43,7 @@ type screen struct {
 	settings           settingsEditor
 	syncPause          syncPauseEditor
 	syncDraft          syncDraft
+	receiverGrant      receiverGrantDraft
 	clipboardPolicy    clipboardPolicyViewState
 	deviceQuery        string
 	deviceSearch       bool
@@ -181,6 +182,8 @@ func (m screen) submit(route string, p any) (screen, tea.Cmd) {
 func (m screen) Init() tea.Cmd { return nil }
 func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch x := msg.(type) {
+	case receiverGrantReply:
+		return m.onReceiverGrant(x), nil
 	case syncDraftResult:
 		return m.onSyncDraft(x), nil
 	case clipboardHistoryCleared:
@@ -260,6 +263,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.KeyMsg:
+		if m.mode == syncGrantMode {
+			return m.receiverGrantKey(x)
+		}
 		if m.mode == syncDraftMode {
 			return m.syncDraftKey(x)
 		}
@@ -426,6 +432,10 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.selectFrom("queue actions")
 		case "g":
 			return m.loadSyncReview()
+		case "a":
+			if m.title == syncReviewTitle {
+				return m.openReceiverGrant()
+			}
 		case "d":
 			if m.title == syncReviewTitle {
 				return m.openSyncDraft()
@@ -525,6 +535,9 @@ func (m screen) fit(s string) string {
 }
 
 func (m screen) View() string {
+	if m.mode == syncGrantMode {
+		return m.receiverGrantView()
+	}
 	if m.mode == syncDraftMode {
 		return m.syncDraftView()
 	}
@@ -658,6 +671,7 @@ func (m screen) View() string {
 	}
 	if m.title == syncReviewTitle {
 		line("w Manage watches  d Preview sync")
+		line("a Create receiving grant")
 		line("g Refresh")
 		line("j/k Scroll")
 		line("esc Back  x Quit")
