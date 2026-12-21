@@ -17,6 +17,8 @@ let delayHistory = false;
 let failHistory = false;
 let clearHistoryArgs = [];
 let clearHistoryFixture;
+const removeHistoryArgs = [];
+let removeHistoryFixture;
 let requestLoads = 0;
 let approveResult;
 const approvalArgs = [];
@@ -60,6 +62,10 @@ window.go = { main: { App: {
   ClearClipboardHistory: async (...args) => {
     clearHistoryArgs.push(args);
     return await clearHistoryFixture();
+  },
+  RemoveClipboardHistoryEntry: async (...args) => {
+    removeHistoryArgs.push(args);
+    return await removeHistoryFixture();
   },
   ClipboardFileRequests: async () => {
     requestLoads++;
@@ -663,13 +669,30 @@ addEventListener('load', async () => {
     loadedHistory = {enabled:true,entries:[]};
     await clickIn(history,'Reload saved history');
     await waitFor(()=>history.textContent.includes('No saved clipboard entries.'),'history empty');
-    loadedHistory = {enabled:true,entries:[{peer:'history-fixture',format:'html',size:22,received:'2026-12-21T00:00:00Z',preview:'<b>saved excerpt</b>',digest:'raw-digest'}]};
+    loadedHistory = {enabled:true,entries:[{peer:'history-fixture',format:'html',size:22,received:'2026-12-21T00:00:00Z',preview:'<b>saved excerpt</b>',digest:'raw-digest',removal_key:'local-1'},
+      {peer:'remove-fixture',format:'png',size:44,received:'2026-12-21T00:00:01Z',removal_key:'local-2'}]};
     await clickIn(history,'Reload saved history');
     await waitFor(()=>history.textContent.includes('history-fixture'),'history metadata');
     if (history.textContent.includes('saved excerpt</b>') || history.textContent.includes('raw-digest')) throw Error('history leaked before reveal');
     await clickIn(history,'Reveal saved excerpt');
     const excerpt=await waitFor(()=>history.querySelector('pre'),'history excerpt');
     if (excerpt.textContent!=='<b>saved excerpt</b>' || excerpt.querySelector('b,a') || clipboardReads!==historyReadCount || actions.length!==historyActionCount) throw Error('history performed an implicit action');
+    let afterNativeRemove;
+    const removalRow=await waitFor(()=>[...history.querySelectorAll('li')].find(row=>row.textContent.includes('remove-fixture')),'single removable row');
+    removeHistoryFixture=()=>new Promise(resolve=>{afterNativeRemove=resolve;});
+    if(removeHistoryArgs.length) throw Error('history entry removed automatically');
+    await clickIn(removalRow,'Remove saved entry…');
+    await waitFor(()=>typeof afterNativeRemove==='function','native entry confirmation');
+    if(JSON.stringify(removeHistoryArgs)!=='[["local-2"]]' || history.querySelector('pre') || clearHistoryArgs.length) throw Error('wrong bridge arguments or clear-all was used');
+    afterNativeRemove({removed:false});
+    await waitFor(()=>[...removalRow.querySelectorAll('button')].some(b=>!b.disabled),'removal cancelled');
+    if(!history.textContent.includes('remove-fixture') || history.textContent.includes('entry removed.')) throw Error('cancel changed the row');
+    removeHistoryFixture=()=>Promise.resolve({removed:true});
+    await clickIn(removalRow,'Remove saved entry…');
+    await waitFor(()=>history.textContent.includes('Saved clipboard entry removed.'),'native single deletion verified');
+    if(history.textContent.includes('remove-fixture') || !history.textContent.includes('history-fixture') ||
+       JSON.stringify(removeHistoryArgs)!=='[["local-2"],["local-2"]]' || clearHistoryArgs.length ||
+       clipboardReads!==historyReadCount || actions.length!==historyActionCount) throw Error('entry removal touched unselected history or the clipboard');
     let afterNativeClear;
     clearHistoryFixture = () => new Promise(resolve=>{afterNativeClear=resolve;});
     if(clearHistoryArgs.length) throw Error('history was automatically cleared');
