@@ -24,7 +24,7 @@ import (
 // Identity files:
 //
 //	identity.crt  public certificate record (0600), non-secret
-//	identity.key  private key fallback for headless/no-keychain hosts (0600)
+//	identity.key  private key fallback (0600 on Unix, user-scoped DPAPI on Windows)
 //	identity.pem  legacy combined cert+key file, migrated into the OS keychain
 //
 // The private key is stored in the OS keychain where available. The keychain
@@ -83,7 +83,7 @@ func (osKeychain) Delete(service, account string) error {
 	return fmt.Errorf("%w: %v", errKeychainUnavailable, err)
 }
 
-// defaultIdentityBackend returns nil for the documented owner-only file
+// defaultIdentityBackend returns nil for the documented protected file
 // fallback. Setting DEVICE_SHARE_IDENTITY_BACKEND=file forces the fallback.
 // Go test binaries also default to the fallback so tests never touch a real
 // user keychain; package tests inject an in-memory backend where needed.
@@ -279,9 +279,20 @@ func loadIdentity(dir string, kc keychainBackend) (tls.Certificate, error) {
 		if err != nil {
 			return tls.Certificate{}, err
 		}
-		if _, _, legacy, _ := readLegacyIdentity(dir); legacy && kc != nil {
-			if _, gerr := keychainGet(kc, fp); gerr == nil {
-				_ = os.Remove(filepath.Join(dir, identityLegacyFile))
+		if legacyCert, _, legacy, _ := readLegacyIdentity(dir); legacy {
+			if protectFallbackIdentity {
+				block, _ := pem.Decode(legacyCert)
+				// A completed DPAPI write may have been interrupted before
+				// unlinking the matching legacy file.
+				if block != nil && fingerprint(block.Bytes) == fp {
+					if err := removeLegacyFallback(dir); err != nil {
+						return tls.Certificate{}, err
+					}
+				}
+			} else if kc != nil {
+				if _, gerr := keychainGet(kc, fp); gerr == nil {
+					_ = os.Remove(filepath.Join(dir, identityLegacyFile))
+				}
 			}
 		}
 		return cert, nil
@@ -299,8 +310,11 @@ func loadIdentity(dir string, kc keychainBackend) (tls.Certificate, error) {
 		if migrateLegacyKey(dir, kc, legacyFP, legacyCert, legacyKey) {
 			return cert, nil
 		}
-		// Migration failed or no keychain: keep using the legacy file as the
-		// fallback and leave it intact for a later attempt.
+		if protectFallbackIdentity {
+			if err := migrateLegacyFallback(dir, legacyCert, legacyKey); err != nil {
+				return tls.Certificate{}, err
+			}
+		}
 		return cert, nil
 	}
 	return generateIdentity(dir, kc)
@@ -321,11 +335,16 @@ func loadExistingIdentityKey(dir string, certPEM []byte, fp string, kc keychainB
 			keychainErr = err
 		}
 	}
-	// Headless fallback: owner-only key file.
-	if keyPEM, err := os.ReadFile(filepath.Join(dir, identityKeyFile)); err == nil {
+	// Headless fallback: platform-protected key file.
+	if keyPEM, upgrade, err := readFallbackKey(dir); err == nil {
 		cert, perr := parseIdentityPair(certPEM, keyPEM)
 		if perr != nil {
 			return tls.Certificate{}, fmt.Errorf("fallback identity key does not match certificate %s: %w", fp, perr)
+		}
+		if upgrade {
+			if err := writeFallbackKey(dir, keyPEM); err != nil {
+				return tls.Certificate{}, err
+			}
 		}
 		if kc != nil {
 			if err := keychainSet(kc, fp, keyPEM); err == nil {
@@ -356,6 +375,11 @@ func loadExistingIdentityKey(dir string, certPEM []byte, fp string, kc keychainB
 		}
 		if migrateLegacyKey(dir, kc, fp, certPEM, legacyKey) {
 			return cert, nil
+		}
+		if protectFallbackIdentity {
+			if err := migrateLegacyFallback(dir, certPEM, legacyKey); err != nil {
+				return tls.Certificate{}, err
+			}
 		}
 		return cert, nil
 	}
@@ -408,8 +432,8 @@ func generateIdentity(dir string, kc keychainBackend) (tls.Certificate, error) {
 			_ = kc.Delete(identityKeychainService, keychainAccount(fp))
 		}
 	}
-	// Headless / keychain-unavailable fallback: private key file is 0600.
-	if err := writeIdentityFile(dir, identityKeyFile, keyPEM); err != nil {
+	// Headless / keychain-unavailable fallback uses the platform policy.
+	if err := writeFallbackKey(dir, keyPEM); err != nil {
 		return tls.Certificate{}, err
 	}
 	if err := writeIdentityFile(dir, identityCertFile, certPEM); err != nil {
