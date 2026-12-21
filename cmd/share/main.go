@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"deviceshare/internal/browser"
 	"deviceshare/internal/client"
 	"deviceshare/internal/compat"
 	"deviceshare/internal/discovery"
@@ -43,7 +42,7 @@ func run(ctx context.Context, args []string) error {
 	state := f.String("state", filepath.Join(config, "device-share"), "daemon state directory")
 	machine := f.Bool("json", false, "compact JSON output")
 	f.Usage = func() {
-		fmt.Fprintln(f.Output(), "share [--state PATH] [--json] status|devices|peers|peer-book|discover|inbox|queue|pair|revoke|send|send-group|text|clip|stop|tui|share|sync|scp|rsync|doctor|version|completion|sync-grants|watch")
+		fmt.Fprintln(f.Output(), "share [--state PATH] [--json] status|devices|peers|peer-book|discover|inbox|queue|pair|revoke|send|send-group|text|clip|stop|tui|share|sync|scp|rsync|doctor|version|completion|sync-grants|watch|networks")
 		f.PrintDefaults()
 	}
 	if e = f.Parse(args); e != nil {
@@ -71,6 +70,8 @@ func run(ctx context.Context, args []string) error {
 		}
 		fmt.Println("0.1.0-dev")
 		return nil
+	case "networks":
+		return networks(ctx, *state, *machine, a[1:])
 	case "doctor":
 		if len(a) != 1 {
 			return errors.New("usage: doctor")
@@ -195,15 +196,18 @@ func run(ctx context.Context, args []string) error {
 			break
 		}
 		if len(a) != 1 {
-			if len(a) != 5 || a[1] != "add" {
-				return errors.New("usage: sync-grants [add NAME PEER LOCAL_ROOT | revoke NAME]")
+			if a[1] != "add" {
+				return errors.New("usage: sync-grants [add [--allow-delete] [--allow-metadata] NAME PEER LOCAL_ROOT | revoke NAME]")
 			}
-			abs, e := filepath.Abs(a[4])
+			grant, e := parseSyncGrant(a[2:])
 			if e != nil {
 				return e
 			}
+			if grant == nil { // --help
+				return nil
+			}
 			m = "POST"
-			p = map[string]string{"name": a[2], "peer": a[3], "root": abs}
+			p = grant
 		}
 	case "sync", "rsync", "scp":
 		opts := flag.NewFlagSet(cmd, flag.ContinueOnError)
@@ -212,15 +216,22 @@ func run(ctx context.Context, args []string) error {
 		grant := opts.String("grant", "", "preapproved grant on destination (native sync)")
 		hidden := opts.Bool("include-hidden", false, "include hidden paths (native sync)")
 		ignore := opts.String("ignore-file", "", "plain exclude globs file (native sync)")
+		var tune nativeSyncOptions
+		if cmd == "sync" {
+			tune.addFlags(opts)
+		}
 		excludes := []string{}
 		opts.Func("exclude", "exclude a matching path (repeatable; native sync)", func(x string) error { excludes = append(excludes, x); return nil })
 		if e := opts.Parse(a[1:]); e != nil {
+			if e == flag.ErrHelp {
+				return nil
+			}
 			return e
 		}
 		xy := opts.Args()
 		if *peer != "" || *grant != "" {
 			if cmd != "sync" || *peer == "" || *grant == "" || len(xy) != 1 || *hidden {
-				return errors.New("usage: sync --peer NAME --grant GRANT [--dry-run] [--ignore-file FILE] [--exclude GLOB] SOURCE")
+				return errors.New("usage: sync --peer NAME --grant GRANT [--dry-run] [--gitignore] [--delete] [--preserve-times] [--preserve-permissions] [--ignore-file FILE] [--exclude GLOB] SOURCE")
 			}
 			abs, e := filepath.Abs(xy[0])
 			if e != nil {
@@ -232,11 +243,15 @@ func run(ctx context.Context, args []string) error {
 			}
 			m = "POST"
 			request := map[string]any{"peer": *peer, "grant": *grant, "source": abs, "dry_run": *dry}
+			tune.apply(request)
 			if len(excludes) != 0 {
 				request["exclude"] = excludes
 			}
 			p = request
 			break
+		}
+		if tune != (nativeSyncOptions{}) {
+			return errors.New("gitignore, delete and preserve options require native sync with --peer and --grant")
 		}
 		if len(xy) != 2 {
 			return errors.New("usage: sync|rsync|scp [--dry-run] SOURCE DESTINATION")
@@ -274,47 +289,7 @@ func run(ctx context.Context, args []string) error {
 		}
 		return tui.Terminal(ctx, *state, os.Stdin, os.Stdout)
 	case "share":
-		opts := flag.NewFlagSet("share", flag.ContinueOnError)
-		listen := opts.String("listen", "", "specific private IP:port for HTTPS sharing")
-		cert := opts.String("cert", "", "TLS certificate PEM, trusted by recipient and valid for address")
-		key := opts.String("key", "", "TLS private key PEM")
-		uploads := opts.String("upload-dir", "", "opt in to uploads into a pre-existing directory")
-		downloadLimit := opts.Uint64("download-limit", 0, "HTTPS full download attempts, including interrupted requests (0 means unlimited)")
-		qrPath := opts.String("qr", "", "save the HTTPS download preview link as a private PNG")
-		if err := opts.Parse(a[1:]); err != nil {
-			return err
-		}
-		if opts.NArg() != 1 {
-			return errors.New("usage: share [--listen IP:PORT --cert PEM --key PEM [--qr PNG] [--download-limit N] [--upload-dir DIR]] FILE")
-		}
-		ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
-		defer cancel()
-		if (*qrPath != "" || *downloadLimit != 0) && (*listen == "" || *cert == "" || *key == "") {
-			return errors.New("--qr and nonzero --download-limit require an explicit HTTPS share (--listen, --cert, --key)")
-		}
-		if *listen != "" || *cert != "" || *key != "" || *uploads != "" {
-			return browser.ServeTLSWithLinks(ctx, opts.Arg(0), *listen, *cert, *key, *uploads, *downloadLimit, func(download, upload string) error {
-				if *qrPath != "" {
-					if err := saveBrowserQR(*qrPath, download+"?view=1"); err != nil {
-						return fmt.Errorf("could not save QR PNG: %w", err)
-					}
-					fmt.Fprintln(os.Stderr, "Download QR saved. Treat the PNG like the private link. Loopback links are usable only on this device.")
-				}
-				fmt.Fprintln(os.Stderr, "HTTPS share. Anyone with the applicable link can use it for 10 minutes; Ctrl-C stops it.")
-				if *downloadLimit != 0 {
-					fmt.Fprintf(os.Stderr, "Full download attempts: %d. An interrupted download counts; no partial retry.\n", *downloadLimit)
-				}
-				fmt.Println(download)
-				if upload != "" {
-					fmt.Println(upload)
-				}
-				return nil
-			})
-		}
-		return browser.Serve(ctx, opts.Arg(0), func(url string) {
-			fmt.Fprintln(os.Stderr, "Unencrypted loopback-only download. Expires in 10 minutes; Ctrl-C stops it.")
-			fmt.Println(url)
-		})
+		return browserShare(ctx, a[1:], os.Stdin, os.Stdout, os.Stderr)
 	case "pair":
 		if len(a) < 4 {
 			return errors.New("usage: pair NAME HOST:PORT VERIFIED_FINGERPRINT [ALTERNATE_ENDPOINT...] (verify out of band, on both devices)")

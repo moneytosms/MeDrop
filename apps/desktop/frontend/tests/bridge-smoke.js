@@ -179,6 +179,62 @@ addEventListener('load', async () => {
       selectFile(new File([await fixture.blob()], 'pair.png',{type:'image/png'}));
       await waitFor(()=>card.value===raw&&!verify.disabled, 'decoded actual QR PNG');
       if (verify.checked || !save.disabled || actions.length!==3) throw Error('QR preview granted trust');
+      const scanButton = 'Scan pairing QR with camera';
+      let requests = 0;
+      const mockCamera = (start) => Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+        configurable: true,
+        value: (options) => {
+          requests++;
+          if (options.audio !== false || !options.video) throw Error('unexpected camera constraints');
+          return start();
+        },
+      });
+      const frame = document.createElement('canvas');
+      frame.width = frame.height = 460;
+      const ctx = frame.getContext('2d');
+      const cameraStream = () => {
+        const stream = frame.captureStream(10);
+        ctx.fillStyle = 'white';
+        ctx.fillRect(0, 0, frame.width, frame.height);
+        return stream;
+      };
+      // Denial leaves manual alternatives available.
+      mockCamera(async () => {throw new DOMException('denied', 'NotAllowedError');});
+      if (requests !== 0 || document.querySelector('video')) throw Error('camera started without a click');
+      await click(scanButton);
+      await waitFor(() => document.body.innerText.includes('Camera unavailable or permission denied'), 'camera fallback');
+      if (!isEnabled(image) || card.disabled) throw Error('manual alternatives disabled');
+      await click('Close camera');
+
+      // A browser permission prompt can resolve after the scanner unmounts.
+      let resolveCamera;
+      mockCamera(() => new Promise(resolve => {resolveCamera = resolve;}));
+      await click(scanButton);
+      await waitFor(() => resolveCamera, 'pending camera permission');
+      await click('Close camera');
+      await waitFor(() => !document.querySelector('video'), 'camera unmounted');
+      const lateStream = cameraStream();
+      resolveCamera(lateStream);
+      await waitFor(() => lateStream.getVideoTracks()[0].readyState === 'ended', 'late track stopped');
+      const liveStream = cameraStream();
+      mockCamera(async () => liveStream);
+      const bitmap = await createImageBitmap(await (await fetch('/pair-smoke.png')).blob());
+      ctx.imageSmoothingEnabled = false;
+      const draw = () => ctx.drawImage(bitmap, 0, 0, frame.width, frame.height);
+      setInput(card, '');
+      await click(scanButton);
+      const frames = setInterval(draw, 50);
+      try {
+        await waitFor(() => card.value === raw && !verify.disabled, 'live camera decoded actual QR');
+        if (liveStream.getVideoTracks()[0].readyState !== 'ended' ||
+            verify.checked || !save.disabled || actions.length !== 3) {
+          throw Error('successful camera scan kept camera live or granted trust');
+        }
+      } finally {
+        clearInterval(frames);
+        bitmap.close();
+        delete navigator.mediaDevices.getUserMedia;
+      }
     }
     selectFile(new File([new Uint8Array(24)], 'invalid.png',{type:'image/png'}));
     await waitFor(()=>document.body.innerText.includes('Choose a PNG with a device pairing QR code')&&!verify.disabled, 'invalid PNG rejected');
