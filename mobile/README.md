@@ -171,7 +171,7 @@ and Go for host checks against a real terminal export and a synthetic private
 card, including camera Y-plane decoding with padded rows and interleaved pixels. This does not exercise
 Android Files, BitmapFactory, CameraX, Compose, or Activity recreation.
 
-### One-time clipboard text
+### One-time clipboard text and PNG
 
 Choose a trusted device and open **One-time clipboard sharing**. To offer
 text, type or explicitly paste it into the composer, choose **Offer composer
@@ -185,8 +185,12 @@ receipt and cannot recall text already retrieved.
 **Pull offered text** requires Clipboard receive permission for that peer.
 It first shows a foreground-only literal preview; **Copy full text** is a
 separate action. Closing the preview or leaving the app discards the
-displayed text. Clipboard images and background clipboard sync are not
-implemented on Android.
+displayed text.
+
+For a compatible peer's one-time PNG offer, use **Preview offered PNG or
+text**, then **Save PNG…** to explicitly create a document through the system
+picker. Previewing alone does not save a file or write to the system clipboard.
+Android does not implement background clipboard sync.
 
 ### Device acceptance
 
@@ -218,6 +222,31 @@ saved routes. **Revoke** shows the saved fingerprint and requires a second
 confirmation. Both actions fail if the alias no longer matches that exact
 fingerprint; refresh and review the current peer before retrying. These
 controls require a matching shared daemon.
+
+### Physical Android acceptance
+
+Use a spare phone or disposable test profile with no existing app data and
+a separate test peer on an isolated, trusted LAN. Do not replace an existing
+install, clear app data, use a personal clipboard or file, or pick a cloud
+document provider. Record the commit and verified debug APK SHA-256 before
+installation. Use synthetic names and time-limited offers. Leave boot startup
+and advertising off and start networking on a private address only when needed.
+
+| Check | Expected result |
+| --- | --- |
+| Launch | Open **Pair a device** with blank fields. **Trust verified peer** stays disabled and no peer is added. |
+| Private QR draft | Cancel **Choose private QR PNG**, then import a fresh synthetic card. It fills only a draft. Use **Inspect card without connecting**, then cancel without connecting. Peer records, queue, and inbox stay unchanged. Repeat separately with **Scan private pairing QR** if testing camera; leaving the app stops scanning. |
+| PNG preview and cancel | Separately pair the two test devices by comparing their full fingerprints and enable Clipboard for the chosen peer. On the peer, offer a synthetic PNG with `share clip offer-png PHONE_ALIAS ./fixture.png` and note its byte length and SHA-256. On Android, select that peer, open **One-time clipboard sharing**, then **Preview offered PNG or text**. The verified dimensions and size appear, but no file is saved. Tap **Save PNG…**, then cancel the picker. No new file, queue or inbox entry should appear. |
+| Explicit local save | Make a fresh PNG offer, preview it, and save to a new test filename in local Downloads. Compare the exported SHA-256 to the fixture. For collision coverage, repeat with a disposable same-name sentinel and never approve replacement. Confirm the sentinel's digest is unchanged. If the provider instead creates a numbered sibling, compare the sibling to the fixture. |
+| Stale picker | With a fresh offer and **Save PNG…** open, rotate the phone and verify the Activity actually recreated; otherwise mark this check not run. Complete the picker under a new test name. No PNG bytes should be written and no success should appear. The provider may leave an empty document; record it separately. A fresh offer in the foreground should still save normally. |
+
+Record each check as pass, fail, or not run. Include commit, APK SHA-256,
+date, phone model, Android version, document provider, network type, fixture
+and exported SHA-256, and sentinel SHA-256 before and after. Omit serials,
+fingerprints, keys, private card text, and raw UI dumps. Stop the two test
+engines and remove only your synthetic fixtures. APK alignment alone does
+not establish a device's page size. An APK build, host suites, or an emulator
+attempt that cannot reach KVM is not a physical-device pass.
 
 ### Repeatable local emulator smoke
 
