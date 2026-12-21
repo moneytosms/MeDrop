@@ -22,6 +22,9 @@ jobs:
       - run: go test -race ./...
         if: runner.os == 'Linux'
       - run: go build ./cmd/...
+      - name: Run isolated Darwin filesystem publication probe
+        if: runner.os == 'macOS' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'friday/qa-darwin-review-create'
+        run: go test -tags reviewedcreateprototype ./internal/core -run '^TestDarwinReviewedCreatePrototype' -count=1 -v
       - name: Verify reproducible Linux package and exercise installed entry points
         if: runner.os == 'Linux'
         run: |
