@@ -39,6 +39,7 @@ type Backend = PrivatePairAPI & FileRequestAPI & {
  OfferClipboard(peer:string,pin:string,text:string):Promise<OfferReceipt>;
  OfferTypedClipboard(peer:string,pin:string,format:OfferFormat,text:string):Promise<OfferReceipt>;
  CancelClipboardOffer(id:string):Promise<boolean>; PullClipboardPreview(peer:string,pin:string):Promise<ClipPreview>;
+ SaveClipboardPNG(peer:string,pin:string):Promise<{saved:boolean,preview?:ClipPreview}>;
  Snapshot():Promise<Snapshot>; Send(peer:string,pin:string, paths:string[], text:string):Promise<void>;
  SendClipboard(peer:string,pin:string,text:string):Promise<void>;
  StartClipboardForwarding(peer:string,pin:string):Promise<void>; StopClipboardForwarding():Promise<void>; PollClipboardForwarding():Promise<void>;
@@ -681,6 +682,15 @@ function App(){
       const preview=await bridge().PullClipboardPreview(peer.name,peer.fingerprint);
       setPulled({...preview,peer:peer.name,pin:peer.fingerprint});
     });}}>Pull offered text</button>
+    <p className="muted">Choose a new filename before pulling an image offer. If the offer contains text instead, it is previewed and nothing is saved.</p>
+    <button disabled={busy||!!connectionError} onClick={()=>void act(async()=>{
+      const result=await bridge().SaveClipboardPNG(peer.name,peer.fingerprint);
+      if(result.saved){setPulled(undefined);setAnnouncement('Offered PNG saved.');}
+      else if(result.preview){
+        setPulled({...result.preview,peer:peer.name,pin:peer.fingerprint});
+        setAnnouncement('This offer contained text. Nothing was saved.');
+      }
+    })}>Choose where to save offered PNG</button>
     {pulled?.peer===peer.name&&pulled.pin===peer.fingerprint&&<>
       <p className="muted">{offerFormatName[pulled.format]} preview</p>
       <pre className="inbox-preview">{pulled.text}</pre>
