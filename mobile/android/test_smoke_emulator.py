@@ -122,6 +122,63 @@ class EmulatorSmokeTests(unittest.TestCase):
                 smoke.private_qr_stage(Mock(), meta, cleanup, Path(tmp), "synthetic", Path("/bin/sh"))
             output.assert_not_called()
 
+    def test_clipboard_png_stage_requires_exact_copy_and_preserves_sentinel(self):
+        prefix = "ds-smoke-0123456789ab"
+        name = f"{prefix}-clipboard.png"
+        copy = f"{prefix}-clipboard (1).png"
+        for case in ("ok", "preview-writes", "cancel-writes", "overwritten", "corrupt-copy"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp, ExitStack() as cleanup:
+                directory = {}
+                root = Path(tmp)
+                cli = Mock(side_effect=lambda *a: [] if a == ("inbox",) else {})
+                payload = smoke.clipboard_png_fixture()
+                self.assertEqual(payload[:8], b"\x89PNG\r\n\x1a\n")
+                self.assertEqual(payload[16:24], b"\x00\x00\x00\x01" * 2)
+                issued = iter(("READY", "PREVIEW", "CANCELLED", "READY", "PREVIEW", "SAVED"))
+                previews = 0
+
+                def confirm(prompt):
+                    nonlocal previews
+                    result = next(issued)
+                    self.assertIn(f"Type {result}", prompt)
+                    if result == "PREVIEW":
+                        previews += 1
+                        if case == "preview-writes" and previews == 1:
+                            directory[name] = payload
+                    if result == "CANCELLED" and case == "cancel-writes":
+                        directory[name] = payload
+                    if result == "SAVED":
+                        directory[copy] = payload if case != "corrupt-copy" else b"incorrect"
+                        if case == "overwritten":
+                            directory[name] = payload
+                    return result
+
+                def adb(*parts):
+                    if parts[:3] == ("shell", "ls", "-1"):
+                        return "\n".join(directory).encode()
+                    if parts[0] == "push":
+                        directory[Path(parts[2]).name] = Path(parts[1]).read_bytes()
+                        return b""
+                    if parts[0] == "pull":
+                        Path(parts[2]).write_bytes(directory[Path(parts[1]).name])
+                        return b""
+                    self.assertEqual(parts[:4], ("shell", "rm", "-f", "--"))
+                    self.assertIn(parts[4], {f"{smoke.DOWNLOADS}/{name}", f"'{smoke.DOWNLOADS}/{copy}'"})
+                    return b""
+
+                def exercise():
+                    return smoke.clipboard_png_stage(adb, cli, Mock(return_value={}), cleanup, root, prefix)
+
+                with patch("builtins.input", side_effect=confirm), patch("builtins.print"):
+                    if case == "ok":
+                        exercise()
+                        offers = [call.args for call in cli.call_args_list if call.args[:2] == ("clip", "offer-png")]
+                        self.assertEqual(offers, [("clip", "offer-png", smoke.ANDROID_PEER, str(root / name))] * 2)
+                    else:
+                        error = "unexpected Downloads" if case.endswith("-writes") else "byte mismatch"
+                        with self.assertRaisesRegex(RuntimeError, error):
+                            exercise()
+
     def test_host_alias_refuses_non_loopback_and_invalid_ports(self):
         self.assertEqual(smoke.alias_for("127.0.0.1:23456"), "10.0.2.2:23456")
         for address in ("0.0.0.0:23456", "10.0.2.2:23456", "127.0.0.1:0", "127.0.0.1:65536"):

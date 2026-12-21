@@ -8,9 +8,12 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shlex
+import struct
 import subprocess
 import tempfile
 import time
+import zlib
 from urllib.parse import parse_qs, urlsplit
 
 PACKAGE = "dev.deviceshare.android"
@@ -195,6 +198,85 @@ def private_qr_stage(adb, android_meta, cleanup, root, prefix, generator):
     print("PASS: operator-confirmed native PNG draft, inspection and cancel; no peer/queue/inbox changes")
 
 
+def clipboard_png_fixture():
+    def chunk(kind, data):
+        return (struct.pack(">I", len(data)) + kind + data +
+                struct.pack(">I", zlib.crc32(kind + data)))
+
+    return (b"\x89PNG\r\n\x1a\n" +
+            chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0)) +
+            chunk(b"IDAT", zlib.compress(b"\x00\x1d\x69\xc2\xff")) +
+            chunk(b"IEND", b""))
+
+
+def clipboard_png_stage(adb, cli, android_meta, cleanup, root, prefix):
+    require(re.fullmatch(r"ds-smoke-[0-9a-f]{12}", prefix), "invalid synthetic fixture prefix")
+    stem = f"{prefix}-clipboard"
+    name = f"{stem}.png"
+    remote = f"{DOWNLOADS}/{name}"
+    baseline = private_metadata(android_meta())
+    require(not baseline[1] and not baseline[2] and not cli("inbox"),
+            "PNG smoke needs empty synthetic queues and inboxes")
+    payload = clipboard_png_fixture()
+    fixture = root / name
+    fixture.write_bytes(payload)
+    sentinel = b"Device Share disposable SAF sentinel\n"
+    sentinel_file = root / f"{stem}-sentinel"
+    sentinel_file.write_bytes(sentinel)
+    pulled = root / f"{stem}-readback"
+    matching = re.compile(rf"{re.escape(stem)}(?: \([1-9][0-9]*\))?\.png")
+
+    def downloads():
+        return {entry for entry in adb("shell", "ls", "-1", DOWNLOADS).decode().splitlines()
+                if entry.startswith(stem)}
+
+    def confirm(answer, instruction):
+        require(input(f"\n{instruction}\nType {answer} only if observed: ").strip() == answer,
+                "operator did not confirm the expected Android clipboard PNG action")
+
+    def unchanged(expected):
+        require(downloads() == expected, "PNG smoke found unexpected Downloads files")
+        require(private_metadata(android_meta()) == baseline and not cli("inbox"),
+                "clipboard PNG action changed peers, queue or inbox")
+
+    def preview(expected):
+        confirm("READY", f"Select the trusted {HOST_PEER!r} tile and open One-time clipboard sharing. "
+                "Leave the screen ready to preview, but do not tap yet.")
+        cli("clip", "offer-png", ANDROID_PEER, str(fixture))
+        confirm("PREVIEW", "Within 60 seconds tap Preview offered PNG or text, and confirm "
+                f"'Verified PNG · 1 × 1 · {len(payload)} bytes' and "
+                "'Offer received. Nothing was copied or saved.' Do not tap Save PNG… yet.")
+        unchanged(expected)
+
+    unchanged(set())
+    cleanup.callback(adb, "shell", "rm", "-f", "--", remote)
+    preview(set())
+    confirm("CANCELLED", "Tap Save PNG…, then Back without creating a document. "
+            "Verify the clipboard panel returns without a saved notice.")
+    unchanged(set())
+    print("PASS: Android PNG preview and cancelled picker created no synthetic export")
+
+    adb("push", str(sentinel_file), remote)
+    preview({name})
+    confirm("SAVED", f"Tap Save PNG… and select local Downloads. Enter {name} exactly. "
+            "Use the system picker’s distinct-name behavior only. If it asks to replace "
+            "the existing file, do not approve replacement. Confirm 'Saved verified PNG.' "
+            "and a distinct numbered copy in Downloads.")
+    observed = downloads()
+    require(name in observed and len(observed) == 2,
+            "expected the original sentinel and exactly one new PNG")
+    new_name = next(iter(observed - {name}))
+    require(matching.fullmatch(new_name), "unexpected name for the new Downloads document")
+    new_remote = f"{DOWNLOADS}/{new_name}"
+    cleanup.callback(adb, "shell", "rm", "-f", "--", shlex.quote(new_remote))
+    adb("pull", remote, str(pulled))
+    require_equal(sentinel, pulled.read_bytes())
+    adb("pull", new_remote, str(pulled))
+    require_equal(payload, pulled.read_bytes())
+    unchanged(observed)
+    print(f"PASS: Android explicit SAF PNG export matches SHA-256 {digest(payload)}; same-name sentinel unchanged")
+
+
 def accepted(args):
     require(re.fullmatch(r"emulator-[0-9]+", args.serial), "only local emulator-N serials are allowed")
     require(args.apk.is_file() and args.apk.suffix == ".apk", "select an existing debug APK")
@@ -203,6 +285,7 @@ def accepted(args):
     require(all(path.is_file() and os.access(path, os.X_OK) for path in (args.daemon, args.cli)),
             "provide executable daemon and CLI binaries")
 
+    clipboard_png = getattr(args, "clipboard_png", False)
     qr_generator = getattr(args, "private_qr_generator", None)
     if qr_generator is not None:
         require(qr_generator.is_file() and os.access(qr_generator, os.X_OK),
@@ -284,7 +367,8 @@ def accepted(args):
         cli("pair", ANDROID_PEER, f"127.0.0.1:{forwarded}", guest_pin)
         step(f"On Android, pair manually: name {HOST_PEER!r}, host {host_endpoint}, "
              f"and verified full fingerprint {host_pin}. Compare all digits, leave Files "
-             "allowed, explicitly confirm the comparison, then Trust verified peer. Check "
+             "allowed, " + ("enable Clipboard, " if clipboard_png else "") +
+             "explicitly confirm the comparison, then Trust verified peer. Check "
              "the host tile appears and no destination has been selected yet.")
         baseline = android_meta()
         peer = baseline.get("Peers", {}).get(HOST_PEER, {})
@@ -292,6 +376,9 @@ def accepted(args):
                 "Android did not persist the expected verified peer and route")
         require(peer.get("permissions", {}).get("files") is True, "enable Files permission")
         require(not baseline.get("Inbox"), "start with a fresh Android inbox")
+        if clipboard_png:
+            require(peer.get("permissions", {}).get("clipboard") is True, "enable Clipboard permission")
+            clipboard_png_stage(adb, cli, android_meta, cleanup, root, prefix)
         step("Select the host tile. Tap Choose files to open the Android document picker, then "
              "Back without selecting. Verify no document count appears and Queue transfer "
              "is still disabled.")
@@ -369,6 +456,8 @@ def main():
     parser.add_argument("--daemon", type=Path, required=True)
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--adb", default="adb")
+    parser.add_argument("--clipboard-png", action="store_true",
+                        help="opt in to disposable Android PNG preview, cancel and SAF export smoke")
     parser.add_argument("--private-qr-generator", type=Path,
                         help="opt in to private PNG UI smoke using the repository synthetic fixture generator")
     try:
