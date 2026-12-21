@@ -189,7 +189,11 @@ func (m screen) onApplyCreateFinished(r applyCreateFinished) screen {
 	if r.ok {
 		return m.finishApplyCreate("Recipient confirmed creation. No existing file was replaced.")
 	}
-	return m.finishApplyCreate("Creation could not be confirmed. Check the destination before trying again.")
+	notice := "Creation could not be confirmed. Check the destination before trying again."
+	if id := m.syncDraft.applyCreate.ticket.ResultID(); id != "" {
+		notice += "\nResult ID: " + id + "\nUse sync --create-result with the exact paired recipient for a read-only check."
+	}
+	return m.finishApplyCreate(notice)
 }
 
 func (m screen) finishApplyCreate(notice string) screen {
@@ -205,12 +209,16 @@ func (m screen) applyCreateDetails() []string {
 	if d.phase == "apply-review" {
 		a := d.applyCreate
 		q := a.review
-		return []string{"Recipient: " + strconv.QuoteToASCII(q.Peer), "Fingerprint: " + q.Pin,
+		details := []string{"Recipient: " + strconv.QuoteToASCII(q.Peer), "Fingerprint: " + q.Pin,
 			"Receiving grant: " + strconv.QuoteToASCII(q.Grant), "Grant revision: " + q.Revision,
 			"One new file: " + strconv.QuoteToASCII(q.Name), fmt.Sprintf("Bytes: %d", q.Size), "SHA-256: " + q.Digest,
 			"Expires: " + a.ticket.Expires().UTC().Format(time.RFC3339),
 			"Uses these frozen bytes. Never replaces or deletes an existing file.",
 			"If interrupted, check the destination before trying again."}
+		if id := a.ticket.ResultID(); id != "" {
+			details = append(details, "Result ID: "+id, "Save this ID to look up an uncertain result without sending again.")
+		}
+		return details
 	}
 	p := d.peers[d.index]
 	return []string{"Recipient: " + strconv.QuoteToASCII(p.Name), "Fingerprint: " + p.Pin,

@@ -78,7 +78,7 @@ func TestSyncDraftMakesOnlyOnePinnedPreview(t *testing.T) {
 	}
 	answer := act()
 	done, _ := busy.Update(answer)
-	if requests.Load() != 1 || !strings.Contains(done.View(), "Create 1, update 1, unchanged 1.") || strings.Contains(done.View(), "private-rel") {
+	if requests.Load() != 1 || !strings.Contains(done.View(), "Create 1, update 1, unchanged 1.") || !strings.Contains(done.View(), "create | 19 bytes | \"private-rel\"") {
 		t.Fatal(done.View())
 	}
 	back, _ := done.Update(tea.KeyMsg{Type: tea.KeyEsc})
