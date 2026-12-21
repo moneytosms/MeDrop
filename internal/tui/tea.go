@@ -47,6 +47,7 @@ type screen struct {
 	revokeGrant        grantRevokeState
 	clipboardPolicy    clipboardPolicyViewState
 	clipboardPull      clipboardPullState
+	fileApproval       fileApproval
 	historySetting     clipboardHistorySettingState
 	deviceQuery        string
 	deviceSearch       bool
@@ -185,6 +186,8 @@ func (m screen) submit(route string, p any) (screen, tea.Cmd) {
 func (m screen) Init() tea.Cmd { return nil }
 func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch x := msg.(type) {
+	case fileApprovalReply:
+		return m.onFileApproval(x), nil
 	case grantRevokeReply:
 		return m.onGrantRevoke(x), nil
 	case receiverGrantReply:
@@ -272,6 +275,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.KeyMsg:
+		if m.mode == fileApprovalMode {
+			return m.fileApprovalKey(x)
+		}
 		if m.mode == grantRevokeMode {
 			return m.grantRevokeKey(x)
 		}
@@ -455,6 +461,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m.openGrantRevoke()
 			}
 		case "a":
+			if m.title == clipboardFileRequestsTitle {
+				return m.openFileApproval()
+			}
 			if m.title == syncReviewTitle {
 				return m.openReceiverGrant()
 			}
@@ -569,6 +578,9 @@ func (m screen) fit(s string) string {
 }
 
 func (m screen) View() string {
+	if m.mode == fileApprovalMode {
+		return m.fileApprovalView()
+	}
 	if m.mode == grantRevokeMode {
 		return m.grantRevokeView()
 	}
@@ -704,6 +716,7 @@ func (m screen) View() string {
 	}
 	line("")
 	if m.title == clipboardFileRequestsTitle {
+		line("a Review approval")
 		line("F Refresh  j/k Scroll  esc Back")
 		return w.String()
 	}

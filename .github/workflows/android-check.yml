@@ -32,6 +32,17 @@ jobs:
         with:
           go-version: '1.26.12'
           cache: false
+      - name: Check Android emulator-driver helpers on the host
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin="$(mktemp -d "${RUNNER_TEMP:?}/android-driver-host.XXXXXX")"
+          trap 'rm -rf -- "$bin"' EXIT
+          go build -buildvcs=false -o "$bin/share" ./cmd/share
+          go build -buildvcs=false -o "$bin/shared" ./cmd/shared
+          SMOKE_CLI="$bin/share" SMOKE_DAEMON="$bin/shared" PYTHONDONTWRITEBYTECODE=1 \
+            python3 -m unittest discover -v -s mobile/android -p 'test_smoke_emulator.py'
+
       - name: Select build toolchains
         shell: bash
         run: |
