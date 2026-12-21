@@ -106,6 +106,7 @@ type daemon struct {
 	pairingOffers           pairingOffers
 	remotePairing           remotePairingControl
 	clipboardOffer          *clipboardOffer
+	clipboardFileRequest    *clipboardFileRequest
 	clipboardAutoGeneration uint64
 	stdinMu                 sync.Mutex
 	outgoingSyncMu          sync.Mutex
@@ -282,6 +283,10 @@ func Run(ctx context.Context, dir, listen, name string) error {
 		return nil
 	}}
 	peer := &http.Server{BaseContext: func(net.Listener) context.Context { return ctx }, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == peerClipboardFileRequestPath {
+			d.receiveClipboardFileRequest(w, r)
+			return
+		}
 		if r.URL.Path == "/peer/v1/clipboard/pull" {
 			d.receiveClipboard(w, r)
 			return
@@ -413,6 +418,10 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 	}
 	if r.URL.Path == clipboardAutoPath {
 		d.controlClipboardAuto(w, r)
+		return
+	}
+	if r.URL.Path == clipboardFileRequestsPath {
+		d.controlClipboardFileRequests(w, r)
 		return
 	}
 	if r.URL.Path == clipboardHistoryPath || strings.HasPrefix(r.URL.Path, clipboardHistoryPath+"/") {
@@ -559,6 +568,7 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 			return
 		}
 		d.invalidateClipboardAutoLocked(oldClipboard)
+		d.clipboardFileRequestLocked(time.Now()) // Never revive a ticket after revocation or permission loss.
 		if r.URL.Path == "/v1/revoke" && exists {
 			if d.clipboardOffer != nil && d.clipboardOffer.pin == old.Fingerprint {
 				d.clearClipboardOffer()
