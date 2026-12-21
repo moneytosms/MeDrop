@@ -224,7 +224,10 @@ def main():
                                 upload, str(file)], check=True, timeout=35)
                 saved = list(browser_sink.iterdir())
                 assert len(saved) == 1 and saved[0].read_bytes() == payload
-            print("PASS: Chromium file picker input and HTTPS form delivered the exact payload")
+                used, meta = check(upload, 410, tls=tls, headers={"Accept": "text/html"})
+                assert b"Upload link already used" in used and b"<form" not in used
+                assert "text/html" in meta["Content-Type"] and meta["Cache-Control"] == "no-store"
+            print("PASS: Chromium HTTPS form saved exact bytes, showed a receipt, and closed the used link")
             downloads = root / "browser-downloads"
             downloads.mkdir()
             with launch(cli, "--listen", "127.0.0.1:0", "--cert", cert, "--key", key,
