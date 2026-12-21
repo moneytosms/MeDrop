@@ -24,6 +24,8 @@ let approveResult;
 const approvalArgs = [];
 let previewFixture = {format:'html',text:'<b>offered preview</b>'};
 let pngSaveFixture = {saved:false};
+let finishPNGReview;
+const reviewedPNGActions=[];
 let pngOfferFixture = null;
 const receiptA = "A".repeat(26), receiptB = "B".repeat(26), receiptC = "C".repeat(26);
 const syncActions = [];
@@ -83,6 +85,10 @@ window.go = { main: { App: {
   OfferClipboardPNG: async (...args) => { actions.push(['offer-clipboard-png', ...args]); return clone(pngOfferFixture); },
   PullClipboardPreview: async (...args) => { actions.push(['pull', ...args]); return clone(previewFixture); },
   SaveClipboardPNG: async (...args) => { actions.push(['save-clipboard-png', ...args]); return clone(pngSaveFixture); },
+  ReviewClipboardPNG: async (...args) => {reviewedPNGActions.push(['review',...args]);return await new Promise(resolve=>{finishPNGReview=resolve;});},
+  DiscardClipboardPNGReview: async (...args) => {reviewedPNGActions.push(['discard',...args]);},
+  SaveReviewedClipboardPNG: async (...args) => {reviewedPNGActions.push(['save',...args]);return true;},
+
   StartPairingOffer: async () => {
     pairingOfferCalls.push(['start']);
     return {id:'pair-offer-test', code:'ABCDE-FG234', offer_card:'deviceshare://pair?v=2&code=ABCDE-FG234',
@@ -424,6 +430,27 @@ addEventListener('load', async () => {
     await click(pngButton);
     await waitFor(()=>document.body.innerText.includes('Offered PNG saved.'), 'PNG save acknowledgement');
     if (clipboardReads!==readsBeforeTyped || actions.slice(actionsBeforeTyped+2).some(x=>x[0]!=='save-clipboard-png')) throw Error('PNG save read, opened or copied content');
+    const pngSummary=await waitFor(()=>[...document.querySelectorAll('summary')].find(x=>x.textContent==='Review offered PNG before saving'),'PNG review panel');
+    pngSummary.click();
+    await waitFor(()=>document.body.innerText.includes('Pulling consumes the one-time offer') &&
+      document.body.innerText.includes('Normal clipboard history settings still apply.'),'one-time pull and history disclosure');
+    await click('Pull and review offered PNG');
+    await waitFor(()=>typeof finishPNGReview==='function','explicit PNG review');
+    const pngReviewKey='local-png-review';
+    if(JSON.stringify(reviewedPNGActions)!==JSON.stringify([['review','Right','b'.repeat(64)]])) throw Error('wrong review scope or implicit save');
+    finishPNGReview({key:pngReviewKey,width:2,height:3,size:74,expires:new Date(Date.now()+30000).toISOString()});
+    await waitFor(()=>document.body.innerText.includes('Verified PNG: 2 × 3 px, 74 bytes. No export file has been saved.'),'metadata only');
+    if(reviewedPNGActions.length!==1 || document.body.innerText.includes(pngReviewKey))throw Error('implicit save or opaque key rendered');
+    await click('Save verified PNG…');
+    await waitFor(()=>document.body.innerText.includes('Verified PNG saved.'),'separate verified save');
+    if(JSON.stringify(reviewedPNGActions.slice(0,2))!==JSON.stringify([['review','Right','b'.repeat(64)],['save',pngReviewKey]]) || clipboardReads!==readsBeforeTyped)throw Error('unexpected save request or clipboard read');
+    finishPNGReview=undefined;
+    await click('Pull and review offered PNG');
+    await waitFor(()=>typeof finishPNGReview==='function','delayed review');
+    pngSummary.click();
+    await waitFor(()=>![...document.querySelectorAll('button')].some(x=>x.textContent==='Pull and review offered PNG'),'PNG review panel closed');
+    finishPNGReview({key:'late-review',width:2,height:3,size:74,expires:new Date(Date.now()+30000).toISOString()});
+    await waitFor(()=>reviewedPNGActions.some(x=>x[0]==='discard'&&x[1]==='late-review'),'closed review discarded');
     await click('Choose an existing PNG to offer');
     if (JSON.stringify(actions.at(-1)) !== JSON.stringify(['offer-clipboard-png','Right','b'.repeat(64)])) throw Error('PNG offer bridge received more than the pinned peer');
     if (document.body.innerText.includes('One-time PNG offer created')) throw Error('cancelled native PNG offer claimed success');

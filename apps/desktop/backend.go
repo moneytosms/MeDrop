@@ -27,10 +27,27 @@ import (
 	"unicode/utf8"
 )
 
+type ClipboardPNGReview struct {
+	Key     string    `json:"key"`
+	Width   int       `json:"width"`
+	Height  int       `json:"height"`
+	Size    int       `json:"size"`
+	Expires time.Time `json:"expires"`
+}
+
+type stagedPNGReview struct {
+	summary   ClipboardPNGReview
+	peer, pin string
+	payload   []byte
+	timer     *time.Timer
+}
+
 type App struct {
 	daemon          string
 	startMu         sync.Mutex
 	approvalMu      sync.Mutex
+	pngReviewMu     sync.Mutex
+	pngReview       *stagedPNGReview
 	pngSaveMu       sync.Mutex
 	pngOfferMu      sync.Mutex
 	historyMu       sync.Mutex

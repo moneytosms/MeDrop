@@ -1,6 +1,7 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import './style.css';
+import {ClipboardPNGReviewPanel,type PNGReviewAPI} from './clipboard-png-review';
 import {PairCamera} from './pair-camera';
 import {PairOffer, type PairingOffer} from './pair-offer';
 import {PrivatePair, type PrivatePairAPI} from './private-pair';
@@ -33,7 +34,7 @@ type Diagnostics = {
  os:string,arch:string,status:DaemonStatus,peers:DiagnosticPeer[],optional_tools:Record<string,boolean>;
 };
 type AutostartStatus = {supported:boolean,installed:boolean,path:string,platform:string,message:string};
-type Backend = PrivatePairAPI & FileRequestAPI & {
+type Backend = PrivatePairAPI & FileRequestAPI & PNGReviewAPI & {
  ClipboardHistory():Promise<ClipboardHistoryView>;
  ClearClipboardHistory():Promise<ClipboardHistoryClear>;
  RemoveClipboardHistoryEntry(key:string):Promise<ClipboardHistoryRemoval>;
@@ -508,6 +509,7 @@ function App(){
  const [offerFormat,setOfferFormat]=useState<OfferFormat>('text');
  const [data,setData]=useState<Snapshot>();const [connectionError,setConnectionError]=useState('');
  const [actionError,setActionError]=useState('');const [announcement,setAnnouncement]=useState('');
+ const [clipboardOpen,setClipboardOpen]=useState(false);
  const [selected,setSelected]=useState('');const [selectedPin,setSelectedPin]=useState('');const [filter,setFilter]=useState('');const search=useRef<HTMLInputElement>(null);const [paths,setPaths]=useState<string[]>([]);
  const [message,setMessage]=useState('');const [compose,setCompose]=useState<'files'|'text'|'clipboard'>('files');
  const [panel,setPanel]=useState<'inbox'|'queue'>('queue');const [showPair,setShowPair]=useState(false);
@@ -666,7 +668,7 @@ function App(){
     {peers.length>0&&visiblePeers.length===0&&<p className="muted">No matching devices.</p>}{peers.length===0&&<p className="muted">No trusted devices yet. Pair one to start sharing.</p>}</fieldset><p className="device-note">Trust is saved. Reachability is checked when you send.</p></div>
     {book&&Object.keys(book.groups).length>0&&<details className="permission-panel"><summary>Saved device groups</summary><ul>{Object.entries(book.groups).map(([group,names])=><li key={group}>{group}: {names.join(', ')}</li>)}</ul><p className="muted">Listing a group does not send anything.</p></details>}
     {peer&&book&&<button disabled={busy||!!connectionError} onClick={()=>void act(async()=>{await bridge().SetFavorite(peer.name,peer.fingerprint,!favorites.includes(peer.name));setAnnouncement('Favorite updated.');})}>{favorites.includes(peer.name)?'Remove favorite':'Add favorite'}</button>}
-    {peer&&<details className="permission-panel"><summary>One-time clipboard sharing</summary>
+    {peer&&<details className="permission-panel" onToggle={e=>setClipboardOpen(e.currentTarget.open)}><summary>One-time clipboard sharing</summary>
     <p className="muted">Text offers use only what is already in the Clipboard composer. The selected device can retrieve it once for a short time. URLs and HTML stay as text in the preview. Copy is optional.</p>
     <label className="muted">Offer format <select aria-label="Offer format" value={offerFormat} disabled={busy||!!connectionError}
       onChange={e=>setOfferFormat(e.target.value as OfferFormat)}>
@@ -701,6 +703,7 @@ function App(){
         setAnnouncement('This offer contained text. Nothing was saved.');
       }
     })}>Choose where to save offered PNG</button>
+    {clipboardOpen&&<ClipboardPNGReviewPanel key={peer.name+":"+peer.fingerprint} api={bridge} peer={peer.name} pin={peer.fingerprint} busy={busy||!!connectionError}/>}
     {pulled?.peer===peer.name&&pulled.pin===peer.fingerprint&&<>
       <p className="muted">{offerFormatName[pulled.format]} preview</p>
       <pre className="inbox-preview">{pulled.text}</pre>
