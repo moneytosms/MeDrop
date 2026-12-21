@@ -45,6 +45,7 @@ type screen struct {
 	syncDraft          syncDraft
 	receiverGrant      receiverGrantDraft
 	clipboardPolicy    clipboardPolicyViewState
+	clipboardPull      clipboardPullState
 	deviceQuery        string
 	deviceSearch       bool
 	width, height      int
@@ -193,6 +194,8 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case syncPauseReply:
 		return m.onSyncPause(x), nil
+	case clipboardPullReply:
+		return m.onClipboardPull(x), nil
 	case clipboardPolicyReply:
 		if m.mode == clipboardPolicyMode && m.request == x.id {
 			m.clipboardPolicy = clipboardPolicyViewState{status: x.status, notice: x.notice}
@@ -263,6 +266,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.KeyMsg:
+		if m.mode == clipboardPullMode {
+			return m.clipboardPullKey(x)
+		}
 		if m.mode == syncGrantMode {
 			return m.receiverGrantKey(x)
 		}
@@ -481,6 +487,8 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.loadClipboardHistory()
 		case "C":
 			return m.loadClipboardPolicy(false)
+		case "L":
+			return m.openClipboardPull()
 		case "J":
 			return m.loadTransferHistory()
 		case "down", "j":
@@ -539,6 +547,9 @@ func (m screen) fit(s string) string {
 }
 
 func (m screen) View() string {
+	if m.mode == clipboardPullMode {
+		return m.clipboardPullView()
+	}
 	if m.mode == syncGrantMode {
 		return m.receiverGrantView()
 	}
@@ -692,6 +703,7 @@ func (m screen) View() string {
 	line("P Pair  T Trust  Q Queue actions  I Inbox details")
 	line("n Networks  S Settings  g Sync overview  s Status")
 	line("H Clipboard history  C Clipboard policy")
+	line("L Receive a clipboard offer")
 	line("J Recent transfers")
 	line("j/k Scroll  x Quit")
 	return w.String()
