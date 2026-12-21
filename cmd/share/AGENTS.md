@@ -36,3 +36,13 @@ share sync --peer receiver --grant project --gitignore --delete --preserve-times
 Review the dry run before removing `--dry-run`. Receiver-side approval is
 still enforced by the daemon; sender flags alone cannot delete files. Local
 sync and SCP/Rsync compatibility retain their existing options.
+
+To check one regular file directly below a source folder without sending it:
+
+```sh
+share sync --review-create NAME --peer ALIAS --fingerprint FULL_PIN --grant GRANT SOURCE_DIR
+```
+
+This checks destination absence at one point in time. It neither verifies
+source bytes nor reserves the destination, and it is not approval to apply.
+Do not combine it with write, metadata-preservation or dry-run flags.

@@ -232,8 +232,11 @@ func run(ctx context.Context, args []string) error {
 		hidden := opts.Bool("include-hidden", false, "include hidden paths (native sync)")
 		ignore := opts.String("ignore-file", "", "plain exclude globs file (native sync)")
 		var tune nativeSyncOptions
+		var reviewCreate, reviewPin string
 		if cmd == "sync" {
 			tune.addFlags(opts)
+			opts.StringVar(&reviewCreate, "review-create", "", "check one root-level name without sending a file")
+			opts.StringVar(&reviewPin, "fingerprint", "", "full paired recipient fingerprint for --review-create")
 		}
 		excludes := []string{}
 		opts.Func("exclude", "exclude a matching path (repeatable; native sync)", func(x string) error { excludes = append(excludes, x); return nil })
@@ -244,6 +247,10 @@ func run(ctx context.Context, args []string) error {
 			return e
 		}
 		xy := opts.Args()
+		if consumed, err := maybeSyncCreateReview(ctx, *state, *machine, opts, xy,
+			*peer, *grant, reviewCreate, reviewPin, os.Stdout); consumed {
+			return err
+		}
 		if *peer != "" || *grant != "" {
 			if cmd != "sync" || *peer == "" || *grant == "" || len(xy) != 1 || *hidden {
 				return errors.New("usage: sync --peer NAME --grant GRANT [--dry-run] [--gitignore] [--delete] [--preserve-times] [--preserve-permissions] [--ignore-file FILE] [--exclude GLOB] SOURCE")
