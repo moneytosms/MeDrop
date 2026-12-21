@@ -129,6 +129,9 @@ func (m screen) syncPreviewHeight() int {
 	if m.previewCanPick() && m.applyCreateFits() {
 		height--
 	}
+	if m.previewCanBatch() {
+		height--
+	}
 	return max(0, height)
 }
 
@@ -176,6 +179,9 @@ func (m screen) syncPreviewView() string {
 		line("p Pick a new file")
 	}
 	if m.height != 1 {
+		if m.previewCanBatch() {
+			line("B Pick multiple new files")
+		}
 		line("esc Back")
 	}
 	return b.String()

@@ -35,6 +35,7 @@ type syncDraft struct {
 	previewLines                 []string
 	previewPage                  int
 	previewPickIndex             int
+	batch                        previewBatch
 	previewCandidates            []syncPreviewCandidate
 	previewSource                string
 	peers                        []syncDraftPeer
@@ -116,9 +117,17 @@ func (m screen) onSyncDraft(r syncDraftResult) screen {
 }
 
 func (m screen) syncDraftKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.syncDraft.phase == "batch-applying" && !key.Paste &&
+		(key.Type == tea.KeyCtrlC || key.Type == tea.KeyEsc) {
+		return m.stopPreviewBatch(), nil
+	}
 	if key.String() == "ctrl+c" {
 		m.endApplyCreate()
+		m.endPreviewBatch()
 		return m, tea.Quit
+	}
+	if strings.HasPrefix(m.syncDraft.phase, "batch-") {
+		return m.previewBatchKey(key)
 	}
 	if key.String() == "esc" {
 		if m.syncDraft.phase == "preview-pick" && !key.Paste {
@@ -194,6 +203,10 @@ func (m screen) syncDraftKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "preview-pick":
 		return m.syncPreviewPickKey(key), nil
 	case "result":
+		if !key.Paste && key.Type == tea.KeyRunes && string(key.Runes) == "B" && m.previewCanBatch() {
+			d.phase, d.batch = "batch-pick", previewBatch{}
+			return m, nil
+		}
 		if !key.Paste && key.Type == tea.KeyRunes && string(key.Runes) == "p" && m.previewCanPick() && m.applyCreateFits() {
 			m.syncDraft.phase, m.syncDraft.previewPickIndex = "preview-pick", 0
 			return m, nil
@@ -217,6 +230,9 @@ func (m screen) syncDraftView() string {
 	d := m.syncDraft
 	if d.oneCreate {
 		return m.oneCreateView()
+	}
+	if strings.HasPrefix(d.phase, "batch-") {
+		return m.previewBatchView()
 	}
 	if d.phase == "preview-pick" {
 		return m.syncPreviewPickView()

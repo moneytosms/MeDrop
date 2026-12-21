@@ -198,6 +198,12 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onApplyCreateExpired(x), nil
 	case applyCreateFinished:
 		return m.onApplyCreateFinished(x), nil
+	case previewBatchPrepared:
+		return m.onPreviewBatchPrepared(x)
+	case previewBatchFinished:
+		return m.onPreviewBatchFinished(x), nil
+	case previewBatchExpired:
+		return m.onPreviewBatchExpired(x), nil
 	case syncDraftResult:
 		return m.onSyncDraft(x), nil
 	case clipboardHistorySettingReply:
@@ -219,6 +225,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		if d := m.syncDraft.applyCreate; d != nil && (m.width != x.Width || m.height != x.Height) {
 			m.syncDraft.createPage = 0
+		}
+		if m.width != x.Width || m.height != x.Height {
+			m.syncDraft.batch.page = 0
 		}
 		m.width, m.height = x.Width, x.Height
 		if m.mode == syncDraftMode && len(m.syncDraft.previewLines) > 0 {
