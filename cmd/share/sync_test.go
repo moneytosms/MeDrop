@@ -13,9 +13,8 @@ import (
 
 func TestRemoteSyncContracts(t *testing.T) {
 	state, source := t.TempDir(), t.TempDir()
-	seen := 0
+	requests := make(chan map[string]any, 4)
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		seen++
 		if r.Method != "POST" || r.Header.Get("Authorization") != "Bearer test-token" {
 			t.Error("expected authenticated post")
 		}
@@ -38,6 +37,7 @@ func TestRemoteSyncContracts(t *testing.T) {
 		default:
 			t.Errorf("wrong route %s", r.URL.Path)
 		}
+		requests <- body
 		w.Write([]byte("{}"))
 	}))
 	defer s.Close()
@@ -46,13 +46,50 @@ func TestRemoteSyncContracts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, a := range [][]string{{"sync", "--peer", "workstation", "--grant", "docs", "--dry-run", source}, {"sync-grants", "add", "docs", "workstation", source}} {
-		if err := run(context.Background(), append([]string{"--state", state}, a...)); err != nil {
+	opts := []struct {
+		args []string
+		want []string
+	}{
+		{[]string{"sync", "--peer", "workstation", "--grant", "docs", "--dry-run", source}, nil},
+		{[]string{"sync-grants", "add", "docs", "workstation", source}, nil},
+		{[]string{"sync", "--peer", "workstation", "--grant", "docs", "--dry-run", "--gitignore", "--delete", "--preserve-times", "--preserve-permissions", source}, []string{"gitignore", "delete", "preserve_times", "preserve_mode"}},
+		{[]string{"sync-grants", "add", "--allow-delete", "--allow-metadata", "docs", "workstation", source}, []string{"allow_delete", "allow_metadata"}},
+	}
+	for _, opt := range opts {
+		if err := run(context.Background(), append([]string{"--state", state}, opt.args...)); err != nil {
 			t.Fatal(err)
 		}
+		var body map[string]any
+		select {
+		case body = <-requests:
+		default:
+			t.Fatal("no daemon request")
+		}
+		want := map[string]bool{}
+		for _, key := range opt.want {
+			want[key] = true
+		}
+		for _, key := range []string{"gitignore", "delete", "preserve_times", "preserve_mode", "allow_delete", "allow_metadata"} {
+			if value, set := body[key]; set != want[key] || (set && value != true) {
+				t.Errorf("%v: unexpected %s in %v", opt.args, key, body)
+			}
+		}
 	}
-	if seen != 2 {
-		t.Fatalf("wrong request count: %d", seen)
+	for _, args := range [][]string{
+		{"sync", "--delete", source, source},
+		{"scp", "--delete", source, "host:out"},
+		{"rsync", "--preserve-times", source, "host:out"},
+		{"sync", "--peer", "workstation", "--grant", "docs", "--include-hidden", source},
+		{"sync-grants", "add", "--allow-delete", "docs", "workstation"},
+	} {
+		if err := run(context.Background(), append([]string{"--state", state}, args...)); err == nil {
+			t.Errorf("accepted invalid arguments %v", args)
+		}
+	}
+	select {
+	case body := <-requests:
+		t.Errorf("invalid arguments reached daemon: %v", body)
+	default:
 	}
 }
 

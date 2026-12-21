@@ -8,18 +8,44 @@ import (
 
 const commands = "status devices peers peer-book discover inbox queue pair revoke send send-group text url clip stop tui share sync sync-grants watch scp rsync doctor version completion"
 
+const nativeSyncFlags = "--dry-run --peer --grant --include-hidden --ignore-file --exclude --gitignore --delete --preserve-times --preserve-permissions"
+const syncGrantFlags = "--allow-delete --allow-metadata"
+
 func complete(shell string) error {
 	switch shell {
 	case "bash":
-		fmt.Printf("complete -o bashdefault -o default -W '%s --state --json --help' share\n", commands)
+		fmt.Printf(`_device_share_complete() {
+  local current="${COMP_WORDS[COMP_CWORD]}" word options='%s --state --json --help'
+  local skip_next=
+  (( COMP_CWORD > 0 )) || return
+  for word in "${COMP_WORDS[@]:1:COMP_CWORD-1}"; do
+    if [[ -n "$skip_next" ]]; then skip_next=; continue; fi
+    case "$word" in
+      --state|-state) skip_next=1 ;;
+      -*) ;;
+      sync) options='%s'; break ;;
+      sync-grants) options='add revoke %s'; break ;;
+      *) return ;;
+    esac
+  done
+  COMPREPLY=($(compgen -W "$options" -- "$current"))
+}
+complete -o bashdefault -o default -F _device_share_complete share
+`, commands, nativeSyncFlags, syncGrantFlags)
 	case "zsh":
-		fmt.Printf("#compdef share\n_arguments '1:command:(%s)' '*:file:_files'\n", commands)
+		fmt.Printf("#compdef share\n_arguments '1:command:(%s)' '*::argument:->arguments'\n", commands)
+		fmt.Printf("if [[ $state == arguments ]]; then\n  case $words[1] in\n    sync) compadd -- %s; _files ;;\n    sync-grants) compadd -- add revoke %s; _files ;;\n    *) _files ;;\n  esac\nfi\n", nativeSyncFlags, syncGrantFlags)
 	case "fish":
 		for _, c := range strings.Fields(commands) {
 			fmt.Printf("complete -c share -n '__fish_use_subcommand' -a %s\n", c)
 		}
 		fmt.Println("complete -c share -l state -r")
 		fmt.Println("complete -c share -l json")
+		for _, entry := range []struct{ command, flags string }{{"sync", nativeSyncFlags}, {"sync-grants", syncGrantFlags}} {
+			for _, flag := range strings.Fields(entry.flags) {
+				fmt.Printf("complete -c share -n '__fish_seen_subcommand_from %s' -l %s\n", entry.command, strings.TrimPrefix(flag, "--"))
+			}
+		}
 	default:
 		return errors.New("unsupported shell: use bash, zsh, or fish")
 	}

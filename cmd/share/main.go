@@ -195,15 +195,18 @@ func run(ctx context.Context, args []string) error {
 			break
 		}
 		if len(a) != 1 {
-			if len(a) != 5 || a[1] != "add" {
-				return errors.New("usage: sync-grants [add NAME PEER LOCAL_ROOT | revoke NAME]")
+			if a[1] != "add" {
+				return errors.New("usage: sync-grants [add [--allow-delete] [--allow-metadata] NAME PEER LOCAL_ROOT | revoke NAME]")
 			}
-			abs, e := filepath.Abs(a[4])
+			grant, e := parseSyncGrant(a[2:])
 			if e != nil {
 				return e
 			}
+			if grant == nil { // --help
+				return nil
+			}
 			m = "POST"
-			p = map[string]string{"name": a[2], "peer": a[3], "root": abs}
+			p = grant
 		}
 	case "sync", "rsync", "scp":
 		opts := flag.NewFlagSet(cmd, flag.ContinueOnError)
@@ -212,15 +215,22 @@ func run(ctx context.Context, args []string) error {
 		grant := opts.String("grant", "", "preapproved grant on destination (native sync)")
 		hidden := opts.Bool("include-hidden", false, "include hidden paths (native sync)")
 		ignore := opts.String("ignore-file", "", "plain exclude globs file (native sync)")
+		var tune nativeSyncOptions
+		if cmd == "sync" {
+			tune.addFlags(opts)
+		}
 		excludes := []string{}
 		opts.Func("exclude", "exclude a matching path (repeatable; native sync)", func(x string) error { excludes = append(excludes, x); return nil })
 		if e := opts.Parse(a[1:]); e != nil {
+			if e == flag.ErrHelp {
+				return nil
+			}
 			return e
 		}
 		xy := opts.Args()
 		if *peer != "" || *grant != "" {
 			if cmd != "sync" || *peer == "" || *grant == "" || len(xy) != 1 || *hidden {
-				return errors.New("usage: sync --peer NAME --grant GRANT [--dry-run] [--ignore-file FILE] [--exclude GLOB] SOURCE")
+				return errors.New("usage: sync --peer NAME --grant GRANT [--dry-run] [--gitignore] [--delete] [--preserve-times] [--preserve-permissions] [--ignore-file FILE] [--exclude GLOB] SOURCE")
 			}
 			abs, e := filepath.Abs(xy[0])
 			if e != nil {
@@ -232,11 +242,15 @@ func run(ctx context.Context, args []string) error {
 			}
 			m = "POST"
 			request := map[string]any{"peer": *peer, "grant": *grant, "source": abs, "dry_run": *dry}
+			tune.apply(request)
 			if len(excludes) != 0 {
 				request["exclude"] = excludes
 			}
 			p = request
 			break
+		}
+		if tune != (nativeSyncOptions{}) {
+			return errors.New("gitignore, delete and preserve options require native sync with --peer and --grant")
 		}
 		if len(xy) != 2 {
 			return errors.New("usage: sync|rsync|scp [--dry-run] SOURCE DESTINATION")
