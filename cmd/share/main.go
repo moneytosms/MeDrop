@@ -78,16 +78,7 @@ func run(ctx context.Context, args []string) error {
 		if len(a) != 1 {
 			return errors.New("usage: doctor")
 		}
-		diagnosticCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		defer cancel()
-		_, statusErr := client.Call(diagnosticCtx, *state, "GET", "status", nil)
-		support := map[string]bool{}
-		for _, tool := range []string{"scp", "rsync", "wl-paste", "xclip", "pbpaste", "powershell.exe"} {
-			_, err := exec.LookPath(tool)
-			support[tool] = err == nil
-		}
-		return json.NewEncoder(os.Stdout).Encode(map[string]any{"state_dir": *state, "daemon_reachable": statusErr == nil, "optional_tools": support, "os": runtime.GOOS, "arch": runtime.GOARCH})
-
+		return doctor(ctx, *state, os.Stdout)
 	case "discover":
 		if len(a) != 1 {
 			return errors.New("usage: discover")
