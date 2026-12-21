@@ -36,7 +36,10 @@ func TestSyncCreateResultLostReplyAndRestart(t *testing.T) {
 		t.Skipf("requires anonymous link publication: %v", err)
 	}
 
-	sender, receiver := startDaemonPair(t)
+	sender, _ := startCreateResultTestDaemon(t, t.TempDir(), "A")
+	receiver, stopReceiver := startCreateResultTestDaemon(t, t.TempDir(), "B")
+	post(t, sender, "/v1/peers", receiver.status, http.StatusOK)
+	post(t, receiver, "/v1/peers", sender.status, http.StatusOK)
 	dst := canonicalTempDir(t)
 	grant := addGrant(t, receiver, SyncGrant{Name: "result-grant", Peer: "A", Root: dst})
 	cert, err := identity(sender.dir)
@@ -120,48 +123,8 @@ func TestSyncCreateResultLostReplyAndRestart(t *testing.T) {
 	if _, err := dropReply.Do(r); err == nil {
 		t.Fatal("caller falsely received a response")
 	}
-	code, _ := callControl(receiver, http.MethodPost, "/v1/stop", nil)
-	if code != http.StatusOK {
-		t.Fatalf("stop got %d", code)
-	}
-	until := time.Now().Add(5 * time.Second)
-	for {
-		if _, err := os.Stat(filepath.Join(receiver.dir, "control.addr")); os.IsNotExist(err) {
-			break
-		}
-		if !time.Now().Before(until) {
-			t.Fatal("old receiver did not stop")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- Run(ctx, receiver.dir, "127.0.0.1:0", "B") }()
-	t.Cleanup(func() {
-		cancel()
-		select {
-		case err := <-done:
-			if err != nil {
-				t.Errorf("restarted receiver: %v", err)
-			}
-		case <-time.After(5 * time.Second):
-			t.Error("restarted receiver failed to stop")
-		}
-	})
-	until = time.Now().Add(5 * time.Second)
-	for {
-		addr, errA := os.ReadFile(filepath.Join(receiver.dir, "control.addr"))
-		access, errB := os.ReadFile(filepath.Join(receiver.dir, "control.token"))
-		if errA == nil && errB == nil {
-			receiver.addr, receiver.token = string(addr), string(access)
-			break
-		}
-		if !time.Now().Before(until) {
-			t.Fatal("restarted receiver control unavailable")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	receiver.status = getStatus(t, receiver)
+	stopReceiver() // Wait for Run's deferred SQLite close and state unlock.
+	receiver, _ = startCreateResultTestDaemon(t, receiver.dir, "B")
 	lookup(id, "confirmed_created")
 	lookup(neverApplied, "unknown")
 	r = req(http.MethodPut, peerSyncApplyCreatePath, data)
@@ -177,4 +140,54 @@ func TestSyncCreateResultLostReplyAndRestart(t *testing.T) {
 	lookup(id, "confirmed_created") // historical outcome only, not current presence
 	addGrant(t, receiver, SyncGrant{Name: grant.Name, Peer: grant.Peer, Root: canonicalTempDir(t)})
 	lookup(id, "unknown") // an old revision cannot disclose stored results
+}
+
+// Unlike waiting for a control file to disappear, Run returning also proves
+// that the daemon has released its state lock before a restart.
+func startCreateResultTestDaemon(t *testing.T, dir, name string) (*testDaemon, func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	var stoppedErr error
+	go func() {
+		defer close(done)
+		stoppedErr = Run(ctx, dir, "127.0.0.1:0", name)
+	}()
+	var stopped bool
+	stop := func() {
+		t.Helper()
+		if stopped {
+			return
+		}
+		stopped = true
+		cancel()
+		select {
+		case <-done:
+			if stoppedErr != nil {
+				t.Errorf("daemon failed: %v", stoppedErr)
+			}
+		case <-time.After(8 * time.Second):
+			t.Fatal("daemon did not stop")
+		}
+	}
+	t.Cleanup(stop)
+	until := time.After(6 * time.Second)
+	ticks := time.NewTicker(10 * time.Millisecond)
+	defer ticks.Stop()
+	for {
+		addr, errA := os.ReadFile(filepath.Join(dir, "control.addr"))
+		access, errB := os.ReadFile(filepath.Join(dir, "control.token"))
+		if errA == nil && errB == nil {
+			d := &testDaemon{dir: dir, addr: string(addr), token: string(access)}
+			d.status = getStatus(t, d)
+			return d, stop
+		}
+		select {
+		case <-done:
+			t.Fatalf("daemon exited before control was ready: %v", stoppedErr)
+		case <-until:
+			t.Fatal("daemon did not publish control state")
+		case <-ticks.C:
+		}
+	}
 }
