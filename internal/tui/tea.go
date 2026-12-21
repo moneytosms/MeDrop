@@ -49,6 +49,7 @@ type screen struct {
 	clipboardPull      clipboardPullState
 	fileApproval       fileApproval
 	historySetting     clipboardHistorySettingState
+	retention          retentionState
 	deviceQuery        string
 	deviceSearch       bool
 	width, height      int
@@ -206,6 +207,8 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onPreviewBatchExpired(x), nil
 	case syncDraftResult:
 		return m.onSyncDraft(x), nil
+	case retentionReply:
+		return m.onHistoryRetention(x), nil
 	case clipboardHistorySettingReply:
 		return m.onHistorySetting(x), nil
 	case clipboardHistoryCleared:
@@ -304,6 +307,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.mode == clipboardPullMode {
 			return m.clipboardPullKey(x)
+		}
+		if m.mode == retentionMode {
+			return m.historyRetentionKey(x)
 		}
 		if m.mode == clipboardHistorySettingMode {
 			return m.historySettingKey(x)
@@ -543,6 +549,10 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.mode = clipboardHistoryConfirm
 				return m, nil
 			}
+		case "e":
+			if m.title == clipboardHistoryTitle && !x.Paste {
+				return m.openHistoryRetention()
+			}
 		case "o":
 			if m.title == clipboardHistoryTitle {
 				return m.openHistorySetting()
@@ -621,6 +631,9 @@ func (m screen) View() string {
 	}
 	if m.mode == clipboardPullMode {
 		return m.clipboardPullView()
+	}
+	if m.mode == retentionMode {
+		return m.historyRetentionView()
 	}
 	if m.mode == clipboardHistorySettingMode {
 		return m.historySettingView()
@@ -761,6 +774,7 @@ func (m screen) View() string {
 	}
 	if m.title == clipboardHistoryTitle {
 		line("o Change history setting")
+		line("e Edit history retention")
 		line("c Clear stored history")
 		line("H Refresh  j/k Scroll  esc Back")
 		return w.String()
