@@ -13,6 +13,9 @@ const commands = "status devices peers trust peer-book transfers discover inbox 
 const nativeSyncFlags = "--dry-run --peer --grant --include-hidden --ignore-file --exclude --gitignore --delete --preserve-times --preserve-permissions"
 const syncGrantFlags = "--allow-delete --allow-metadata"
 const clipboardAutoActions = "status pause resume clear select"
+const clipboardActions = "push offer offer-png offer-file-ref cancel pull request-file requests history auto"
+const clipboardRequestActions = "list dismiss send"
+const clipboardFormats = "text html url"
 const privatePairingActions = "start redeem status cancel"
 const browserShareFlags = "--text --url --listen --cert --key --qr --download-limit --upload-dir"
 
@@ -36,11 +39,18 @@ func writeCompletion(out io.Writer, shell string) error {
       daemon) options='start stop status'; break ;;
       history) options='list delete clear'; break ;;
       clip)
-        options='push offer offer-png cancel pull history auto'
+        options='%s'
         if (( COMP_CWORD > i+1 )); then
           case "${COMP_WORDS[i+1]}" in
             auto) options='%s' ;;
             history) options='list delete clear' ;;
+            requests) options=; (( COMP_CWORD == i+2 )) && options='%s' ;;
+            offer)
+              options=
+              if (( COMP_CWORD == i+3 )); then options='--format'
+              elif (( COMP_CWORD == i+4 )) && [[ "${COMP_WORDS[i+3]}" == --format ]]; then options='%s'
+              fi ;;
+            pull) options=; (( COMP_CWORD == i+3 )) && options='--allow-file-ref --save-png' ;;
             *) options= ;;
           esac
         fi
@@ -71,10 +81,10 @@ func writeCompletion(out io.Writer, shell string) error {
   COMPREPLY=($(compgen -W "$options" -- "$current"))
 }
 complete -o bashdefault -o default -F _device_share_complete share
-`, commands, clipboardAutoActions, privatePairingActions, browserShareFlags, nativeSyncFlags, syncGrantFlags, trustActions)
+`, commands, clipboardActions, clipboardAutoActions, clipboardRequestActions, clipboardFormats, privatePairingActions, browserShareFlags, nativeSyncFlags, syncGrantFlags, trustActions)
 	case "zsh":
 		fmt.Fprintf(out, "#compdef share\n_arguments '1:command:(%s)' '*::argument:->arguments'\n", commands)
-		fmt.Fprintf(out, "if [[ $state == arguments ]]; then\n  case $words[1] in\n    daemon) compadd -- start stop status ;;\n    history) compadd -- list delete clear ;;\n    clip)\n      case $words[2] in\n        auto) compadd -- %s ;;\n        history) compadd -- list delete clear ;;\n        *) compadd -- push offer offer-png cancel pull history auto ;;\n      esac ;;\n    pair)\n      case $words[2]:$words[3] in\n        remote:) compadd -- %s ;;\n        remote:start|remote:redeem) compadd -- --allow-private ;;\n        :) compadd -- remote ;;\n      esac ;;\n    share) compadd -- %s; _files ;;\n    receive) compadd -- inbox read save accept ;;\n    transfers) compadd -- list cancel retry pause resume discard prioritize expire --peer --status ;;\n    config) compadd -- show get set ;;\n    sync) compadd -- %s; _files ;;\n    sync-grants) compadd -- add revoke %s; _files ;;\n    trust) compadd -- %s ;;\n    *) _files ;;\n  esac\nfi\n", clipboardAutoActions, privatePairingActions, browserShareFlags, nativeSyncFlags, syncGrantFlags, trustActions)
+		fmt.Fprintf(out, "if [[ $state == arguments ]]; then\n  case $words[1] in\n    daemon) compadd -- start stop status ;;\n    history) compadd -- list delete clear ;;\n    clip)\n      case $words[2] in\n        auto) compadd -- %s ;;\n        history) compadd -- list delete clear ;;\n        requests) (( CURRENT == 3 )) && compadd -- %s ;;\n        offer)\n          if (( CURRENT == 4 )); then compadd -- --format\n          elif (( CURRENT == 5 )) && [[ $words[4] == --format ]]; then compadd -- %s\n          fi ;;\n        pull) (( CURRENT == 4 )) && compadd -- --allow-file-ref --save-png ;;\n        *) (( CURRENT == 2 )) && compadd -- %s ;;\n      esac ;;\n    pair)\n      case $words[2]:$words[3] in\n        remote:) compadd -- %s ;;\n        remote:start|remote:redeem) compadd -- --allow-private ;;\n        :) compadd -- remote ;;\n      esac ;;\n    share) compadd -- %s; _files ;;\n    receive) compadd -- inbox read save accept ;;\n    transfers) compadd -- list cancel retry pause resume discard prioritize expire --peer --status ;;\n    config) compadd -- show get set ;;\n    sync) compadd -- %s; _files ;;\n    sync-grants) compadd -- add revoke %s; _files ;;\n    trust) compadd -- %s ;;\n    *) _files ;;\n  esac\nfi\n", clipboardAutoActions, clipboardRequestActions, clipboardFormats, clipboardActions, privatePairingActions, browserShareFlags, nativeSyncFlags, syncGrantFlags, trustActions)
 	case "fish":
 		for _, c := range strings.Fields(commands) {
 			fmt.Fprintf(out, "complete -c share -n '__fish_use_subcommand' -a %s\n", c)
@@ -83,7 +93,11 @@ complete -o bashdefault -o default -F _device_share_complete share
 		fmt.Fprintln(out, "complete -c share -l json")
 		fmt.Fprintln(out, "complete -c share -n '__fish_seen_subcommand_from daemon' -a 'start stop status'")
 		fmt.Fprintln(out, "complete -c share -n '__fish_seen_subcommand_from history' -a 'list delete clear'")
-		fmt.Fprintln(out, "complete -c share -n '__fish_seen_subcommand_from clip; and not __fish_seen_subcommand_from auto history' -a 'push offer offer-png cancel pull history auto'")
+		fmt.Fprintf(out, "complete -c share -n '__fish_seen_subcommand_from clip; and not __fish_seen_subcommand_from %s' -a '%s'\n", clipboardActions, clipboardActions)
+		fmt.Fprintf(out, "complete -c share -n '__fish_seen_subcommand_from clip; and __fish_seen_subcommand_from requests; and not __fish_seen_subcommand_from %s' -a '%s'\n", clipboardRequestActions, clipboardRequestActions)
+		fmt.Fprintf(out, "complete -c share -n '__fish_seen_subcommand_from clip; and __fish_seen_subcommand_from offer' -l format -r -a '%s'\n", clipboardFormats)
+		fmt.Fprintln(out, "complete -c share -n '__fish_seen_subcommand_from clip; and __fish_seen_subcommand_from pull' -l allow-file-ref")
+		fmt.Fprintln(out, "complete -c share -n '__fish_seen_subcommand_from clip; and __fish_seen_subcommand_from pull' -l save-png -r")
 		fmt.Fprintf(out, "complete -c share -n '__fish_seen_subcommand_from clip; and __fish_seen_subcommand_from auto' -a '%s'\n", clipboardAutoActions)
 		fmt.Fprintln(out, "complete -c share -n '__fish_seen_subcommand_from pair; and not __fish_seen_subcommand_from remote' -a remote")
 		fmt.Fprintf(out, "complete -c share -n '__fish_seen_subcommand_from pair; and __fish_seen_subcommand_from remote; and not __fish_seen_subcommand_from start redeem status cancel' -a '%s'\n", privatePairingActions)
