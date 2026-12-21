@@ -339,6 +339,13 @@ func run(ctx context.Context, args []string) error {
 		m = "POST"
 		p = map[string]any{"peer": a[1], "paths": paths, "kind": "file", "include_hidden": includeHidden}
 	case "clip":
+		if len(a) == 2 && (a[1] == "--help" || a[1] == "-h") {
+			_, err := fmt.Fprintln(os.Stdout, clipUsage)
+			return err
+		}
+		if len(a) > 1 && a[1] == "offer-png" || len(a) > 3 && a[1] == "pull" {
+			return clipPNG(ctx, *state, *machine, a[1:], os.Stdout)
+		}
 		if len(a) == 3 && a[1] == "cancel" {
 			m, r, p = "POST", "clipboard/cancel", map[string]string{"offer_id": a[2]}
 			break
