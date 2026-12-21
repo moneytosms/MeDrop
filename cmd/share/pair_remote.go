@@ -17,12 +17,18 @@ import (
 const remotePairUsage = `usage: pair remote start --allow-private [TTL_SECONDS]
        pair remote redeem --allow-private -       (read offer card from stdin)
        pair remote status ID | pair remote cancel ID
+       pair remote export-qr DESTINATION -          (read offer card from stdin)
+Export is offline and creates a new, private PNG. Anyone with the QR can try
+to claim this offer before it expires; share it only with the intended device.
 A claim shows the identities for verification and never adds a trusted peer.`
 
 func runRemotePairCLI(ctx context.Context, state string, machine bool, args []string, in io.Reader, out io.Writer) error {
 	if len(args) == 0 || len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
 		_, err := fmt.Fprintln(out, remotePairUsage)
 		return err
+	}
+	if args[0] == "export-qr" {
+		return exportRemotePairQR(machine, args[1:], in, out)
 	}
 	var payload map[string]any
 	route := "pair/remote/" + args[0]
