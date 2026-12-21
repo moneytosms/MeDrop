@@ -354,6 +354,9 @@ func run(ctx context.Context, args []string) error {
 		m = "POST"
 		p = map[string]any{"peer": a[1], "paths": paths, "kind": "file", "include_hidden": includeHidden}
 	case "clip":
+		if len(a) > 1 && a[1] == "offer-file-ref" || len(a) == 4 && a[1] == "pull" && a[3] == "--allow-file-ref" {
+			return clipFileRef(ctx, *state, *machine, a[1:], os.Stdout)
+		}
 		if len(a) > 4 && a[1] == "offer" {
 			return clipTyped(ctx, *state, *machine, a[2:], os.Stdin, os.Stdout)
 		}
@@ -364,7 +367,7 @@ func run(ctx context.Context, args []string) error {
 			return runClipboardHistory(ctx, *state, *machine, a[2:], os.Stdout)
 		}
 		if len(a) == 2 && (a[1] == "--help" || a[1] == "-h") {
-			_, err := fmt.Fprintln(os.Stdout, clipUsage)
+			_, err := fmt.Fprintln(os.Stdout, clipUsage+"\n"+clipFileRefUsage)
 			return err
 		}
 		if len(a) > 1 && a[1] == "offer-png" || len(a) > 3 && a[1] == "pull" {
