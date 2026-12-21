@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -24,12 +25,17 @@ const clipboardLease = 60 * time.Second
 type clipboardOffer struct {
 	id, peer, pin, text string
 	meta                clipboard.Metadata
+	png                 []byte
+	width, height       int
 	expires             time.Time
 	timer               *time.Timer
 }
 
 type clipboardReply struct {
-	Text string `json:"text"`
+	Text   string `json:"text,omitempty"`
+	PNG    []byte `json:"png,omitempty"`
+	Width  int    `json:"width,omitempty"`
+	Height int    `json:"height,omitempty"`
 	clipboard.Metadata
 }
 
@@ -47,7 +53,11 @@ func (d *daemon) clearClipboardOffer() {
 // malformed UTF-8 by default. Both byte bounds and unknown-field handling
 // remain independent of the advertised format.
 func decodeClipboardRequest(w http.ResponseWriter, r *http.Request, q any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, clipboardWireLimit)
+	return decodeClipboardRequestLimit(w, r, q, clipboardWireLimit)
+}
+
+func decodeClipboardRequestLimit(w http.ResponseWriter, r *http.Request, q any, limit int) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, int64(limit))
 	body, err := io.ReadAll(r.Body)
 	if err == nil && utf8.Valid(body) && json.Valid(body) {
 		decoder := json.NewDecoder(bytes.NewReader(body))
@@ -70,7 +80,12 @@ func (d *daemon) controlClipboard(w http.ResponseWriter, r *http.Request) {
 		d.cancelClipboardOffer(w, r)
 		return
 	}
+	if r.URL.Path == "/v1/clipboard/offer-png" {
+		d.controlClipboardPNGOffer(w, r)
+		return
+	}
 	var q struct {
+		AcceptPNG         bool   `json:"accept_png,omitempty"`
 		Peer              string `json:"peer"`
 		TargetFingerprint string `json:"target_fingerprint,omitempty"`
 		Text              string `json:"text,omitempty"`
@@ -91,22 +106,19 @@ func (d *daemon) controlClipboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Path == "/v1/clipboard/offer" {
+		if q.AcceptPNG {
+			d.mu.Unlock()
+			http.Error(w, "accept_png is only available when pulling", http.StatusBadRequest)
+			return
+		}
 		meta, err := clipboard.Describe(q.Format, q.Text)
 		if err != nil {
 			d.mu.Unlock()
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		d.clearClipboardOffer()
 		o := &clipboardOffer{id: rand.Text(), peer: p.Name, pin: p.Fingerprint, text: q.Text, meta: meta, expires: time.Now().Add(clipboardLease)}
-		d.clipboardOffer = o
-		o.timer = time.AfterFunc(clipboardLease, func() {
-			d.mu.Lock()
-			defer d.mu.Unlock()
-			if d.clipboardOffer == o {
-				d.clearClipboardOffer()
-			}
-		})
+		d.armClipboardOfferLocked(o)
 		d.mu.Unlock()
 		emit(w, struct {
 			OfferID string    `json:"offer_id"`
@@ -125,7 +137,12 @@ func (d *daemon) controlClipboard(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "incoming clipboard not permitted", http.StatusForbidden)
 		return
 	}
+	capBytes := clipboardPNGCap(d.data.Config.Clipboard)
 	d.mu.Unlock()
+	wireLimit := clipboardWireLimit
+	if q.AcceptPNG {
+		wireLimit = max(wireLimit, pngWireLimit(capBytes))
+	}
 
 	t := &http.Transport{
 		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{d.cert},
@@ -150,6 +167,9 @@ func (d *daemon) controlClipboard(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid peer endpoint", http.StatusBadGateway)
 		return
 	}
+	if q.AcceptPNG {
+		req.Header.Set(clipboardPNGHint, strconv.Itoa(capBytes))
+	}
 	res, err := c.Do(req)
 	if err != nil {
 		http.Error(w, "clipboard peer unavailable", http.StatusBadGateway)
@@ -161,16 +181,21 @@ func (d *daemon) controlClipboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	reply := clipboardReply{}
-	body, err := io.ReadAll(io.LimitReader(res.Body, clipboardWireLimit+1))
-	if err != nil || len(body) > clipboardWireLimit || !utf8.Valid(body) || json.Unmarshal(body, &reply) != nil || !reply.Metadata.Verify(reply.Text) {
+	body, err := io.ReadAll(io.LimitReader(res.Body, int64(wireLimit)+1))
+	if err != nil || len(body) > wireLimit || !utf8.Valid(body) || json.Unmarshal(body, &reply) != nil || !validPulledClipboard(reply, q.AcceptPNG, capBytes) {
 		http.Error(w, "invalid clipboard peer reply", http.StatusBadGateway)
 		return
 	}
 	d.mu.Lock()
 	current, ok := d.data.Peers[q.Peer]
+	currentCap := clipboardPNGCap(d.data.Config.Clipboard)
 	d.mu.Unlock()
 	if !ok || current.Fingerprint != p.Fingerprint || !current.allows("clipboard") {
 		http.Error(w, "peer identity or incoming permission changed", http.StatusForbidden)
+		return
+	}
+	if len(reply.PNG) > currentCap {
+		http.Error(w, "clipboard image exceeds receiving limit", http.StatusBadGateway)
 		return
 	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Second))
@@ -229,9 +254,14 @@ func (d *daemon) receiveClipboard(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if len(o.png) != 0 && (len(o.png) > requestedPNGCap(r) || len(o.png) > clipboardPNGCap(d.data.Config.Clipboard)) {
+		d.mu.Unlock()
+		http.NotFound(w, r)
+		return
+	}
 	d.clearClipboardOffer()
 	d.mu.Unlock()
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Second))
 	// Consume before responding, avoiding replay even when delivery is interrupted.
-	emit(w, clipboardReply{Text: o.text, Metadata: o.meta})
+	emit(w, clipboardReply{Text: o.text, PNG: o.png, Width: o.width, Height: o.height, Metadata: o.meta})
 }

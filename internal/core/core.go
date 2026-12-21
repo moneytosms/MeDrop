@@ -399,7 +399,7 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		d.controlPairingOffers(w, r, self)
 		return
 	}
-	if r.URL.Path == "/v1/clipboard/offer" || r.URL.Path == "/v1/clipboard/pull" || r.URL.Path == "/v1/clipboard/cancel" {
+	if r.URL.Path == "/v1/clipboard/offer" || r.URL.Path == "/v1/clipboard/offer-png" || r.URL.Path == "/v1/clipboard/pull" || r.URL.Path == "/v1/clipboard/cancel" {
 		d.controlClipboard(w, r)
 		return
 	}
