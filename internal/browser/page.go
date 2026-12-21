@@ -5,7 +5,10 @@ import (
 	"encoding/base64"
 	"fmt"
 	"html/template"
+	"mime"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -61,7 +64,11 @@ var sharePage = template.Must(template.New("share").Parse(`<!doctype html>
 <main>
  <div class="badge" aria-hidden="true"><svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2"><circle cx="32" cy="32" r="28" opacity=".25"/><circle cx="32" cy="32" r="20" opacity=".5"/><circle cx="32" cy="32" r="11"/><circle cx="32" cy="32" r="3" fill="currentColor" stroke="none"/></svg></div>
  <div class="brand">Device Share</div>
- {{if .Upload}}
+ {{if eq .UploadState "received"}}
+ <h1>File received</h1><p>The receiving device saved the file. This link cannot accept another one.</p>
+ {{else if eq .UploadState "used"}}
+ <h1>Upload link already used</h1><p>Ask the sender for a new link if you need to send another file.</p>
+ {{else if .Upload}}
  <h1>Send a file</h1><p>Choose one file up to 64 MiB to send to the device that shared this link.</p>
  <form method="post" enctype="multipart/form-data"><label for="file">File to send</label><input id="file" name="file" type="file" required><button class="action">Send file</button></form>
  <p class="note">This temporary link accepts one file.</p>
@@ -114,6 +121,7 @@ func pageHeaders(w http.ResponseWriter) {
 
 type pageData struct {
 	Upload, Exhausted bool
+	UploadState       string
 	Limited           bool
 	Content           *contentPreview
 	Name              string
@@ -145,4 +153,32 @@ func renderContentPage(w http.ResponseWriter, r *http.Request, data pageData) {
 	if r.Method != http.MethodHead {
 		_ = sharePage.Execute(w, data)
 	}
+}
+
+// Form navigations get a styled acknowledgement. Requests that do not
+// explicitly accept HTML keep their existing plain-text response.
+func wantsUploadHTML(r *http.Request) bool {
+	for _, option := range strings.Split(r.Header.Get("Accept"), ",") {
+		kind, parameters, err := mime.ParseMediaType(strings.TrimSpace(option))
+		if err != nil || kind != "text/html" {
+			continue
+		}
+		quality := 1.0
+		if q, ok := parameters["q"]; ok {
+			quality, err = strconv.ParseFloat(q, 64)
+			if err != nil {
+				continue
+			}
+		}
+		if quality > 0 && quality <= 1 {
+			return true
+		}
+	}
+	return false
+}
+
+func renderUploadResult(w http.ResponseWriter, deadline time.Time, status int, state string) {
+	pageHeaders(w)
+	w.WriteHeader(status)
+	_ = sharePage.Execute(w, pageData{Upload: true, UploadState: state, Expires: deadline})
 }

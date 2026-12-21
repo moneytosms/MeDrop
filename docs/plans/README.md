@@ -3,8 +3,20 @@
 Status record for the work waves. Specs are the source of truth for scope.
 
 - Wave 1: merged on `main` (core SQLite store + keychain identity + `/v1/config`, sync `.gitignore`/delete/metadata, desktop sync/diagnostics/clipboard/history, Android camera QR/config/staged cleanup/Quick Settings/NSD/boot opt-in).
-- Wave 2: specs below. Not yet merged.
-- Wave 3: spec below. Not yet merged.
+- Wave 2: partially landed. Manual clipboard offers and history, one-time pairing, and temporary browser sharing are available in the paths listed below. There is no provenance-safe installed automatic clipboard watcher.
+- Wave 3: partially landed. CLI and terminal support covers daemon, configuration, pairing, transfers, and explicit sync controls. A terminal dry-run is a preview, not a promise that a later write would apply the same plan.
+
+## Evidence and remaining boundaries
+
+Use the linked specs for acceptance, not the number of merged PRs. The rows below don't distinguish source, hosted builds, local runtime checks, and physical-device runs on their own. See [test evidence](../TEST-EVIDENCE.md) for that distinction.
+
+- An Android private pairing card can be pasted or read locally by the camera. Both inputs only fill a draft; inspection, connection, and the manual trust decision are separate. Hosted checks built and verified its debug APK; that does not prove a pairing session on a phone or a physical camera scan.
+- The desktop can preview supported text offers, show saved local history on request, and use native selection plus confirmation for one-time file requests. Mocked WebView tests and paired Linux daemon tests are not tests of the installed native dialogs on every OS.
+- Terminal receiving grants are scoped and create-only, watch removal is explicit, and creating a paused watch does not synchronize anything until a separate resume. Disposable paired Linux PTY checks are not cross-device LAN/VPN evidence.
+- Terminal clipboard pulls consume a one-time offer from the explicitly selected paired fingerprint. They can show a short escaped preview only after another deliberate reveal and do not write to the system clipboard. Local history can be enabled or disabled independently.
+- Browser file and upload pages show a real session deadline when one is known and keep their no-JavaScript links and form. The upload page deliberately uses a same-origin referrer policy rather than cross-origin referrers because a stricter policy can make the browser send a null Origin. The receiver continues to check the real permitted origin on submission.
+- Native automatic clipboard capture must remain unavailable wherever a trustworthy source cannot be confirmed. Manual sharing and the disabled-by-default local history are separate from native watching.
+- Keep terminal synchronization writes separate from read-only previews until the exact reviewed inputs and recipient state can be rechecked at commit. Neither wave is a release claim.
 
 ## Wave 2 specs
 
