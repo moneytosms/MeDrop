@@ -13,15 +13,18 @@ import (
 )
 
 const (
-	doctorUnavailable  = "unavailable"
-	doctorUnrecognized = "unrecognized"
-	doctorRecognized   = "recognized"
+	doctorUnavailable    = "unavailable"
+	doctorUnrecognized   = "unrecognized"
+	doctorRecognized     = "recognized"
+	doctorRuntimeUnknown = "unknown"
 )
 
 type doctorClipboard struct {
-	TextReaderCandidates []string `json:"text_reader_candidates_on_path"`
-	AutoSyncConfigured   *bool    `json:"auto_sync_configured,omitempty"`
-	AutoSyncPaused       *bool    `json:"auto_sync_paused,omitempty"`
+	TextReaderCandidates  []string `json:"text_reader_candidates_on_path"`
+	AutoSyncConfigured    *bool    `json:"auto_sync_configured,omitempty"`
+	AutoSyncPaused        *bool    `json:"auto_sync_paused,omitempty"`
+	AutoSyncRuntime       string   `json:"auto_sync_runtime"`
+	AutoSyncRuntimeReason string   `json:"auto_sync_runtime_reason,omitempty"`
 }
 
 type doctorSyncDelete struct {
@@ -42,13 +45,14 @@ type doctorReport struct {
 }
 
 // Report local diagnostics without launching tools, reading a clipboard or
-// contacting a remote peer. Only recognized preference flags and counts are shown.
+// contacting a remote peer. Only recognized preference flags, runtime states and counts are shown.
 func doctor(ctx context.Context, state string, out io.Writer) error {
 	diagnosticCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	report := doctorReport{
 		StateDir: state, OptionalTools: map[string]bool{}, OS: runtime.GOOS, Arch: runtime.GOARCH,
 		ConfigSnapshotShape: doctorUnavailable,
+		Clipboard:           doctorClipboard{AutoSyncRuntime: doctorRuntimeUnknown},
 		SyncDelete:          doctorSyncDelete{SenderFlagSupported: true, LocalGrantSnapshot: doctorUnavailable},
 	}
 	for _, tool := range []string{"scp", "rsync", "wl-paste", "xclip", "pbpaste", "powershell.exe"} {
@@ -65,8 +69,31 @@ func doctor(ctx context.Context, state string, out io.Writer) error {
 		if raw, err := client.Call(diagnosticCtx, state, "GET", "sync/grants", nil); err == nil {
 			report.SyncDelete.readGrants(raw)
 		}
+		// This POST action only reads status; never select, pause or resume here.
+		if raw, err := client.Call(diagnosticCtx, state, "POST", "clipboard/auto", map[string]string{"action": "status"}); err == nil {
+			report.Clipboard.readRuntime(raw)
+		}
 	}
 	return json.NewEncoder(out).Encode(report)
+}
+
+// Project only currently documented values. Future daemon states must not be
+// mistaken for a running watcher, and peer identity and errors stay private.
+func (d *doctorClipboard) readRuntime(raw json.RawMessage) {
+	if len(raw) > 4096 {
+		return
+	}
+	var status struct {
+		Runtime string `json:"runtime"`
+		Reason  string `json:"runtime_reason"`
+	}
+	if json.Unmarshal(raw, &status) != nil || status.Runtime != "not_implemented" {
+		return
+	}
+	d.AutoSyncRuntime = status.Runtime
+	if status.Reason == "source_provenance_unavailable" {
+		d.AutoSyncRuntimeReason = status.Reason
+	}
 }
 
 func doctorReaderCandidates(goos string, wayland, x11 bool, available map[string]bool) []string {
