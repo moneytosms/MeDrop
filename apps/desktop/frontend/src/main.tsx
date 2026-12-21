@@ -3,6 +3,7 @@ import {createRoot} from 'react-dom/client';
 import './style.css';
 import {PairCamera} from './pair-camera';
 import {PairOffer, type PairingOffer} from './pair-offer';
+import {PrivatePair, type PrivatePairAPI} from './private-pair';
 
 type Permissions = {files:boolean,text:boolean,clipboard:boolean};
 type Peer = {name:string,address:string,fingerprint:string,endpoints?:string[],permissions?:Permissions};
@@ -27,7 +28,7 @@ type Diagnostics = {
  os:string,arch:string,status:DaemonStatus,peers:DiagnosticPeer[],optional_tools:Record<string,boolean>;
 };
 type AutostartStatus = {supported:boolean,installed:boolean,path:string,platform:string,message:string};
-type Backend = {
+type Backend = PrivatePairAPI & {
  PeerBook():Promise<PeerBook>; SetFavorite(peer:string,pin:string,enabled:boolean):Promise<void>;
  OfferClipboard(peer:string,pin:string,text:string):Promise<OfferReceipt>; CancelClipboardOffer(id:string):Promise<boolean>; PullClipboard(peer:string,pin:string):Promise<string>;
  Snapshot():Promise<Snapshot>; Send(peer:string,pin:string, paths:string[], text:string):Promise<void>;
@@ -616,6 +617,9 @@ function App(){
    <section className="devices" aria-labelledby="devices">
     <div className="section-title"><div><small className="eyebrow">01 · DESTINATION</small><h2 id="devices">Choose a device</h2></div><button onClick={()=>{setShowPair(x=>!x);setCamera(false);setVerified(false)}} disabled={busy} aria-expanded={showPair}>{showPair?'Close pairing':'＋ Pair'}</button></div>
     {showPair&&<PairOffer getAPI={bridge} disabled={busy||!!connectionError} />}
+    {showPair&&<PrivatePair getAPI={bridge} disabled={busy||!!connectionError} localPin={data?.status.fingerprint||''} onReview={p=>{
+      setName(p.name);setAddr(p.address);setPin(p.fingerprint);setCard('');setCamera(false);setVerified(false);
+    }}/>}
     {showPair&&<form onSubmit={e=>{e.preventDefault();if(!verified||camera)return;void act(async()=>{await bridge().Pair(name.trim(),addr.trim(),pin.trim());setShowPair(false);setSelected(name.trim());setSelectedPin(pin.trim().toLowerCase());setName('');setAddr('');setPin('');setCard('');setVerified(false);setAnnouncement('Peer saved. Pair back on the other device.');})}}>
      <p>Compare fingerprints on a trusted channel before pairing. Both devices must add each other.</p>
      <label>Pairing card text<input value={card} maxLength={1024} onChange={e=>{setCard(e.target.value);setVerified(false)}} spellCheck={false} placeholder="deviceshare://pair?…" /></label>
