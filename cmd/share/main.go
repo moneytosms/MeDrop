@@ -358,6 +358,9 @@ func run(ctx context.Context, args []string) error {
 		if len(a) > 1 && a[1] == "request-file" {
 			return clipRequestFile(ctx, *state, *machine, term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd()), a[2:], os.Stdin, os.Stdout)
 		}
+		if len(a) > 2 && a[1] == "requests" && a[2] == "send" {
+			return clipApproveFileRequest(ctx, *state, *machine, term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd()), a[3:], os.Stdin, os.Stdout)
+		}
 		if len(a) > 1 && a[1] == "requests" {
 			return clipRequests(ctx, *state, *machine, a[2:], os.Stdout)
 		}
@@ -374,7 +377,7 @@ func run(ctx context.Context, args []string) error {
 			return runClipboardHistory(ctx, *state, *machine, a[2:], os.Stdout)
 		}
 		if len(a) == 2 && (a[1] == "--help" || a[1] == "-h") {
-			_, err := fmt.Fprintln(os.Stdout, clipUsage+"\n"+clipFileRefUsage+"\n"+clipRequestsUsage)
+			_, err := fmt.Fprintln(os.Stdout, clipUsage+"\n"+clipFileRefUsage+"\n"+clipRequestsUsage+"\n"+clipboardApproveUsage)
 			return err
 		}
 		if len(a) > 1 && a[1] == "offer-png" || len(a) > 3 && a[1] == "pull" {

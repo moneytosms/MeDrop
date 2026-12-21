@@ -42,6 +42,7 @@ type screen struct {
 	trust              trustEditor
 	settings           settingsEditor
 	syncPause          syncPauseEditor
+	syncDraft          syncDraft
 	clipboardPolicy    clipboardPolicyViewState
 	deviceQuery        string
 	deviceSearch       bool
@@ -180,6 +181,8 @@ func (m screen) submit(route string, p any) (screen, tea.Cmd) {
 func (m screen) Init() tea.Cmd { return nil }
 func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch x := msg.(type) {
+	case syncDraftResult:
+		return m.onSyncDraft(x), nil
 	case clipboardHistoryCleared:
 		if x.id == m.request && m.mode == clipboardHistoryClearing {
 			m.mode, m.body, m.page = "", x.body, 0
@@ -257,6 +260,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.KeyMsg:
+		if m.mode == syncDraftMode {
+			return m.syncDraftKey(x)
+		}
 		if m.mode == clipboardHistoryConfirm || m.mode == clipboardHistoryClearing {
 			return m.clipboardHistoryClearKey(x)
 		}
@@ -420,6 +426,10 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.selectFrom("queue actions")
 		case "g":
 			return m.loadSyncReview()
+		case "d":
+			if m.title == syncReviewTitle {
+				return m.openSyncDraft()
+			}
 		case "w":
 			if m.title == syncReviewTitle {
 				return m.openSyncPause()
@@ -515,6 +525,9 @@ func (m screen) fit(s string) string {
 }
 
 func (m screen) View() string {
+	if m.mode == syncDraftMode {
+		return m.syncDraftView()
+	}
 	if m.mode == clipboardHistoryConfirm || m.mode == clipboardHistoryClearing {
 		return m.clipboardHistoryClearView()
 	}
@@ -644,7 +657,8 @@ func (m screen) View() string {
 		return w.String()
 	}
 	if m.title == syncReviewTitle {
-		line("w Manage watches  g Refresh")
+		line("w Manage watches  d Preview sync")
+		line("g Refresh")
 		line("j/k Scroll")
 		line("esc Back  x Quit")
 		return w.String()
