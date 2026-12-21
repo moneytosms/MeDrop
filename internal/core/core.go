@@ -110,6 +110,7 @@ type daemon struct {
 	clipboardAutoGeneration uint64
 	stdinMu                 sync.Mutex
 	outgoingSyncMu          sync.Mutex
+	syncReviewMu            sync.Mutex
 	watchID                 string
 	watchCancel             context.CancelFunc
 	syncMu                  sync.Mutex
@@ -291,6 +292,10 @@ func Run(ctx context.Context, dir, listen, name string) error {
 			d.receiveClipboard(w, r)
 			return
 		}
+		if r.URL.Path == peerSyncCreateReviewPath {
+			d.receiveSyncCreateReview(w, r)
+			return
+		}
 		if r.URL.Path == "/peer/v1/sync" {
 			d.receiveSync(w, r)
 			return
@@ -434,6 +439,10 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 	}
 	if r.URL.Path == "/v1/clipboard/offer" || r.URL.Path == "/v1/clipboard/offer-png" || r.URL.Path == "/v1/clipboard/offer-file-ref" || r.URL.Path == "/v1/clipboard/pull" || r.URL.Path == "/v1/clipboard/cancel" {
 		d.controlClipboard(w, r)
+		return
+	}
+	if r.URL.Path == syncCreateReviewPath {
+		d.controlSyncCreateReview(w, r)
 		return
 	}
 	if r.URL.Path == "/v1/sync/watches" || r.URL.Path == "/v1/sync" || r.URL.Path == "/v1/sync/grants" || strings.HasPrefix(r.URL.Path, "/v1/sync/grants/") {
