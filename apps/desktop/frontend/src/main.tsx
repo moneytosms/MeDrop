@@ -2,6 +2,7 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import './style.css';
 import {PairCamera} from './pair-camera';
+import {PairOffer, type PairingOffer} from './pair-offer';
 
 type Permissions = {files:boolean,text:boolean,clipboard:boolean};
 type Peer = {name:string,address:string,fingerprint:string,endpoints?:string[],permissions?:Permissions};
@@ -34,6 +35,7 @@ type Backend = {
  StartClipboardForwarding(peer:string,pin:string):Promise<void>; StopClipboardForwarding():Promise<void>; PollClipboardForwarding():Promise<void>;
  ChooseFiles():Promise<string[]>; ChooseFolder():Promise<string>; PasteClipboard():Promise<string>;
  SaveInbox(path:string):Promise<boolean>; InboxText(path:string):Promise<string>; CopyText(text:string):Promise<void>; Pair(name:string,address:string,fingerprint:string):Promise<void>;
+ StartPairingOffer():Promise<PairingOffer>; CancelPairingOffer(id:string):Promise<void>;
  PreviewPairCard(raw:string):Promise<{name:string,address:string,fingerprint:string}>;
  Revoke(name:string,fingerprint:string):Promise<void>;
  QueueAction(id:string,action:QueueAction):Promise<void>;
@@ -613,6 +615,7 @@ function App(){
   <main>
    <section className="devices" aria-labelledby="devices">
     <div className="section-title"><div><small className="eyebrow">01 · DESTINATION</small><h2 id="devices">Choose a device</h2></div><button onClick={()=>{setShowPair(x=>!x);setCamera(false);setVerified(false)}} disabled={busy} aria-expanded={showPair}>{showPair?'Close pairing':'＋ Pair'}</button></div>
+    {showPair&&<PairOffer getAPI={bridge} disabled={busy||!!connectionError} />}
     {showPair&&<form onSubmit={e=>{e.preventDefault();if(!verified||camera)return;void act(async()=>{await bridge().Pair(name.trim(),addr.trim(),pin.trim());setShowPair(false);setSelected(name.trim());setSelectedPin(pin.trim().toLowerCase());setName('');setAddr('');setPin('');setCard('');setVerified(false);setAnnouncement('Peer saved. Pair back on the other device.');})}}>
      <p>Compare fingerprints on a trusted channel before pairing. Both devices must add each other.</p>
      <label>Pairing card text<input value={card} maxLength={1024} onChange={e=>{setCard(e.target.value);setVerified(false)}} spellCheck={false} placeholder="deviceshare://pair?…" /></label>

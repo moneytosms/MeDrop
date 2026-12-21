@@ -22,6 +22,8 @@ type pairingOffer struct {
 	ID        string    `json:"id"`
 	Code      string    `json:"code"`
 	Card      string    `json:"card"`
+	OfferCard string    `json:"offer_card"`
+	QRPNG     []byte    `json:"qr_png"`
 	ExpiresAt time.Time `json:"expires_at"`
 }
 
@@ -42,7 +44,7 @@ func (p *pairingOffers) active(now time.Time) bool {
 	return true
 }
 
-func (p *pairingOffers) create(now time.Time, ttl time.Duration, card string) (pairingOffer, int) {
+func (p *pairingOffers) create(now time.Time, ttl time.Duration, identity paircard.Card) (pairingOffer, int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.active(now) {
@@ -50,6 +52,10 @@ func (p *pairingOffers) create(now time.Time, ttl time.Duration, card string) (p
 	}
 	if now.Before(p.nextCreate) {
 		return pairingOffer{}, http.StatusTooManyRequests
+	}
+	card, err := paircard.Encode(identity)
+	if err != nil {
+		return pairingOffer{}, http.StatusBadRequest
 	}
 	var entropy [10]byte
 	_, _ = rand.Read(entropy[:]) // crypto/rand.Read always fills the buffer or terminates.
@@ -62,10 +68,22 @@ func (p *pairingOffers) create(now time.Time, ttl time.Duration, card string) (p
 		}
 		code[slot] = pairingCodeAlphabet[b&31]
 	}
-	p.offer = pairingOffer{ID: rand.Text(), Code: string(code[:]), Card: card, ExpiresAt: now.Add(ttl)}
+	expires := now.Add(ttl)
+	payload := paircard.OfferCard{Identity: identity, Code: string(code[:]), ExpiresAt: expires}
+	qrCard, err := paircard.EncodeOffer(payload)
+	if err != nil {
+		return pairingOffer{}, http.StatusBadRequest
+	}
+	qr, err := paircard.OfferPNG(payload)
+	if err != nil {
+		return pairingOffer{}, http.StatusInternalServerError
+	}
+	p.offer = pairingOffer{ID: rand.Text(), Code: payload.Code, Card: card, ExpiresAt: expires}
+	result := p.offer
+	result.OfferCard, result.QRPNG = qrCard, qr
 	p.failures = 0
 	p.nextCreate = now.Add(pairingCreateDelay)
-	return p.offer, http.StatusCreated
+	return result, http.StatusCreated
 }
 
 func (p *pairingOffers) claim(now time.Time, code string) (string, int) {
@@ -117,12 +135,12 @@ func (d *daemon) controlPairingOffers(w http.ResponseWriter, r *http.Request, se
 			http.Error(w, "Choose a pairing expiry between 30 and 300 seconds.", http.StatusBadRequest)
 			return
 		}
-		card, err := paircard.Encode(paircard.Card{Name: self.Name, Address: self.Address, Fingerprint: self.Fingerprint})
-		if err != nil {
-			http.Error(w, "This device has no usable pairing card.", http.StatusBadRequest)
+		identity := paircard.Card{Name: self.Name, Address: self.Address, Fingerprint: self.Fingerprint}
+		offer, status := d.pairingOffers.create(time.Now(), time.Duration(ttl)*time.Second, identity)
+		if status == http.StatusBadRequest || status == http.StatusInternalServerError {
+			http.Error(w, "This device has no usable pairing offer card.", status)
 			return
 		}
-		offer, status := d.pairingOffers.create(time.Now(), time.Duration(ttl)*time.Second, card)
 		if status == http.StatusConflict {
 			http.Error(w, "Cancel the current offer before starting another.", status)
 			return
