@@ -2,24 +2,28 @@ import {useEffect,useRef,useState} from 'react';
 
 type HistoryEntry = {peer:string,format:string,size:number,received:string,preview?:string};
 export type ClipboardHistoryView = {enabled:boolean,entries:HistoryEntry[]};
+export type ClipboardHistoryClear = {cleared:boolean,deleted:number};
 
-export function ClipboardHistoryPanel({load,offline}:{load:()=>Promise<ClipboardHistoryView>,offline:boolean}) {
+export function ClipboardHistoryPanel({load,clearSaved,offline}:{load:()=>Promise<ClipboardHistoryView>,clearSaved:()=>Promise<ClipboardHistoryClear>,offline:boolean}) {
  const [open,setOpen]=useState(false);
  const [working,setWorking]=useState(false);
  const [failed,setFailed]=useState(false);
  const [data,setData]=useState<ClipboardHistoryView>();
  const [revealed,setRevealed]=useState<number>();
+ const [deleting,setDeleting]=useState(false);
+ const [clearState,setClearState]=useState<'cleared'|'empty'|'unknown'>();
  const version=useRef(0);
  const active=useRef(false);
  const occupied=useRef(false);
+ const clearing=useRef(false);
  useEffect(()=>()=>{version.current++;active.current=false;},[]);
  function clear(){
   version.current++;
   occupied.current=false;
-  setData(undefined);setRevealed(undefined);setFailed(false);setWorking(false);
+  setData(undefined);setRevealed(undefined);setFailed(false);setWorking(false);setClearState(undefined);
  }
  async function inspect(){
-  if(offline||!active.current||occupied.current)return;
+  if(offline||!active.current||occupied.current||clearing.current)return;
   clear();
   const attempt=version.current;
   occupied.current=true;setWorking(true);
@@ -32,6 +36,25 @@ export function ClipboardHistoryPanel({load,offline}:{load:()=>Promise<Clipboard
    if(version.current===attempt){occupied.current=false;setWorking(false);}
   }
  }
+ async function erase(){
+  if(offline||!active.current||occupied.current||clearing.current||!data?.enabled||!data.entries.length)return;
+  const attempt=++version.current;
+  clearing.current=true;setDeleting(true);setRevealed(undefined);setClearState(undefined);
+  try{
+   const result=await clearSaved();
+   if(result.cleared&&version.current===attempt&&active.current){
+    setData(undefined);
+    setClearState(result.deleted===0?'empty':'cleared');
+   }
+  }catch{
+   if(version.current===attempt&&active.current){
+    setData(undefined);
+    setClearState('unknown');
+   }
+  }finally{
+   clearing.current=false;setDeleting(false);
+  }
+ }
  return <details className="permission-panel" open={open}>
   <summary onClick={event=>{
    event.preventDefault();
@@ -41,14 +64,18 @@ export function ClipboardHistoryPanel({load,offline}:{load:()=>Promise<Clipboard
   }}>Saved clipboard history</summary>
   {open&&<>
    <p className="muted">History is off by default. Saved excerpts can contain private text. This view doesn’t read your current clipboard.</p>
-   <button type="button" disabled={offline||working} onClick={()=>void inspect()}>{data||failed?'Reload saved history':'Load saved history'}</button>
+   <button type="button" disabled={offline||working||deleting} onClick={()=>void inspect()}>{data||failed?'Reload saved history':'Load saved history'}</button>
+   {data?.enabled&&data.entries.length>0&&<button type="button" disabled={offline||working||deleting} onClick={()=>void erase()}>Clear saved history…</button>}
+   {clearState==='cleared'&&<p role="status">Saved clipboard history cleared.</p>}
+   {clearState==='empty'&&<p role="status">There was no saved clipboard history to clear.</p>}
+   {clearState==='unknown'&&<p role="alert">Could not confirm the saved clipboard history was cleared. Reload to check.</p>}
    {working&&<p role="status">Loading saved history…</p>}
    {failed&&<p role="alert">Saved clipboard history is unavailable.</p>}
    {data&&!data.enabled&&<p role="status">Clipboard history is off.</p>}
    {data?.enabled&&(data.entries.length===0?<p role="status">No saved clipboard entries.</p>:
     <ul className="transfer">{data.entries.map((entry,i)=><li key={i}>
      <div><strong>{entry.peer||'Paired device'}</strong><small>{entry.format.toUpperCase()} · {entry.size.toLocaleString()} bytes · {new Date(entry.received).toLocaleString()}</small></div>
-     {entry.preview&&entry.format!=='png'&&<button type="button" aria-expanded={revealed===i} onClick={()=>setRevealed(revealed===i?undefined:i)}>
+     {entry.preview&&entry.format!=='png'&&<button type="button" disabled={deleting} aria-expanded={revealed===i} onClick={()=>setRevealed(revealed===i?undefined:i)}>
       {revealed===i?'Hide saved excerpt':'Reveal saved excerpt'}
      </button>}
      {revealed===i&&entry.preview&&entry.format!=='png'&&<pre className="inbox-preview">{entry.preview}</pre>}
