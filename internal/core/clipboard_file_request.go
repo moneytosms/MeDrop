@@ -12,6 +12,7 @@ import (
 )
 
 const clipboardFileRequestsPath = "/v1/clipboard/file-requests"
+const clipboardFileRequestApprovePath = clipboardFileRequestsPath + "/approve"
 const peerClipboardFileRequestPath = "/peer/v1/clipboard/file-request"
 const clipboardFileRequestHint = "X-DeviceShare-Clipboard-File-Request"
 
@@ -178,4 +179,39 @@ func (d *daemon) sendClipboardFileRequest(w http.ResponseWriter, r *http.Request
 	}
 	// This only acknowledges a notice. Neither peer has read or sent a file.
 	emit(w, map[string]bool{"requested": true})
+}
+
+// approveClipboardFileRequest accepts bytes from the authenticated local
+// sender, never a path or destination from either endpoint. The unchanged
+// native sender delivers a privately staged file only after this commit.
+func (d *daemon) approveClipboardFileRequest(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	values := r.URL.Query()
+	ids := values["id"]
+	if len(values) != 1 || len(ids) != 1 || !validClipboardRequestID(ids[0]) {
+		http.Error(w, "choose one valid file request ID", http.StatusBadRequest)
+		return
+	}
+	d.mu.Lock()
+	request := d.clipboardFileRequestLocked(time.Now())
+	if request == nil || !request.requested || request.notice.ID != ids[0] {
+		d.mu.Unlock()
+		http.Error(w, "file request is unavailable", http.StatusNotFound)
+		return
+	}
+	peer, name := request.notice.Peer, request.notice.FileRef.Name
+	approval := streamApproval{
+		size: request.notice.FileRef.SizeBytes, pin: request.pin,
+		stillApproved: func() bool {
+			return r.Context().Err() == nil && d.clipboardFileRequestLocked(time.Now()) == request && request.requested
+		},
+		consume: func() { d.clipboardFileRequest = nil },
+	}
+	d.mu.Unlock()
+	d.receiveStream(w, r, peer, name, &approval)
 }
