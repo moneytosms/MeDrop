@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -40,18 +41,26 @@ func (d *daemon) controlWatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var q struct {
-		ID            string `json:"id"`
-		Action        string `json:"action"`
-		Peer          string `json:"peer"`
-		Grant         string `json:"grant"`
-		Source        string `json:"source"`
-		Interval      int    `json:"interval_seconds"`
-		GitIgnore     bool   `json:"gitignore"`
-		Delete        bool   `json:"delete"`
-		PreserveTimes bool   `json:"preserve_times"`
-		PreserveMode  bool   `json:"preserve_mode"`
+		ID                      string `json:"id"`
+		Action                  string `json:"action"`
+		Peer                    string `json:"peer"`
+		Grant                   string `json:"grant"`
+		Source                  string `json:"source"`
+		Interval                int    `json:"interval_seconds"`
+		GitIgnore               bool   `json:"gitignore"`
+		Delete                  bool   `json:"delete"`
+		PreserveTimes           bool   `json:"preserve_times"`
+		PreserveMode            bool   `json:"preserve_mode"`
+		StartPaused             bool   `json:"start_paused"`
+		ExpectedPeerFingerprint string `json:"expected_peer_fingerprint"`
 	}
 	if !decode(w, r, &q) {
+		return
+	}
+	expected := strings.ToLower(q.ExpectedPeerFingerprint)
+	if q.Action != "add" && (expected != "" || q.StartPaused) ||
+		expected != "" && !validSyncDigest(expected) || q.StartPaused && expected == "" {
+		http.Error(w, "invalid watch creation safeguards", http.StatusBadRequest)
 		return
 	}
 	if q.Action == "add" {
@@ -76,13 +85,17 @@ func (d *daemon) controlWatch(w http.ResponseWriter, r *http.Request) {
 	switch q.Action {
 	case "add":
 		p, ok := d.data.Peers[q.Peer]
+		if expected != "" && (!ok || p.Fingerprint != expected) {
+			http.Error(w, "paired recipient changed; select it again", http.StatusConflict)
+			return
+		}
 		if !ok || len(d.data.Watches) >= 32 {
 			http.Error(w, "unknown peer or watch limit", 400)
 			return
 		}
 		q.ID = random()
 		exists = false
-		v = SyncWatch{ID: q.ID, Peer: q.Peer, Grant: q.Grant, Source: q.Source, Fingerprint: p.Fingerprint, Interval: q.Interval, Next: time.Now().Add(time.Duration(q.Interval) * time.Second), GitIgnore: q.GitIgnore, Delete: q.Delete, PreserveTimes: q.PreserveTimes, PreserveMode: q.PreserveMode}
+		v = SyncWatch{ID: q.ID, Peer: q.Peer, Grant: q.Grant, Source: q.Source, Fingerprint: p.Fingerprint, Interval: q.Interval, Paused: q.StartPaused, Next: time.Now().Add(time.Duration(q.Interval) * time.Second), GitIgnore: q.GitIgnore, Delete: q.Delete, PreserveTimes: q.PreserveTimes, PreserveMode: q.PreserveMode}
 	case "pause", "resume", "remove":
 		if !exists {
 			http.NotFound(w, r)

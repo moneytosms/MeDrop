@@ -68,6 +68,8 @@ class MainActivity : ComponentActivity() {
     private val lan by lazy { LanDiscovery(requireNotNull(getSystemService(NsdManager::class.java))) }
     private var sharedText by mutableStateOf("")
     private var foreground by mutableStateOf(false)
+    private var privatePairResumed by mutableStateOf(false)
+    private var closePrivatePairing: (() -> Unit)? = null
     private val stateDir get() = File(filesDir, "engine")
     private val clipboard get() = requireNotNull(getSystemService(ClipboardManager::class.java))
 
@@ -90,6 +92,17 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         foreground = true
+    }
+
+    override fun onResume() {
+        super.onResume()
+        privatePairResumed = true
+    }
+
+    override fun onPause() {
+        privatePairResumed = false
+        closePrivatePairing?.invoke()
+        super.onPause()
     }
 
     override fun onStop() {
@@ -281,6 +294,7 @@ class MainActivity : ComponentActivity() {
         var status by remember { mutableStateOf("") }
         var settingsOpen by remember { mutableStateOf(false) }
         var pairingOpen by remember { mutableStateOf(false) }
+        var privatePairOpen by remember { mutableStateOf(false) }
         var scannerOpen by remember { mutableStateOf(false) }
         var notice by remember { mutableStateOf("") }
         var busy by remember { mutableStateOf(false) }
@@ -470,8 +484,9 @@ class MainActivity : ComponentActivity() {
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) { notice = e.message ?: "Refresh once the engine starts." }
         }
-        LaunchedEffect(pairingOpen, foreground) {
+        LaunchedEffect(pairingOpen, foreground, privatePairResumed, listening) {
             if (!pairingOpen || !foreground) scannerOpen = false
+            if (!pairingOpen || !privatePairResumed || !listening) privatePairOpen = false
         }
         val queueActive = queue.any { it.optString("status") in setOf("queued", "sending") }
         LaunchedEffect(foreground, listening, busy, queueActive) {
@@ -862,6 +877,8 @@ class MainActivity : ComponentActivity() {
             for (candidate in candidates.take(12)) {
                 TextButton(onClick={
                     invalidateCard()
+                    closePrivatePairing?.invoke()
+                    privatePairOpen = false
                     peer = candidate.label
                     pairingOpen = true
                     address = candidate.address
@@ -871,9 +888,45 @@ class MainActivity : ComponentActivity() {
             }
             TextButton(onClick={
                 invalidateCard()
+                if (pairingOpen) {
+                    closePrivatePairing?.invoke()
+                    privatePairOpen = false
+                }
                 pairingOpen = !pairingOpen
             }) { Text(if (pairingOpen) "Hide pairing" else "Pair a device") }
             if (pairingOpen) {
+            TextButton(enabled = !busy && !readingQr && pendingQr == null && listening && privatePairResumed,
+                onClick = {
+                    if (privatePairOpen) closePrivatePairing?.invoke()
+                    invalidateCard()
+                    scannerOpen = false
+                    privatePairOpen = !privatePairOpen
+                }) { Text(if (privatePairOpen) "Back to manual pairing" else "Use a private one-time card") }
+            if (privatePairOpen) {
+                session?.let { active ->
+                    key(active) {
+                        PrivatePairingPanel(
+                            engine = active,
+                            isCurrent = {
+                                privatePairResumed && privatePairOpen && pairingOpen &&
+                                    TransferService.sessions.value === active
+                            },
+                            registerCleanup = { closePrivatePairing = it },
+                            onReview = { reviewName, reviewAddress, reviewPin ->
+                                invalidateCard()
+                                pairCardText = ""
+                                peer = reviewName
+                                address = reviewAddress
+                                fingerprint = reviewPin
+                                allowFiles = false
+                                allowText = false
+                                allowClipboard = false
+                                privatePairOpen = false
+                            },
+                        )
+                    }
+                }
+            } else {
             TextButton(enabled=!busy && !readingQr && pendingQr == null, onClick={
                 invalidateCard()
                 pairCardText = ""
@@ -971,6 +1024,7 @@ class MainActivity : ComponentActivity() {
                     refresh()
                 }}) { Text("Trust verified peer") }
             if (peer.trim() in peers) Text("This alias is already trusted. Use Permissions above to edit it.")
+            }
             }
             HorizontalDivider()
             if (Build.VERSION.SDK_INT >= 33 &&
