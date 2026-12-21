@@ -19,6 +19,11 @@ Use the linked specs for acceptance, not the number of merged PRs. The rows belo
 - Native automatic clipboard capture must remain unavailable wherever a trustworthy source cannot be confirmed. Desktop’s legacy, explicitly started foreground text forwarding is not a provenance-safe Wave 2 watcher. Manual sharing and the disabled-by-default local history are separate from native watching.
 - The CLI and terminal UI can check whether one destination name is absent under a pinned grant. This is a point-in-time metadata check, not permission to write.
 - A separate reviewed create is available on supported Linux devices. It freezes one file up to 16 MiB, shows the full recipient fingerprint, grant revision, name, size and digest, and requires a distinct confirmation. It creates only a new root-level filename; it does not apply a bulk dry-run, replace existing files, or delete anything. Android, macOS and Windows are not supported by this create path.
+- The Linux CLI and terminal UI also review batches of two to eight new
+  root-level files, up to 16 MiB total. The review freezes the approved bytes,
+  then creates files in order without replacing existing names. It stops at
+  the first unconfirmed result and distinguishes confirmed files, the
+  uncertain file, and files not attempted. It does not roll back or replay.
 - When available, the Result ID can confirm an earlier creation even after a lost reply or receiver restart. Lookup is read-only. A missing, expired or unavailable receipt means the outcome is unknown, not that the file did not arrive. Neither wave is a release claim.
 
 ## Wave 2 specs

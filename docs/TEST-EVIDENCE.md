@@ -693,6 +693,25 @@ and nine Android host tests.
   after preview was refused and preserved. The separate, unpasted Create
   confirmation sent only the verified bytes.
 
+- [#139](https://github.com/moneytosms/MeDrop/pull/139) and
+  [#140](https://github.com/moneytosms/MeDrop/pull/140) exercised reviewed
+  create-only batches through the Linux CLI and terminal UI with paired
+  local daemons. Decline and pasted confirmation wrote nothing. A collision
+  preserved the existing destination, retained the already confirmed
+  first create, and left the remaining file unsent. This is not a
+  cross-network or whole-plan Apply test.
+- The [test-only Android run](https://github.com/moneytosms/MeDrop/actions/runs/50894353929)
+  built and verified its debug APK. The native step stopped before boot
+  because the hosted runner could not access KVM. The draft was closed
+  unmerged; native launch, blank pairing and actual device behavior are
+  not verified by that run.
+- The [test-only macOS probe](https://github.com/moneytosms/MeDrop/actions/runs/50894415539)
+  passed on a hosted machine for exclusive publication and the required
+  file and directory flushes. The draft was closed unmerged. Production
+  reviewed creation has not been enabled on macOS. The prototype alone
+  does not prove safe named staging in the presence of extended ACLs, or
+  installed app behavior and power-loss recovery.
+
 Open acceptance: installed Android clipboard preview and document export,
 rotation or stale picker callbacks, camera, physical Android, installed
 desktop dialogs and clipboard behavior, and cross-device LAN/VPN. The
