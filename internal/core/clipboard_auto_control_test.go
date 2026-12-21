@@ -28,7 +28,7 @@ func TestClipboardAutoControlPinnedExplicitTarget(t *testing.T) {
 	if code, _ := callControl(a, http.MethodGet, clipboardAutoPath, nil); code != 405 {
 		t.Fatal("GET not rejected")
 	}
-	if s := status("status", 200); s.Enabled || s.Eligible || s.Peer != "" || s.Runtime != "not_implemented" {
+	if s := status("status", 200); s.Enabled || s.Eligible || s.Peer != "" || s.Runtime != "not_implemented" || s.RuntimeReason != "source_provenance_unavailable" {
 		t.Fatal("unexpected initial state")
 	}
 	post(t, a, clipboardAutoPath, map[string]string{"action": "pause", "peer": "B"}, 400)
@@ -40,7 +40,7 @@ func TestClipboardAutoControlPinnedExplicitTarget(t *testing.T) {
 		t.Fatal("bad selection")
 	}
 	post(t, a, "/v1/config", map[string]any{"clipboard": map[string]any{"auto_sync": true}}, 200)
-	if s := status("resume", 200); s.Paused || !s.Enabled || s.Runtime != "not_implemented" {
+	if s := status("resume", 200); s.Paused || !s.Enabled || s.Runtime != "not_implemented" || s.RuntimeReason != "source_provenance_unavailable" {
 		t.Fatal("bad configured resume")
 	}
 	if s := status("pause", 200); !s.Paused {

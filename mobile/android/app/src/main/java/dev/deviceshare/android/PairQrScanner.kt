@@ -48,6 +48,7 @@ fun QrScannerPanel(
     onDecoded: (String) -> Unit,
     onError: (String) -> Unit,
     onCancel: () -> Unit,
+    fallback: String = "Choose a QR PNG or paste the pairing card text instead.",
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -67,7 +68,7 @@ fun QrScannerPanel(
     val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
         granted = allowed
         if (!allowed) {
-            onError("Camera permission was denied. Choose a QR PNG or paste the pairing card text instead.")
+            onError("Camera permission was denied. $fallback")
         }
     }
     LaunchedEffect(Unit) {
@@ -82,7 +83,7 @@ fun QrScannerPanel(
             Text("Point the camera at the other device’s pairing QR. The card is read locally and does not trust the peer.",
                 style = MaterialTheme.typography.bodySmall)
         } else {
-            Text("Camera access is off. Choose a QR PNG or paste the pairing card text instead.",
+            Text("Camera access is off. $fallback",
                 style = MaterialTheme.typography.bodySmall)
             TextButton(onClick = {
                 asked = true

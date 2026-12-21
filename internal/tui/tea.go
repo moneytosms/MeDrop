@@ -45,6 +45,8 @@ type screen struct {
 	syncDraft          syncDraft
 	receiverGrant      receiverGrantDraft
 	clipboardPolicy    clipboardPolicyViewState
+	clipboardPull      clipboardPullState
+	historySetting     clipboardHistorySettingState
 	deviceQuery        string
 	deviceSearch       bool
 	width, height      int
@@ -186,6 +188,8 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onReceiverGrant(x), nil
 	case syncDraftResult:
 		return m.onSyncDraft(x), nil
+	case clipboardHistorySettingReply:
+		return m.onHistorySetting(x), nil
 	case clipboardHistoryCleared:
 		if x.id == m.request && m.mode == clipboardHistoryClearing {
 			m.mode, m.body, m.page = "", x.body, 0
@@ -193,6 +197,8 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case syncPauseReply:
 		return m.onSyncPause(x), nil
+	case clipboardPullReply:
+		return m.onClipboardPull(x), nil
 	case clipboardPolicyReply:
 		if m.mode == clipboardPolicyMode && m.request == x.id {
 			m.clipboardPolicy = clipboardPolicyViewState{status: x.status, notice: x.notice}
@@ -263,6 +269,12 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.KeyMsg:
+		if m.mode == clipboardPullMode {
+			return m.clipboardPullKey(x)
+		}
+		if m.mode == clipboardHistorySettingMode {
+			return m.historySettingKey(x)
+		}
 		if m.mode == syncGrantMode {
 			return m.receiverGrantKey(x)
 		}
@@ -477,10 +489,16 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.mode = clipboardHistoryConfirm
 				return m, nil
 			}
+		case "o":
+			if m.title == clipboardHistoryTitle {
+				return m.openHistorySetting()
+			}
 		case "H":
 			return m.loadClipboardHistory()
 		case "C":
 			return m.loadClipboardPolicy(false)
+		case "L":
+			return m.openClipboardPull()
 		case "J":
 			return m.loadTransferHistory()
 		case "down", "j":
@@ -539,6 +557,12 @@ func (m screen) fit(s string) string {
 }
 
 func (m screen) View() string {
+	if m.mode == clipboardPullMode {
+		return m.clipboardPullView()
+	}
+	if m.mode == clipboardHistorySettingMode {
+		return m.historySettingView()
+	}
 	if m.mode == syncGrantMode {
 		return m.receiverGrantView()
 	}
@@ -669,6 +693,7 @@ func (m screen) View() string {
 		return w.String()
 	}
 	if m.title == clipboardHistoryTitle {
+		line("o Change history setting")
 		line("c Clear stored history")
 		line("H Refresh  j/k Scroll  esc Back")
 		return w.String()
@@ -692,6 +717,7 @@ func (m screen) View() string {
 	line("P Pair  T Trust  Q Queue actions  I Inbox details")
 	line("n Networks  S Settings  g Sync overview  s Status")
 	line("H Clipboard history  C Clipboard policy")
+	line("L Receive a clipboard offer")
 	line("J Recent transfers")
 	line("j/k Scroll  x Quit")
 	return w.String()
