@@ -68,6 +68,17 @@ var sharePage = template.Must(template.New("share").Parse(`<!doctype html>
  <h1>File received</h1><p>The receiving device saved the file. This link cannot accept another one.</p>
  {{else if eq .UploadState "used"}}
  <h1>Upload link already used</h1><p>Ask the sender for a new link if you need to send another file.</p>
+ {{else if eq .UploadState "busy"}}
+ <h1>Another upload is in progress</h1><p>This request did not send your file. Check the link again after the other upload finishes.</p>
+ <a class="action" href="?">Check upload link</a>
+ {{else if eq .UploadState "invalid"}}
+ <h1>Choose one file</h1><p>This request did not save a file. Return to the form and select one file to send.</p>
+ <a class="action" href="?">Return to upload form</a>
+ {{else if eq .UploadState "too-large-or-interrupted"}}
+ <h1>File not received</h1><p>The upload was interrupted or exceeded 64 MiB. Check the file size and your connection before trying again.</p>
+ <a class="action" href="?">Return to upload form</a>
+ {{else if eq .UploadState "storage"}}
+ <h1>Upload could not be confirmed</h1><p>Check with the receiving device before trying again.</p>
  {{else if .Upload}}
  <h1>Send a file</h1><p>Choose one file up to 64 MiB to send to the device that shared this link.</p>
  <form method="post" enctype="multipart/form-data"><label for="file">File to send</label><input id="file" name="file" type="file" required><button class="action">Send file</button></form>
@@ -155,7 +166,7 @@ func renderContentPage(w http.ResponseWriter, r *http.Request, data pageData) {
 	}
 }
 
-// Form navigations get a styled acknowledgement. Requests that do not
+// Form navigations get styled results. Requests that do not
 // explicitly accept HTML keep their existing plain-text response.
 func wantsUploadHTML(r *http.Request) bool {
 	for _, option := range strings.Split(r.Header.Get("Accept"), ",") {
