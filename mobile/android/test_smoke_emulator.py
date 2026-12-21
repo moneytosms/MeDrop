@@ -14,6 +14,9 @@ from urllib.parse import urlencode
 spec = importlib.util.spec_from_file_location("smoke_emulator", Path(__file__).with_name("smoke-emulator.py"))
 smoke = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(smoke)
+native_spec = importlib.util.spec_from_file_location("smoke_native_launch", Path(__file__).with_name("smoke-native-launch.py"))
+native = importlib.util.module_from_spec(native_spec)
+native_spec.loader.exec_module(native)
 
 
 class EmulatorSmokeTests(unittest.TestCase):
@@ -125,8 +128,9 @@ class EmulatorSmokeTests(unittest.TestCase):
     def test_clipboard_png_stage_requires_exact_copy_and_preserves_sentinel(self):
         prefix = "ds-smoke-0123456789ab"
         name = f"{prefix}-clipboard.png"
-        copy = f"{prefix}-clipboard (1).png"
-        for case in ("ok", "preview-writes", "cancel-writes", "overwritten", "corrupt-copy"):
+        for case in ("ok", "ok-no-space", "preview-writes", "cancel-writes", "overwritten", "corrupt-copy"):
+            spacing = "" if case == "ok-no-space" else " "
+            copy = f"{prefix}-clipboard{spacing}(1).png"
             with self.subTest(case=case), tempfile.TemporaryDirectory() as tmp, ExitStack() as cleanup:
                 directory = {}
                 root = Path(tmp)
@@ -163,14 +167,14 @@ class EmulatorSmokeTests(unittest.TestCase):
                         Path(parts[2]).write_bytes(directory[Path(parts[1]).name])
                         return b""
                     self.assertEqual(parts[:4], ("shell", "rm", "-f", "--"))
-                    self.assertIn(parts[4], {f"{smoke.DOWNLOADS}/{name}", f"'{smoke.DOWNLOADS}/{copy}'"})
+                    self.assertIn(parts[4], {f"{smoke.DOWNLOADS}/{name}", smoke.shlex.quote(f"{smoke.DOWNLOADS}/{copy}")})
                     return b""
 
                 def exercise():
                     return smoke.clipboard_png_stage(adb, cli, Mock(return_value={}), cleanup, root, prefix)
 
                 with patch("builtins.input", side_effect=confirm), patch("builtins.print"):
-                    if case == "ok":
+                    if case in ("ok", "ok-no-space"):
                         exercise()
                         offers = [call.args for call in cli.call_args_list if call.args[:2] == ("clip", "offer-png")]
                         self.assertEqual(offers, [("clip", "offer-png", smoke.ANDROID_PEER, str(root / name))] * 2)
@@ -178,6 +182,44 @@ class EmulatorSmokeTests(unittest.TestCase):
                         error = "unexpected Downloads" if case.endswith("-writes") else "byte mismatch"
                         with self.assertRaisesRegex(RuntimeError, error):
                             exercise()
+
+    def test_native_ui_probe_only_uses_exact_app_controls(self):
+        pkg = native.PACKAGE
+        def ui(label, *, enabled=True, package=pkg):
+            return (f'<hierarchy><node package="{package}" enabled="{str(enabled).lower()}" '
+                    f'clickable="true" bounds="[0,0][100,100]" text="{label}"/></hierarchy>').encode()
+
+        for approved in (False, True):
+            with self.subTest(unexpected_enabling=approved):
+                photos = iter([ui("Connection settings"), ui("Pair a device"), ui("Hide pairing"),
+                               ui("Trust verified peer", enabled=approved)])
+                adb = Mock(side_effect=lambda *a: next(photos) if a[0] == "exec-out" else b"")
+                if approved:
+                    with self.assertRaisesRegex(RuntimeError, "blank pairing draft permitted approval"):
+                        native.verify_app_ui(adb)
+                else:
+                    native.verify_app_ui(adb)
+                gestures = [item.args for item in adb.call_args_list if item.args[:2] == ("shell", "input")]
+                self.assertEqual(gestures, [("shell", "input", "tap", "50", "50")])
+                self.assertEqual(adb.call_args.args, ("shell", "rm", "-f", "--", native.UI_FILE))
+        self.assertIsNone(native.find_control(native.parse_ui(ui("Pair a device", package="synthetic.other")),
+                                              "Pair a device"))
+        for raw in (b"<!DOCTYPE hierarchy><hierarchy/>", b"<malformed", b"x" * (native.MAX_UI_BYTES + 1)):
+            with self.assertRaisesRegex(RuntimeError, "UI hierarchy"):
+                native.parse_ui(raw)
+
+    def test_native_launch_rejects_physical_serial_and_wrong_hash_before_adb(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(native.subprocess, "run") as process:
+            apk = Path(temp) / "fixture.apk"
+            apk.write_bytes(b"synthetic apk hash fixture")
+            args = Namespace(serial="usb-physical", avd="synthetic", adb="adb", apk=apk,
+                             sha256="0" * 64)
+            with self.assertRaisesRegex(RuntimeError, "disposable emulator"):
+                native.run(args)
+            args.serial = "emulator-5554"
+            with self.assertRaisesRegex(RuntimeError, "APK SHA mismatch"):
+                native.run(args)
+            process.assert_not_called()
 
     def test_host_alias_refuses_non_loopback_and_invalid_ports(self):
         self.assertEqual(smoke.alias_for("127.0.0.1:23456"), "10.0.2.2:23456")
