@@ -2,6 +2,8 @@ package core
 
 import (
 	"encoding/hex"
+	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 )
@@ -38,35 +40,35 @@ func (d *daemon) controlClipboardAuto(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", 405)
 		return
 	}
-	var q struct {
-		Action      string `json:"action"`
-		Peer        string `json:"peer,omitempty"`
-		Fingerprint string `json:"fingerprint,omitempty"`
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, 2048)
-	if !decode(w, r, &q) {
+	action, peer, pin, ok := decodeClipboardAutoAction(http.MaxBytesReader(w, r.Body, 2048))
+	if !ok {
+		http.Error(w, "invalid clipboard policy action", 400)
 		return
 	}
-	if q.Action != "select" && (q.Peer != "" || q.Fingerprint != "") {
-		http.Error(w, "target fields require select", 400)
+	if action != "select" && action != "resume-reviewed" && (peer != "" || pin != "") {
+		http.Error(w, "target fields require select or resume-reviewed", 400)
+		return
+	}
+	if action == "resume-reviewed" && (validConfigPeerName(peer) != nil || !validClipboardAutoPin(pin)) {
+		http.Error(w, "review a paired device and its full fingerprint", 400)
 		return
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	prior := d.data.Config.Clipboard
 	next := prior
-	switch q.Action {
+	switch action {
 	case "status":
 	case "select":
-		if validConfigPeerName(q.Peer) != nil || !validClipboardAutoPin(q.Fingerprint) {
+		if validConfigPeerName(peer) != nil || !validClipboardAutoPin(pin) {
 			http.Error(w, "choose a paired device and its full fingerprint", 400)
 			return
 		}
-		if !d.clipboardAutoEligible(q.Peer, q.Fingerprint) {
+		if !d.clipboardAutoEligible(peer, pin) {
 			http.Error(w, "paired clipboard target unavailable or changed", 409)
 			return
 		}
-		next.AutoTargetPeer, next.AutoTargetFingerprint, next.Paused = q.Peer, q.Fingerprint, true
+		next.AutoTargetPeer, next.AutoTargetFingerprint, next.Paused = peer, pin, true
 	case "clear":
 		next.AutoTargetPeer, next.AutoTargetFingerprint, next.Paused = "", "", true
 	case "pause":
@@ -77,8 +79,15 @@ func (d *daemon) controlClipboardAuto(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		next.Paused = false
+	case "resume-reviewed":
+		if !prior.AutoSync || !prior.Paused || prior.AutoTargetPeer != peer || prior.AutoTargetFingerprint != pin ||
+			!d.clipboardAutoEligible(peer, pin) {
+			http.Error(w, "paused clipboard target unavailable or changed", 409)
+			return
+		}
+		next.Paused = false
 	default:
-		http.Error(w, "choose status, select, clear, pause, or resume", 400)
+		http.Error(w, "choose status, select, clear, pause, resume, or resume-reviewed", 400)
 		return
 	}
 	if prior.Paused != next.Paused || prior.AutoTargetPeer != next.AutoTargetPeer || prior.AutoTargetFingerprint != next.AutoTargetFingerprint {
@@ -91,4 +100,31 @@ func (d *daemon) controlClipboardAuto(w http.ResponseWriter, r *http.Request) {
 	}
 	d.invalidateClipboardAutoLocked(prior)
 	emit(w, clipboardAutoStatus{Enabled: next.AutoSync, Paused: next.Paused, Peer: next.AutoTargetPeer, Fingerprint: next.AutoTargetFingerprint, Eligible: d.clipboardAutoEligible(next.AutoTargetPeer, next.AutoTargetFingerprint), Runtime: "not_implemented", RuntimeReason: "source_provenance_unavailable"})
+}
+
+// Parse one object containing unique action and optional target fields. Duplicate
+// action keys cannot disguise a reviewed request as an ordinary resume.
+func decodeClipboardAutoAction(body io.Reader) (action, peer, pin string, ok bool) {
+	d := json.NewDecoder(body)
+	if start, err := d.Token(); err != nil || start != json.Delim('{') {
+		return "", "", "", false
+	}
+	fields := map[string]*string{"action": &action, "peer": &peer, "fingerprint": &pin}
+	seen := map[string]bool{}
+	for d.More() {
+		token, err := d.Token()
+		key, _ := token.(string)
+		dst := fields[key]
+		if err != nil || dst == nil || seen[key] {
+			return "", "", "", false
+		}
+		var value *string
+		if d.Decode(&value) != nil || value == nil {
+			return "", "", "", false
+		}
+		*dst, seen[key] = *value, true
+	}
+	end, err := d.Token()
+	ok = seen["action"] && err == nil && end == json.Delim('}') && d.Decode(new(any)) == io.EOF
+	return
 }

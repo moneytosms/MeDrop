@@ -20,6 +20,7 @@ type clipboardPolicyStatus struct {
 	Enabled       *bool  `json:"auto_sync"`
 	Paused        *bool  `json:"paused"`
 	Peer          string `json:"peer"`
+	Fingerprint   string `json:"fingerprint"`
 	Eligible      *bool  `json:"target_eligible"`
 	Runtime       string `json:"runtime"`
 	RuntimeReason string `json:"runtime_reason,omitempty"`
@@ -33,9 +34,11 @@ type clipboardPolicyReply struct {
 }
 
 type clipboardPolicyViewState struct {
-	status *clipboardPolicyStatus
-	notice string
-	busy   bool
+	status       *clipboardPolicyStatus
+	notice       string
+	busy         bool
+	resume       *clipboardPolicyResumeDraft
+	resumeCancel context.CancelFunc
 }
 
 func (m screen) loadClipboardPolicy(pause bool) (screen, tea.Cmd) {
@@ -153,8 +156,14 @@ func clipboardPolicyBytes(n int) string {
 func (m screen) clipboardPolicyKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch key.String() {
 	case "ctrl+c":
+		if m.clipboardPolicy.resumeCancel != nil {
+			m.clipboardPolicy.resumeCancel()
+		}
 		return m, tea.Quit
 	case "esc":
+		if m.clipboardPolicy.resumeCancel != nil {
+			m.clipboardPolicy.resumeCancel()
+		}
 		m.request++
 		m.mode, m.title, m.body, m.page = "", "Overview", "Choose a view.", 0
 		m.clipboardPolicy = clipboardPolicyViewState{}
@@ -163,7 +172,26 @@ func (m screen) clipboardPolicyKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.clipboardPolicy.busy {
 		return m, nil
 	}
+	if m.clipboardPolicy.resume != nil {
+		if key.Paste {
+			return m, nil
+		}
+		if key.String() == "n" || key.String() == "enter" {
+			m.clipboardPolicy.resume = nil
+			return m, nil
+		}
+		if key.Type == tea.KeyRunes && len(key.Runes) == 1 && key.Runes[0] == 'y' && m.clipboardPolicyResumeFits() {
+			return m.resumeReviewedClipboardPolicy()
+		}
+		return m, nil
+	}
 	switch key.String() {
+	case "u":
+		if !key.Paste && reviewableClipboardResume(m.clipboardPolicy.status) {
+			s := m.clipboardPolicy.status
+			m.clipboardPolicy.resume = &clipboardPolicyResumeDraft{s.Peer, s.Fingerprint, s.Runtime}
+		}
+		return m, nil
 	case "r":
 		return m.loadClipboardPolicy(false)
 	case "p":
@@ -175,11 +203,18 @@ func (m screen) clipboardPolicyKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m screen) clipboardPolicyView() string {
+	if m.clipboardPolicy.resume != nil {
+		return m.clipboardPolicyResumeView()
+	}
 	var b strings.Builder
 	line := func(s string) { fmt.Fprintln(&b, m.fit(s)) }
 	line(clipboardPolicyMode)
 	if m.clipboardPolicy.busy {
-		line("Reading policy...")
+		if m.clipboardPolicy.resumeCancel != nil {
+			line("Saving reviewed clipboard preference...")
+		} else {
+			line("Reading policy...")
+		}
 	}
 	if m.clipboardPolicy.notice != "" {
 		line(m.clipboardPolicy.notice)
@@ -214,6 +249,8 @@ func (m screen) clipboardPolicyView() string {
 		}
 		if *s.Enabled && !*s.Paused {
 			line("p Pause")
+		} else if reviewableClipboardResume(s) {
+			line("u Review saved resume")
 		}
 	}
 	line("Manual offers (with a compatible peer/client):")

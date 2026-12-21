@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -80,5 +81,105 @@ func TestClipboardAutoControlPinnedExplicitTarget(t *testing.T) {
 	}
 	if s := status("clear", 200); !s.Paused || s.Eligible || s.Peer != "" || s.Fingerprint != "" {
 		t.Fatal("clear retained target")
+	}
+}
+
+func TestClipboardAutoResumeReviewed(t *testing.T) {
+	a, b := startDaemonPair(t)
+	const configPath = "/v1/config"
+	patchConfig := func(clipboard map[string]any) {
+		t.Helper()
+		post(t, a, configPath, map[string]any{"clipboard": clipboard}, 200)
+	}
+	currentConfig := func() ClipboardSettings {
+		t.Helper()
+		code, body := callControl(a, http.MethodGet, configPath, nil)
+		var c struct{ Clipboard ClipboardSettings }
+		if code != 200 || json.Unmarshal(body, &c) != nil {
+			t.Fatalf("could not read config (status %d)", code)
+		}
+		return c.Clipboard
+	}
+	unchanged := func(prior ClipboardSettings) {
+		t.Helper()
+		if !reflect.DeepEqual(currentConfig(), prior) {
+			t.Fatal("rejected operation changed saved clipboard policy")
+		}
+	}
+	action := func(op string, target Peer, want int) []byte {
+		t.Helper()
+		return post(t, a, clipboardAutoPath, map[string]string{
+			"action": op, "peer": target.Name, "fingerprint": target.Fingerprint,
+		}, want)
+	}
+	action("select", b.status, 200)
+	prior := currentConfig()
+	action("resume-reviewed", b.status, 409)
+	unchanged(prior)
+	patchConfig(map[string]any{"auto_sync": true, "sync_images": true, "sync_html": true, "max_payload_bytes": 4096})
+
+	// An eligible saved replacement must remain paused when an earlier review submits.
+	c := b.status
+	c.Name, c.Fingerprint = "C", strings.Repeat("a", 64)
+	post(t, a, "/v1/peers", c, 200)
+	action("select", c, 200)
+	prior = currentConfig()
+	action("resume-reviewed", b.status, 409)
+	unchanged(prior)
+	wrongPin := c
+	wrongPin.Fingerprint = b.status.Fingerprint
+	action("resume-reviewed", wrongPin, 409)
+	unchanged(prior)
+
+	// All malformed forms are rejected before any state changes, including an
+	// ambiguous duplicate action that otherwise looks like an ordinary resume.
+	pin := c.Fingerprint
+	for _, bad := range []string{
+		`{"action":"resume-reviewed","peer":"C"}`,
+		`{"action":"resume-reviewed","peer":"C","fingerprint":null}`,
+		`{"action":"resume-reviewed","peer":"C","fingerprint":"` + strings.ToUpper(pin) + `"}`,
+		`{"action":"resume-reviewed","peer":"C","fingerprint":"` + pin + `","other":true}`,
+		`{"action":"resume-reviewed","peer":"B","peer":"C","fingerprint":"` + pin + `"}`,
+		`{"action":"resume-reviewed","peer":"C","fingerprint":"` + pin + `"}{}`,
+		`{"action":"resume-reviewed","action":"resume"}`,
+	} {
+		if code, _ := callControl(a, http.MethodPost, clipboardAutoPath, []byte(bad)); code != 400 {
+			t.Fatalf("malformed reviewed resume status: got %d want 400", code)
+		}
+		unchanged(prior)
+	}
+
+	denied := c
+	denied.Permissions = &Permissions{Clipboard: false}
+	post(t, a, "/v1/peers", denied, 200)
+	prior = currentConfig()
+	action("resume-reviewed", c, 409)
+	unchanged(prior)
+
+	action("select", b.status, 200)
+	prior = currentConfig()
+	var s clipboardAutoStatus
+	if err := json.Unmarshal(action("resume-reviewed", b.status, 200), &s); err != nil {
+		t.Fatal(err)
+	}
+	if !s.Enabled || s.Paused || !s.Eligible || s.Peer != b.status.Name || s.Fingerprint != b.status.Fingerprint ||
+		s.Runtime != "not_implemented" || s.RuntimeReason != "source_provenance_unavailable" {
+		t.Fatal("reviewed resume did not report unchanged watcher availability")
+	}
+	prior.Paused = false
+	unchanged(prior)
+	action("resume-reviewed", b.status, 409)
+	unchanged(prior)
+	store, err := openStore(a.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	data, err := store.load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(data.Config.Clipboard, prior) {
+		t.Fatal("reviewed resume not persisted exactly")
 	}
 }
