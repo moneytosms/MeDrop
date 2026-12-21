@@ -83,6 +83,9 @@ func clipboardHistoryPreview(text string) string {
 
 // Do not persist offers or read the OS clipboard. Caller holds d.mu.
 func (d *daemon) recordClipboardPullLocked(ctx context.Context, peer string, reply clipboardReply) error {
+	if reply.FileRef != nil {
+		return nil // File reference metadata is ephemeral.
+	}
 	settings := d.data.Config.Clipboard
 	if !settings.HistoryEnabled || ctx.Err() != nil {
 		return nil
