@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/png"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -89,6 +90,52 @@ func TestLiveDesktopBridge(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	t.Run("remove exactly one saved clipboard entry via paired daemons", func(t *testing.T) {
+		if err := right.request(t.Context(), http.MethodPost, "config", map[string]any{"clipboard": map[string]bool{"history_enabled": true}}, nil); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if err := right.request(t.Context(), http.MethodPost, "config", map[string]any{"clipboard": map[string]bool{"history_enabled": false}}, nil); err != nil {
+				t.Error(err)
+			}
+		}()
+		want, selected := "Keep this example", "Remove this example"
+		for _, message := range []string{want, selected} {
+			if _, err := left.OfferClipboard("right", status(right).Fingerprint, message); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := right.PullClipboardPreview("left", status(left).Fingerprint); err != nil || got.Text != message {
+				t.Fatalf("explicit pull failed: %v", err)
+			}
+		}
+		view, err := right.ClipboardHistory()
+		if err != nil || len(view.Entries) != 2 {
+			t.Fatalf("expected two saved entries: %v", err)
+		}
+		var key string
+		for _, entry := range view.Entries {
+			if entry.Preview == selected {
+				key = entry.RemovalKey
+			}
+		}
+		if key == "" {
+			t.Fatal("selected entry not found")
+		}
+		if result, err := right.removeClipboardHistoryEntry(t.Context(), key, func() (bool, error) { return false, nil }); err != nil || result.Removed {
+			t.Fatalf("declined removal returned a mutation: %v", err)
+		}
+		if result, err := right.removeClipboardHistoryEntry(t.Context(), key, func() (bool, error) { return true, nil }); err != nil || !result.Removed {
+			t.Fatalf("selected removal failed: %v", err)
+		}
+		remaining, err := right.ClipboardHistory()
+		if err != nil || !remaining.Enabled || len(remaining.Entries) != 1 || remaining.Entries[0].Preview != want {
+			t.Fatalf("removal did not preserve the other entry and setting: %v", err)
+		}
+		owner, err := left.ClipboardHistory()
+		if err != nil || owner.Enabled || len(owner.Entries) != 0 {
+			t.Fatalf("receiver removal changed sender history: %v", err)
+		}
+	})
 	t.Run("verified PNG via paired daemons", func(t *testing.T) {
 		var payload bytes.Buffer
 		if err := png.Encode(&payload, image.NewRGBA(image.Rect(0, 0, 2, 1))); err != nil {

@@ -21,6 +21,17 @@ func (a *App) ClearClipboardHistory() (DesktopClipboardHistoryClear, error) {
 		return answer == "Yes", err
 	})
 }
+func (a *App) RemoveClipboardHistoryEntry(key string) (DesktopClipboardHistoryRemoval, error) {
+	return a.removeClipboardHistoryEntry(a.ctx, key, func() (bool, error) {
+		answer, err := runtime.MessageDialog(a.ctx, runtime.MessageDialogOptions{
+			Type: runtime.QuestionDialog, Title: "Remove saved clipboard entry?",
+			Message: "Remove this one saved item from local clipboard history? Your current clipboard and other saved items stay unchanged.",
+			Buttons: []string{"No", "Yes"}, DefaultButton: "No", CancelButton: "No",
+		})
+		return answer == "Yes", err
+	})
+}
+
 func (a *App) ChooseFiles() ([]string, error) {
 	return runtime.OpenMultipleFilesDialog(a.ctx, runtime.OpenDialogOptions{Title: "Choose files to share"})
 }
