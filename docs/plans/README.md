@@ -15,8 +15,9 @@ Use the linked specs for acceptance, not the number of merged PRs. The rows belo
 - Terminal receiving grants are scoped and create-only, watch removal is explicit, and creating a paused watch does not synchronize anything until a separate resume. Disposable paired Linux PTY checks are not cross-device LAN/VPN evidence.
 - Terminal clipboard pulls consume a one-time offer from the explicitly selected paired fingerprint. They can show a short escaped preview only after another deliberate reveal and do not write to the system clipboard. Local history can be enabled or disabled independently.
 - Browser file and upload pages show a real session deadline when one is known and keep their no-JavaScript links and form. The upload page deliberately uses a same-origin referrer policy rather than cross-origin referrers because a stricter policy can make the browser send a null Origin. The receiver continues to check the real permitted origin on submission.
-- Native automatic clipboard capture must remain unavailable wherever a trustworthy source cannot be confirmed. Manual sharing and the disabled-by-default local history are separate from native watching.
-- Keep terminal synchronization writes separate from read-only previews until the exact reviewed inputs and recipient state can be rechecked at commit. Neither wave is a release claim.
+- Android can preview a one-time PNG or bounded literal text from a pinned peer. Saving a PNG is a separate system document-picker action. An APK build and host tests are not proof of the picker, rotation, or device behavior. The disposable emulator PNG driver and optional hosted native-launch check have not run on Android.
+- Native automatic clipboard capture must remain unavailable wherever a trustworthy source cannot be confirmed. Desktop’s legacy, explicitly started foreground text forwarding is not a provenance-safe Wave 2 watcher. Manual sharing and the disabled-by-default local history are separate from native watching.
+- The CLI and terminal UI can check whether one destination name is absent under a pinned grant. This is a point-in-time metadata check: it does not verify the source bytes, reserve a name, transfer a file, or authorize Apply. Keep terminal writes separate until exact approved inputs and receiver state can be rechecked at publication. Neither wave is a release claim.
 
 ## Wave 2 specs
 
