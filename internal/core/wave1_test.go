@@ -210,8 +210,8 @@ func TestIdentityFileFallbackAndMissingKeyRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0600 {
-		t.Fatalf("private key file mode: %v", info.Mode().Perm())
+	if !info.Mode().IsRegular() || !observedModeMatches(info.Mode(), 0600) {
+		t.Fatalf("private key file mode: %v", info.Mode())
 	}
 	second, err := loadIdentity(dir, nil)
 	if err != nil {
@@ -489,6 +489,10 @@ func TestReceiveMetadataParsingAndApply(t *testing.T) {
 	if err := root.WriteFile("f", []byte("x"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	// Start read-only, so applying metadata changes an observable bit on Windows too.
+	if err := root.Chmod("f", 0400); err != nil {
+		t.Fatal(err)
+	}
 	if err := applyStagedMetadata(root, "f", meta, settings); err != nil {
 		t.Fatal(err)
 	}
@@ -496,7 +500,7 @@ func TestReceiveMetadataParsingAndApply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0755 {
+	if !observedModeMatches(info.Mode(), 0755) {
 		t.Fatalf("mode not applied: %o", info.Mode().Perm())
 	}
 	want := time.Unix(0, 1700000000000000000).UTC()
