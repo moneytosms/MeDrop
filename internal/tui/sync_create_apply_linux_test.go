@@ -1,3 +1,5 @@
+//go:build linux && !android
+
 package tui
 
 import (
