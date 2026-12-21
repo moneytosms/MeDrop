@@ -16,6 +16,10 @@ import (
 )
 
 func Call(ctx context.Context, state, method, route string, payload any) (json.RawMessage, error) {
+	return callWithReplyLimit(ctx, state, method, route, payload, 8<<20)
+}
+
+func callWithReplyLimit(ctx context.Context, state, method, route string, payload any, limit int) (json.RawMessage, error) {
 	addr, err := os.ReadFile(filepath.Join(state, "control.addr"))
 	if err != nil {
 		return nil, fmt.Errorf("daemon address: %w", err)
@@ -54,11 +58,11 @@ func Call(ctx context.Context, state, method, route string, payload any) (json.R
 		return nil, err
 	}
 	defer res.Body.Close()
-	raw, err := io.ReadAll(io.LimitReader(res.Body, (8<<20)+1))
+	raw, err := io.ReadAll(io.LimitReader(res.Body, int64(limit)+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(raw) > 8<<20 {
+	if len(raw) > limit {
 		return nil, errors.New("daemon reply over limit")
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
