@@ -34,12 +34,17 @@ type ReviewedCreateRequest struct {
 type PreparedCreate struct {
 	state     string
 	token     string
+	resultID  string
 	selection ReviewedCreateRequest
 	expires   time.Time
 	used      atomic.Bool
 }
 
 func (p *PreparedCreate) Expires() time.Time { return p.expires }
+
+// ResultID returns a read-only historical lookup locator, or an empty string
+// if either daemon does not offer lookup. It cannot authorize an upload.
+func (p *PreparedCreate) ResultID() string { return p.resultID }
 
 func PrepareReviewedCreate(ctx context.Context, state string, q ReviewedCreateRequest) (*PreparedCreate, error) {
 	const failure = "could not prepare this reviewed create; no file was sent"
@@ -49,7 +54,8 @@ func PrepareReviewedCreate(ctx context.Context, state string, q ReviewedCreateRe
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	raw, err := callWithReplyLimit(ctx, state, http.MethodPost, "sync/prepare-create", q, 4096)
+	raw, headers, _, err := callWithReplyHeaders(ctx, state, http.MethodPost, "sync/prepare-create", q, 4096,
+		http.Header{"X-Sync-Create-Result": {"1"}})
 	var result struct {
 		Peer     string    `json:"peer"`
 		Pin      string    `json:"target_fingerprint"`
@@ -68,7 +74,14 @@ func PrepareReviewedCreate(ctx context.Context, state string, q ReviewedCreateRe
 		!result.Expires.After(now) || result.Expires.After(now.Add(3*time.Minute)) {
 		return nil, errors.New(failure)
 	}
-	return &PreparedCreate{state: state, token: result.Token, selection: q, expires: result.Expires}, nil
+	var resultID string
+	if values := headers.Values("X-Sync-Create-Result-ID"); len(values) != 0 {
+		if len(values) != 1 || !validSyncCreateResultID(values[0]) {
+			return nil, errors.New(failure)
+		}
+		resultID = values[0]
+	}
+	return &PreparedCreate{state: state, token: result.Token, resultID: resultID, selection: q, expires: result.Expires}, nil
 }
 
 func decodeReviewedCreateReply(raw []byte, dst any) bool {
