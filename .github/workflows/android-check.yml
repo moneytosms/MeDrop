@@ -22,7 +22,7 @@ permissions:
 jobs:
   debug-apk:
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && inputs.native_launch && 45 || 25 }}
+    timeout-minutes: ${{ ((github.event_name == 'workflow_dispatch' && inputs.native_launch) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'friday/qa-android-native-launch')) && 45 || 25 }}
     env:
       GO_MOBILE_REV: v0.0.0-20261210021432-8278c22f72ca
       NDK_REV: 27.2.12479018
@@ -109,7 +109,7 @@ jobs:
           ./mobile/android/check-qr-host.sh "$jar"
 
       - name: Run optional native Android launch smoke
-        if: github.event_name == 'workflow_dispatch' && inputs.native_launch
+        if: (github.event_name == 'workflow_dispatch' && inputs.native_launch) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'friday/qa-android-native-launch')
         timeout-minutes: 15
         shell: bash
         run: |
