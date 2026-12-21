@@ -60,3 +60,11 @@ cannot replace an existing file. The operation needs Linux with openat2,
 procfs and receiving filesystems supporting anonymous temporary files and
 hard links. There is no fallback to broader synchronization. An uncertain
 receipt requires inspecting the receiving device; do not repeat blindly.
+
+If the reviewed create displays a Result ID, save it before sending. Use
+`share sync --create-result RESULT_ID --peer ALIAS --fingerprint FULL_PIN`
+to check the paired recipient's historical receipt without re-sending.
+`--json` (before `sync`) returns only a state: `confirmed_created` or
+`unknown`. Confirmation is historical, not proof the file is still present.
+Unknown is not proof that nothing was created. Older daemons do not offer
+a receipt ID; check the destination directly before retrying.
