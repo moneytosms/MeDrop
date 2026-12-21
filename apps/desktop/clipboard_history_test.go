@@ -5,8 +5,51 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
+
+func TestClearDesktopClipboardHistoryRequiresConfirmationAndReceipt(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method != http.MethodDelete || req.URL.RequestURI() != "/v1/clipboard/history" ||
+			req.Header.Get("Authorization") != "Bearer desktop-fixture-token" || req.ContentLength != 0 {
+			t.Error("unexpected saved history clear request")
+		}
+		switch calls.Add(1) {
+		case 1:
+			_, _ = w.Write([]byte(`{"deleted":2}`))
+		case 2:
+			_, _ = w.Write([]byte(`{"deleted":0}`))
+		case 3:
+			_, _ = w.Write([]byte(`{"deleted":-1}`))
+		case 4:
+			_, _ = w.Write([]byte(`{"unrelated":true}`))
+		default:
+			http.Error(w, "private daemon detail", http.StatusInternalServerError)
+		}
+	}))
+	defer server.Close()
+	app := daemonFixture(t, strings.TrimPrefix(server.URL, "http://"))
+	if denied, err := app.clearClipboardHistory(t.Context(), func() (bool, error) { return false, nil }); err != nil || denied.Cleared || calls.Load() != 0 {
+		t.Fatal("declining confirmation issued a DELETE")
+	}
+	yes := func() (bool, error) { return true, nil }
+	for _, want := range []int{2, 0} {
+		if got, err := app.clearClipboardHistory(t.Context(), yes); err != nil || !got.Cleared || got.Deleted != want {
+			t.Fatalf("did not verify clear receipt: %+v %v", got, err)
+		}
+	}
+	for range 3 {
+		if got, err := app.clearClipboardHistory(t.Context(), yes); err == nil || got.Cleared ||
+			strings.Contains(err.Error(), "private daemon detail") {
+			t.Fatal("invalid receipt or daemon error was exposed as a success")
+		}
+	}
+	if calls.Load() != 5 {
+		t.Fatal("expected a single DELETE per confirmation")
+	}
+}
 
 func TestDesktopClipboardHistoryReturnsOnlyBoundedExcerpts(t *testing.T) {
 	preview := "<b>inert</b>\u202E\x1b" + strings.Repeat("é", 170)

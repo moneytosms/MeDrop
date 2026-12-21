@@ -15,6 +15,8 @@ let loadedHistory = {enabled:false,entries:[{peer:'stray-while-off',preview:'str
 let pendingHistory = null;
 let delayHistory = false;
 let failHistory = false;
+let clearHistoryArgs = [];
+let clearHistoryFixture;
 let requestLoads = 0;
 let approveResult;
 const approvalArgs = [];
@@ -54,6 +56,10 @@ window.go = { main: { App: {
     if (failHistory) throw Error('raw-daemon-secret');
     if (delayHistory) return new Promise(resolve => { pendingHistory = resolve; });
     return clone(loadedHistory);
+  },
+  ClearClipboardHistory: async (...args) => {
+    clearHistoryArgs.push(args);
+    return await clearHistoryFixture();
   },
   ClipboardFileRequests: async () => {
     requestLoads++;
@@ -664,8 +670,37 @@ addEventListener('load', async () => {
     await clickIn(history,'Reveal saved excerpt');
     const excerpt=await waitFor(()=>history.querySelector('pre'),'history excerpt');
     if (excerpt.textContent!=='<b>saved excerpt</b>' || excerpt.querySelector('b,a') || clipboardReads!==historyReadCount || actions.length!==historyActionCount) throw Error('history performed an implicit action');
+    let afterNativeClear;
+    clearHistoryFixture = () => new Promise(resolve=>{afterNativeClear=resolve;});
+    if(clearHistoryArgs.length) throw Error('history was automatically cleared');
+    await clickIn(history,'Clear saved history…');
+    await waitFor(()=>typeof afterNativeClear==='function','native history confirmation');
+    if (JSON.stringify(clearHistoryArgs)!=='[[]]' || history.querySelector('pre')) throw Error('native clear received history data or left a visible preview');
+    afterNativeClear({cleared:false,deleted:0});
+    await waitFor(()=>[...history.querySelectorAll('button')].some(b=>b.textContent==='Clear saved history…'&&!b.disabled),'clear cancelled');
+    if (!history.textContent.includes('history-fixture') || history.textContent.includes('history cleared.')) throw Error('declined clear changed stored history');
+    await clickIn(history,'Reveal saved excerpt');
+    clearHistoryFixture=()=>Promise.resolve({cleared:true,deleted:1});
+    await clickIn(history,'Clear saved history…');
+    await waitFor(()=>history.textContent.includes('Saved clipboard history cleared.'),'native clear verified');
+    if(history.querySelector('pre') || history.textContent.includes('history-fixture')) throw Error('cleared history left stale excerpts');
+    await clickIn(history,'Load saved history');
+    await waitFor(()=>history.textContent.includes('history-fixture'),'test history prepared for stale checks');
+    afterNativeClear=undefined;
+    clearHistoryFixture=()=>new Promise(resolve=>{afterNativeClear=resolve;});
+    await clickIn(history,'Clear saved history…');
+    await waitFor(()=>typeof afterNativeClear==='function','clear waiting before reopen');
+    history.querySelector('summary').click();
+    history.querySelector('summary').click();
+    const blockedLoad=await waitFor(()=>history.querySelector('button')?.textContent==='Load saved history'&&history.querySelector('button'),'load after reopen');
+    if(!blockedLoad.disabled) throw Error('reload could race pending clear');
+    loadedHistory={enabled:true,entries:[]};
+    afterNativeClear({cleared:true,deleted:1});
+    await waitFor(()=>!blockedLoad.disabled,'clear resolved after reopen');
+    if(history.textContent.includes('saved excerpt')||clipboardReads!==historyReadCount||actions.length!==historyActionCount) throw Error('clear leaked old content or used the OS clipboard');
+    loadedHistory={enabled:true,entries:[{peer:'history-fixture',format:'text',size:8,received:'2026-12-21T00:00:00Z',preview:'stale fixture'}]};
     delayHistory=true;
-    await clickIn(history,'Reload saved history');
+    await clickIn(history,'Load saved history');
     await waitFor(()=>pendingHistory,'history request waiting');
     history.querySelector('summary').click();
     await waitFor(()=>!history.open && !history.querySelector('pre'),'history closed');

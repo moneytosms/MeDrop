@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -22,15 +23,17 @@ import (
 )
 
 type Session struct {
-	state  string
-	cancel context.CancelFunc
-	done   chan struct{}
-	err    error
+	state    string
+	ctx      context.Context
+	cancel   context.CancelFunc
+	done     chan struct{}
+	err      error
+	richPull sync.Mutex
 }
 
 func Start(state, listen, name string) *Session {
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Session{state: state, cancel: cancel, done: make(chan struct{})}
+	s := &Session{state: state, ctx: ctx, cancel: cancel, done: make(chan struct{})}
 	go func() { defer close(s.done); s.err = core.Run(ctx, state, listen, name) }()
 	return s
 }
@@ -148,49 +151,54 @@ func validateConfigDir(dir string) error {
 }
 
 func (s *Session) call(method, operation, payload string) (string, error) {
+	data, err := s.callResponse(context.Background(), method, operation, payload, 8<<20, 8*time.Second)
+	return string(data), err
+}
+
+func (s *Session) callResponse(ctx context.Context, method, operation, payload string, limit int64, timeout time.Duration) ([]byte, error) {
 	select {
 	case <-s.done:
 		if s.err != nil {
-			return "", s.err
+			return nil, s.err
 		}
-		return "", errors.New("session stopped")
+		return nil, errors.New("session stopped")
 	default:
 	}
 	addr, err := os.ReadFile(filepath.Join(s.state, "control.addr"))
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	host, _, err := net.SplitHostPort(strings.TrimSpace(string(addr)))
 	if err != nil || host != "127.0.0.1" {
-		return "", errors.New("invalid control address")
+		return nil, errors.New("invalid control address")
 	}
 	token, err := os.ReadFile(filepath.Join(s.state, "control.token"))
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	req, err := http.NewRequest(method, "http://"+strings.TrimSpace(string(addr))+"/v1/"+operation, bytes.NewBufferString(payload))
+	req, err := http.NewRequestWithContext(ctx, method, "http://"+strings.TrimSpace(string(addr))+"/v1/"+operation, bytes.NewBufferString(payload))
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
 	req.Header.Set("Content-Type", "application/json")
-	client := http.Client{Timeout: 8 * time.Second, Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := http.Client{Timeout: timeout, Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	response, err := client.Do(req)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer response.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(response.Body, 8<<20+1))
+	data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	if len(data) > 8<<20 {
-		return "", errors.New("response too large")
+	if int64(len(data)) > limit {
+		return nil, errors.New("response too large")
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return "", fmt.Errorf("daemon status %d: %s", response.StatusCode, data)
+		return nil, fmt.Errorf("daemon status %d: %s", response.StatusCode, data)
 	}
-	return string(data), nil
+	return data, nil
 }
 
 var transport = &http.Transport{Proxy: nil, MaxIdleConns: 4, IdleConnTimeout: 15 * time.Second}

@@ -10,6 +10,17 @@ import (
 )
 
 func (a *App) startup(ctx context.Context) { a.ctx = ctx }
+
+func (a *App) ClearClipboardHistory() (DesktopClipboardHistoryClear, error) {
+	return a.clearClipboardHistory(a.ctx, func() (bool, error) {
+		answer, err := runtime.MessageDialog(a.ctx, runtime.MessageDialogOptions{
+			Type: runtime.QuestionDialog, Title: "Clear saved clipboard history?",
+			Message: "Delete all saved clipboard history on this device? This does not change your current clipboard, offers, or history settings.",
+			Buttons: []string{"No", "Yes"}, DefaultButton: "No", CancelButton: "No",
+		})
+		return answer == "Yes", err
+	})
+}
 func (a *App) ChooseFiles() ([]string, error) {
 	return runtime.OpenMultipleFilesDialog(a.ctx, runtime.OpenDialogOptions{Title: "Choose files to share"})
 }
