@@ -20,6 +20,7 @@ let approveResult;
 const approvalArgs = [];
 let previewFixture = {format:'html',text:'<b>offered preview</b>'};
 let pngSaveFixture = {saved:false};
+let pngOfferFixture = null;
 const receiptA = "A".repeat(26), receiptB = "B".repeat(26), receiptC = "C".repeat(26);
 const syncActions = [];
 const configUpdates = [];
@@ -67,6 +68,7 @@ window.go = { main: { App: {
   OfferClipboard: async (...args) => { actions.push(['offer', ...args]); return {offer_id:[receiptA, receiptB, receiptC][sentOffers++], expires: '2027-01-01T00:00:00Z'}; },
   CancelClipboardOffer: async (id) => { actions.push(['cancel-offer', id]); return id === receiptB; },
   OfferTypedClipboard: async (...args) => { actions.push(['typed-offer', ...args]); return {offer_id:receiptA, expires:'2027-01-01T00:00:00Z'}; },
+  OfferClipboardPNG: async (...args) => { actions.push(['offer-clipboard-png', ...args]); return clone(pngOfferFixture); },
   PullClipboardPreview: async (...args) => { actions.push(['pull', ...args]); return clone(previewFixture); },
   SaveClipboardPNG: async (...args) => { actions.push(['save-clipboard-png', ...args]); return clone(pngSaveFixture); },
   StartPairingOffer: async () => {
@@ -410,6 +412,14 @@ addEventListener('load', async () => {
     await click(pngButton);
     await waitFor(()=>document.body.innerText.includes('Offered PNG saved.'), 'PNG save acknowledgement');
     if (clipboardReads!==readsBeforeTyped || actions.slice(actionsBeforeTyped+2).some(x=>x[0]!=='save-clipboard-png')) throw Error('PNG save read, opened or copied content');
+    await click('Choose an existing PNG to offer');
+    if (JSON.stringify(actions.at(-1)) !== JSON.stringify(['offer-clipboard-png','Right','b'.repeat(64)])) throw Error('PNG offer bridge received more than the pinned peer');
+    if (document.body.innerText.includes('One-time PNG offer created')) throw Error('cancelled native PNG offer claimed success');
+    pngOfferFixture = {offer_id:receiptB, expires:'2027-01-01T00:00:00Z'};
+    await click('Choose an existing PNG to offer');
+    await waitFor(()=>document.body.innerText.includes('One-time PNG offer created for Right.'), 'native PNG offer acknowledgement');
+    await click('Cancel clipboard offer');
+    if (JSON.stringify(actions.at(-1)) !== JSON.stringify(['cancel-offer',receiptB]) || clipboardReads!==readsBeforeTyped) throw Error('PNG offer receipt or clipboard isolation');
     await click("Queue");
     const row = () => [...document.querySelectorAll('.transfer li')].find(x=>x.textContent.includes('Progress sample'));
     transfer = {id:'sending-1', status:'sending', name:'Progress sample'};

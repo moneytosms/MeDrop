@@ -32,6 +32,7 @@ type App struct {
 	startMu    sync.Mutex
 	approvalMu sync.Mutex
 	pngSaveMu  sync.Mutex
+	pngOfferMu sync.Mutex
 	clip       clipboardSession
 	quick      bool
 	state      string

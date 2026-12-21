@@ -38,6 +38,7 @@ type Backend = PrivatePairAPI & FileRequestAPI & {
  PeerBook():Promise<PeerBook>; SetFavorite(peer:string,pin:string,enabled:boolean):Promise<void>;
  OfferClipboard(peer:string,pin:string,text:string):Promise<OfferReceipt>;
  OfferTypedClipboard(peer:string,pin:string,format:OfferFormat,text:string):Promise<OfferReceipt>;
+ OfferClipboardPNG(peer:string,pin:string):Promise<OfferReceipt|null>;
  CancelClipboardOffer(id:string):Promise<boolean>; PullClipboardPreview(peer:string,pin:string):Promise<ClipPreview>;
  SaveClipboardPNG(peer:string,pin:string):Promise<{saved:boolean,preview?:ClipPreview}>;
  Snapshot():Promise<Snapshot>; Send(peer:string,pin:string, paths:string[], text:string):Promise<void>;
@@ -664,7 +665,7 @@ function App(){
     {book&&Object.keys(book.groups).length>0&&<details className="permission-panel"><summary>Saved device groups</summary><ul>{Object.entries(book.groups).map(([group,names])=><li key={group}>{group}: {names.join(', ')}</li>)}</ul><p className="muted">Listing a group does not send anything.</p></details>}
     {peer&&book&&<button disabled={busy||!!connectionError} onClick={()=>void act(async()=>{await bridge().SetFavorite(peer.name,peer.fingerprint,!favorites.includes(peer.name));setAnnouncement('Favorite updated.');})}>{favorites.includes(peer.name)?'Remove favorite':'Add favorite'}</button>}
     {peer&&<details className="permission-panel"><summary>One-time clipboard sharing</summary>
-    <p className="muted">Offer only what is already in the Clipboard composer. The selected device can retrieve it once for a short time. URLs and HTML stay as text in the preview. Copy is optional.</p>
+    <p className="muted">Text offers use only what is already in the Clipboard composer. The selected device can retrieve it once for a short time. URLs and HTML stay as text in the preview. Copy is optional.</p>
     <label className="muted">Offer format <select aria-label="Offer format" value={offerFormat} disabled={busy||!!connectionError}
       onChange={e=>setOfferFormat(e.target.value as OfferFormat)}>
       <option value="text">Plain text</option><option value="html">HTML source</option><option value="url">HTTP(S) URL</option>
@@ -678,6 +679,13 @@ function App(){
         setOutgoingOffer({...receipt,peer:peer.name});setAnnouncement('One-time offer created for '+peer.name+'.');
       });
     }}>{offerFormat==='text'?'Offer composer text':'Offer as '+offerFormatName[offerFormat]}</button>
+    <button disabled={busy||!!connectionError} onClick={()=>void act(async()=>{
+      const receipt=await bridge().OfferClipboardPNG(peer.name,peer.fingerprint);
+      if(receipt){
+        setOutgoingOffer({...receipt,peer:peer.name});
+        setAnnouncement('One-time PNG offer created for '+peer.name+'.');
+      }
+    })}>Choose an existing PNG to offer</button>
     <button disabled={busy||!!connectionError} onClick={()=>{setPulled(undefined);void act(async()=>{
       const preview=await bridge().PullClipboardPreview(peer.name,peer.fingerprint);
       setPulled({...preview,peer:peer.name,pin:peer.fingerprint});
@@ -698,7 +706,7 @@ function App(){
       <button disabled={busy} onClick={()=>setPulled(undefined)}>Dismiss preview</button>
     </>}
     </details>}
-    {outgoingOffer&&<div className="permission-panel"><p><strong>Last clipboard offer: {outgoingOffer.peer}</strong></p><p className="muted">Expires at {new Date(outgoingOffer.expires).toLocaleTimeString()}. Cancelling cannot recall text already retrieved.</p><button disabled={busy||!!connectionError} onClick={()=>void act(async()=>{
+    {outgoingOffer&&<div className="permission-panel"><p><strong>Last clipboard offer: {outgoingOffer.peer}</strong></p><p className="muted">Expires at {new Date(outgoingOffer.expires).toLocaleTimeString()}. Cancelling cannot recall content already retrieved.</p><button disabled={busy||!!connectionError} onClick={()=>void act(async()=>{
       const cancelled=await bridge().CancelClipboardOffer(outgoingOffer.offer_id);
       setOutgoingOffer(current=>current?.offer_id===outgoingOffer.offer_id?undefined:current);
       setAnnouncement(cancelled?'Clipboard offer for '+outgoingOffer.peer+' cancelled.':'Clipboard offer for '+outgoingOffer.peer+' is no longer available. It may have expired, been replaced, or already been retrieved.');
