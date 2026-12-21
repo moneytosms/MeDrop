@@ -44,6 +44,7 @@ type screen struct {
 	syncPause          syncPauseEditor
 	syncDraft          syncDraft
 	receiverGrant      receiverGrantDraft
+	revokeGrant        grantRevokeState
 	clipboardPolicy    clipboardPolicyViewState
 	clipboardPull      clipboardPullState
 	historySetting     clipboardHistorySettingState
@@ -184,6 +185,8 @@ func (m screen) submit(route string, p any) (screen, tea.Cmd) {
 func (m screen) Init() tea.Cmd { return nil }
 func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch x := msg.(type) {
+	case grantRevokeReply:
+		return m.onGrantRevoke(x), nil
 	case receiverGrantReply:
 		return m.onReceiverGrant(x), nil
 	case syncDraftResult:
@@ -269,6 +272,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.KeyMsg:
+		if m.mode == grantRevokeMode {
+			return m.grantRevokeKey(x)
+		}
 		if m.mode == clipboardPullMode {
 			return m.clipboardPullKey(x)
 		}
@@ -444,6 +450,10 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.selectFrom("queue actions")
 		case "g":
 			return m.loadSyncReview()
+		case "R":
+			if m.title == syncReviewTitle {
+				return m.openGrantRevoke()
+			}
 		case "a":
 			if m.title == syncReviewTitle {
 				return m.openReceiverGrant()
@@ -557,6 +567,9 @@ func (m screen) fit(s string) string {
 }
 
 func (m screen) View() string {
+	if m.mode == grantRevokeMode {
+		return m.grantRevokeView()
+	}
 	if m.mode == clipboardPullMode {
 		return m.clipboardPullView()
 	}
@@ -701,6 +714,7 @@ func (m screen) View() string {
 	if m.title == syncReviewTitle {
 		line("w Manage watches  d Preview sync")
 		line("a Create receiving grant")
+		line("R Revoke receiving grant")
 		line("W New paused watch")
 		line("g Refresh")
 		line("j/k Scroll")
