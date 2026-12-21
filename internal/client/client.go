@@ -20,33 +20,41 @@ func Call(ctx context.Context, state, method, route string, payload any) (json.R
 }
 
 func callWithReplyLimit(ctx context.Context, state, method, route string, payload any, limit int) (json.RawMessage, error) {
+	result, _, _, err := callWithReplyHeaders(ctx, state, method, route, payload, limit, nil)
+	return result, err
+}
+
+func callWithReplyHeaders(ctx context.Context, state, method, route string, payload any, limit int, headers http.Header) (json.RawMessage, http.Header, int, error) {
 	addr, err := os.ReadFile(filepath.Join(state, "control.addr"))
 	if err != nil {
-		return nil, fmt.Errorf("daemon address: %w", err)
+		return nil, nil, 0, fmt.Errorf("daemon address: %w", err)
 	}
 	token, err := os.ReadFile(filepath.Join(state, "control.token"))
 	if err != nil {
-		return nil, fmt.Errorf("daemon token: %w", err)
+		return nil, nil, 0, fmt.Errorf("daemon token: %w", err)
 	}
 	host, _, err := net.SplitHostPort(strings.TrimSpace(string(addr)))
 	if err != nil {
-		return nil, err
+		return nil, nil, 0, err
 	}
 	ip := net.ParseIP(host)
 	if ip == nil || !ip.IsLoopback() {
-		return nil, errors.New("refusing a non-loopback control address")
+		return nil, nil, 0, errors.New("refusing a non-loopback control address")
 	}
 	var b io.Reader
 	if payload != nil {
 		raw, e := json.Marshal(payload)
 		if e != nil {
-			return nil, e
+			return nil, nil, 0, e
 		}
 		b = bytes.NewReader(raw)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, "http://"+strings.TrimSpace(string(addr))+"/v1/"+route, b)
 	if err != nil {
-		return nil, err
+		return nil, nil, 0, err
+	}
+	if headers != nil {
+		req.Header = headers.Clone()
 	}
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
 	if b != nil {
@@ -55,24 +63,24 @@ func callWithReplyLimit(ctx context.Context, state, method, route string, payloa
 	c := http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, err := c.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, nil, 0, err
 	}
 	defer res.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(res.Body, int64(limit)+1))
 	if err != nil {
-		return nil, err
+		return nil, nil, 0, err
 	}
 	if len(raw) > limit {
-		return nil, errors.New("daemon reply over limit")
+		return nil, nil, 0, errors.New("daemon reply over limit")
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return nil, fmt.Errorf("daemon %s: %s", res.Status, strings.TrimSpace(string(raw)))
+		return nil, nil, 0, fmt.Errorf("daemon %s: %s", res.Status, strings.TrimSpace(string(raw)))
 	}
 	if len(bytes.TrimSpace(raw)) == 0 {
-		return json.RawMessage("{}"), nil
+		return json.RawMessage("{}"), res.Header, res.StatusCode, nil
 	}
 	if !json.Valid(raw) {
-		return nil, errors.New("invalid daemon response")
+		return nil, nil, 0, errors.New("invalid daemon response")
 	}
-	return raw, nil
+	return raw, res.Header, res.StatusCode, nil
 }

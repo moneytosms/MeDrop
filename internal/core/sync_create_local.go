@@ -148,6 +148,10 @@ func (d *daemon) controlPrepareSyncCreate(w http.ResponseWriter, r *http.Request
 		return
 	}
 	out.Header.Set("Content-Type", "application/json")
+	wantResult := singleReviewHeader(r.Header, syncCreateResultRequestHeader) == "1"
+	if wantResult {
+		out.Header.Set(syncCreateResultRequestHeader, "1")
+	}
 	c, transport := d.clipboardPeerClient(q.Pin)
 	defer transport.CloseIdleConnections()
 	res, err := c.Do(out)
@@ -191,6 +195,9 @@ func (d *daemon) controlPrepareSyncCreate(w http.ResponseWriter, r *http.Request
 	d.syncCreateLocalBusy--
 	released = true
 	d.syncCreateLocalMu.Unlock()
+	if id := singleReviewHeader(res.Header, syncCreateResultIDHeader); wantResult && validSyncCreateResultID(id) {
+		w.Header().Set(syncCreateResultIDHeader, id)
+	}
 	emit(w, struct {
 		localSyncCreateSelection
 		Token   string    `json:"token"`

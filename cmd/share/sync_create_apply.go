@@ -72,6 +72,9 @@ func maybeSyncCreateApply(ctx context.Context, state string, machine bool, opts 
 	prompt := fmt.Sprintf("Create one new file only\nRecipient: %s\nFingerprint: %s\nReceiving grant: %s\nGrant revision: %s\nFilename: %s\nBytes: %d\nSHA-256: %s\nExpires: %s\nNo existing file will be replaced.",
 		strconv.QuoteToASCII(q.Peer), q.Pin, strconv.QuoteToASCII(q.Grant), q.Revision,
 		strconv.QuoteToASCII(q.Name), q.Size, q.Digest, prepared.Expires().UTC().Format(time.RFC3339))
+	if id := prepared.ResultID(); id != "" {
+		prompt += "\nResult ID: " + id + "\nSave it to check an uncertain outcome with --create-result."
+	}
 	approval, stop := context.WithDeadline(ctx, prepared.Expires())
 	defer stop()
 	p := tea.NewProgram(syncCreateConfirmation{prompt: prompt}, tea.WithContext(approval), tea.WithInput(in), tea.WithOutput(out))

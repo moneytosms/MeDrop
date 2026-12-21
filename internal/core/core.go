@@ -296,6 +296,10 @@ func Run(ctx context.Context, dir, listen, name string) error {
 			d.receiveClipboard(w, r)
 			return
 		}
+		if r.URL.Path == peerSyncCreateResultPath {
+			d.receiveSyncCreateResult(w, r)
+			return
+		}
 		if r.URL.Path == peerSyncPrepareCreatePath || r.URL.Path == peerSyncApplyCreatePath {
 			d.receiveGuardedSyncCreate(w, r)
 			return
@@ -336,6 +340,8 @@ func Run(ctx context.Context, dir, listen, name string) error {
 	watchDone := make(chan struct{})
 	historyDone := make(chan struct{})
 	go func() { defer close(historyDone); d.sweepClipboardHistory(ctx) }()
+	createResultsDone := make(chan struct{})
+	go func() { defer close(createResultsDone); store.sweepSyncCreateResults(ctx) }()
 	go func() { defer close(watchDone); d.watchLoop(ctx) }()
 	go func() { defer close(jobs); d.work(ctx) }()
 	select {
@@ -352,6 +358,7 @@ func Run(ctx context.Context, dir, listen, name string) error {
 	<-jobs
 	<-watchDone
 	<-historyDone
+	<-createResultsDone
 	d.mu.Lock()
 	d.clearClipboardOffer()
 	d.mu.Unlock()
@@ -452,6 +459,10 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 	}
 	if r.URL.Path == syncGrantRevokePath {
 		d.controlSyncGrantRevoke(w, r)
+		return
+	}
+	if r.URL.Path == localSyncCreateResultPath {
+		d.controlSyncCreateResult(w, r)
 		return
 	}
 	if r.URL.Path == localSyncPrepareCreatePath || r.URL.Path == localSyncApplyCreatePath {

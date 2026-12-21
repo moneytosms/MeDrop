@@ -39,11 +39,12 @@ type syncCreateReceipt struct {
 }
 type syncCreateRecord struct {
 	syncCreateSelection
-	pin     string
-	grant   SyncGrant
-	dir     *os.File
-	expires time.Time
-	timer   *time.Timer
+	pin      string
+	resultID string
+	grant    SyncGrant
+	dir      *os.File
+	expires  time.Time
+	timer    *time.Timer
 }
 type syncCreateRecords struct {
 	mu      sync.Mutex
@@ -212,6 +213,14 @@ func (d *daemon) guardedCreateRoot(g SyncGrant) (*os.File, error) {
 }
 
 func (d *daemon) prepareGuardedSyncCreate(w http.ResponseWriter, r *http.Request, pin string) {
+	var resultID string
+	if values := r.Header.Values(syncCreateResultRequestHeader); len(values) != 0 {
+		if len(values) != 1 || values[0] != "1" {
+			http.Error(w, "invalid create result opt-in", http.StatusBadRequest)
+			return
+		}
+		resultID = random()[:32]
+	}
 	if http.NewResponseController(w).SetReadDeadline(time.Now().Add(5*time.Second)) != nil {
 		http.Error(w, "bounded review unavailable", http.StatusServiceUnavailable)
 		return
@@ -250,7 +259,7 @@ func (d *daemon) prepareGuardedSyncCreate(w http.ResponseWriter, r *http.Request
 		http.Error(w, "grant unavailable or changed", http.StatusConflict)
 		return
 	}
-	record := &syncCreateRecord{syncCreateSelection: q, pin: pin, grant: g, dir: dir, expires: time.Now().UTC().Add(guardedCreateTTL)}
+	record := &syncCreateRecord{syncCreateSelection: q, pin: pin, resultID: resultID, grant: g, dir: dir, expires: time.Now().UTC().Add(guardedCreateTTL)}
 	token, ok := d.syncCreates.add(record)
 	d.mu.Unlock()
 	if !ok {
@@ -258,6 +267,9 @@ func (d *daemon) prepareGuardedSyncCreate(w http.ResponseWriter, r *http.Request
 		return
 	}
 	ownsDir = false
+	if resultID != "" {
+		w.Header().Set(syncCreateResultIDHeader, resultID)
+	}
 	emit(w, syncCreateReceipt{syncCreateSelection: q, Token: token, ExpiresAt: record.expires})
 }
 
@@ -317,6 +329,7 @@ func (d *daemon) applyGuardedSyncCreate(w http.ResponseWriter, r *http.Request, 
 		http.Error(w, "file linked but persistence could not be confirmed", http.StatusInternalServerError)
 		return
 	}
+	d.recordSyncCreateResult(r.Context(), record)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	emit(w, map[string]bool{"created": true})

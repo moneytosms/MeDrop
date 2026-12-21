@@ -169,6 +169,7 @@ func (s *sqliteStore) ensureSchema() error {
 		`CREATE TABLE IF NOT EXISTS peer_book (id INTEGER PRIMARY KEY, payload BLOB NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS config (id INTEGER PRIMARY KEY, payload BLOB NOT NULL)`,
 		clipboardHistorySchema,
+		syncCreateResultSchema,
 	}
 	for _, statement := range statements {
 		if _, err = tx.Exec(statement); err != nil {
