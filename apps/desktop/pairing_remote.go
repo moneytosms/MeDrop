@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"net"
 	"net/http"
@@ -17,6 +18,7 @@ type PrivatePairingOffer struct {
 	ID      string    `json:"id"`
 	Card    string    `json:"offer_card"`
 	Code    string    `json:"code"`
+	QRPNG   string    `json:"qr_png,omitempty"`
 	Expires time.Time `json:"expires_at"`
 }
 type PrivatePairingStatus struct {
@@ -31,16 +33,26 @@ func (a *App) StartPrivatePairing(allow bool) (PrivatePairingOffer, error) {
 	if !allow {
 		return v, errors.New("confirm before opening a temporary private pairing listener")
 	}
-	if a.request(context.Background(), http.MethodPost, "pair/remote/start", map[string]any{"allow_private_listener": true, "ttl_seconds": 180}, &v) != nil {
+	if a.request(context.Background(), http.MethodPost, "pair/remote/start", map[string]any{"allow_private_listener": true, "ttl_seconds": 180, "show_qr": true}, &v) != nil {
 		return PrivatePairingOffer{}, errors.New("could not start private pairing; check the private bind or cancel the previous offer")
 	}
-	if !desktopRemotePairID.MatchString(v.ID) || !pairingOfferCode.MatchString(v.Code) || !privatePairingCardInput(v.Card) || !v.Expires.After(time.Now()) {
+	if !desktopRemotePairID.MatchString(v.ID) || !pairingOfferCode.MatchString(v.Code) || !privatePairingCardInput(v.Card) || !v.Expires.After(time.Now()) || !validPrivateQR(v.QRPNG) {
 		if desktopRemotePairID.MatchString(v.ID) {
 			_ = a.CancelPrivatePairing(v.ID)
 		}
 		return PrivatePairingOffer{}, errors.New("invalid or expired private pairing offer")
 	}
 	return v, nil
+}
+func validPrivateQR(encoded string) bool {
+	if encoded == "" {
+		return true
+	} // Text fallback.
+	if len(encoded) > 32768 {
+		return false
+	}
+	png, err := base64.StdEncoding.DecodeString(encoded)
+	return err == nil && len(png) >= 8 && string(png[:8]) == "\x89PNG\r\n\x1a\n"
 }
 func privatePairingCardInput(raw string) bool {
 	return len(raw) <= 1024 && strings.HasPrefix(raw, "deviceshare://pair?")

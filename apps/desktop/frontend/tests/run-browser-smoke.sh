@@ -17,6 +17,10 @@ if [[ -n ${PAIR_CARD_PNG:-} || -n ${PAIR_CARD_TEXT:-} ]]; then
   cp "${PAIR_CARD_PNG:?provide an exported pairing PNG}" "$qa/pair-smoke.png"
   cp "${PAIR_CARD_TEXT:?provide matching pairing card text}" "$qa/pair-smoke.txt"
 fi
+if [[ -n ${PRIVATE_PAIR_PNG:-} || -n ${PRIVATE_PAIR_TEXT:-} ]]; then
+  cp "${PRIVATE_PAIR_PNG:?provide a private QR PNG}" "$qa/private-pair-smoke.png"
+  cp "${PRIVATE_PAIR_TEXT:?provide matching private card text}" "$qa/private-pair-smoke.txt"
+fi
 python3 - "$qa" <<'PY'
 import pathlib, sys
 index = pathlib.Path(sys.argv[1]) / 'index.html'

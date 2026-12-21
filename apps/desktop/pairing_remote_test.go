@@ -25,11 +25,11 @@ func TestPrivatePairingBridgeRequiresConsentAndDoesNotGrantTrust(t *testing.T) {
 		}
 		switch r.URL.Path {
 		case "/v1/pair/remote/start":
-			if q["allow_private_listener"] != true || q["ttl_seconds"] != float64(180) {
+			if q["allow_private_listener"] != true || q["ttl_seconds"] != float64(180) || q["show_qr"] != true {
 				t.Error("missing explicit listener consent")
 			}
 			w.WriteHeader(201)
-			_ = json.NewEncoder(w).Encode(PrivatePairingOffer{id, card, "ABCDE-FG234", time.Now().Add(time.Minute)})
+			_ = json.NewEncoder(w).Encode(PrivatePairingOffer{ID: id, Card: card, Code: "ABCDE-FG234", Expires: time.Now().Add(time.Minute), QRPNG: "iVBORw0KGgo="})
 		case "/v1/pair/remote/status", "/v1/pair/remote/redeem":
 			if r.URL.Path == "/v1/pair/remote/status" && q["id"] != id {
 				t.Error("wrong ID")
@@ -62,7 +62,7 @@ func TestPrivatePairingBridgeRequiresConsentAndDoesNotGrantTrust(t *testing.T) {
 		t.Fatal("implicit request")
 	}
 	offer, err := app.StartPrivatePairing(true)
-	if err != nil || offer.ID != id {
+	if err != nil || offer.ID != id || offer.QRPNG != "iVBORw0KGgo=" {
 		t.Fatal("explicit start failed", err)
 	}
 	v, err := app.RedeemPrivatePairing(card, true)
