@@ -32,11 +32,13 @@ type settingsEditor struct {
 	dirEditing     bool
 	loaded, busy   bool
 	notice         string
+	peerReview     receivingPeerReview
 }
 type settingsReply struct {
-	id  int
-	cfg receivingOptions
-	err error
+	id         int
+	cfg        receivingOptions
+	err        error
+	peerReview []string
 }
 
 func (m screen) openSettings() (screen, tea.Cmd) {
@@ -72,6 +74,12 @@ func (m screen) applySettingsReply(r settingsReply) screen {
 		return m
 	}
 	e := &m.settings
+	if r.peerReview != nil {
+		if e.peerReview.active {
+			e.peerReview.lines, e.peerReview.offset = r.peerReview, 0
+		}
+		return m
+	}
 	e.busy = false
 	if r.err != nil {
 		prefix := "Could not read settings: "
@@ -111,6 +119,9 @@ func (m screen) settingsKey(key tea.KeyMsg) (screen, tea.Cmd) {
 	e := &m.settings
 	if key.Type == tea.KeyCtrlC {
 		return m, tea.Quit
+	}
+	if e.peerReview.active {
+		return m.receivingPeerReviewKey(key)
 	}
 	if e.busy && (e.loaded || key.Type != tea.KeyEsc) {
 		return m, nil
@@ -180,6 +191,10 @@ func (m screen) settingsKey(key tea.KeyMsg) (screen, tea.Cmd) {
 			e.draft.PreservePermissions = !e.draft.PreservePermissions
 		}
 		e.notice = ""
+	case "p":
+		if e.current == e.draft {
+			return m.openReceivingPeerReview()
+		}
 	case "s":
 		patch := receivingChanges(e.current, e.draft)
 		if len(patch) == 0 {
@@ -193,6 +208,9 @@ func (m screen) settingsKey(key tea.KeyMsg) (screen, tea.Cmd) {
 }
 func (m screen) settingsView() string {
 	e := m.settings
+	if e.peerReview.active {
+		return m.receivingPeerReviewView()
+	}
 	var b strings.Builder
 	line := func(s string) { fmt.Fprintln(&b, m.fit(s)) }
 	line("Settings / Receiving")
@@ -221,7 +239,11 @@ func (m screen) settingsView() string {
 			"Keep permissions: " + strconv.FormatBool(e.draft.PreservePermissions)}
 		visible := len(rows)
 		if m.height > 0 {
-			visible = min(visible, max(1, m.height-5))
+			reserve := 5
+			if !e.busy && e.current == e.draft {
+				reserve++
+			}
+			visible = min(visible, max(1, m.height-reserve))
 		}
 		start := min(e.field, len(rows)-visible)
 		for i := start; i < start+visible; i++ {
@@ -243,6 +265,9 @@ func (m screen) settingsView() string {
 		if e.loaded {
 			line("j/k Move  enter Edit")
 			line("s Save  esc Discard")
+			if e.current == e.draft {
+				line("p Peer folders")
+			}
 		} else {
 			line("r Retry  esc Back")
 		}
