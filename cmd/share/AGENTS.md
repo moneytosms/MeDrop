@@ -46,3 +46,8 @@ share sync --review-create NAME --peer ALIAS --fingerprint FULL_PIN --grant GRAN
 This checks destination absence at one point in time. It neither verifies
 source bytes nor reserves the destination, and it is not approval to apply.
 Do not combine it with write, metadata-preservation or dry-run flags.
+
+Use `share --json sync-grants` to inspect the receiving grant and its
+`revision`, then `share sync-grants revoke --revision REVISION NAME`
+to remove only that reviewed revision. Refresh if the daemon cannot
+confirm it. The reviewed operation never falls back to name-only removal.
