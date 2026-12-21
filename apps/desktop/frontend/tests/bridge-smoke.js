@@ -15,6 +15,9 @@ let loadedHistory = {enabled:false,entries:[{peer:'stray-while-off',preview:'str
 let pendingHistory = null;
 let delayHistory = false;
 let failHistory = false;
+let requestLoads = 0;
+let approveResult;
+const approvalArgs = [];
 let previewFixture = {format:'html',text:'<b>offered preview</b>'};
 const receiptA = "A".repeat(26), receiptB = "B".repeat(26), receiptC = "C".repeat(26);
 const syncActions = [];
@@ -49,6 +52,14 @@ window.go = { main: { App: {
     if (failHistory) throw Error('raw-daemon-secret');
     if (delayHistory) return new Promise(resolve => { pendingHistory = resolve; });
     return clone(loadedHistory);
+  },
+  ClipboardFileRequests: async () => {
+    requestLoads++;
+    return [{id:'APPROVALFIXTUREABCDEF',peer:'requesting fixture',expires:new Date(Date.now()+30000).toISOString(),file_ref:{name:'fixture.bin',size_bytes:13}}];
+  },
+  ApproveClipboardFileRequest: async (...args) => {
+    approvalArgs.push(args);
+    return new Promise(resolve=>{approveResult=resolve;});
   },
   PeerBook: async () => ({favorites: [...favoriteNames], groups: {Home: ['Right']}}),
   SetFavorite: async (name, pin, enabled) => { actions.push(['favorite', name, pin, enabled]); favoriteNames = enabled ? [...new Set([...favoriteNames, name])] : favoriteNames.filter(x => x !== name); },
@@ -643,6 +654,23 @@ addEventListener('load', async () => {
     await waitFor(()=>history.textContent.includes('Saved clipboard history is unavailable.'),'history generic failure');
     if (history.textContent.includes('raw-daemon-secret')) throw Error('history leaked raw failure');
     history.querySelector('summary').click();
+
+    const requests = await panelBySummary('Clipboard file requests');
+    if(requestLoads || approvalArgs.length) throw Error('file requests were loaded or acted on automatically');
+    await clickIn(requests,'Load file requests');
+    await waitFor(()=>requests.textContent.includes('fixture.bin') && requestLoads===1,'file request loaded');
+    await clickIn(requests,'Choose and review file');
+    await waitFor(()=>approvalArgs.length===1,'native approval requested');
+    if(JSON.stringify(approvalArgs[0])!==JSON.stringify(['APPROVALFIXTUREABCDEF'])) throw Error('file approval exposed additional inputs');
+    const activeChoice=[...requests.querySelectorAll('button')].find(b=>b.textContent==='Choose and review file');
+    if(!activeChoice.disabled) throw Error('parallel file approval possible');
+    approveResult({queued:false});
+    await waitFor(()=>requests.textContent.includes('No file was queued.'),'declined or canceled file request');
+    await clickIn(requests,'Choose and review file');
+    await waitFor(()=>approvalArgs.length===2,'explicit file approval attempt');
+    approveResult({queued:true,transfer_id:'a'.repeat(64)});
+    await waitFor(()=>requests.textContent.includes('Queued for sending. Not yet delivered.'),'file queued receipt');
+    requests.querySelector('summary').click();
 
     noOverflow('final');
     if (!document.querySelector('.device-note')?.textContent.includes('Reachability')) throw Error('missing trust/availability distinction');
