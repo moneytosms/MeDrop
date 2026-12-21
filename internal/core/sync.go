@@ -201,12 +201,18 @@ func (d *daemon) controlSync(w http.ResponseWriter, r *http.Request) {
 	case "POST /v1/sync/grants":
 		var request struct {
 			SyncGrant
-			RequireNew bool `json:"require_new,omitempty"`
+			RequireNew              bool   `json:"require_new,omitempty"`
+			ExpectedPeerFingerprint string `json:"expected_peer_fingerprint,omitempty"`
 		}
 		if !decode(w, r, &request) {
 			return
 		}
 		g := request.SyncGrant
+		expected := strings.ToLower(request.ExpectedPeerFingerprint)
+		if expected != "" && !validSyncDigest(expected) {
+			http.Error(w, "invalid expected peer fingerprint", http.StatusBadRequest)
+			return
+		}
 		if !grantName.MatchString(g.Name) {
 			http.Error(w, "invalid grant name", 400)
 			return
@@ -241,6 +247,10 @@ func (d *daemon) controlSync(w http.ResponseWriter, r *http.Request) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		p, ok := d.data.Peers[g.Peer]
+		if expected != "" && (!ok || p.Fingerprint != expected) {
+			http.Error(w, "paired sender changed; select it again", http.StatusConflict)
+			return
+		}
 		if !ok {
 			http.Error(w, "unknown peer", 400)
 			return

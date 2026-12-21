@@ -9,6 +9,8 @@ let extraPeers = false;
 let favoriteNames = [];
 const inboxItems = [{ kind: 'clipboard', path: 'inbox/item', name: 'Received text' }];
 let sentOffers = 0;
+let clipboardReads = 0;
+let previewFixture = {format:'html',text:'<b>offered preview</b>'};
 const receiptA = "A".repeat(26), receiptB = "B".repeat(26), receiptC = "C".repeat(26);
 const syncActions = [];
 const configUpdates = [];
@@ -41,7 +43,8 @@ window.go = { main: { App: {
   SetFavorite: async (name, pin, enabled) => { actions.push(['favorite', name, pin, enabled]); favoriteNames = enabled ? [...new Set([...favoriteNames, name])] : favoriteNames.filter(x => x !== name); },
   OfferClipboard: async (...args) => { actions.push(['offer', ...args]); return {offer_id:[receiptA, receiptB, receiptC][sentOffers++], expires: '2027-01-01T00:00:00Z'}; },
   CancelClipboardOffer: async (id) => { actions.push(['cancel-offer', id]); return id === receiptB; },
-  PullClipboard: async (...args) => { actions.push(['pull', ...args]); return '<b>offered preview</b>'; },
+  OfferTypedClipboard: async (...args) => { actions.push(['typed-offer', ...args]); return {offer_id:receiptA, expires:'2027-01-01T00:00:00Z'}; },
+  PullClipboardPreview: async (...args) => { actions.push(['pull', ...args]); return clone(previewFixture); },
   StartPairingOffer: async () => {
     pairingOfferCalls.push(['start']);
     return {id:'pair-offer-test', code:'ABCDE-FG234', offer_card:'deviceshare://pair?v=2&code=ABCDE-FG234',
@@ -74,7 +77,7 @@ window.go = { main: { App: {
   Pair: async (...args) => { actions.push(['pair', ...args]); },
   CanStartDaemon: async () => false,
   QuickShare: async () => true,
-  PasteClipboard: async () => 'sample clipboard',
+  PasteClipboard: async () => { clipboardReads++; return 'sample clipboard'; },
   SendClipboard: async (...args) => { actions.push(['clipboard', ...args]); },
   QueueAction: async (...args) => { actions.push(['queue', ...args]); },
   SaveInbox: async (...args) => { actions.push(['save', ...args]); return true; },
@@ -356,6 +359,21 @@ addEventListener('load', async () => {
     await waitFor(() => document.body.innerText.includes('It may have expired, been replaced, or already been retrieved.'), 'stale offer');
     if (JSON.stringify(actions.at(-1)) !== JSON.stringify(['cancel-offer', receiptC])) throw Error('stale cancellation target');
     if ([...document.querySelectorAll('button')].some(x=>x.textContent==='Cancel clipboard offer')) throw Error('stale receipt still displayed');
+    const readsBeforeTyped = clipboardReads, actionsBeforeTyped = actions.length;
+    const fmt = document.querySelector('select[aria-label="Offer format"]');
+    fmt.value = 'html'; fmt.dispatchEvent(new Event('change', {bubbles:true}));
+    window.confirm = () => false;
+    await click('Offer as HTML source');
+    if (actions.length !== actionsBeforeTyped) throw Error('declined typed offer made a request');
+    window.confirm = () => true;
+    await click('Offer as HTML source');
+    await waitFor(() => actions.length === actionsBeforeTyped + 1, 'confirmed typed offer');
+    if (JSON.stringify(actions.at(-1)) !== JSON.stringify(['typed-offer','Right','b'.repeat(64),'html','sample clipboard'])) throw Error('typed offer lost selected pin or source');
+    previewFixture = {format:'url', text:'https://example.test/only-preview'};
+    await click('Pull offered text');
+    const inertURL = await waitFor(() => [...document.querySelectorAll('.inbox-preview')].find(x=>x.textContent===previewFixture.text), 'inert URL preview');
+    if (inertURL.querySelector('a') || clipboardReads !== readsBeforeTyped || actions.length !== actionsBeforeTyped + 2) throw Error('preview opened, copied, or read clipboard without a click');
+    await click('Dismiss preview');
     await click("Queue");
     const row = () => [...document.querySelectorAll('.transfer li')].find(x=>x.textContent.includes('Progress sample'));
     transfer = {id:'sending-1', status:'sending', name:'Progress sample'};
