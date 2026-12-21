@@ -136,6 +136,10 @@ func (m screen) receivingPeerReviewKey(key tea.KeyMsg) (screen, tea.Cmd) {
 		*review = receivingPeerReview{}
 	case "r":
 		return m.openReceivingPeerReview()
+	case "e":
+		if !key.Paste {
+			return m.openPeerFolderEdit()
+		}
 	case "j", "down", "k", "up":
 		last := max(0, len(m.receivingPeerReviewRows())-m.receivingPeerReviewHeight())
 		offset := min(review.offset, last)
@@ -157,7 +161,7 @@ func (m screen) receivingPeerReviewView() string {
 	for _, row := range rows[start:min(len(rows), start+n)] {
 		fmt.Fprintln(&b, row)
 	}
-	fmt.Fprintln(&b, m.fit("j/k Scroll  r Refresh"))
+	fmt.Fprintln(&b, m.fit("j/k Scroll  r Refresh  e Edit"))
 	fmt.Fprintln(&b, m.fit("esc Back"))
 	return b.String()
 }

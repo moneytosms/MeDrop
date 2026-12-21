@@ -33,12 +33,14 @@ type settingsEditor struct {
 	loaded, busy   bool
 	notice         string
 	peerReview     receivingPeerReview
+	peerEdit       peerFolderEditor
 }
 type settingsReply struct {
 	id         int
 	cfg        receivingOptions
 	err        error
 	peerReview []string
+	peerEdit   *peerFolderReply
 }
 
 func (m screen) openSettings() (screen, tea.Cmd) {
@@ -74,6 +76,9 @@ func (m screen) applySettingsReply(r settingsReply) screen {
 		return m
 	}
 	e := &m.settings
+	if r.peerEdit != nil {
+		return m.onPeerFolderReply(r.peerEdit)
+	}
 	if r.peerReview != nil {
 		if e.peerReview.active {
 			e.peerReview.lines, e.peerReview.offset = r.peerReview, 0
@@ -119,6 +124,9 @@ func (m screen) settingsKey(key tea.KeyMsg) (screen, tea.Cmd) {
 	e := &m.settings
 	if key.Type == tea.KeyCtrlC {
 		return m, tea.Quit
+	}
+	if e.peerEdit.phase != "" {
+		return m.peerFolderKey(key)
 	}
 	if e.peerReview.active {
 		return m.receivingPeerReviewKey(key)
@@ -208,6 +216,9 @@ func (m screen) settingsKey(key tea.KeyMsg) (screen, tea.Cmd) {
 }
 func (m screen) settingsView() string {
 	e := m.settings
+	if e.peerEdit.phase != "" {
+		return m.peerFolderView()
+	}
 	if e.peerReview.active {
 		return m.receivingPeerReviewView()
 	}
