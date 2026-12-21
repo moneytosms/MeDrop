@@ -16,11 +16,12 @@ import (
 const clipboardPolicyMode = "Clipboard auto-sync"
 
 type clipboardPolicyStatus struct {
-	Enabled  *bool  `json:"auto_sync"`
-	Paused   *bool  `json:"paused"`
-	Peer     string `json:"peer"`
-	Eligible *bool  `json:"target_eligible"`
-	Runtime  string `json:"runtime"`
+	Enabled       *bool  `json:"auto_sync"`
+	Paused        *bool  `json:"paused"`
+	Peer          string `json:"peer"`
+	Eligible      *bool  `json:"target_eligible"`
+	Runtime       string `json:"runtime"`
+	RuntimeReason string `json:"runtime_reason,omitempty"`
 }
 
 type clipboardPolicyReply struct {
@@ -119,6 +120,10 @@ func (m screen) clipboardPolicyView() string {
 		switch s.Runtime {
 		case "not_implemented", "unavailable":
 			line("Native watcher unavailable.")
+			if s.RuntimeReason == "source_provenance_unavailable" {
+				line("Clipboard source cannot be verified safely.")
+				line("No automatic clipboard reads.")
+			}
 		default:
 			line("Native watcher status unknown.")
 		}

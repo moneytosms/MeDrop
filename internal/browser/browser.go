@@ -98,6 +98,7 @@ func serve(ctx context.Context, path, bindAddr, cert, key, uploadDir string, lim
 	}
 	defer l.Close()
 	mux := http.NewServeMux()
+	deadline, _ := ctx.Deadline()
 	uploadRoute := ""
 	if uploadDir != "" {
 		dir, e := os.OpenRoot(uploadDir)
@@ -110,7 +111,7 @@ func serve(ctx context.Context, path, bindAddr, cert, key, uploadDir string, lim
 			return e
 		}
 		uploadRoute = "/upload/" + hex.EncodeToString(uploadToken[:])
-		registerUpload(mux, dir, uploadRoute, l.Addr().String())
+		registerUpload(mux, dir, uploadRoute, l.Addr().String(), deadline)
 	}
 	var remaining atomic.Uint64
 	remaining.Store(limit)
@@ -148,7 +149,7 @@ func serve(ctx context.Context, path, bindAddr, cert, key, uploadDir string, lim
 		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": fileName}))
 		w.Header().Set("Content-Type", "application/octet-stream")
 		if limit != 0 && r.URL.RawQuery != "download=1" {
-			renderLimitedPage(w, r, filepath.Base(path), fi.Size(), remaining.Load())
+			renderLimitedPage(w, r, filepath.Base(path), fi.Size(), remaining.Load(), deadline)
 			return
 		}
 		if limit != 0 {
@@ -160,7 +161,7 @@ func serve(ctx context.Context, path, bindAddr, cert, key, uploadDir string, lim
 			if r.Method == http.MethodHead {
 				pageHeaders(w)
 			} else {
-				renderPage(w, false, filepath.Base(path), fi.Size())
+				renderPage(w, false, filepath.Base(path), fi.Size(), deadline)
 			}
 			return
 		}
@@ -253,7 +254,7 @@ func serveLimited(w http.ResponseWriter, r *http.Request, f *os.File, size int64
 
 const maxUpload = 64 << 20
 
-func registerUpload(mux *http.ServeMux, dir *os.Root, route, host string) {
+func registerUpload(mux *http.ServeMux, dir *os.Root, route, host string, deadline time.Time) {
 	occupied := make(chan struct{}, 1)
 	finished := false
 	mux.HandleFunc(route, func(w http.ResponseWriter, r *http.Request) {
@@ -270,7 +271,7 @@ func registerUpload(mux *http.ServeMux, dir *os.Root, route, host string) {
 		}
 		switch r.Method {
 		case "GET":
-			renderPage(w, true, "", 0)
+			renderPage(w, true, "", 0, deadline)
 		case "POST":
 			if val := r.Header.Get("Origin"); val != "" {
 				origin, e := url.Parse(val)

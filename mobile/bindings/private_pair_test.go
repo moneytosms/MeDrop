@@ -76,6 +76,13 @@ func TestPrivatePairBindingsRequireExplicitConsentAndKeepTrustSeparate(t *testin
 	if _, err := InspectPairCard(wire); err == nil {
 		t.Fatal("v3 fell through manual pairing")
 	}
+	manual, err := paircard.Encode(peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := InspectPrivatePairCard(manual); err == nil {
+		t.Fatal("manual QR fell through private inspection")
+	}
 	if _, err := session.StartPrivatePairing(false); err == nil {
 		t.Fatal("accepted implicit listener")
 	}

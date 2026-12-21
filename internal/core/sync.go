@@ -14,6 +14,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -300,11 +301,25 @@ func (d *daemon) controlSync(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		n := strings.TrimPrefix(r.URL.Path, prefix)
+		var expected string
+		if r.URL.RawQuery != "" {
+			fields, err := url.ParseQuery(r.URL.RawQuery)
+			values := fields["expected_revision"]
+			if err != nil || len(fields) != 1 || len(values) != 1 || !validSyncDigest(values[0]) {
+				http.Error(w, "invalid grant revision", http.StatusBadRequest)
+				return
+			}
+			expected = strings.ToLower(values[0])
+		}
 		d.syncMu.Lock()
 		defer d.syncMu.Unlock()
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		old, exists := d.data.Grants[n]
+		if expected != "" && (!exists || old.Revision != expected) {
+			http.Error(w, "receiving grant changed; refresh before removing it", http.StatusConflict)
+			return
+		}
 		if !exists {
 			http.NotFound(w, r)
 			return

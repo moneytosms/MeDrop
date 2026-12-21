@@ -35,6 +35,7 @@ internal fun PrivatePairingPanel(
     var epoch by remember { mutableLongStateOf(0) }
     var disposed by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var scanning by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     var draft by remember { mutableStateOf("") }
     var localPin by remember(engine) { mutableStateOf("") }
@@ -54,6 +55,7 @@ internal fun PrivatePairingPanel(
         result = null
         draft = ""
         preview = null
+        scanning = false
         busy = false
         message = reason
     }
@@ -113,7 +115,57 @@ internal fun PrivatePairingPanel(
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Private pairing", style = MaterialTheme.typography.titleMedium)
         Text("Both devices need a configured private LAN or VPN address. Connecting does not grant trust.")
-        if (offer == null && result == null) {
+        if (scanning) {
+            val scanEpoch = epoch
+            QrScannerPanel(
+                fallback = "Paste the private pairing card text instead.",
+                onDecoded = decoded@{ raw ->
+                    if (!scanning || !alive(scanEpoch)) return@decoded
+                    clear()
+                    val revision = epoch
+                    val card = raw.trim()
+                    if (card.isEmpty() || card.length > 1024) {
+                        message = "Could not read the private pairing QR. Paste the card text instead."
+                        return@decoded
+                    }
+                    busy = true
+                    scope.launch {
+                        try {
+                            val expires = withContext(Dispatchers.IO) {
+                                val local = JSONObject(Bindings.inspectPrivatePairCard(card))
+                                Instant.parse(local.getString("expires_at"))
+                            }
+                            if (alive(revision)) {
+                                if (!Instant.now().isBefore(expires)) {
+                                    message = "This private pairing card expired."
+                                } else {
+                                    // The scanner cannot seed the reviewed identity. Inspect, then connect separately.
+                                    draft = card
+                                    message = "Private card read locally. Select Inspect to review it."
+                                }
+                            }
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (_: Exception) {
+                            if (alive(revision)) message = "Could not read the private pairing QR. Paste the card text instead."
+                        } finally {
+                            if (alive(revision)) busy = false
+                        }
+                    }
+                },
+                onError = {
+                    if (scanning && alive(scanEpoch)) clear(it)
+                },
+                onCancel = {
+                    if (scanning && alive(scanEpoch)) clear()
+                },
+            )
+        } else if (offer == null && result == null) {
+            TextButton(enabled = !busy, onClick = {
+                if (!current() || busy || offer != null || result != null) return@TextButton
+                clear()
+                scanning = true
+            }) { Text("Scan private pairing QR") }
             TextButton(enabled = !busy, onClick = {
                 if (!current() || busy || offer != null || result != null) return@TextButton
                 clear()
