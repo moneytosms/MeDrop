@@ -46,6 +46,7 @@ type screen struct {
 	width, height      int
 	color              bool
 	target             choice
+	pendingQueue       queueConfirmation
 	inboxTarget        choice
 	inboxDestination   string
 }
@@ -242,6 +243,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.KeyMsg:
+		if m.mode == queueConfirmMode {
+			return m.queueConfirmKey(x)
+		}
 		if m.mode == settingsMode {
 			return m.settingsKey(x)
 		}
@@ -335,6 +339,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if m.mode == "queue actions" {
 					actions := map[string]string{"c": "cancel", "r": "retry", "a": "prioritize", "p": "pause", "u": "resume", "d": "discard"}
 					if act := actions[x.String()]; act != "" {
+						if act == "cancel" || act == "discard" {
+							return m.confirmQueue(act, selected), nil
+						}
 						return m.submit("queue", map[string]string{"id": selected.Value, "action": act})
 					}
 				}
@@ -472,6 +479,9 @@ func (m screen) fit(s string) string {
 }
 
 func (m screen) View() string {
+	if m.mode == queueConfirmMode {
+		return m.queueConfirmView()
+	}
 	if m.mode == settingsMode {
 		return m.settingsView()
 	}
