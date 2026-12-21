@@ -247,11 +247,12 @@ func run(ctx context.Context, args []string) error {
 		hidden := opts.Bool("include-hidden", false, "include hidden paths (native sync)")
 		ignore := opts.String("ignore-file", "", "plain exclude globs file (native sync)")
 		var tune nativeSyncOptions
-		var reviewCreate, reviewPin string
+		var reviewCreate, reviewPin, applyCreate string
 		if cmd == "sync" {
 			tune.addFlags(opts)
 			opts.StringVar(&reviewCreate, "review-create", "", "check one root-level name without sending a file")
-			opts.StringVar(&reviewPin, "fingerprint", "", "full paired recipient fingerprint for --review-create")
+			opts.StringVar(&applyCreate, "apply-create", "", "review and explicitly create one new file on a paired Linux recipient")
+			opts.StringVar(&reviewPin, "fingerprint", "", "full paired recipient fingerprint for --review-create or --apply-create")
 		}
 		excludes := []string{}
 		opts.Func("exclude", "exclude a matching path (repeatable; native sync)", func(x string) error { excludes = append(excludes, x); return nil })
@@ -262,6 +263,10 @@ func run(ctx context.Context, args []string) error {
 			return e
 		}
 		xy := opts.Args()
+		if consumed, err := maybeSyncCreateApply(ctx, *state, *machine, opts, xy,
+			*peer, *grant, applyCreate, reviewPin, os.Stdin, os.Stdout); consumed {
+			return err
+		}
 		if consumed, err := maybeSyncCreateReview(ctx, *state, *machine, opts, xy,
 			*peer, *grant, reviewCreate, reviewPin, os.Stdout); consumed {
 			return err

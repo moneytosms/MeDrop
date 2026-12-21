@@ -65,6 +65,12 @@ func (m screen) oneCreateKey(k tea.KeyMsg) (screen, tea.Cmd) {
 		case "y":
 			if d.phase == "confirm" && d.createPage >= last &&
 				k.Type == tea.KeyRunes && len(k.Runes) == 1 && k.Runes[0] == 'y' {
+				if d.applyCreate != nil {
+					if !m.applyCreateFits() {
+						return m, nil
+					}
+					return m.prepareApplyCreate()
+				}
 				return m.runOneCreateDraft()
 			}
 		}
@@ -125,12 +131,18 @@ func (m screen) oneCreateRows() []string {
 	d := m.syncDraft
 	var details []string
 	switch {
+	case d.phase == "apply-review":
+		details = m.applyCreateDetails()
 	case d.phase == "result":
 		details = strings.Split(d.notice, "\n")
 	case d.index < 0 || d.index >= len(d.peers):
 		details = []string{"No paired recipient selected."}
 	default:
 		p := d.peers[d.index]
+		if d.applyCreate != nil {
+			details = m.applyCreateDetails()
+			break
+		}
 		details = []string{"Recipient: " + strconv.QuoteToASCII(p.Name), "Fingerprint: " + p.Pin,
 			"Grant: " + strconv.QuoteToASCII(d.grant), "Local folder: " + strconv.QuoteToASCII(d.source),
 			"One file: " + strconv.QuoteToASCII(d.createName), "Checks only destination-name availability.",
@@ -155,7 +167,11 @@ func (m screen) oneCreateView() string {
 	d := m.syncDraft
 	var b strings.Builder
 	line := func(s string) { fmt.Fprintln(&b, m.fit(s)) }
-	line("Check one new file")
+	if d.applyCreate != nil {
+		line("Review and create one file")
+	} else {
+		line("Check one new file")
+	}
 	if d.notice != "" && d.phase != "result" {
 		line(d.notice)
 	}
@@ -186,7 +202,11 @@ func (m screen) oneCreateView() string {
 		line("One file at the folder root:")
 		field(d.createName)
 		line("Enter Review  ctrl+u Clear")
-	case "confirm", "result":
+	case "confirm", "apply-review", "result":
+		if d.applyCreate != nil && d.phase != "result" && !m.applyCreateFits() {
+			line("Enlarge terminal to review.")
+			break
+		}
 		rows, height := m.oneCreateRows(), m.oneCreateHeight()
 		start := min(d.createPage, max(0, len(rows)-height))
 		end := min(len(rows), start+height)
@@ -195,7 +215,18 @@ func (m screen) oneCreateView() string {
 		}
 		if d.phase == "confirm" {
 			if end == len(rows) {
-				line("y Check  n Edit")
+				if d.applyCreate != nil {
+					line("y Prepare  n Edit")
+				} else {
+					line("y Check  n Edit")
+				}
+			} else {
+				line("Scroll to review")
+			}
+		}
+		if d.phase == "apply-review" {
+			if end == len(rows) {
+				line("y Create  n Cancel")
 			} else {
 				line("Scroll to review")
 			}
@@ -203,6 +234,11 @@ func (m screen) oneCreateView() string {
 		if len(rows) > height {
 			line("j/k Scroll")
 		}
+	case "preparing":
+		line("Preparing review. No file sent.")
+	case "applying":
+		line("Waiting for recipient confirmation...")
+		return b.String()
 	case "working":
 		line("Checking metadata only...")
 	}
