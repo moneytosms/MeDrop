@@ -420,6 +420,10 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		d.controlClipboardAuto(w, r)
 		return
 	}
+	if r.URL.Path == clipboardFileRequestApprovePath {
+		d.approveClipboardFileRequest(w, r)
+		return
+	}
 	if r.URL.Path == clipboardFileRequestsPath {
 		d.controlClipboardFileRequests(w, r)
 		return

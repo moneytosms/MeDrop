@@ -94,8 +94,18 @@ func (d *daemon) inputBudget() (int64, error) {
 	return min(left, streamFileLimit), nil
 }
 
+type streamApproval struct {
+	size          int64
+	pin           string
+	stillApproved func() bool // called under d.mu, immediately before the durable queue commit
+	consume       func()      // called under d.mu only after a successful commit
+}
+
 func (d *daemon) receiveStdin(w http.ResponseWriter, r *http.Request) {
-	peer, name := r.URL.Query().Get("peer"), r.URL.Query().Get("name")
+	d.receiveStream(w, r, r.URL.Query().Get("peer"), r.URL.Query().Get("name"), nil)
+}
+
+func (d *daemon) receiveStream(w http.ResponseWriter, r *http.Request, peer, name string, approval *streamApproval) {
 	if !safeName(name) || r.Header.Get("Content-Type") != "application/octet-stream" {
 		http.Error(w, "invalid stream metadata", 400)
 		return
@@ -109,13 +119,17 @@ func (d *daemon) receiveStdin(w http.ResponseWriter, r *http.Request) {
 	p, ok := d.data.Peers[peer]
 	full := len(d.data.Queue) >= 512
 	d.mu.Unlock()
-	if !ok || full {
+	if !ok || full || approval != nil && approval.pin != p.Fingerprint {
 		http.Error(w, "unknown peer or queue full", 409)
 		return
 	}
 	limit, e := d.inputBudget()
 	if e != nil || limit <= 0 {
 		http.Error(w, "stream spool full or unavailable", 507)
+		return
+	}
+	if approval != nil && r.ContentLength != approval.size {
+		http.Error(w, "stream size does not match the file request", 400)
 		return
 	}
 	if r.ContentLength > limit {
@@ -136,6 +150,9 @@ func (d *daemon) receiveStdin(w http.ResponseWriter, r *http.Request) {
 			d.removeSpool(id)
 		}
 	}()
+	if approval != nil {
+		limit = min(limit, approval.size)
+	}
 	n, e := io.Copy(f, http.MaxBytesReader(w, r.Body, limit))
 	if e == nil {
 		e = f.Sync()
@@ -147,14 +164,14 @@ func (d *daemon) receiveStdin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "stream larger than available spool", 413)
 		return
 	}
-	if e != nil || se != nil || ce != nil || st.Size() != n || r.Context().Err() != nil {
+	if e != nil || se != nil || ce != nil || st.Size() != n || approval != nil && approval.size != n || r.Context().Err() != nil {
 		http.Error(w, "incomplete stream", 400)
 		return
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	current, ok := d.data.Peers[peer]
-	if !ok || current.Fingerprint != p.Fingerprint || len(d.data.Queue) >= 512 {
+	if !ok || current.Fingerprint != p.Fingerprint || len(d.data.Queue) >= 512 || approval != nil && !approval.stillApproved() {
 		http.Error(w, "peer changed or queue full", 409)
 		return
 	}
@@ -169,5 +186,10 @@ func (d *daemon) receiveStdin(w http.ResponseWriter, r *http.Request) {
 	}
 	committed = true
 	w.WriteHeader(http.StatusAccepted)
+	if approval != nil {
+		approval.consume()
+		emit(w, map[string]string{"transfer_id": id})
+		return
+	}
 	emit(w, j)
 }
