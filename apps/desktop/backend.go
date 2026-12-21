@@ -28,13 +28,14 @@ import (
 )
 
 type App struct {
-	daemon  string
-	startMu sync.Mutex
-	clip    clipboardSession
-	quick   bool
-	state   string
-	home    string
-	ctx     context.Context
+	daemon     string
+	startMu    sync.Mutex
+	approvalMu sync.Mutex
+	clip       clipboardSession
+	quick      bool
+	state      string
+	home       string
+	ctx        context.Context
 }
 type Overview struct {
 	Status json.RawMessage `json:"status"`
@@ -109,31 +110,39 @@ func (a *App) request(ctx context.Context, method, route string, payload any, re
 	return a.call(ctx, method, route, payload, result, requestOptions{})
 }
 
-func (a *App) call(ctx context.Context, method, route string, payload any, result any, opts requestOptions) error {
+func (a *App) loopbackControl() (string, string, error) {
 	if a.state == "" {
-		return errors.New("select the daemon state directory")
+		return "", "", errors.New("select the daemon state directory")
 	}
 	rawAddr, err := os.ReadFile(filepath.Join(a.state, "control.addr"))
 	if err != nil {
-		return errors.New("local daemon could not be reached; check the state directory and start the daemon")
+		return "", "", errors.New("local daemon could not be reached; check the state directory and start the daemon")
 	}
 	addr := strings.TrimSpace(string(rawAddr))
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
-		return errors.New("invalid local daemon address")
+		return "", "", errors.New("invalid local daemon address")
 	}
 	ip := net.ParseIP(host)
 	p, err := strconv.Atoi(port)
 	if ip == nil || !ip.IsLoopback() || err != nil || p < 1 || p > 65535 {
-		return errors.New("refusing a non-loopback daemon address")
+		return "", "", errors.New("refusing a non-loopback daemon address")
 	}
 	t, err := os.ReadFile(filepath.Join(a.state, "control.token"))
 	if err != nil {
-		return errors.New("cannot read the local daemon credential")
+		return "", "", errors.New("cannot read the local daemon credential")
 	}
 	token := strings.TrimSpace(string(t))
 	if token == "" || strings.ContainsAny(token, " \t\r\n") {
-		return errors.New("invalid local daemon credential")
+		return "", "", errors.New("invalid local daemon credential")
+	}
+	return addr, token, nil
+}
+
+func (a *App) call(ctx context.Context, method, route string, payload any, result any, opts requestOptions) error {
+	addr, token, err := a.loopbackControl()
+	if err != nil {
+		return err
 	}
 	var body io.Reader
 	if payload != nil {

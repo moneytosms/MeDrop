@@ -27,6 +27,7 @@ type syncDraftPeer struct {
 	Pin  string `json:"fingerprint"`
 }
 type syncDraft struct {
+	pausedWatch                  bool
 	peers                        []syncDraftPeer
 	index                        int
 	phase, grant, source, notice string
@@ -162,6 +163,9 @@ func (m screen) syncDraftKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 				if err != nil || strings.TrimSpace(d.source) == "" || filepath.Dir(source) == source {
 					d.notice = "Choose a local folder other than a filesystem root."
 				} else {
+					if d.pausedWatch {
+						d.source = source
+					}
 					d.phase, d.notice = "confirm", ""
 				}
 			}
@@ -178,6 +182,9 @@ func (m screen) syncDraftKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "confirm":
 		if key.String() == "y" {
+			if d.pausedWatch {
+				return m.createPausedWatch()
+			}
 			return m.runSyncDraft()
 		}
 		if key.String() == "n" {
@@ -191,7 +198,11 @@ func (m screen) syncDraftView() string {
 	d := m.syncDraft
 	var b strings.Builder
 	line := func(s string) { fmt.Fprintln(&b, m.fit(s)) }
-	line(syncDraftMode)
+	if d.pausedWatch {
+		line("New paused sync watch")
+	} else {
+		line(syncDraftMode)
+	}
 	for _, n := range strings.Split(d.notice, "\n") {
 		if n != "" {
 			line(n)
@@ -212,6 +223,18 @@ func (m screen) syncDraftView() string {
 		line(strconv.QuoteToASCII(d.source))
 		line("Enter Review")
 	case "confirm":
+		if d.pausedWatch {
+			if lines, ok := m.pausedWatchReview(); ok {
+				for _, item := range lines {
+					line(item)
+				}
+				line("y Save paused   n Edit")
+			} else {
+				line("Enlarge terminal to review.")
+				line("n Edit")
+			}
+			break
+		}
 		p := d.peers[d.index]
 		line("Recipient: " + strconv.QuoteToASCII(p.Name))
 		line("Grant: " + strconv.QuoteToASCII(d.grant))
@@ -220,7 +243,11 @@ func (m screen) syncDraftView() string {
 		line("No files will be uploaded or deleted.")
 		line("y Preview   n Edit")
 	case "working":
-		line("Comparing. No file writes.")
+		if d.pausedWatch {
+			line("Saving paused schedule. No sync will start.")
+		} else {
+			line("Comparing. No file writes.")
+		}
 	}
 	line("esc Back")
 	return b.String()
