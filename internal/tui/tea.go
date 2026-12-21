@@ -444,6 +444,10 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.title == syncReviewTitle {
 				return m.openSyncPause()
 			}
+		case "W":
+			if m.title == syncReviewTitle {
+				return m.openPausedWatchDraft()
+			}
 		case "esc":
 			if m.title == networkTitle || m.title == syncReviewTitle || m.title == clipboardHistoryTitle || m.title == transferHistoryTitle {
 				m.request++
@@ -672,6 +676,7 @@ func (m screen) View() string {
 	if m.title == syncReviewTitle {
 		line("w Manage watches  d Preview sync")
 		line("a Create receiving grant")
+		line("W New paused watch")
 		line("g Refresh")
 		line("j/k Scroll")
 		line("esc Back  x Quit")
