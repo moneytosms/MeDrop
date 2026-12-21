@@ -42,6 +42,9 @@ func requestedPNGCap(r *http.Request) int {
 }
 
 func validPulledClipboard(reply clipboardReply, acceptPNG bool, capBytes int) bool {
+	if reply.FileRef != nil {
+		return false
+	}
 	if reply.Format != "png" {
 		return len(reply.PNG) == 0 && reply.Width == 0 && reply.Height == 0 && reply.Metadata.Verify(reply.Text)
 	}
