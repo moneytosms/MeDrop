@@ -198,10 +198,14 @@ func (d *daemon) controlSync(w http.ResponseWriter, r *http.Request) {
 		}
 		emit(w, a)
 	case "POST /v1/sync/grants":
-		var g SyncGrant
-		if !decode(w, r, &g) {
+		var request struct {
+			SyncGrant
+			RequireNew bool `json:"require_new,omitempty"`
+		}
+		if !decode(w, r, &request) {
 			return
 		}
+		g := request.SyncGrant
 		if !grantName.MatchString(g.Name) {
 			http.Error(w, "invalid grant name", 400)
 			return
@@ -245,6 +249,10 @@ func (d *daemon) controlSync(w http.ResponseWriter, r *http.Request) {
 			d.data.Grants = map[string]SyncGrant{}
 		}
 		old, exists := d.data.Grants[g.Name]
+		if request.RequireNew && exists {
+			http.Error(w, "grant already exists", http.StatusConflict)
+			return
+		}
 		if !exists && len(d.data.Grants) >= 64 {
 			http.Error(w, "grant limit", 507)
 			return
