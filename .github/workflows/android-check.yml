@@ -23,7 +23,7 @@ jobs:
       NDK_REV: 27.2.12479018
       GRADLE_REV: 8.11.1
       GRADLE_SHA256: f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6
-      GOTELEMETRY: off
+      GOTELEMETRY: "off"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -43,7 +43,14 @@ jobs:
           export PATH="$JAVA_HOME/bin:$PATH"
           printf 'JAVA_HOME=%s\n' "$JAVA_HOME" >> "$GITHUB_ENV"
           printf '%s\n' "$JAVA_HOME/bin" >> "$GITHUB_PATH"
-          sdkmanager --sdk_root="$ANDROID_HOME" --install 'platforms;android-35' \
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [[ ! -x "$sdk" ]]; then
+            sdk=$(command -v sdkmanager) || {
+              echo "Android SDK command-line tools are unavailable" >&2
+              exit 1
+            }
+          fi
+          "$sdk" --sdk_root="$ANDROID_HOME" --install 'platforms;android-35' \
             'build-tools;35.0.0' "ndk;$NDK_REV" </dev/null
           printf 'ANDROID_NDK_HOME=%s\n' "$ANDROID_HOME/ndk/$NDK_REV" >> "$GITHUB_ENV"
           printf 'ANDROID_NDK_ROOT=%s\n' "$ANDROID_HOME/ndk/$NDK_REV" >> "$GITHUB_ENV"
