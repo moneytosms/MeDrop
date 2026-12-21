@@ -391,12 +391,7 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "g":
 			return m.loadSyncReview()
 		case "esc":
-			if m.title == syncReviewTitle {
-				line("g Refresh  j/k Scroll")
-				line("esc Back  x Quit")
-				return w.String()
-			}
-			if m.title == networkTitle {
+			if m.title == networkTitle || m.title == syncReviewTitle {
 				m.request++
 				m.title, m.body, m.page = "Overview", "Choose a view.", 0
 				return m, nil
@@ -582,6 +577,11 @@ func (m screen) View() string {
 		line(s)
 	}
 	line("")
+	if m.title == syncReviewTitle {
+		line("g Refresh  j/k Scroll")
+		line("esc Back  x Quit")
+		return w.String()
+	}
 	if m.title == networkTitle {
 		line("n Refresh")
 		line("j/k Scroll")
