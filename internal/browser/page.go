@@ -25,6 +25,7 @@ p{color:var(--sub);margin:.4rem 0 1.25rem}
 label{display:block;font-weight:650;margin-bottom:.45rem}
 input{width:100%;font:inherit;padding:.7rem;border:1px solid var(--line);border-radius:.7rem;color:inherit;background:var(--bg)}
 input::file-selector-button{font:inherit;padding:.25rem .6rem;margin-right:.6rem;cursor:pointer}
+.action:disabled{cursor:default;opacity:.75}
 .action{display:block;width:100%;margin-top:1rem;min-height:3rem;padding:.75rem 1rem;border:0;border-radius:.75rem;text-align:center;text-decoration:none;color:white;background:#125ad3;font:inherit;font-weight:700;cursor:pointer}
 :focus-visible{outline:3px solid var(--blue);outline-offset:3px}
 .file{overflow-wrap:anywhere;border:1px solid var(--line);border-radius:.75rem;padding:.85rem}
@@ -57,6 +58,30 @@ if (navigator.clipboard && navigator.clipboard.writeText) {
 }
 `
 
+const uploadProgressJS = `
+(() => {
+ const form = document.getElementById("upload-form");
+ const button = document.getElementById("upload-send");
+ const status = document.getElementById("upload-status");
+ let sending = false;
+ form.addEventListener("submit", event => {
+  if (sending) {
+   event.preventDefault();
+   return;
+  }
+  if (event.defaultPrevented || !form.checkValidity()) return;
+  sending = true;
+  button.disabled = true;
+  status.textContent = "Sending file… Waiting for the receiving device to confirm.";
+ });
+ window.addEventListener("pageshow", () => {
+  sending = false;
+  button.disabled = false;
+  status.textContent = "";
+ });
+})();
+`
+
 var sharePage = template.Must(template.New("share").Parse(`<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{if .Upload}}Send a file{{else if .Content}}Receive shared content{{else}}Receive a file{{end}} · Device Share</title>
@@ -81,7 +106,9 @@ var sharePage = template.Must(template.New("share").Parse(`<!doctype html>
  <h1>Upload could not be confirmed</h1><p>Check with the receiving device before trying again.</p>
  {{else if .Upload}}
  <h1>Send a file</h1><p>Choose one file up to 64 MiB to send to the device that shared this link.</p>
- <form method="post" enctype="multipart/form-data"><label for="file">File to send</label><input id="file" name="file" type="file" required><button class="action">Send file</button></form>
+ <form method="post" enctype="multipart/form-data" id="upload-form"><label for="file">File to send</label><input id="file" name="file" type="file" required><button id="upload-send" class="action" type="submit">Send file</button></form>
+ <p id="upload-status" class="note" role="status"></p>
+ <script>` + uploadProgressJS + `</script>
  <p class="note">This temporary link accepts one file.</p>
  {{else if .Content}}
  <h1>Shared with you</h1><p>View the content below. Nothing opens or downloads until you choose it.</p>
@@ -143,6 +170,10 @@ type pageData struct {
 
 func renderPage(w http.ResponseWriter, upload bool, name string, size int64, deadline time.Time) {
 	pageHeaders(w)
+	if upload {
+		digest := sha256.Sum256([]byte(uploadProgressJS))
+		w.Header().Set("Content-Security-Policy", w.Header().Get("Content-Security-Policy")+"; script-src 'sha256-"+base64.StdEncoding.EncodeToString(digest[:])+"'")
+	}
 	_ = sharePage.Execute(w, pageData{Upload: upload, Name: name, Size: size, Expires: deadline})
 }
 

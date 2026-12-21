@@ -78,7 +78,7 @@ func TestLegacySharePagesDoNotInventExpiryOrChangeForm(t *testing.T) {
 			if mode == "exhausted" && w.Code != http.StatusGone {
 				t.Fatalf("exhaustion status=%d", w.Code)
 			}
-			if strings.Contains(body, "<script>") || !strings.Contains(w.Header().Get("Content-Security-Policy"), "form-action 'self'") {
+			if strings.Contains(body, "<script>") != (mode == "upload") || !strings.Contains(w.Header().Get("Content-Security-Policy"), "form-action 'self'") {
 				t.Fatal("legacy page gained script or changed its form boundary")
 			}
 		})
