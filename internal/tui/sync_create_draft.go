@@ -51,6 +51,9 @@ func (m screen) oneCreateKey(k tea.KeyMsg) (screen, tea.Cmd) {
 		d.createPage = min(d.createPage, last)
 		switch k.String() {
 		case "n":
+			if d.phase == "confirm" && d.applyCreate != nil && d.applyCreate.suggestedSize != nil {
+				return m.finishApplyCreate("Canceled. No file was sent."), nil
+			}
 			if d.phase == "confirm" {
 				d.phase, d.createPage = "source", 0
 			}
@@ -216,7 +219,11 @@ func (m screen) oneCreateView() string {
 		if d.phase == "confirm" {
 			if end == len(rows) {
 				if d.applyCreate != nil {
-					line("y Prepare  n Edit")
+					if d.applyCreate.suggestedSize != nil {
+						line("y Prepare  n Cancel")
+					} else {
+						line("y Prepare  n Edit")
+					}
 				} else {
 					line("y Check  n Edit")
 				}

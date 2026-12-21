@@ -687,6 +687,12 @@ and nine Android host tests.
   limit. The Linux terminal test did not read clipboard contents or change
   configuration or queues. It does not establish native watcher support.
 
+- [#137](https://github.com/moneytosms/MeDrop/pull/137) linked an eligible
+  preview row to a fresh create review. On two local Linux daemons, choosing
+  a row and preparing it wrote nothing. A destination file that appeared
+  after preview was refused and preserved. The separate, unpasted Create
+  confirmation sent only the verified bytes.
+
 Open acceptance: installed Android clipboard preview and document export,
 rotation or stale picker callbacks, camera, physical Android, installed
 desktop dialogs and clipboard behavior, and cross-device LAN/VPN. The

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"deviceshare/internal/client"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -19,12 +20,17 @@ const (
 	maxSyncDisplayName     = 300
 )
 
-func formatSyncPreview(raw []byte) (lines []string, notice string) {
+type syncPreviewCandidate struct {
+	name string
+	size int64
+}
+
+func decodeSyncPreview(raw []byte) (lines []string, notice string, candidates []syncPreviewCandidate) {
 	var result struct {
 		Files []struct {
 			Path   string `json:"path"`
 			Status string `json:"status"`
-			Bytes  int64  `json:"bytes"`
+			Bytes  *int64 `json:"bytes"`
 		} `json:"files"`
 		Bytes   int64    `json:"bytes"`
 		Deleted []string `json:"deleted"`
@@ -32,20 +38,34 @@ func formatSyncPreview(raw []byte) (lines []string, notice string) {
 	}
 	if json.Unmarshal(raw, &result) != nil || result.Error != "" || result.Files == nil ||
 		len(result.Files) > maxSyncPreviewFiles || result.Bytes < 0 || len(result.Deleted) != 0 {
-		return nil, syncPreviewUnavailable
+		return nil, syncPreviewUnavailable, nil
 	}
 	if len(result.Files) == 0 {
-		return nil, "No eligible local files."
+		return nil, "No eligible local files.", nil
 	}
 	counts := map[string]int{}
 	rows := make([]string, 0, min(len(result.Files), maxSyncPreviewRows))
+	pathCount := make(map[string]int)
 	for _, row := range result.Files {
-		if row.Bytes < 0 || row.Status != "create" && row.Status != "update" && row.Status != "unchanged" {
-			return nil, syncPreviewUnavailable
+		if previewCreateBasename(row.Path) {
+			pathCount[row.Path]++
+		}
+	}
+	for _, row := range result.Files {
+		size := int64(0)
+		if row.Bytes != nil {
+			size = *row.Bytes
+		}
+		if size < 0 || row.Status != "create" && row.Status != "update" && row.Status != "unchanged" {
+			return nil, syncPreviewUnavailable, nil
 		}
 		counts[row.Status]++
 		if len(rows) < maxSyncPreviewRows {
-			rows = append(rows, fmt.Sprintf("%s | %d bytes | %s", row.Status, row.Bytes, syncPreviewName(row.Path)))
+			rows = append(rows, fmt.Sprintf("%s | %d bytes | %s", row.Status, size, syncPreviewName(row.Path)))
+			if row.Status == "create" && row.Bytes != nil && size <= client.MaxReviewedCreateBytes &&
+				previewCreateBasename(row.Path) && pathCount[row.Path] == 1 {
+				candidates = append(candidates, syncPreviewCandidate{name: row.Path, size: size})
+			}
 		}
 	}
 	lines = []string{
@@ -57,7 +77,7 @@ func formatSyncPreview(raw []byte) (lines []string, notice string) {
 		lines = append(lines, fmt.Sprintf("Showing first %d files; %d more not shown.", len(rows), hidden))
 	}
 	lines = append(lines, "Status | estimated bytes | relative path")
-	return append(lines, rows...), ""
+	return append(lines, rows...), "", candidates
 }
 
 func syncPreviewName(s string) string {
@@ -105,7 +125,11 @@ func (m screen) syncPreviewHeight() int {
 	if m.height <= 0 {
 		return 18
 	}
-	return max(0, m.height-4)
+	height := m.height - 4
+	if m.previewCanPick() && m.applyCreateFits() {
+		height--
+	}
+	return max(0, height)
 }
 
 func (m screen) syncPreviewScroll(key tea.KeyMsg) screen {
@@ -147,6 +171,9 @@ func (m screen) syncPreviewView() string {
 		}
 	} else if m.height > 2 {
 		line("Enlarge to review.")
+	}
+	if m.previewCanPick() && m.applyCreateFits() {
+		line("p Pick a new file")
 	}
 	if m.height != 1 {
 		line("esc Back")
