@@ -11,6 +11,11 @@ import android.content.Intent
 import android.net.Uri
 import android.net.nsd.NsdManager
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.provider.DocumentsContract
+import android.system.Os
+import android.system.OsConstants
 import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -45,6 +50,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import bindings.Bindings
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -64,8 +72,30 @@ class MainActivity : ComponentActivity() {
     private data class PrivateImageRequest(val engine: bindings.Session, val revision: Int)
     private data class PrivateImageSelection(val request: PrivateImageRequest, val uri: Uri)
     private var foregroundGeneration = 0L
-    private var recipient by mutableStateOf<Recipient?>(null)
-    private var shareRevision = 0L
+    private var selectedRecipient by mutableStateOf<Recipient?>(null)
+    private var selectionEpoch by mutableLongStateOf(0)
+    private var clipboardUiEpoch by mutableLongStateOf(0)
+    private var recipient: Recipient?
+        get() = selectedRecipient
+        set(value) {
+            if (value != selectedRecipient) {
+                selectedRecipient = value
+                selectionEpoch++
+            }
+        }
+
+    private data class RichClipboardPreview(
+        val engine: bindings.Session,
+        val recipient: Recipient,
+        val selectionEpoch: Long,
+        val shareRevision: Long,
+        val uiEpoch: Long,
+        val expires: Long,
+        val payload: bindings.ClipboardPreview,
+    )
+    private data class PNGSaveSelection(val preview: RichClipboardPreview, val uri: Uri)
+    private var shareRevision by mutableLongStateOf(0)
+    private var clipboardSaveJob: Job? = null
     private var sharedUris by mutableStateOf<List<Uri>>(emptyList())
     private val lan by lazy { LanDiscovery(requireNotNull(getSystemService(NsdManager::class.java))) }
     private var sharedText by mutableStateOf("")
@@ -104,6 +134,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         privatePairEpoch++
+        clipboardUiEpoch++
+        clipboardSaveJob?.cancel()
         privatePairResumed = false
         closePrivatePairing?.invoke()
         super.onPause()
@@ -244,6 +276,42 @@ class MainActivity : ComponentActivity() {
                 .use { readReceipt(it) }
         }
     }
+
+    private suspend fun saveClipboardPNG(selection: PNGSaveSelection, current: () -> Boolean) =
+        withContext(Dispatchers.IO) {
+            val (preview, uri) = selection
+            require(uri.scheme == "content" && DocumentsContract.isDocumentUri(this@MainActivity, uri))
+            fun requireLivePeer() {
+                val peers = JSONArray(preview.engine.call("GET", "peers", ""))
+                require((0 until peers.length()).any { i ->
+                    val peer = peers.getJSONObject(i)
+                    peer.optString("name") == preview.recipient.name &&
+                        peer.optString("fingerprint") == preview.recipient.pin &&
+                        (peer.optJSONObject("permissions")?.optBoolean("clipboard") ?: peer.isNull("permissions"))
+                })
+            }
+            val payload = preview.payload
+            require(payload.format() == "png" && ClipboardImageIntegrity.validSize(payload.size()))
+            val bytes = payload.png()
+            require(ClipboardImageIntegrity.matches(bytes, payload.size(), payload.digest()))
+            requireLivePeer()
+            withContext(Dispatchers.Main.immediate) { require(current()) }
+            // CreateDocument chooses a new target. Refuse a nonempty or
+            // uninspectable descriptor and never request a truncating mode.
+            val descriptor = requireNotNull(contentResolver.openFileDescriptor(uri, "rw"))
+            ParcelFileDescriptor.AutoCloseOutputStream(descriptor).use { output ->
+                requireLivePeer()
+                withContext(Dispatchers.Main.immediate) { require(current()) }
+                val status = Os.fstat(descriptor.fileDescriptor)
+                require(OsConstants.S_ISREG(status.st_mode) && status.st_size == 0L &&
+                    output.channel.size() == 0L)
+                output.channel.position(0L)
+                for (offset in bytes.indices step (64 * 1024)) {
+                    currentCoroutineContext().ensureActive()
+                    output.write(bytes, offset, minOf(64 * 1024, bytes.size - offset))
+                }
+            }
+        }
 
     /**
      * Completed staged copies are removed; queued, active, paused, failed and
@@ -464,6 +532,67 @@ class MainActivity : ComponentActivity() {
                             exporting = false
                         }
                     }
+                }
+            }
+        }
+        var richPreview by remember { mutableStateOf<RichClipboardPreview?>(null) }
+        // The callback fence can survive recreation; PNG bytes and URIs cannot.
+        var awaitingPNG by rememberSaveable { mutableStateOf(false) }
+        var pendingPNG by remember { mutableStateOf<RichClipboardPreview?>(null) }
+        var readyPNG by remember { mutableStateOf<PNGSaveSelection?>(null) }
+        var savingPNG by remember { mutableStateOf(false) }
+        fun stillSelected(preview: RichClipboardPreview): Boolean =
+            clipboardOpen && recipient == preview.recipient && selectionEpoch == preview.selectionEpoch &&
+                shareRevision == preview.shareRevision && TransferService.sessions.value === preview.engine &&
+                SystemClock.elapsedRealtime() < preview.expires &&
+                trustedPeers.any { it.optString("name") == preview.recipient.name &&
+                    it.optString("fingerprint") == preview.recipient.pin }
+
+        val savePNG = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri ->
+            val preview = pendingPNG
+            awaitingPNG = false
+            pendingPNG = null
+            if (uri != null) {
+                if (preview == null || !stillSelected(preview)) notice = "The PNG selection expired. Nothing was saved."
+                else readyPNG = PNGSaveSelection(preview, uri)
+            }
+        }
+        LaunchedEffect(clipboardUiEpoch, selectionEpoch, shareRevision, session, clipboardOpen, destinationTrusted) {
+            richPreview?.let { if (it.uiEpoch != clipboardUiEpoch || !stillSelected(it)) richPreview = null }
+            pendingPNG?.let { if (!stillSelected(it)) pendingPNG = null }
+            readyPNG?.let { if (!stillSelected(it.preview)) readyPNG = null }
+        }
+        LaunchedEffect(richPreview, pendingPNG, readyPNG) {
+            val shown = richPreview
+            val ticket = pendingPNG
+            val ready = readyPNG
+            val value = shown ?: ticket ?: ready?.preview ?: return@LaunchedEffect
+            delay((value.expires - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+            if (richPreview === shown) richPreview = null
+            if (pendingPNG === ticket) pendingPNG = null
+            if (readyPNG === ready) readyPNG = null
+        }
+        LaunchedEffect(readyPNG, privatePairResumed) {
+            val selected = readyPNG ?: return@LaunchedEffect
+            if (!privatePairResumed) return@LaunchedEffect
+            readyPNG = null
+            if (!stillSelected(selected.preview)) {
+                notice = "The PNG selection expired. Nothing was saved."
+                return@LaunchedEffect
+            }
+            val saveEpoch = clipboardUiEpoch
+            fun current() = privatePairResumed && clipboardUiEpoch == saveEpoch && stillSelected(selected.preview)
+            savingPNG = true
+            clipboardSaveJob = scope.launch {
+                try {
+                    saveClipboardPNG(selected, ::current)
+                    if (current()) notice = "Saved verified PNG."
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    if (current()) notice = "Could not save the verified PNG. If the picker created a document, check it before using it."
+                } finally {
+                    savingPNG = false
                 }
             }
         }
@@ -793,7 +922,12 @@ class MainActivity : ComponentActivity() {
             if (destinationTrusted && listening) {
                 TextButton(onClick = {
                     clipboardOpen = !clipboardOpen
-                    if (!clipboardOpen) clipboardPreview = null
+                    if (!clipboardOpen) {
+                        clipboardPreview = null
+                        richPreview = null
+                        pendingPNG = null
+                        readyPNG = null
+                    }
                 }, enabled = !busy) { Text(if (clipboardOpen) "Hide one-time clipboard sharing" else "One-time clipboard sharing") }
                 if (clipboardOpen) {
                     Text("Offer the text above for $destination to retrieve once within a minute. Pulling an offer shows a preview without changing your clipboard.",
@@ -810,6 +944,7 @@ class MainActivity : ComponentActivity() {
                         val generation = foregroundGeneration
                         val revision = shareRevision
                         clipboardPreview = null
+                        richPreview = null
                         perform {
                             val text = withContext(Dispatchers.IO) { engine.pullClipboard(chosen.name, chosen.pin) }
                             if (foreground && foregroundGeneration == generation && clipboardOpen &&
@@ -819,6 +954,61 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }) { Text("Pull offered text") }
+                    TextButton(enabled = !busy && privatePairResumed && !awaitingPNG &&
+                        readyPNG == null && !savingPNG && pendingExport == null && !exporting, onClick = {
+                        if (busy || !privatePairResumed || !clipboardOpen || awaitingPNG ||
+                            readyPNG != null || savingPNG || pendingExport != null || exporting) return@TextButton
+                        val chosen = recipient ?: return@TextButton
+                        val engine = TransferService.sessions.value ?: return@TextButton
+                        val selected = selectionEpoch
+                        val revision = shareRevision
+                        val shownAt = clipboardUiEpoch
+                        richPreview = null
+                        clipboardPreview = null
+                        perform {
+                            val payload = withContext(Dispatchers.IO) { engine.pullClipboardPreview(chosen.name, chosen.pin) }
+                            val next = RichClipboardPreview(engine, chosen, selected, revision, shownAt,
+                                SystemClock.elapsedRealtime() + 120_000L, payload)
+                            if (privatePairResumed && clipboardUiEpoch == shownAt && stillSelected(next)) {
+                                richPreview = next
+                                notice = "Offer received. Nothing was copied or saved."
+                            }
+                        }
+                    }) { Text("Preview offered PNG or text") }
+                    richPreview?.takeIf { privatePairResumed && it.uiEpoch == clipboardUiEpoch && stillSelected(it) }?.let { preview ->
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(12.dp)) {
+                                Text("From ${preview.recipient.name}", style = MaterialTheme.typography.titleSmall)
+                                if (preview.payload.format() == "png") {
+                                    Text("Verified PNG · ${preview.payload.width()} × ${preview.payload.height()} · ${preview.payload.size()} bytes")
+                                    TextButton(enabled = !busy && !awaitingPNG && readyPNG == null && !savingPNG &&
+                                        pendingExport == null && !exporting, onClick = {
+                                        if (richPreview !== preview || !privatePairResumed ||
+                                            preview.uiEpoch != clipboardUiEpoch || !stillSelected(preview) ||
+                                            busy || awaitingPNG || readyPNG != null || savingPNG ||
+                                            pendingExport != null || exporting) return@TextButton
+                                        pendingPNG = preview
+                                        awaitingPNG = true
+                                        richPreview = null
+                                        try { savePNG.launch("clipboard-image.png") }
+                                        catch (_: Exception) {
+                                            awaitingPNG = false
+                                            pendingPNG = null
+                                            notice = "No system document picker is available. Nothing was saved."
+                                        }
+                                    }) { Text("Save PNG…") }
+                                } else {
+                                    val text = preview.payload.text()
+                                    Text(text.take(2_048), maxLines = 8, overflow = TextOverflow.Ellipsis)
+                                    if (text.length > 2_048)
+                                        Text("Preview shortened.", style = MaterialTheme.typography.bodySmall)
+                                }
+                                TextButton(onClick = { if (richPreview === preview) richPreview = null }) {
+                                    Text("Dismiss received preview")
+                                }
+                            }
+                        }
+                    }
                     clipboardPreview?.takeIf { foreground && it.recipient == recipient }?.let { preview ->
                         Card(Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(12.dp)) {
@@ -1157,8 +1347,10 @@ class MainActivity : ComponentActivity() {
             for (item in inbox.take(30)) {
                 Text(item.optString("name") + " · " + item.optLong("size") + " bytes")
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    TextButton(enabled = !busy && !exporting && pendingExport == null, onClick = {
-                        if (!busy && !exporting && pendingExport == null) {
+                    TextButton(enabled = !busy && !exporting && pendingExport == null &&
+                        !awaitingPNG && readyPNG == null && !savingPNG, onClick = {
+                        if (!busy && !exporting && pendingExport == null &&
+                            !awaitingPNG && readyPNG == null && !savingPNG) {
                             pendingExport = item.toString()
                             try { export.launch(item.optString("name", "received-file")) }
                             catch (_: Exception) {
