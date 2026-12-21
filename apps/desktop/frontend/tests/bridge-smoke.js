@@ -1,4 +1,8 @@
 const pairingOfferCalls = [];
+const privatePairCalls = [];
+let pendingPrivateStart;
+const privateFixture = () => ({id:'ABCDEFGHIJKLMNOPQRSTUVWX',code:'23456-ABCDE',offer_card:'deviceshare://pair?v=3&fixture=mock',expires_at:new Date(Date.now()+60000).toISOString()});
+
 const actions = [];
 let transfer;
 let extraPeers = false;
@@ -24,7 +28,7 @@ const clone = value => JSON.parse(JSON.stringify(value));
 window.confirm = () => true;
 window.go = { main: { App: {
   Snapshot: async () => ({
-    status: { name: 'Test' },
+    status: { name: 'Test', fingerprint: 'e'.repeat(64) },
     peers: [{ name: 'Right', address: '127.0.0.1:3456', fingerprint: 'b'.repeat(64) },
       ...(extraPeers ? [
         { name: 'Left', address: '127.0.0.1:3457', fingerprint: 'c'.repeat(64) },
@@ -45,6 +49,19 @@ window.go = { main: { App: {
       expires_at:new Date(Date.now()+120000).toISOString()};
   },
   CancelPairingOffer: async id => { pairingOfferCalls.push(['cancel',id]); },
+  StartPrivatePairing: async allow => {
+    privatePairCalls.push(['start',allow]);
+    return new Promise(resolve => { pendingPrivateStart=resolve; });
+  },
+  CancelPrivatePairing: async id => { privatePairCalls.push(['cancel',id]); },
+  PrivatePairingStatus: async id => {
+    privatePairCalls.push(['status',id]);
+    return {status:'verify_fingerprints_on_both_devices',peer:{name:'Private fixture',address:'192.168.1.10:4520',fingerprint:'f'.repeat(64)}};
+  },
+  RedeemPrivatePairing: async (raw,allow) => {
+    privatePairCalls.push(['redeem',allow]);
+    return {status:'verify_fingerprints_on_both_devices',peer:{name:'Private fixture',address:'192.168.1.10:4520',fingerprint:'f'.repeat(64)}};
+  },
   PreviewPairCard: async (raw) => {
     const u = new URL(raw);
     const f = u.searchParams;
@@ -160,6 +177,23 @@ addEventListener('load', async () => {
     }
     await click('＋ Pair');
     if (pairingOfferCalls.length) throw Error('opening pairing started an offer automatically');
+    if (privatePairCalls.length) throw Error('opening private pairing started network activity');
+    await click('Start temporary private listener');
+    await waitFor(() => !!pendingPrivateStart, 'private start requested');
+    await click('Close pairing');
+    pendingPrivateStart(privateFixture());pendingPrivateStart=undefined;
+    await waitFor(() => privatePairCalls.some(x=>x[0]==='cancel'&&x[1]===privateFixture().id), 'late start cancelled');
+    if (document.body.innerText.includes('23456-ABCDE')) throw Error('late offer displayed after close');
+    await click('＋ Pair');
+    const privateCard=await waitFor(()=>document.querySelector('section[aria-label="Private pairing"] textarea'),'private card input');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(privateCard,privateFixture().offer_card);
+    privateCard.dispatchEvent(new Event('input',{bubbles:true}));
+    if(privatePairCalls.some(x=>x[0]==='redeem'))throw Error('paste caused private connection');
+    await click('Connect using private card');
+    await waitFor(()=>document.body.innerText.includes('f'.repeat(64))&&document.body.innerText.includes('e'.repeat(64)),'full private fingerprints');
+    await click('Review in manual trust form');
+    if(actions.length!==3||!Array.from(document.querySelectorAll('form button')).find(x=>x.textContent==='Save trusted device')?.disabled)throw Error('private claim or review granted trust');
+
     await click('Show one-time code and QR');
     await waitFor(() => document.querySelector('img[alt="Scan this private pairing QR"]') &&
       document.body.innerText.includes('ABCDE-FG234'), 'pairing offer rendered');

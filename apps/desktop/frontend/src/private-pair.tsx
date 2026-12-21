@@ -1,0 +1,89 @@
+import {useEffect, useRef, useState} from 'react';
+
+export type PrivatePeer={name:string,address:string,fingerprint:string};
+type Offer={id:string,code:string,offer_card:string,expires_at:string};
+type Status={status:string,peer?:PrivatePeer,expires_at?:string};
+export type PrivatePairAPI={
+ StartPrivatePairing(allow:boolean):Promise<Offer>;
+ RedeemPrivatePairing(raw:string,allow:boolean):Promise<Status>;
+ PrivatePairingStatus(id:string):Promise<Status>;
+ CancelPrivatePairing(id:string):Promise<void>;
+ CopyText(text:string):Promise<void>;
+};
+type LiveOffer={id:string,api:PrivatePairAPI};
+
+function cancelQuietly(lease?:LiveOffer){
+ if(lease)void lease.api.CancelPrivatePairing(lease.id).catch(()=>{});
+}
+
+export function PrivatePair({getAPI,disabled,localPin,onReview}:{getAPI:()=>PrivatePairAPI,disabled:boolean,localPin:string,onReview:(p:PrivatePeer)=>void}){
+ const [offer,setOffer]=useState<Offer>(),[peer,setPeer]=useState<PrivatePeer>(),[card,setCard]=useState(''),[busy,setBusy]=useState(false),[notice,setNotice]=useState('');
+ const generation=useRef(0), live=useRef<LiveOffer|undefined>(undefined);
+ useEffect(()=>()=>{generation.current++;const lease=live.current;live.current=undefined;cancelQuietly(lease);},[]);
+ const clear=(message:string, reportFailure=false)=>{
+  const g=++generation.current,lease=live.current;live.current=undefined;
+  setOffer(undefined);setPeer(undefined);setCard('');setBusy(false);setNotice(message);
+  if(lease)void lease.api.CancelPrivatePairing(lease.id).catch(()=>{
+   if(reportFailure&&g===generation.current)setNotice('Could not confirm cancellation. The offer is still bounded by its expiry.');
+  });
+ };
+ useEffect(()=>{
+  if(!offer)return;
+  const expires=Date.parse(offer.expires_at), g=generation.current, lease=live.current;
+  if(!lease||!Number.isFinite(expires))return;
+  let stopped=false,timer:ReturnType<typeof setTimeout>|undefined;
+  const active=()=>!stopped&&g===generation.current;
+  const expiry=setTimeout(()=>{if(active())clear('Private offer expired.');},Math.max(0,expires-Date.now()));
+  const poll=async()=>{
+   try{
+    const result=await lease.api.PrivatePairingStatus(lease.id);
+    if(!active())return;
+    if(result.status==='waiting'){timer=setTimeout(()=>void poll(),750);return;}
+    if(result.status==='verify_fingerprints_on_both_devices'&&result.peer){setPeer(result.peer);setOffer(current=>current&&{...current,code:'',offer_card:''});return;}
+    clear('Private offer is no longer available.');
+   }catch{if(active())clear('Private offer status could not be confirmed.');}
+  };
+  if(offer.code)timer=setTimeout(()=>void poll(),400);
+  return()=>{stopped=true;if(timer!==undefined)clearTimeout(timer);clearTimeout(expiry);};
+ },[offer]);
+ const start=async()=>{
+  const g=++generation.current;setBusy(true);setNotice('');setCard('');
+  try{
+   const api=getAPI(),result=await api.StartPrivatePairing(true);
+   if(g!==generation.current){cancelQuietly({id:result.id,api});return;}
+   live.current={id:result.id,api};setOffer(result);
+  }catch{if(g===generation.current)setNotice('Could not start the temporary listener. Check the daemon’s private address.');}
+  finally{if(g===generation.current)setBusy(false);}
+ };
+ const connect=async()=>{
+  const g=++generation.current,raw=card.trim();setCard('');setBusy(true);setNotice('');
+  try{
+   const result=await getAPI().RedeemPrivatePairing(raw,true);
+   if(g!==generation.current)return;
+   if(result.status!=='verify_fingerprints_on_both_devices'||!result.peer){setNotice('Private pairing claim unavailable.');return;}
+   setPeer(result.peer);
+  }catch{if(g===generation.current)setNotice('Private pairing claim unavailable.');}
+  finally{if(g===generation.current)setBusy(false);}
+ };
+ const copy=async(text:string)=>{
+  if(!text||!offer||Date.now()>=Date.parse(offer.expires_at))return;
+  const g=generation.current;
+  try{await getAPI().CopyText(text);if(g===generation.current)setNotice('Copied. Share only with the intended device.');}
+  catch{if(g===generation.current)setNotice('Could not copy.');}
+ };
+ return <section className="permission-panel" aria-label="Private pairing">
+  <h3>Private pairing</h3><p>Both devices must already use private addresses. Opening a listener or connecting does not grant trust.</p>
+  {!offer&&!peer&&<><button type="button" disabled={disabled||busy} onClick={()=>void start()}>Start temporary private listener</button>
+   <label>Private pairing card<textarea value={card} maxLength={1024} spellCheck={false} autoComplete="off" disabled={busy||disabled} onChange={e=>setCard(e.target.value)}/></label>
+   <button type="button" disabled={disabled||busy||!card.trim()} onClick={()=>void connect()}>Connect using private card</button></>}
+  {offer?.code&&<><p>Expires at <time dateTime={offer.expires_at}>{new Date(offer.expires_at).toLocaleTimeString()}</time></p><code>{offer.code}</code>
+   <button type="button" disabled={disabled} onClick={()=>void copy(offer.code)}>Copy code</button>
+   <button type="button" disabled={disabled} onClick={()=>void copy(offer.offer_card)}>Copy private card</button></>}
+  {peer&&<><p>Compare both full fingerprints on a separate trusted channel. Then review and save on each device.</p>
+   <p>This device: <code style={{overflowWrap:'anywhere'}}>{localPin||'Unavailable'}</code></p>
+   <p>{peer.name}: <code style={{overflowWrap:'anywhere'}}>{peer.fingerprint}</code></p>
+   <button type="button" disabled={disabled||!/^([0-9a-f]{64})$/i.test(localPin)} onClick={()=>{if(offer&&Date.now()>=Date.parse(offer.expires_at)){clear('Private offer expired.');return;}onReview(peer);clear('Continue in the manual trust form below.');}}>Review in manual trust form</button></>}
+  {(offer||peer||busy)&&<button type="button" onClick={()=>clear('Private pairing closed.',true)}>Cancel private pairing</button>}
+  {notice&&<p role="status">{notice}</p>}
+ </section>;
+}
