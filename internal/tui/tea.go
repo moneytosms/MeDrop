@@ -391,6 +391,11 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "g":
 			return m.load("sync/grants")
 		case "esc":
+			if m.title == clipboardHistoryTitle {
+				m.request++
+				m.title, m.body, m.page = "Overview", "Choose a view.", 0
+				return m, nil
+			}
 			if m.title == networkTitle {
 				m.request++
 				m.title, m.body, m.page = "Overview", "Choose a view.", 0
@@ -414,6 +419,8 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.loadNetworks()
 		case "S":
 			return m.openSettings()
+		case "H":
+			return m.loadClipboardHistory()
 		case "down", "j":
 			if m.page+1 < len(m.scrollLines()) {
 				m.page++
@@ -577,6 +584,10 @@ func (m screen) View() string {
 		line(s)
 	}
 	line("")
+	if m.title == clipboardHistoryTitle {
+		line("H Refresh  j/k Scroll  esc Back")
+		return w.String()
+	}
 	if m.title == networkTitle {
 		line("n Refresh")
 		line("j/k Scroll")
@@ -586,7 +597,7 @@ func (m screen) View() string {
 	line("p Devices  f Send  i Inbox  q Queue")
 	line("P Pair  T Trust  Q Queue actions  I Inbox details")
 	line("n Networks  S Settings  g Sync grants  s Status")
-	line("j/k Scroll  x Quit")
+	line("H Clipboard history  j/k Scroll  x Quit")
 	return w.String()
 }
 func Terminal(ctx context.Context, state string, in *os.File, out io.Writer) error {
