@@ -1,0 +1,92 @@
+package core
+
+import (
+	"encoding/hex"
+	"net/http"
+	"strings"
+)
+
+const clipboardAutoPath = "/v1/clipboard/auto"
+
+func validClipboardAutoPin(pin string) bool {
+	if len(pin) != 64 || strings.ToLower(pin) != pin {
+		return false
+	}
+	_, err := hex.DecodeString(pin)
+	return err == nil
+}
+
+type clipboardAutoStatus struct {
+	Enabled     bool   `json:"auto_sync"`
+	Paused      bool   `json:"paused"`
+	Peer        string `json:"peer,omitempty"`
+	Fingerprint string `json:"fingerprint,omitempty"`
+	Eligible    bool   `json:"target_eligible"`
+	Runtime     string `json:"runtime"`
+}
+
+// Caller holds d.mu. Discovery is never an eligibility source.
+func (d *daemon) clipboardAutoEligible(peer, pin string) bool {
+	p, ok := d.data.Peers[peer]
+	return peer != "" && validClipboardAutoPin(pin) && ok && p.Fingerprint == pin && p.allows("clipboard")
+}
+func (d *daemon) controlClipboardAuto(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "method not allowed", 405)
+		return
+	}
+	var q struct {
+		Action      string `json:"action"`
+		Peer        string `json:"peer,omitempty"`
+		Fingerprint string `json:"fingerprint,omitempty"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 2048)
+	if !decode(w, r, &q) {
+		return
+	}
+	if q.Action != "select" && (q.Peer != "" || q.Fingerprint != "") {
+		http.Error(w, "target fields require select", 400)
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	prior := d.data.Config.Clipboard
+	next := prior
+	switch q.Action {
+	case "status":
+	case "select":
+		if validConfigPeerName(q.Peer) != nil || !validClipboardAutoPin(q.Fingerprint) {
+			http.Error(w, "choose a paired device and its full fingerprint", 400)
+			return
+		}
+		if !d.clipboardAutoEligible(q.Peer, q.Fingerprint) {
+			http.Error(w, "paired clipboard target unavailable or changed", 409)
+			return
+		}
+		next.AutoTargetPeer, next.AutoTargetFingerprint, next.Paused = q.Peer, q.Fingerprint, true
+	case "clear":
+		next.AutoTargetPeer, next.AutoTargetFingerprint, next.Paused = "", "", true
+	case "pause":
+		next.Paused = true
+	case "resume":
+		if !prior.AutoSync || !d.clipboardAutoEligible(prior.AutoTargetPeer, prior.AutoTargetFingerprint) {
+			http.Error(w, "enable auto sync and select an eligible target first", 409)
+			return
+		}
+		next.Paused = false
+	default:
+		http.Error(w, "choose status, select, clear, pause, or resume", 400)
+		return
+	}
+	if prior.Paused != next.Paused || prior.AutoTargetPeer != next.AutoTargetPeer || prior.AutoTargetFingerprint != next.AutoTargetFingerprint {
+		d.data.Config.Clipboard = next
+		if err := d.save(); err != nil {
+			d.data.Config.Clipboard = prior
+			http.Error(w, "could not save clipboard policy", 500)
+			return
+		}
+	}
+	emit(w, clipboardAutoStatus{Enabled: next.AutoSync, Paused: next.Paused, Peer: next.AutoTargetPeer, Fingerprint: next.AutoTargetFingerprint, Eligible: d.clipboardAutoEligible(next.AutoTargetPeer, next.AutoTargetFingerprint), Runtime: "not_implemented"})
+}
