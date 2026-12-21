@@ -13,6 +13,9 @@ type Entry = {progress?:unknown,id?:string,peer?:string,name?:string,path?:strin
 type Snapshot = {status:Peer,peers:Peer[]|null,inbox:Entry[]|null,queue:Entry[]|null};
 type PeerBook = {favorites:string[], groups:Record<string,string[]>};
 type OfferReceipt = {offer_id:string,expires:string};
+type OfferFormat = 'text'|'html'|'url';
+type ClipPreview = {format:OfferFormat,text:string};
+const offerFormatName:Record<OfferFormat,string> = {text:'Plain text',html:'HTML source',url:'HTTP(S) URL'};
 type Config = {
  receiving:{conflict_policy:string,default_dir:string,preserve_times:boolean,preserve_permissions:boolean};
  per_peer:Record<string,{receiving_dir:string}>;
@@ -30,7 +33,9 @@ type Diagnostics = {
 type AutostartStatus = {supported:boolean,installed:boolean,path:string,platform:string,message:string};
 type Backend = PrivatePairAPI & {
  PeerBook():Promise<PeerBook>; SetFavorite(peer:string,pin:string,enabled:boolean):Promise<void>;
- OfferClipboard(peer:string,pin:string,text:string):Promise<OfferReceipt>; CancelClipboardOffer(id:string):Promise<boolean>; PullClipboard(peer:string,pin:string):Promise<string>;
+ OfferClipboard(peer:string,pin:string,text:string):Promise<OfferReceipt>;
+ OfferTypedClipboard(peer:string,pin:string,format:OfferFormat,text:string):Promise<OfferReceipt>;
+ CancelClipboardOffer(id:string):Promise<boolean>; PullClipboardPreview(peer:string,pin:string):Promise<ClipPreview>;
  Snapshot():Promise<Snapshot>; Send(peer:string,pin:string, paths:string[], text:string):Promise<void>;
  SendClipboard(peer:string,pin:string,text:string):Promise<void>;
  StartClipboardForwarding(peer:string,pin:string):Promise<void>; StopClipboardForwarding():Promise<void>; PollClipboardForwarding():Promise<void>;
@@ -492,7 +497,8 @@ function NativePanel({notifyEnabled,onNotifyChange,nativeMessage}:{
 
 function App(){
  const [outgoingOffer,setOutgoingOffer]=useState<OfferReceipt & {peer:string}>();
- const [book,setBook]=useState<PeerBook>();const [pulled,setPulled]=useState<{pin:string,peer:string,text:string}>();
+ const [book,setBook]=useState<PeerBook>();const [pulled,setPulled]=useState<ClipPreview & {pin:string,peer:string}>();
+ const [offerFormat,setOfferFormat]=useState<OfferFormat>('text');
  const [data,setData]=useState<Snapshot>();const [connectionError,setConnectionError]=useState('');
  const [actionError,setActionError]=useState('');const [announcement,setAnnouncement]=useState('');
  const [selected,setSelected]=useState('');const [selectedPin,setSelectedPin]=useState('');const [filter,setFilter]=useState('');const search=useRef<HTMLInputElement>(null);const [paths,setPaths]=useState<string[]>([]);
@@ -580,7 +586,7 @@ function App(){
  const forwardPeer=data?.peers?.find(p=>p.name===forward?.name&&p.fingerprint===forward?.pin);
  useEffect(()=>{if(forward&&data&&!forwardPeer){void bridge().StopClipboardForwarding().catch(()=>{});setForward(undefined);}},[forward,data,forwardPeer]);
  const choosePeer=(p:Peer)=>{
-  setPulled(undefined);setSelected(p.name);setSelectedPin(p.fingerprint);
+  setPulled(undefined);setOfferFormat('text');setSelected(p.name);setSelectedPin(p.fingerprint);
   setRecents(prev=>{const next=[p.fingerprint,...prev.filter(fp=>fp!==p.fingerprint)].slice(0,6);try{localStorage.setItem(RECENT_KEY,JSON.stringify(next));}catch{/* unavailable */}return next;});
  };
  const changeNotifications=(value:boolean)=>{
@@ -654,10 +660,30 @@ function App(){
     {book&&Object.keys(book.groups).length>0&&<details className="permission-panel"><summary>Saved device groups</summary><ul>{Object.entries(book.groups).map(([group,names])=><li key={group}>{group}: {names.join(', ')}</li>)}</ul><p className="muted">Listing a group does not send anything.</p></details>}
     {peer&&book&&<button disabled={busy||!!connectionError} onClick={()=>void act(async()=>{await bridge().SetFavorite(peer.name,peer.fingerprint,!favorites.includes(peer.name));setAnnouncement('Favorite updated.');})}>{favorites.includes(peer.name)?'Remove favorite':'Add favorite'}</button>}
     {peer&&<details className="permission-panel"><summary>One-time clipboard sharing</summary>
-    <p className="muted">Offer only the text already in the Clipboard composer. The selected device can retrieve the text once for a short time. Pull shows a preview. Copy is optional.</p>
-    <button disabled={busy||!!connectionError||compose!=='clipboard'||!message} onClick={()=>{if(window.confirm('Offer the text currently in the composer to '+peer.name+'? This replaces any previous offer on this device.'))void act(async()=>{const receipt=await bridge().OfferClipboard(peer.name,peer.fingerprint,message);setOutgoingOffer({...receipt,peer:peer.name});setAnnouncement('One-time offer created for '+peer.name+'.');})}}>Offer composer text</button>
-    <button disabled={busy||!!connectionError} onClick={()=>{setPulled(undefined);void act(async()=>{const text=await bridge().PullClipboard(peer.name,peer.fingerprint);setPulled({peer:peer.name,pin:peer.fingerprint,text});});}}>Pull offered text</button>
-    {pulled?.peer===peer.name&&pulled.pin===peer.fingerprint&&<><pre className="inbox-preview">{pulled.text}</pre><button disabled={busy} onClick={()=>void act(async()=>{await bridge().CopyText(pulled.text);setPulled(undefined);setAnnouncement('Offered text copied.');})}>Copy offered text</button><button disabled={busy} onClick={()=>setPulled(undefined)}>Dismiss preview</button></>}
+    <p className="muted">Offer only what is already in the Clipboard composer. The selected device can retrieve it once for a short time. URLs and HTML stay as text in the preview. Copy is optional.</p>
+    <label className="muted">Offer format <select aria-label="Offer format" value={offerFormat} disabled={busy||!!connectionError}
+      onChange={e=>setOfferFormat(e.target.value as OfferFormat)}>
+      <option value="text">Plain text</option><option value="html">HTML source</option><option value="url">HTTP(S) URL</option>
+    </select></label>
+    <button disabled={busy||!!connectionError||compose!=='clipboard'||!message} onClick={()=>{
+      if(!window.confirm('Offer the composer as '+offerFormatName[offerFormat]+' to '+peer.name+'? This replaces any previous offer on this device.'))return;
+      void act(async()=>{
+        const api=bridge();
+        const receipt=offerFormat==='text'?await api.OfferClipboard(peer.name,peer.fingerprint,message):
+          await api.OfferTypedClipboard(peer.name,peer.fingerprint,offerFormat,message);
+        setOutgoingOffer({...receipt,peer:peer.name});setAnnouncement('One-time offer created for '+peer.name+'.');
+      });
+    }}>{offerFormat==='text'?'Offer composer text':'Offer as '+offerFormatName[offerFormat]}</button>
+    <button disabled={busy||!!connectionError} onClick={()=>{setPulled(undefined);void act(async()=>{
+      const preview=await bridge().PullClipboardPreview(peer.name,peer.fingerprint);
+      setPulled({...preview,peer:peer.name,pin:peer.fingerprint});
+    });}}>Pull offered text</button>
+    {pulled?.peer===peer.name&&pulled.pin===peer.fingerprint&&<>
+      <p className="muted">{offerFormatName[pulled.format]} preview</p>
+      <pre className="inbox-preview">{pulled.text}</pre>
+      <button disabled={busy||!!connectionError} onClick={()=>void act(async()=>{await bridge().CopyText(pulled.text);setPulled(undefined);setAnnouncement('Offered text copied.');})}>Copy offered text</button>
+      <button disabled={busy} onClick={()=>setPulled(undefined)}>Dismiss preview</button>
+    </>}
     </details>}
     {outgoingOffer&&<div className="permission-panel"><p><strong>Last clipboard offer: {outgoingOffer.peer}</strong></p><p className="muted">Expires at {new Date(outgoingOffer.expires).toLocaleTimeString()}. Cancelling cannot recall text already retrieved.</p><button disabled={busy||!!connectionError} onClick={()=>void act(async()=>{
       const cancelled=await bridge().CancelClipboardOffer(outgoingOffer.offer_id);
