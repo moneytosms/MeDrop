@@ -15,3 +15,22 @@ Run `go test -race -timeout 45s ./internal/core`. Tests run paired daemons on lo
 - `POST /v1/sync/grants` takes `name`, paired `peer` alias, and a receiver-local absolute `root`. `GET` lists grants, `DELETE /v1/sync/grants/<name>` revokes one. Revoking a peer revokes its grants. Grants are pinned to the verified peer fingerprint and never printed to remote clients.
 - `POST /v1/sync` takes `peer`, `grant`, `source` and `dry_run`. A dry run plans without writes and estimates changed bytes, not delta traffic. An actual sync reports transmitted literal file bytes, excluding signatures, framing and TLS. No destination deletes or credential synchronization. Dotfiles and symlinks are not copied.
 - Each file is staged, digest-verified, and compared again to the previewed old digest before atomic publication. A local filesystem writer independent of the daemon is not locked by that comparison. Sync batches are not transactions: already committed files remain when a later file fails. Retry skips identical files. Hidden random staging files can remain after a power loss; remove only verified stale `.device-share-*` artifacts while daemon is stopped.
+
+## Outgoing queue scheduling
+
+- The general outgoing lane chooses the first ready queued entry (including
+  the existing explicit priority order). A fixed auxiliary lane may deliver
+  one bounded single-file text, URL, or clipboard message up to 64 KiB while
+  the general lane is busy. A normal file transfer never occupies the
+  auxiliary lane, even if its payload is small.
+- Both lanes reserve jobs under the same daemon lock, and never overlap
+  native queue transfers to the same pinned identity. A paused or cancelled
+  job keeps its active reservation until its worker actually stops. The
+  auxiliary lane may therefore bypass earlier bulk work to a distinct
+  identity, not bulk work that occupies its own recipient. Existing
+  one-time clipboard offers/pulls remain separate from the native queue.
+- Local queue GET reports independent in-memory progress snapshots per
+  actively sending job. Completion, retry, pause, cancellation, expiry and
+  restart use the existing durable queue semantics. Shutdown waits for both
+  worker loops before releasing daemon state. No independent-network
+  latency or throughput targets are implied by the concurrency limit.
