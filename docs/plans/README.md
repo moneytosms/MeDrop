@@ -29,17 +29,24 @@ checks, local runtime tests, and physical-device verification.
 - The CLI and terminal UI can check and explicitly accept literal text or
   decline an exact pinned clipboard offer. A stale confirmation cannot consume
   a replacement, and reviewed actions never fall back to legacy pull. The TUI
-  shows a bounded escaped preview only on request. System clipboard writes
-  require an explicit supported copy action.
+  shows a bounded escaped preview only on request. Both terminal interfaces
+  support a separate reviewed copy of the checked offer to a Linux Wayland
+  writer after explicit confirmation. Unavailable writer preflight does not
+  consume the offer; an unconfirmed write after acceptance does not permit
+  replay. Hosted synthetic writer tests do not prove an installed clipboard.
 - Browser sharing shows the deadline when known and keeps native links and
-  forms usable without JavaScript. HTML upload results use `no-referrer`.
-  The active upload form uses `same-origin` to preserve a valid submission
-  Origin; the receiver still enforces its origin and size checks.
+  forms usable without JavaScript. All upload responses other than the active
+  GET form use `no-referrer`. The active form uses `same-origin` to preserve
+  a valid native submission Origin; the receiver still rejects invalid or
+  cross-origin Origin headers and enforces its size limits.
 - Reviewed clipboard resume rechecks the saved peer and fingerprint and only
-  changes the saved pause preference. Synthetic paired tests verify policy but
-  do not establish installed OS provenance. Portable automatic capture stays
-  unavailable without a trustworthy source; legacy opt-in desktop foreground
-  forwarding is not that watcher.
+  changes the saved pause preference. The internal synthetic policy now checks
+  metadata, known origin, revision and current consent before accessing a
+  bounded payload, and rechecks consent before dispatch. These tests do not
+  establish installed OS provenance; portable automatic capture stays
+  unavailable without a trustworthy source. Legacy opt-in desktop foreground
+  forwarding is not that watcher. The terminal policy view supports narrow
+  viewport scrolling and prevents an unseen resume confirmation.
 - Terminal receiving grants are scoped. Creating a paused watch does not
   synchronize anything until a separate resume. Local Linux terminal tests do
   not verify cross-device LAN or VPN behavior.
@@ -53,12 +60,41 @@ checks, local runtime tests, and physical-device verification.
 - Reviewed Linux batches create two to eight new root-level files, up to 16 MiB
   total. They stop on the first unconfirmed result and distinguish confirmed
   files, the uncertain file, and files not attempted. Batch create is not
-  atomic and cannot roll back or replay. Generic reviewed replacement of an
-  existing file under concurrent external writers is not available.
+  atomic and cannot roll back or replay. Explicit dismissal of an idle
+  reviewed batch releases the exact local reservation and attempts a bounded
+  pinned peer release; an unreachable or older peer expires normally. It
+  cannot interrupt an active item, undo files, or confirm remote release.
+  Generic reviewed replacement of an existing file under concurrent external
+  writers is not available.
 - When available, the Result ID can confirm an earlier creation even after a
   lost reply or receiver restart. Lookup is read-only. A missing, expired, or
   unavailable receipt means the outcome is unknown, not that the file did not
   arrive. Neither wave is a release claim.
+
+## Strict acceptance snapshot (Dec 22, 2026)
+
+Count complete checklist rows equally, not PRs, lines of code, elapsed work
+or release readiness. The checklists below are templates, not completed
+checkboxes.
+
+| Wave | Fully met rows | Status |
+| --- | ---: | --- |
+| 2 | 24 of 30 (80%) | Optional native automatic capture, installed pairing and the literal all-response referrer requirement remain open. |
+| 3 | 13 of 15 (87%) | Full terminal parity and holistic mode/resize/error verification remain open, including the limits on reviewed sync Apply. |
+
+Wave 2's three automatic-capture rows have synthetic policy evidence only;
+real source-app provenance is not proven by clipboard sequence counters or
+foreground-app guesses. The two desktop camera rows have production-browser
+QR and synthetic camera coverage, but installed Wails permission/track
+lifecycle acceptance is separate. The active upload form's header exception
+is deliberate: removing it breaks the strict native POST Origin check.
+Wave 3 supports bounded reviewed create-only files/batches; ordinary shared
+folders with uncooperative external writers do not provide an atomic
+compare-and-replace contract. Do not substitute an unchecked replacement
+or disable a safety guard to complete a row.
+
+Physical phone, installed native picker/camera/clipboard and independent
+LAN/VPN acceptance are separate from the cloud-verified coding batch.
 
 ## Wave 2 specs
 

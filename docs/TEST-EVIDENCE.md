@@ -740,3 +740,64 @@ with repository workflow access and manually run the workflow on
 `main` with `native_launch` enabled. This is a separate opt-in smoke:
 a green run would verify native install/launch and that a blank pairing draft
 cannot grant trust, not clipboard export, camera, or physical-device behavior.
+
+
+### Dec 22 reviewed terminal and desktop continuation
+
+- [#165](https://github.com/moneytosms/MeDrop/pull/165),
+  [#167](https://github.com/moneytosms/MeDrop/pull/167),
+  [#168](https://github.com/moneytosms/MeDrop/pull/168) and
+  [#170](https://github.com/moneytosms/MeDrop/pull/170) exercised exact
+  one-entry history removal, pinned receiving-folder review, exact pending
+  file-request dismissal, and settings receipt validation. Real paired
+  Linux PTYs verified that pasted or stale confirmation does not remove a
+  replacement; folder clearing preserved existing files. A mismatched
+  settings receipt leaves the draft unconfirmed (including false vs absent).
+- [#166](https://github.com/moneytosms/MeDrop/pull/166) and
+  [#172](https://github.com/moneytosms/MeDrop/pull/172) continuously check
+  the production desktop frontend in hosted Chromium using required real
+  v1 and synthetic v3 QR image/text fixtures. Synthetic camera input fills
+  a draft and stops the track, while Connect and Trust remain separate.
+  No installed Wails camera permission or physical camera claim follows.
+- [#169](https://github.com/moneytosms/MeDrop/pull/169) retains same-origin
+  only for the active native upload form and no-referrer for success/error
+  responses. Real Chromium at 360px with scripts disabled verified 413
+  rejection, explicit retry, 201 and exact delivered bytes. Strict Origin,
+  one-use behavior and CSP remain unchanged.
+- [#171](https://github.com/moneytosms/MeDrop/pull/171) exercises the
+  metadata-first synthetic clipboard session against paired loopback
+  daemons. Ineligible, baseline, unknown, excluded and sensitive observations
+  do not materialize content; policy/pin rechecks prevent stale publication.
+  A revoke overlapping an already-started bounded read is not instantaneous
+  read cancellation. No installed native watcher was enabled.
+- [#173](https://github.com/moneytosms/MeDrop/pull/173) and
+  [#174](https://github.com/moneytosms/MeDrop/pull/174) verified more than
+  six successive review dismissals through paired CLI PTYs, without
+  exhausting four idle reservation slots. In-flight tests leave active
+  items unchanged, and collision testing retained the prior confirmed
+  create and preserved the destination file. No rollback or replay.
+- [#175](https://github.com/moneytosms/MeDrop/pull/175) tests scrolling at
+  48x8, narrow and one-line views, full reviewed pin after resize, and
+  no daemon call on scroll or blind confirmation.
+- [#176](https://github.com/moneytosms/MeDrop/pull/176) adds the
+  packaged Linux `tests/clipboard_reviewed_copy.py --require-writer`
+  check. Actual paired CLI/TUI verified stale confirmation preserves
+  the replacement, pasted approval is inert, and an unavailable local
+  writer does not consume the offer. Hosted Linux used a private Unix
+  socket and fixed synthetic writer and compared the literal stdin bytes.
+  The local sandbox could not create AF_UNIX, so its success subcase was
+  skipped there; hosted execution required it. No OS clipboard was read
+  or written in these fixtures.
+- [#177](https://github.com/moneytosms/MeDrop/pull/177) upgrades the
+  desktop development-only toolchain Vite and esbuild to address
+  confirmed development-server advisories. Fresh npm audit reported
+  zero known findings, the production asset hashes were unchanged,
+  and desktop backend and Chromium QR checks passed. This is not a
+  claim that all security flaws are absent.
+
+A combined Linux source batch passed `go vet ./...`, `go test ./...`,
+`go test -race ./...` and the project integration check script. The
+packaged smoke exercised exact 2 MiB transfer, interrupted 8 MiB recovery,
+sync delta and no-overwrite, queue and group behavior, browser loopback
+TLS, terminal PTY, and 17 Android host tests. These are loopback/software
+checks, not physical networking, camera or mobile runtime acceptance.
