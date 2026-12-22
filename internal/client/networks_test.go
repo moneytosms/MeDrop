@@ -46,6 +46,8 @@ func TestInspectNetworks(t *testing.T) {
 				return
 			}
 			fmt.Fprint(w, `[{"name":"Zulu","address":"192.168.1.2:1234","endpoints":["[fd00::2]:1234"]},{"name":"Alpha","address":"127.0.0.1:3456"}]`)
+		case "/v1/networks/reachability":
+			fmt.Fprint(w, `[]`)
 		default:
 			t.Errorf("unexpected control route %q", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
