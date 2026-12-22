@@ -27,6 +27,12 @@ Unblock is separately reviewed by exact current record revision:
 share trust unblock FULL_PIN REVISION
 ```
 
+In the terminal UI, open Trust with T, select a paired device and press b to
+review blocking. B opens the separate blocked identity list; select a record
+and press Enter to review unblocking. Right/Page Down reviews all pages, and
+literal y on the last page submits once. Enter, n or Escape cancels the review.
+The result does not automatically retry; r refreshes the relevant list.
+
 The list has no payload data. Unblock only removes the local tombstone; it neither
 pairs the device nor restores grants, favorites, receiving policies or automatic
 clipboard target. Verify the fingerprint out of band and explicitly pair again.

@@ -29,6 +29,13 @@ pairing again after TLS authentication. The metadata object rejects unknown
 fields, duplicate keys, arbitrary strings and oversized values. An in-flight
 diagnostic whose reviewed peer record changes is discarded.
 
+In the terminal UI, open Networks (n), select paired probe review (v), choose a
+paired peer, and press i for device info review. Scroll through the complete
+identity and scope, then press literal y to request the metadata once. Enter or
+n cancels the review, Esc stops waiting for an in-progress probe. The result is
+not cached and refreshing Networks does not probe. Changed identity or routes
+cause the result to be withheld.
+
 No new mandatory service or storage migration is required. This route is
 versioned independently and optional. A physical device run remains separate
 from automated paired loopback tests.

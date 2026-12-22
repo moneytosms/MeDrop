@@ -4,6 +4,11 @@ This log distinguishes locally executed checks from CI configuration. Require a
 real receiver and an observed inbox file before calling a transfer verified.
 Cross-compilation is build verification only, not runtime coverage.
 
+The [sixth candidate validation record](RC-STATUS.md) contains the latest exact-main
+Go, race, hosted and paired-terminal results, together with product limitations
+and the remaining physical-device checklist. Earlier evidence below retains its
+original scope and is not a claim about a newer source revision.
+
 ## Passed on Linux x86-64 with Go 1.25.5
 
 - Built `./cmd/share` and `./cmd/shared`, then ran

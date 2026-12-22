@@ -1,0 +1,113 @@
+{
+  "schema": 1,
+  "environment": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "python": "3.12.16",
+  "daemon_sha256": "74f86af20650aa13c1ba4efd7f99366a1e5884fede5eedbe0a010684a0610275",
+  "transport": "three isolated IPv4 loopback daemons, authenticated native TLS",
+  "gate_bytes": 131072,
+  "measurement_window_seconds": 3.726667034,
+  "method": "Raw local control POST and 25 ms polling; fixture generation and independent digest checks excluded from observed individual arrival intervals. Bulk transport intentionally gated; no physical network throughput claim. Relay counters measure forwarded encrypted TCP payload only, not packet headers or link retransmissions. CPU covers the outer measurement window; process lifetime peak RSS includes startup.",
+  "samples": [
+    {
+      "trial": 1,
+      "bulk_bytes": 4194304,
+      "bulk_sha256": "259426eb6b0c8f60132626287f0d3aea714ffb50f13ced883b291f733fe0ac6c",
+      "text_utf8_bytes": 256,
+      "text_sha256": "a66e0b3d55dcb64ccfcb0ddce6056dd3d4fa9e4462dd616c22ceeb5efa160d8c",
+      "bulk_enqueue_ms": 3.436314,
+      "text_enqueue_ms": 19.316238,
+      "text_observed_arrival_ms": 840.126426,
+      "bulk_gate_elapsed_ms": 1177.263519,
+      "bulk_observed_after_release_ms": 121.338507,
+      "bulk_observed_total_ms_including_gate": 1298.602026,
+      "bulk_relay_at_gate": {
+        "sender_to_receiver_tcp_payload_bytes": 131072,
+        "receiver_to_sender_tcp_payload_bytes": 1912,
+        "accepted_connections": 1
+      },
+      "bulk_relay_forwarded": {
+        "sender_to_receiver_tcp_payload_bytes": 4202861,
+        "receiver_to_sender_tcp_payload_bytes": 2105,
+        "accepted_connections": 1
+      },
+      "small_arrived_while_bulk_gated": true,
+      "independent_byte_verification": true
+    },
+    {
+      "trial": 2,
+      "bulk_bytes": 4194304,
+      "bulk_sha256": "6ef2a0b5ad9672e88661735c3048525986989d299e00682aeb62c0f2ce896320",
+      "text_utf8_bytes": 256,
+      "text_sha256": "9ecd99bcde67598ef249ad1e5ecc348ba39bac797baf1851ed6d06df90d9c047",
+      "bulk_enqueue_ms": 4.789996,
+      "text_enqueue_ms": 13.653793,
+      "text_observed_arrival_ms": 437.06825,
+      "bulk_gate_elapsed_ms": 897.182394,
+      "bulk_observed_after_release_ms": 83.99752,
+      "bulk_observed_total_ms_including_gate": 981.179914,
+      "bulk_relay_at_gate": {
+        "sender_to_receiver_tcp_payload_bytes": 131072,
+        "receiver_to_sender_tcp_payload_bytes": 1912,
+        "accepted_connections": 1
+      },
+      "bulk_relay_forwarded": {
+        "sender_to_receiver_tcp_payload_bytes": 4202861,
+        "receiver_to_sender_tcp_payload_bytes": 2105,
+        "accepted_connections": 1
+      },
+      "small_arrived_while_bulk_gated": true,
+      "independent_byte_verification": true
+    },
+    {
+      "trial": 3,
+      "bulk_bytes": 4194304,
+      "bulk_sha256": "2d70daace5fe101c0bc859ed4dae61869f3b6420056bd04c85fa2df5170fe84e",
+      "text_utf8_bytes": 256,
+      "text_sha256": "15a5cf1e354f0114aa3f909d40abe697c901166c11db7554c9127658f9016642",
+      "bulk_enqueue_ms": 8.283525,
+      "text_enqueue_ms": 23.425134,
+      "text_observed_arrival_ms": 678.856854,
+      "bulk_gate_elapsed_ms": 957.385263,
+      "bulk_observed_after_release_ms": 53.193916,
+      "bulk_observed_total_ms_including_gate": 1010.579179,
+      "bulk_relay_at_gate": {
+        "sender_to_receiver_tcp_payload_bytes": 131072,
+        "receiver_to_sender_tcp_payload_bytes": 1912,
+        "accepted_connections": 1
+      },
+      "bulk_relay_forwarded": {
+        "sender_to_receiver_tcp_payload_bytes": 4202861,
+        "receiver_to_sender_tcp_payload_bytes": 2105,
+        "accepted_connections": 1
+      },
+      "small_arrived_while_bulk_gated": true,
+      "independent_byte_verification": true
+    }
+  ],
+  "summary_text_observed_arrival_ms": {
+    "samples": 3,
+    "median_ms": 678.856854,
+    "min_ms": 437.06825,
+    "max_ms": 840.126426
+  },
+  "linux_proc_metrics": {
+    "sender": {
+      "cpu_seconds_in_outer_measurement_window": 1.42,
+      "rss_kib_before": 15200,
+      "rss_kib_after": 19256,
+      "lifetime_peak_rss_kib_at_end": 19256
+    },
+    "bulk-receiver": {
+      "cpu_seconds_in_outer_measurement_window": 0.4,
+      "rss_kib_before": 15116,
+      "rss_kib_after": 17116,
+      "lifetime_peak_rss_kib_at_end": 17116
+    },
+    "message-receiver": {
+      "cpu_seconds_in_outer_measurement_window": 0.46,
+      "rss_kib_before": 15220,
+      "rss_kib_after": 16784,
+      "lifetime_peak_rss_kib_at_end": 16784
+    }
+  }
+}

@@ -1,6 +1,6 @@
 # Reversible inbox record archive
 
-`share inbox dismiss TRANSFER_KEY --digest EXACT --yes` hides an exact completed receipt. `share --json inbox archived` lists archived receipt metadata. `share inbox restore TRANSFER_KEY --digest EXACT --yes` makes that record visible again. No saved file is moved, unlinked, overwritten, read, or verified by these operations. A restored receipt therefore may refer to a file that the user moved, deleted or edited; Save As retains its independent digest checks.
+`share inbox dismiss TRANSFER_KEY --digest EXACT --yes` hides an exact completed receipt. `share --json inbox archived` lists archived receipt metadata. `share inbox restore TRANSFER_KEY --digest EXACT --yes` makes that record visible again. No saved file is moved, unlinked, overwritten, read, or verified by these operations. A restored receipt therefore may refer to a file that the user moved, deleted or edited; Save As and Forward retain their independent digest checks.
 
 The replay/deduplication ledger retains its original receipt (including identity and digest) during archive and restore. The archived list is a separate authenticated local view with no path field.
 
