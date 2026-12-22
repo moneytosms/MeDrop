@@ -51,6 +51,7 @@ type screen struct {
 	compose            composeState
 	browserShare       browserShareDraft
 	sourceInbox        sourceInboxDraft
+	issuer             issuerDraft
 	pairCard           pairCardDraft
 	fileApproval       fileApproval
 	fileDismiss        fileDismissState
@@ -209,6 +210,10 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onBrowserShareEnded(x), nil
 	case sourceInboxReply:
 		return m.onSourceInbox(x), nil
+	case issuerReply:
+		return m.onIssuer(x)
+	case issuerExpired:
+		return m.onIssuerExpired(x), nil
 	case incomingReviewReply:
 		return m.onIncomingReview(x), nil
 	case fileDismissReply:
@@ -355,6 +360,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.mode == sourceInboxMode {
 			return m.sourceInboxKey(x)
+		}
+		if m.mode == pairIssuerMode {
+			return m.issuerKey(x)
 		}
 		if m.mode == pairCardMode {
 			return m.pairCardKey(x)
@@ -553,6 +561,10 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if !x.Paste && !x.Alt {
 				return m.openSourceInbox()
 			}
+		case "Y":
+			if !x.Paste && !x.Alt {
+				return m.openIssuer()
+			}
 		case "M":
 			if !x.Paste && !x.Alt {
 				m.target = choice{}
@@ -740,6 +752,9 @@ func (m screen) View() string {
 	}
 	if m.mode == sourceInboxMode {
 		return m.sourceInboxView()
+	}
+	if m.mode == pairIssuerMode {
+		return m.issuerView()
 	}
 	if m.mode == pairCardMode {
 		return m.pairCardView()
@@ -946,7 +961,7 @@ func (m screen) View() string {
 	line("L Receive a clipboard offer  F File requests")
 	line("O Check a pending clipboard offer")
 	line("M Send text / clipboard")
-	line("K Inspect pairing card")
+	line("K Inspect pairing card  Y Create private pairing offer")
 	line("J Recent transfers  X Browser share")
 	line("N Native incoming requests")
 	line("j/k Scroll  x Quit")
