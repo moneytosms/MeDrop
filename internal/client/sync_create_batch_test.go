@@ -141,11 +141,30 @@ func TestPreparedBatchDismissAndApplyExcludeEachOther(t *testing.T) {
 						w.WriteHeader(http.StatusNoContent)
 					}
 				} else if r.Method == http.MethodPut {
-					if r.URL.Path != "/v1/sync/apply-create-batch" {
-						t.Error("unexpected apply route")
+					if r.URL.Path != "/v1/sync/apply-create-batch" ||
+						r.ContentLength != int64(len(payload)) || len(r.TransferEncoding) != 0 ||
+						r.Header.Get("Content-Type") != "application/octet-stream" ||
+						len(r.Header.Values("X-Sync-Create-Index")) != 1 ||
+						r.Header.Get("X-Sync-Create-Index") != strconv.Itoa(count-1) {
+						t.Error("invalid apply framing")
+						w.WriteHeader(http.StatusBadRequest)
+						return
 					}
+					// A real create receiver consumes and verifies the entire
+					// reviewed body before acknowledging it. Do not send an early
+					// success while the transport may still be uploading/closing
+					// its body, particularly on slower Windows runners.
+					body, err := io.ReadAll(io.LimitReader(r.Body, int64(len(payload)+1)))
+					if err != nil || string(body) != string(payload) {
+						t.Errorf("invalid reviewed body: size %d, err %v", len(body), err)
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					w.Header().Set("Content-Type", "application/json")
 					w.WriteHeader(http.StatusCreated)
-					_, _ = io.WriteString(w, `{"created":true}`)
+					if _, err := io.WriteString(w, `{"created":true}`); err != nil {
+						t.Errorf("write apply acknowledgment: %v", err)
+					}
 				} else {
 					t.Error("unexpected request")
 					w.WriteHeader(400)
@@ -165,7 +184,7 @@ func TestPreparedBatchDismissAndApplyExcludeEachOther(t *testing.T) {
 				if winner == "apply" {
 					result, err := p.Apply(t.Context(), [][]byte{payload, payload})
 					if err != nil || result.Confirmed != 2 {
-						t.Error("apply failed")
+						t.Errorf("apply failed: result=%+v err=%v", result, err)
 					}
 				} else {
 					p.Dismiss(t.Context())
