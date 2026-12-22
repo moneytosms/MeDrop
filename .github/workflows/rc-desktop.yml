@@ -1,0 +1,49 @@
+name: Unsigned desktop test artifacts
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  stage-desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: darwin-arm64
+          - os: windows-latest
+            target: windows-amd64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    env:
+      RC_TARGET: ${{ matrix.target }}
+      GOTELEMETRY: 'off'
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.23.0'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify staging helpers and build native desktop archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -B packaging/test-build-rc-desktop.py
+          python -B packaging/build-rc-desktop.py "$GITHUB_SHA" "$RC_TARGET" "$RUNNER_TEMP/rc-desktop"
+      - name: Retain verified unsigned desktop archive and source record
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ github.sha }}-${{ matrix.target }}
+          path: ${{ runner.temp }}/rc-desktop/*
+          if-no-files-found: error
+          retention-days: 7
