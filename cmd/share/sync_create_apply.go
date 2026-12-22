@@ -19,15 +19,19 @@ import (
 	"github.com/charmbracelet/x/term"
 )
 
-const syncCreateApplyUsage = "usage: sync --apply-create NAME --peer ALIAS --fingerprint FULL_PIN --grant GRANT SOURCE_DIR"
+const syncCreateApplyUsage = "usage: sync --apply-create NAME [--create-as NEW_NAME] --peer ALIAS --fingerprint FULL_PIN --grant GRANT SOURCE_DIR"
 
 func maybeSyncCreateApply(ctx context.Context, state string, machine bool, opts *flag.FlagSet, args []string,
 	peer, grant, name, pin string, in, out *os.File) (bool, error) {
 	var apply, mixed bool
+	var createAs string
+	var createAsSet bool
 	opts.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "apply-create":
 			apply = true
+		case "create-as":
+			createAs, createAsSet = f.Value.String(), true
 		case "fingerprint", "peer", "grant":
 		default:
 			mixed = true
@@ -36,7 +40,8 @@ func maybeSyncCreateApply(ctx context.Context, state string, machine bool, opts 
 	if !apply {
 		return false, nil
 	}
-	if mixed || len(args) != 1 || args[0] == "" || peer == "" || grant == "" || name == "" || pin == "" {
+	if mixed || len(args) != 1 || args[0] == "" || peer == "" || grant == "" || name == "" || pin == "" ||
+		(createAsSet && (createAs == "" || createAs == name)) {
 		return true, errors.New(syncCreateApplyUsage)
 	}
 	if machine || !term.IsTerminal(in.Fd()) || !term.IsTerminal(out.Fd()) {
@@ -49,8 +54,11 @@ func maybeSyncCreateApply(ctx context.Context, state string, machine bool, opts 
 	if err != nil {
 		return true, errors.New(syncCreateApplyUsage)
 	}
-	observation, err := client.ReviewSyncCreate(ctx, state,
-		client.SyncCreateReviewRequest{Peer: peer, Pin: pin, Grant: grant, Source: dir, Name: name})
+	selection := client.SyncCreateReviewRequest{Peer: peer, Pin: pin, Grant: grant, Source: dir, Name: name}
+	if createAsSet {
+		selection.Name, selection.SourceName = createAs, name
+	}
+	observation, err := client.ReviewSyncCreate(ctx, state, selection)
 	if err != nil {
 		return true, err
 	}
@@ -64,14 +72,18 @@ func maybeSyncCreateApply(ctx context.Context, state string, machine bool, opts 
 	defer clear(snapshot)
 	sum := sha256.Sum256(snapshot)
 	q := client.ReviewedCreateRequest{Peer: peer, Pin: pin, Grant: grant, Revision: observation.Revision,
-		Name: name, Size: int64(len(snapshot)), Digest: hex.EncodeToString(sum[:])}
+		Name: selection.Name, Size: int64(len(snapshot)), Digest: hex.EncodeToString(sum[:])}
 	prepared, err := client.PrepareReviewedCreate(ctx, state, q)
 	if err != nil {
 		return true, err
 	}
-	prompt := fmt.Sprintf("Create one new file only\nRecipient: %s\nFingerprint: %s\nReceiving grant: %s\nGrant revision: %s\nFilename: %s\nBytes: %d\nSHA-256: %s\nExpires: %s\nNo existing file will be replaced.",
+	filenameReview := "Filename: " + strconv.QuoteToASCII(q.Name)
+	if createAsSet {
+		filenameReview = "Local source filename: " + strconv.QuoteToASCII(name) + "\nNew destination filename: " + strconv.QuoteToASCII(q.Name)
+	}
+	prompt := fmt.Sprintf("Create one new file only\nRecipient: %s\nFingerprint: %s\nReceiving grant: %s\nGrant revision: %s\n%s\nBytes: %d\nSHA-256: %s\nExpires: %s\nNo existing file will be replaced.",
 		strconv.QuoteToASCII(q.Peer), q.Pin, strconv.QuoteToASCII(q.Grant), q.Revision,
-		strconv.QuoteToASCII(q.Name), q.Size, q.Digest, prepared.Expires().UTC().Format(time.RFC3339))
+		filenameReview, q.Size, q.Digest, prepared.Expires().UTC().Format(time.RFC3339))
 	if id := prepared.ResultID(); id != "" {
 		prompt += "\nResult ID: " + id + "\nSave it to check an uncertain outcome with --create-result."
 	}
