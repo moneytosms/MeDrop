@@ -4,7 +4,7 @@ import './style.css';
 import {ClipboardPNGReviewPanel,type PNGReviewAPI} from './clipboard-png-review';
 import {PairCamera} from './pair-camera';
 import {NativePairCamera} from './native-pair-camera';
-import {IncomingApprovalPanel,type IncomingAPI} from './incoming-approval';
+import {IncomingApprovalPanel,IncomingPeerPolicyPanel,type IncomingAPI} from './incoming-approval';
 import {PairOffer, type PairingOffer} from './pair-offer';
 import {PrivatePair, type PrivatePairAPI} from './private-pair';
 import {ClipboardHistoryPanel, type ClipboardHistoryView, type ClipboardHistoryClear, type ClipboardHistoryRemoval} from './clipboard-history';
@@ -357,7 +357,7 @@ function ReceivingPanel(){
   setPeerDirs(dirs);
   const r=cfg.receiving;
   const savedDirs=Object.entries(dirs).filter(([,value])=>value).map(([name,value])=>name+'='+value).join(', ')||'none';
-  setSavedState('Saved conflict policy: '+(r?.conflict_policy||'unknown')+' · Default receiving dir: '+(r?.default_dir||'not set')+' · Preserve times: '+(r?.preserve_times?'on':'off')+' · Preserve permissions: '+(r?.preserve_permissions?'on':'off')+' · Incoming approvals: '+(typeof r?.require_approval==='boolean'?(r.require_approval?'on':'off'):'unavailable')+' · Per-device receiving dirs: '+savedDirs);
+  setSavedState('Saved conflict policy: '+(r?.conflict_policy||'unknown')+' · Default receiving dir: '+(r?.default_dir||'not set')+' · Preserve times: '+(r?.preserve_times?'on':'off')+' · Preserve permissions: '+(r?.preserve_permissions?'on':'off')+' · Default incoming approvals: '+(typeof r?.require_approval==='boolean'?(r.require_approval?'on':'off'):'unavailable')+' · Per-device receiving dirs: '+savedDirs);
  };
  const fetchState=useCallback(async()=>{
   try{
@@ -374,7 +374,7 @@ function ReceivingPanel(){
   if(!CONFLICT_POLICIES.includes(policy as (typeof CONFLICT_POLICIES)[number])){setError('Conflict policy must be one of reject, rename, skip, replace or compare.');return;}
   if(!validFolderInput(defaultDir)){setError(folderRule('Default receiving dir'));return;}
   const approvalChanged=typeof requireApproval==='boolean'&&requireApproval!==config?.receiving?.require_approval;
-  if(approvalChanged&&!requireApproval&&!window.confirm('Turn off incoming approvals? Queued, permitted transfers from trusted devices may proceed without a separate review.'))return;
+  if(approvalChanged&&!requireApproval&&!window.confirm('Turn off default incoming approvals? Queued permitted transfers from devices inheriting the default may proceed without a separate review. Per-device manual overrides remain separate.'))return;
   setError('');
   setBusy(true);
   void (async()=>{
@@ -420,7 +420,7 @@ function ReceivingPanel(){
     <label>Default receiving dir<input value={defaultDir} onChange={e=>setDefaultDir(e.target.value)} placeholder="/absolute/received" spellCheck={false}/></label>
     <label className="check-line"><input type="checkbox" checked={preserveTimes} onChange={e=>setPreserveTimes(e.target.checked)}/> Preserve modification times</label>
     <label className="check-line"><input type="checkbox" checked={preservePermissions} onChange={e=>setPreservePermissions(e.target.checked)}/> Preserve file permissions</label>
-    {typeof requireApproval==='boolean'&&<label className="check-line"><input type="checkbox" checked={requireApproval} onChange={e=>setRequireApproval(e.target.checked)}/> Require approval for incoming items from trusted devices</label>}
+    {typeof requireApproval==='boolean'&&<label className="check-line"><input type="checkbox" checked={requireApproval} onChange={e=>setRequireApproval(e.target.checked)}/> Require approval by default for incoming items from trusted devices</label>}
     {typeof requireApproval!=='boolean'&&<p className="muted">Incoming approval mode is unavailable in this daemon version.</p>}
     <button type="submit" disabled={busy}>Save receiving settings</button>
    </form>
@@ -836,6 +836,7 @@ function App(){
      <SyncPanel/>
      <ReceivingPanel/>
      <IncomingApprovalPanel getAPI={bridge} offline={!!connectionError}/>
+     <IncomingPeerPolicyPanel getAPI={bridge} offline={!!connectionError}/>
      <DiagnosticsPanel/>
      <NativePanel notifyEnabled={notifications} onNotifyChange={changeNotifications} nativeMessage={nativeMessage}/>
     </section>

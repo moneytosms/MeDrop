@@ -65,6 +65,9 @@ let watches = [];
 let nextWatch = 0x65;
 let autostartInstalled = false;
 let incomingReads=0,incomingDecisionAnswer=false;
+const peerPolicyCalls=[];
+let peerPolicyReads=0,peerPolicyAnswer=false;
+let peerPolicy={revision:'a'.repeat(64),default_require_approval:false,peers:[{peer:'Right',display_peer:'"Right"',fingerprint:'b'.repeat(64),mode:'inherit',require_approval:false}]};
 const incomingDecisions=[];
 let incomingFixture={id:'c'.repeat(64),peer:'"Right"',fingerprint:'b'.repeat(64),name:'"literal\nname"',relative:'"folder/file"',kind:'file',sha256:'d'.repeat(64),size_bytes:'9007199254740993',mtime:'Not specified',mode:'Not specified',conflict_policy:'replace',receiving_directory:'"local inbox"',preserve_times:false,preserve_permissions:false,state:'pending',expires:new Date(Date.now()+600000).toISOString()};
 let config = {
@@ -193,6 +196,13 @@ window.go = { main: { App: {
   CopyText: async (text) => { actions.push(['copy', text]); },
   GetConfig: async () => clone(config),
   IncomingRequests: async()=>{incomingReads++;return [clone(incomingFixture)];},
+  IncomingPolicy: async()=>{peerPolicyReads++;return clone(peerPolicy);},
+  ReviewPeerIncomingPolicy: async(...args)=>{
+    peerPolicyCalls.push(args);
+    if(!peerPolicyAnswer)return false;
+    peerPolicy={...peerPolicy,revision:'c'.repeat(64),peers:[{...peerPolicy.peers[0],mode:args[4],require_approval:args[4]==='manual'}]};
+    return true;
+  },
   ReviewIncomingRequest: async(id,action)=>{
     incomingDecisions.push([id,action]);
     if(!incomingDecisionAnswer)return false;
@@ -802,10 +812,10 @@ addEventListener('load', async () => {
     await waitFor(() => configUpdates.length === 2, 'per-peer config saved');
     if (JSON.stringify(JSON.parse(configUpdates[1])) !== JSON.stringify({ per_peer: { Right: { receiving_dir: '/tmp/right' } } })) throw Error('unexpected per-peer partial: ' + configUpdates[1]);
     await waitFor(() => recvPanel.querySelector('.saved-state')?.textContent.includes('Right=/tmp/right'), 'saved per-peer state shown');
-    const approvalToggle=fieldIn(recvPanel,'Require approval for incoming items from trusted devices');
+    const approvalToggle=fieldIn(recvPanel,'Require approval by default for incoming items from trusted devices');
     approvalToggle.click();
     await clickIn(recvPanel,'Save receiving settings');
-    await waitFor(()=>configUpdates.length===3&&JSON.parse(configUpdates[2]).receiving.require_approval===true&&recvPanel.querySelector('.saved-state')?.textContent.includes('Incoming approvals: on'),'incoming approval enabled');
+    await waitFor(()=>configUpdates.length===3&&JSON.parse(configUpdates[2]).receiving.require_approval===true&&recvPanel.querySelector('.saved-state')?.textContent.includes('Default incoming approvals: on'),'incoming approval enabled');
     approvalToggle.click();
     confirmAnswer=false;
     await clickIn(recvPanel,'Save receiving settings');
@@ -828,6 +838,23 @@ addEventListener('load', async () => {
     await clickIn(incomingPanel,'Review and decline');
     await waitFor(()=>incomingPanel.textContent.includes('Declined this exact request.')&&incomingDecisions.length===3,'exact decline receipt');
     if(JSON.stringify(incomingDecisions[2])!==JSON.stringify([incomingFixture.id,'decline']))throw Error('decline supplied unexpected metadata or decision');
+
+
+    const peerPolicyPanel=await panelBySummary('Per-device incoming approval policies');
+    if(peerPolicyReads||peerPolicyCalls.length)throw Error('per-device policy auto-loaded or changed');
+    await clickIn(peerPolicyPanel,'Load per-device approval policies');
+    await waitFor(()=>peerPolicyPanel.textContent.includes('Current: inherit')&&peerPolicyPanel.textContent.includes('b'.repeat(64)),'exact peer policy loaded');
+    const mode=peerPolicyPanel.querySelector('select');
+    setSelect(mode,'manual');
+    await clickIn(peerPolicyPanel,'Review policy change');
+    await waitFor(()=>peerPolicyPanel.textContent.includes('Policy change cancelled.')&&peerPolicyCalls.length===1,'peer policy cancel');
+    peerPolicyAnswer=true;
+    await clickIn(peerPolicyPanel,'Review policy change');
+    await waitFor(()=>peerPolicyPanel.textContent.includes('Exact incoming approval policy saved.')&&peerPolicyCalls.length===2,'peer policy receipt');
+    if(JSON.stringify(peerPolicyCalls[1])!==JSON.stringify(['Right','b'.repeat(64),'a'.repeat(64),'inherit','manual']))throw Error('peer policy did not carry exact identity, revision and modes');
+    await clickIn(peerPolicyPanel,'Load per-device approval policies');
+    await waitFor(()=>peerPolicyPanel.textContent.includes('Current: manual')&&peerPolicyPanel.textContent.includes('Manual approval'),'saved effective peer policy reloaded');
+
 
 
     // Diagnostics: daemon status, peer preferred/fallback routes, doctor tools, platform.
