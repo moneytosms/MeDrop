@@ -236,6 +236,9 @@ func (d *daemon) controlClipboard(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "clipboard payload exceeds receiving limit", http.StatusBadGateway)
 		return
 	}
+	if reply.FileRef == nil && len(reply.PNG) == 0 {
+		d.clipboardSourceGate.ObserveRemote(time.Now(), reply.Text)
+	}
 	historyErr := d.recordClipboardPullLocked(r.Context(), current.Name, reply)
 	d.mu.Unlock()
 	if historyErr != nil {
