@@ -40,8 +40,14 @@ func (m screen) runOneCreateDraft() (screen, tea.Cmd) {
 	}
 }
 
+func validTUIcopyBasename(n string) bool {
+	return n != "" && !strings.HasPrefix(n, ".") && !strings.ContainsAny(n, "/\\:\x00<>\"|?*") && strings.TrimRight(n, " .") == n
+}
 func (m screen) oneCreateKey(k tea.KeyMsg) (screen, tea.Cmd) {
 	d := &m.syncDraft
+	if k.Alt {
+		return m, nil
+	}
 	if d.phase == "confirm" || d.phase == "result" {
 		if k.Paste {
 			return m, nil
@@ -56,6 +62,7 @@ func (m screen) oneCreateKey(k tea.KeyMsg) (screen, tea.Cmd) {
 			}
 			if d.phase == "confirm" {
 				d.phase, d.createPage = "source", 0
+				d.copyAs, d.createAs = false, ""
 			}
 		case "j", "down":
 			d.createPage = min(d.createPage+1, last)
@@ -82,8 +89,14 @@ func (m screen) oneCreateKey(k tea.KeyMsg) (screen, tea.Cmd) {
 	field, limit := &d.source, 4096
 	if d.phase == "basename" {
 		field, limit = &d.createName, 240
+	} else if d.phase == "destination" {
+		field, limit = &d.createAs, 240
 	}
 	switch k.Type {
+	case tea.KeyCtrlR:
+		if !k.Paste && d.phase == "basename" && d.applyCreate != nil && validTUIcopyBasename(d.createName) {
+			d.copyAs, d.createAs, d.phase, d.notice = true, "", "destination", ""
+		}
 	case tea.KeyCtrlU:
 		*field = ""
 	case tea.KeyBackspace, tea.KeyCtrlH:
@@ -113,10 +126,22 @@ func (m screen) oneCreateKey(k tea.KeyMsg) (screen, tea.Cmd) {
 			d.phase, d.notice = "basename", ""
 		} else {
 			n := d.createName
-			if n == "" || strings.HasPrefix(n, ".") || strings.ContainsAny(n, "/\\:\x00<>\"|?*") || strings.TrimRight(n, " .") != n {
+			if d.phase == "destination" {
+				n = d.createAs
+			}
+			if !validTUIcopyBasename(n) {
 				d.notice = "Enter one file name, not a nested or hidden path."
 				break
 			}
+			if d.phase == "destination" {
+				if !d.copyAs || n == d.createName {
+					d.notice = "Choose a different new destination basename."
+					break
+				}
+			} else {
+				d.copyAs, d.createAs = false, ""
+			}
+
 			d.phase, d.notice, d.createPage = "confirm", "", 0
 		}
 	}
@@ -171,7 +196,11 @@ func (m screen) oneCreateView() string {
 	var b strings.Builder
 	line := func(s string) { fmt.Fprintln(&b, m.fit(s)) }
 	if d.applyCreate != nil {
-		line("Review and create one file")
+		if d.copyAs {
+			line("Review and create alternate copy")
+		} else {
+			line("Review and create one file")
+		}
 	} else {
 		line("Check one new file")
 	}
@@ -204,6 +233,13 @@ func (m screen) oneCreateView() string {
 	case "basename":
 		line("One file at the folder root:")
 		field(d.createName)
+		line("Enter Review  ctrl+u Clear")
+		if d.applyCreate != nil {
+			line("ctrl+r New alternate copy name")
+		}
+	case "destination":
+		line("New recipient basename (never replaces):")
+		field(d.createAs)
 		line("Enter Review  ctrl+u Clear")
 	case "confirm", "apply-review", "result":
 		if d.applyCreate != nil && d.phase != "result" && !m.applyCreateFits() {

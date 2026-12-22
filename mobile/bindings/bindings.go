@@ -23,13 +23,14 @@ import (
 )
 
 type Session struct {
-	state     string
-	ctx       context.Context
-	cancel    context.CancelFunc
-	done      chan struct{}
-	err       error
-	richPull  sync.Mutex
-	richOffer sync.Mutex
+	state         string
+	ctx           context.Context
+	cancel        context.CancelFunc
+	done          chan struct{}
+	err           error
+	richPull      sync.Mutex
+	richOffer     sync.Mutex
+	historyAction sync.Mutex
 }
 
 func Start(state, listen, name string) *Session {
@@ -242,13 +243,11 @@ func (s *Session) PullClipboard(peer, pin string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var reply struct {
-		Text string `json:"text"`
-	}
-	if err := json.Unmarshal([]byte(raw), &reply); err != nil || reply.Text == "" || len(reply.Text) > 64<<10 {
+	preview, err := decodeClipboardPreview([]byte(raw))
+	if err != nil || preview.format == "png" {
 		return "", errors.New("invalid clipboard response")
 	}
-	return reply.Text, nil
+	return preview.text, nil
 }
 
 // CancelClipboardOffer only cancels the exact receipt, never a later offer.

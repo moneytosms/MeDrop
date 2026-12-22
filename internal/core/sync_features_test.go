@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"deviceshare/internal/routepolicy"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -38,6 +39,11 @@ func canonicalTempDir(t *testing.T) string {
 
 func startDaemonPair(t *testing.T) (*testDaemon, *testDaemon) {
 	t.Helper()
+	return startDaemonPairWithPolicy(t, routepolicy.Policy{})
+}
+
+func startDaemonPairWithPolicy(t *testing.T, policy routepolicy.Policy) (*testDaemon, *testDaemon) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	dirs := []string{t.TempDir(), t.TempDir()}
 	// A cold SQLite startup can be slower on a loaded cross-platform runner.
@@ -47,7 +53,13 @@ func startDaemonPair(t *testing.T) (*testDaemon, *testDaemon) {
 	done := []chan error{make(chan error, 1), make(chan error, 1)}
 	exited := make([]bool, len(dirs))
 	for i := range dirs {
-		go func() { done[i] <- Run(ctx, dirs[i], "127.0.0.1:0", names[i]) }()
+		go func() {
+			if i == 0 {
+				done[i] <- RunWithNetworkPolicy(ctx, dirs[i], "127.0.0.1:0", names[i], "", policy)
+			} else {
+				done[i] <- Run(ctx, dirs[i], "127.0.0.1:0", names[i])
+			}
+		}()
 	}
 	t.Cleanup(func() {
 		cancel()
