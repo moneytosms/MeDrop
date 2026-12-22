@@ -54,19 +54,24 @@ func TestClearHistoryRequiresExplicitConfirmation(t *testing.T) {
 				}
 			}
 			key := func(r rune) tea.KeyMsg { return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}} }
-			m := screen{ctx: context.Background(), state: state, title: "Overview", width: 80}
+			m := screen{ctx: context.Background(), state: state, title: "Overview", width: 80, height: 18}
 			load, fetch := m.Update(key('H'))
 			ready, _ := load.Update(fetch())
 			confirm, cmd := ready.Update(key('c'))
 			if cmd != nil || confirm.(screen).mode != clipboardHistoryConfirm {
 				t.Fatal("not an inert confirmation step")
 			}
-			for _, k := range []tea.KeyMsg{{Type: tea.KeyEnter}, {Type: tea.KeyEsc}, key('n')} {
+			pasted := key('y')
+			pasted.Paste = true
+			for _, k := range []tea.KeyMsg{{Type: tea.KeyEnter}, {Type: tea.KeyEsc}, key('n'), pasted} {
 				if _, cmd := confirm.Update(k); cmd != nil {
 					t.Fatal("unconfirmed action dispatched")
 				}
 			}
 			narrow, _ := confirm.Update(tea.WindowSizeMsg{Width: 12, Height: 8})
+			if _, cmd := narrow.Update(key('y')); cmd != nil {
+				t.Fatal("truncated review dispatched clear-all")
+			}
 			for _, line := range strings.Split(narrow.View(), "\n") {
 				if len(line) > 12 {
 					t.Fatal("view too wide")
