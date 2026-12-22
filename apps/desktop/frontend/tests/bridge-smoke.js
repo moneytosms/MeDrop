@@ -1,3 +1,4 @@
+const requirePairingFixtures = document.currentScript?.dataset.requirePairingFixtures === '1';
 const pairingOfferCalls = [];
 const privatePairCalls = [];
 let pairPreviewCalls = 0;
@@ -249,9 +250,12 @@ addEventListener('load', async () => {
     await click('Close private camera');
     delete navigator.mediaDevices;
     const sample = await fetch('/private-pair-smoke.png');
+    if (requirePairingFixtures && !sample.ok) throw Error('missing private pairing smoke PNG');
     if (sample.ok) {
       const bytes = await sample.blob();
-      const expected = (await (await fetch('/private-pair-smoke.txt')).text()).trim();
+      const text = await fetch('/private-pair-smoke.txt');
+      if (!text.ok) throw Error('missing private pairing smoke text');
+      const expected = (await text.text()).trim();
       const privateSection = privateCard.closest('section');
       const selector = await waitFor(() => privateSection.querySelector('input[type=file]'), 'private PNG input');
       const dt = new DataTransfer();
@@ -337,6 +341,7 @@ addEventListener('load', async () => {
       image.dispatchEvent(new Event('change',{bubbles:true}));
     };
     const expected = await fetch('/pair-smoke.txt');
+    if (requirePairingFixtures && !expected.ok) throw Error('missing pairing smoke text');
     if (expected.ok) {
       const raw=(await expected.text()).trim();
       const fixture=await fetch('/pair-smoke.png');

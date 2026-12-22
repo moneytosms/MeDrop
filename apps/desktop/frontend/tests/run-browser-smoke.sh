@@ -13,6 +13,11 @@ cleanup() {
 trap cleanup EXIT
 cp -r dist/. "$qa"
 cp tests/bridge-smoke.js "$qa/check.js"
+if [[ ${REQUIRE_PAIRING_FIXTURES:-0} == 1 ]]; then
+  for fixture in "${PAIR_CARD_PNG:-}" "${PAIR_CARD_TEXT:-}" "${PRIVATE_PAIR_PNG:-}" "${PRIVATE_PAIR_TEXT:-}"; do
+    [[ -s "$fixture" ]] || { echo "Both pairing fixtures are required" >&2; exit 1; }
+  done
+fi
 if [[ -n ${PAIR_CARD_PNG:-} || -n ${PAIR_CARD_TEXT:-} ]]; then
   cp "${PAIR_CARD_PNG:?provide an exported pairing PNG}" "$qa/pair-smoke.png"
   cp "${PAIR_CARD_TEXT:?provide matching pairing card text}" "$qa/pair-smoke.txt"
@@ -21,10 +26,11 @@ if [[ -n ${PRIVATE_PAIR_PNG:-} || -n ${PRIVATE_PAIR_TEXT:-} ]]; then
   cp "${PRIVATE_PAIR_PNG:?provide a private QR PNG}" "$qa/private-pair-smoke.png"
   cp "${PRIVATE_PAIR_TEXT:?provide matching private card text}" "$qa/private-pair-smoke.txt"
 fi
-python3 - "$qa" <<'PY'
+python3 - "$qa" "${REQUIRE_PAIRING_FIXTURES:-0}" <<'PY'
 import pathlib, sys
 index = pathlib.Path(sys.argv[1]) / 'index.html'
-index.write_text(index.read_text().replace('<head>', '<head><script src="/check.js"></script>', 1))
+strict = ' data-require-pairing-fixtures="1"' if sys.argv[2] == '1' else ''
+index.write_text(index.read_text().replace('<head>', f'<head><script src="/check.js"{strict}></script>', 1))
 PY
 python3 -u - "$qa" >"$qa/port" 2>"$qa/server.log" <<'PY' &
 import functools, http.server, sys
