@@ -42,6 +42,13 @@ type pinnedGroupMember struct {
 	Fingerprint string `json:"fingerprint"`
 }
 
+// Optional guarded group action fields preserve the legacy name-only API but
+// allow reviewed clients to atomically reject stale identities/membership.
+type expectedPeerGroup struct {
+	Present *bool             `json:"present"`
+	Members map[string]string `json:"members"`
+}
+
 type peerBookView struct {
 	Favorites []string            `json:"favorites"`
 	Groups    map[string][]string `json:"groups"`
@@ -69,11 +76,13 @@ func (b peerBook) view(peers map[string]Peer) peerBookView {
 
 func (d *daemon) controlPeerBook(w http.ResponseWriter, r *http.Request) {
 	var q struct {
-		TargetFingerprint string   `json:"target_fingerprint,omitempty"`
-		Action            string   `json:"action"`
-		Peer              string   `json:"peer"`
-		Group             string   `json:"group"`
-		Peers             []string `json:"peers"`
+		TargetFingerprint string             `json:"target_fingerprint,omitempty"`
+		Action            string             `json:"action"`
+		Peer              string             `json:"peer"`
+		Group             string             `json:"group"`
+		Peers             []string           `json:"peers"`
+		ExpectedMembers   map[string]string  `json:"expected_members,omitempty"`
+		ExpectedGroup     *expectedPeerGroup `json:"expected_group,omitempty"`
 	}
 	switch r.Method {
 	case http.MethodGet:
@@ -117,6 +126,39 @@ func (d *daemon) controlPeerBook(w http.ResponseWriter, r *http.Request) {
 		if peer, ok := d.data.Peers[q.Peer]; !ok || peer.Fingerprint != q.TargetFingerprint {
 			http.Error(w, "peer changed; reload before editing favorites", 409)
 			return
+		}
+	}
+	if q.ExpectedMembers != nil || q.ExpectedGroup != nil {
+		valid := q.ExpectedGroup != nil && q.ExpectedGroup.Present != nil && groupNamePattern.MatchString(q.Group)
+		if q.Action == "set-group" {
+			valid = valid && q.ExpectedMembers != nil && len(q.ExpectedMembers) == len(q.Peers) && len(q.Peers) > 0 && len(q.Peers) <= peerBookLimit
+		} else if q.Action == "remove-group" {
+			valid = valid && q.ExpectedMembers == nil && q.ExpectedGroup != nil && q.ExpectedGroup.Present != nil && *q.ExpectedGroup.Present
+		} else {
+			valid = false
+		}
+		if !valid || len(q.ExpectedGroup.Members) > peerBookLimit || (!*q.ExpectedGroup.Present && len(q.ExpectedGroup.Members) != 0) || (*q.ExpectedGroup.Present && len(q.ExpectedGroup.Members) == 0) {
+			http.Error(w, "invalid reviewed group precondition", 400)
+			return
+		}
+		existing, present := d.data.PeerBook.Groups[q.Group]
+		if present != *q.ExpectedGroup.Present || !maps.Equal(existing, q.ExpectedGroup.Members) {
+			http.Error(w, "group changed; reload before editing", 409)
+			return
+		}
+		if q.Action == "set-group" {
+			for _, name := range q.Peers {
+				pin, ok := q.ExpectedMembers[name]
+				if !ok || pin == "" {
+					http.Error(w, "missing reviewed group member identity", 400)
+					return
+				}
+				peer, ok := d.data.Peers[name]
+				if !ok || peer.Fingerprint != pin {
+					http.Error(w, "group member identity changed; reload before editing", 409)
+					return
+				}
+			}
 		}
 	}
 	next := d.data.PeerBook.copy()
