@@ -13,7 +13,7 @@ import (
 	clipdata "deviceshare/internal/clipboard"
 )
 
-const clipboardSourceUsage = "usage: clip auto offer-source PAIRED_PEER FULL_FINGERPRINT - (explicit application-supplied text on stdin; never reads the system clipboard)"
+const clipboardSourceUsage = "usage: clip auto offer-source|deliver-source PAIRED_PEER FULL_FINGERPRINT - (explicit application-supplied text on stdin; never reads the system clipboard)"
 
 func validSourceKey(key string) bool {
 	if len(key) != 64 || strings.ToLower(key) != key {
@@ -27,11 +27,16 @@ func validSourceKey(key string) bool {
 // or application which already owns the input; do not pipe an ambient OS
 // clipboard watcher. Prepare must succeed before reading local input.
 func runClipAutoSource(ctx context.Context, state string, args []string, in io.Reader, out io.Writer) error {
-	if len(args) != 4 || args[0] != "offer-source" || strings.TrimSpace(args[1]) == "" || !validSourceKey(strings.ToLower(args[2])) || args[3] != "-" {
+	if len(args) != 4 || (args[0] != "offer-source" && args[0] != "deliver-source") || strings.TrimSpace(args[1]) == "" || !validSourceKey(strings.ToLower(args[2])) || args[3] != "-" {
 		return errors.New(clipboardSourceUsage)
 	}
 	const route = "clipboard/auto/source"
-	raw, err := client.Call(ctx, state, "POST", route, map[string]string{"action": "prepare", "peer": args[1], "fingerprint": strings.ToLower(args[2])})
+	deliver := args[0] == "deliver-source"
+	prepare := "prepare"
+	if deliver {
+		prepare = "prepare-deliver"
+	}
+	raw, err := client.Call(ctx, state, "POST", route, map[string]string{"action": prepare, "peer": args[1], "fingerprint": strings.ToLower(args[2])})
 	if err != nil {
 		return errors.New("explicit source unavailable; check auto-sync policy, target and pending offer")
 	}
@@ -88,19 +93,23 @@ func runClipAutoSource(ctx context.Context, state string, args []string, in io.R
 		return errors.New("explicit source not confirmed; do not replay automatically")
 	}
 	var receipt struct {
-		State   string     `json:"state"`
-		OfferID string     `json:"offer_id,omitempty"`
-		Expires *time.Time `json:"expires,omitempty"`
+		State        string     `json:"state"`
+		OfferID      string     `json:"offer_id,omitempty"`
+		Expires      *time.Time `json:"expires,omitempty"`
+		AutoDelivery string     `json:"auto_delivery,omitempty"`
 	}
 	if json.Unmarshal(raw, &receipt) != nil {
 		return errors.New("invalid explicit source receipt; do not replay automatically")
 	}
 	switch receipt.State {
 	case "skipped":
-		if receipt.OfferID != "" || receipt.Expires != nil {
+		if receipt.OfferID != "" || receipt.Expires != nil || receipt.AutoDelivery != "" {
 			return errors.New("invalid explicit source receipt")
 		}
 	case "offered":
+		if (deliver && receipt.AutoDelivery != "received" && receipt.AutoDelivery != "not_confirmed") || (!deliver && receipt.AutoDelivery != "") {
+			return errors.New("invalid automatic delivery receipt; do not replay automatically")
+		}
 		if len(receipt.OfferID) < 26 || len(receipt.OfferID) > 128 || strings.ContainsFunc(receipt.OfferID, func(r rune) bool { return !(r >= 'A' && r <= 'Z' || r >= '2' && r <= '7') }) || receipt.Expires == nil ||
 			!time.Now().Before(*receipt.Expires) || receipt.Expires.After(time.Now().Add(61*time.Second)) {
 			return errors.New("invalid explicit source receipt; do not replay automatically")
