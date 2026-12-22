@@ -41,6 +41,20 @@ func (a *App) ChooseFolder() (string, error) {
 func (a *App) PasteClipboard() (string, error) { return runtime.ClipboardGetText(a.ctx) }
 func (a *App) CopyText(text string) error      { return runtime.ClipboardSetText(a.ctx, text) }
 
+func (a *App) confirmDraftClipboardPolicy(review draftPolicyReview) (bool, error) {
+	answer, err := runtime.MessageDialog(a.ctx, runtime.MessageDialogOptions{
+		Type: runtime.QuestionDialog, Title: "Review automatic clipboard policy", Message: review.message(),
+		Buttons: []string{"No", "Yes"}, DefaultButton: "No", CancelButton: "No",
+	})
+	return answer == "Yes", err
+}
+func (a *App) EnableDraftClipboardPolicy(peer, pin string) (DraftPolicyReceipt, error) {
+	return a.reviewDraftClipboardPolicy("enable-target", peer, pin, a.confirmDraftClipboardPolicy)
+}
+func (a *App) PauseDraftClipboardPolicy(peer, pin string) (DraftPolicyReceipt, error) {
+	return a.reviewDraftClipboardPolicy("pause-target", peer, pin, a.confirmDraftClipboardPolicy)
+}
+
 // SaveReviewedClipboardPNG opens a native chooser for the already verified PNG staged in memory for export.
 func (a *App) SaveReviewedClipboardPNG(key string) (bool, error) {
 	return a.saveReviewedClipboardPNG(a.ctx, key, func() (string, error) {

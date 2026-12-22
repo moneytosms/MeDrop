@@ -214,14 +214,34 @@ func TestLiveDesktopBridge(t *testing.T) {
 	if _, err := left.StartDraftClipboardForwarding("right", livePin); err == nil {
 		t.Fatal("draft auto source enabled by default")
 	}
-	if err := left.request(t.Context(), http.MethodPost, "clipboard/auto", map[string]string{"action": "select", "peer": "right", "fingerprint": livePin}, nil); err != nil {
-		t.Fatal(err)
+	if result, err := left.reviewDraftClipboardPolicy("enable-target", "right", livePin, func(review draftPolicyReview) (bool, error) {
+		if review.CurrentPeer != "" || review.RequestedPin != livePin || !strings.Contains(review.CurrentMode, "disabled") {
+			t.Fatal("wrong live review before policy setup")
+		}
+		return false, nil
+	}); err != nil || result.State != "cancelled" {
+		t.Fatal("declined native review changed policy", err)
 	}
-	if err := left.request(t.Context(), http.MethodPost, "config", map[string]any{"clipboard": map[string]bool{"auto_sync": true}}, nil); err != nil {
-		t.Fatal(err)
+	if _, err := left.StartDraftClipboardForwarding("right", livePin); err == nil {
+		t.Fatal("cancelled review started source")
 	}
-	if err := left.request(t.Context(), http.MethodPost, "clipboard/auto", map[string]string{"action": "resume"}, nil); err != nil {
-		t.Fatal(err)
+	// Another local client edits the saved policy while the native dialog is
+	// open. The reviewed transaction must reject the stale revision.
+	if _, err := left.reviewDraftClipboardPolicy("enable-target", "right", livePin, func(review draftPolicyReview) (bool, error) {
+		return true, left.request(t.Context(), http.MethodPost, "config", map[string]any{"clipboard": map[string]int{"max_payload_bytes": 2048}}, nil)
+	}); err == nil {
+		t.Fatal("stale native review enabled source")
+	}
+	if _, err := left.StartDraftClipboardForwarding("right", livePin); err == nil {
+		t.Fatal("stale review started source")
+	}
+	if result, err := left.reviewDraftClipboardPolicy("enable-target", "right", livePin, func(review draftPolicyReview) (bool, error) {
+		if review.CurrentPeer != "" {
+			t.Fatal("unexpected target after stale review")
+		}
+		return review.RequestedPeer == "right" && review.RequestedPin == livePin, nil
+	}); err != nil || result.State != "enabled" {
+		t.Fatal("live reviewed policy enable failed", err)
 	}
 	if _, err := left.StartDraftClipboardForwarding("right", stalePin); err == nil {
 		t.Fatal("stale draft target accepted")
@@ -245,6 +265,14 @@ func TestLiveDesktopBridge(t *testing.T) {
 	snapshot, err := left.Snapshot()
 	if err != nil || string(snapshot.Queue) != "[]" {
 		t.Fatal("draft source wrote transfer queue")
+	}
+	if result, err := left.reviewDraftClipboardPolicy("pause-target", "right", livePin, func(review draftPolicyReview) (bool, error) {
+		return review.CurrentPeer == "right" && review.CurrentPin == livePin && strings.Contains(review.CurrentMode, "enabled"), nil
+	}); err != nil || result.State != "paused" {
+		t.Fatal("live reviewed pause failed", err)
+	}
+	if _, err := left.StartDraftClipboardForwarding("right", livePin); err == nil {
+		t.Fatal("paused policy started new source")
 	}
 	left.StopDraftClipboardForwarding(session)
 	if _, err := left.OfferCopiedDraft(session, "after stop"); err == nil {
