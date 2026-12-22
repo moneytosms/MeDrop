@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -83,9 +84,19 @@ func TestBrowserUploadReviewExplicitHTTPSAndIndependentCapability(t *testing.T) 
 	if prep == nil {
 		t.Fatal("no directory preparation")
 	}
-	step(prep())
+	prepared := prep().(browserUploadPrepared)
+	if prepared.directory == nil {
+		t.Fatal("directory preparation failed")
+	}
+	t.Cleanup(func() {
+		cancel()
+		if e := prepared.directory.Close(); e != nil {
+			t.Errorf("close unused upload directory: %v", e)
+		}
+	})
+	step(prepared)
 	v := strings.ReplaceAll(m.View(), "\n", "")
-	if !strings.Contains(v, dir) || !strings.Contains(v, "one successful file up to 64 MiB") || !strings.Contains(v, "No overwrite") || !strings.Contains(v, "expires with share") || strings.Contains(v, "/upload/") {
+	if !strings.Contains(v, "Exact held destination: "+strconv.QuoteToASCII(dir)) || !strings.Contains(v, "one successful file up to 64 MiB") || !strings.Contains(v, "No overwrite") || !strings.Contains(v, "expires with share") || strings.Contains(v, "/upload/") {
 		t.Fatal("incomplete review or premature upload token", v)
 	}
 	if entries, e := os.ReadDir(dir); e != nil || len(entries) != 1 {
@@ -110,7 +121,19 @@ func TestBrowserUploadReviewExplicitHTTPSAndIndependentCapability(t *testing.T) 
 	if start == nil || step(press("y", false)) != nil {
 		t.Fatal("not exact one share")
 	}
-	monitor := step(start())
+	started := start().(browserShareStarted)
+	monitored := false
+	t.Cleanup(func() {
+		cancel()
+		if started.done != nil && !monitored {
+			select {
+			case <-started.done:
+			case <-time.After(5 * time.Second):
+				t.Error("upload listener cleanup did not finish")
+			}
+		}
+	})
+	monitor := step(started)
 	d := m.(screen).browserShare
 	if monitor == nil || !validBrowserShareLinks(d.link, d.uploadLink, d.secureAddr, true) || !strings.Contains(m.View(), d.link) || !strings.Contains(m.View(), d.uploadLink) {
 		t.Fatal("invalid or undisplayed independent capabilities", m.View())
@@ -197,6 +220,7 @@ func TestBrowserUploadReviewExplicitHTTPSAndIndependentCapability(t *testing.T) 
 	}
 	step(press("s", false))
 	step(monitor())
+	monitored = true
 	if strings.Contains(m.View(), d.link) || strings.Contains(m.View(), d.uploadLink) {
 		t.Fatal("stopped credential visible")
 	}
