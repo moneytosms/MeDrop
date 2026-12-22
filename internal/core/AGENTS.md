@@ -34,3 +34,8 @@ Run `go test -race -timeout 45s ./internal/core`. Tests run paired daemons on lo
   restart use the existing durable queue semantics. Shutdown waits for both
   worker loops before releasing daemon state. No independent-network
   latency or throughput targets are implied by the concurrency limit.
+
+## Network-change retry hints
+
+- Sample only local interface/address membership every 30 seconds; no network probes, trust changes, listening changes, payload sends or discovery from the observer. Two identical observations establish startup baseline or confirm a change; only newly present non-loopback unicast membership can generate a wake. Incomplete/oversized reads fail closed.
+- At most one wake per two minutes and up to eight already-queued, still-paired, nonexpired transfers per wake. Only a volatile classification of the preceding attempt as concrete OS TCP dial failures on every attempted route is eligible. Leave attempts, errors, permissions and destinations unchanged, saving only earlier retry time. Never accelerate TLS, policy, source, HTTP, paused, terminal or exhausted states. Restart retains ordinary persistent backoff; classify again on the next dispatch. Real VPN and platform interface transitions require separate validation.
