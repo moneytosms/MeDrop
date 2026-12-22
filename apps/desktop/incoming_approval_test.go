@@ -131,3 +131,87 @@ func TestDesktopIncomingRejectsMalformedRequiredFields(t *testing.T) {
 		mu.Unlock()
 	}
 }
+
+func TestPeerIncomingPolicyExactRevisionAndEffectiveChoice(t *testing.T) {
+	pin := strings.Repeat("b", 64)
+	revision := strings.Repeat("a", 64)
+	nextRevision := strings.Repeat("c", 64)
+	auto := false
+	manual := true
+	state := DesktopIncomingPolicy{Revision: revision, DefaultRequireApproval: &auto, Peers: []DesktopIncomingPeerPolicy{{Peer: "lab", Fingerprint: pin, Mode: "inherit", RequireApproval: &auto}}}
+	var mu sync.Mutex
+	var posts atomic.Int32
+	wrongReceipt := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.Header.Get("Authorization") != "Bearer desktop-fixture-token" {
+			t.Error("missing auth")
+		}
+		switch r.Method + " " + r.URL.Path {
+		case "GET /v1/incoming/policy":
+			_ = json.NewEncoder(w).Encode(state)
+		case "POST /v1/incoming/policy":
+			posts.Add(1)
+			var body map[string]string
+			if json.NewDecoder(r.Body).Decode(&body) != nil || len(body) != 5 || body["peer"] != "lab" || body["fingerprint"] != pin || body["revision"] != revision || body["expected_mode"] != "inherit" || body["mode"] != "manual" {
+				t.Error("policy change not exact")
+			}
+			effective := &manual
+			if wrongReceipt {
+				effective = &auto
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"revision": nextRevision, "peer": "lab", "fingerprint": pin, "mode": "manual", "require_approval": effective})
+		default:
+			t.Error("unexpected route")
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	a := daemonFixture(t, strings.TrimPrefix(server.URL, "http://"))
+	got, err := a.IncomingPolicy()
+	if err != nil || got.Revision != revision || len(got.Peers) != 1 || got.Peers[0].DisplayPeer != `"lab"` {
+		t.Fatal("policy failed", err)
+	}
+	confirm := func(old, newValue bool) (bool, error) {
+		if old || !newValue {
+			t.Error("wrong old/new effective behavior")
+		}
+		return true, nil
+	}
+	if ok, err := a.reviewIncomingPolicy(t.Context(), "lab", pin, revision, "inherit", "manual", func(bool, bool) (bool, error) { return false, nil }); err != nil || ok || posts.Load() != 0 {
+		t.Fatal("cancelled policy sent")
+	}
+	if ok, err := a.reviewIncomingPolicy(t.Context(), "lab", pin, revision, "inherit", "manual", func(bool, bool) (bool, error) {
+		mu.Lock()
+		state.Revision = nextRevision
+		mu.Unlock()
+		return true, nil
+	}); err == nil || ok || posts.Load() != 0 {
+		t.Fatal("stale revision changed policy")
+	}
+	mu.Lock()
+	state.Revision = revision
+	mu.Unlock()
+	if ok, err := a.reviewIncomingPolicy(t.Context(), "lab", pin, revision, "inherit", "manual", confirm); err != nil || !ok || posts.Load() != 1 {
+		t.Fatal("exact policy failed", err)
+	}
+	mu.Lock()
+	wrongReceipt = true
+	mu.Unlock()
+	if ok, err := a.reviewIncomingPolicy(t.Context(), "lab", pin, revision, "inherit", "manual", confirm); err == nil || ok || posts.Load() != 2 {
+		t.Fatal("wrong effective receipt accepted")
+	}
+	mu.Lock()
+	state.Peers[0].RequireApproval = &manual
+	mu.Unlock()
+	if _, err := a.IncomingPolicy(); err == nil {
+		t.Fatal("inconsistent effective policy accepted")
+	}
+	mu.Lock()
+	state.Peers[0].RequireApproval = nil
+	mu.Unlock()
+	if _, err := a.IncomingPolicy(); err == nil {
+		t.Fatal("missing effective policy accepted")
+	}
+}
