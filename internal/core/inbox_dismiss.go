@@ -96,12 +96,16 @@ func parseInboxDismiss(body io.Reader) (key, digest string, valid bool) {
 		!haveKey || !haveDigest || !validReceivingFingerprint(digest) {
 		return "", "", false
 	}
-	peer, rest, a := strings.Cut(key, "-")
-	job, seq, b := strings.Cut(rest, "-")
-	n, err := strconv.Atoi(seq)
-	if !a || !b || !validReceivingFingerprint(peer) || !validReceivingFingerprint(job) ||
-		err != nil || n < 0 || n >= 10000 || strconv.Itoa(n) != seq {
+	if !validInboxTransferKey(key) {
 		return "", "", false
 	}
 	return key, digest, true
+}
+
+func validInboxTransferKey(key string) bool {
+	peer, rest, a := strings.Cut(key, "-")
+	job, seq, b := strings.Cut(rest, "-")
+	n, err := strconv.Atoi(seq)
+	return a && b && validReceivingFingerprint(peer) && validReceivingFingerprint(job) &&
+		err == nil && n >= 0 && n < 10000 && strconv.Itoa(n) == seq
 }
