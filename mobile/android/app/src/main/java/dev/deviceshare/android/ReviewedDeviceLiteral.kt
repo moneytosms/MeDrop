@@ -20,3 +20,6 @@ internal fun reviewedDeviceLiteral(value: String): String = buildString {
     }
     append('"')
 }
+
+// Incoming review uses the same codepoint-safe literal as the device book.
+internal fun incomingLiteral(value: String): String = reviewedDeviceLiteral(value)
