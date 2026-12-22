@@ -251,6 +251,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.WindowSizeMsg:
+		if m.mode == clipboardPendingMode && (m.width != x.Width || m.height != x.Height) {
+			m.clipboardPending.offset = 0
+		}
 		if m.width != x.Width || m.height != x.Height {
 			m.incomingReview.page = 0
 		}
