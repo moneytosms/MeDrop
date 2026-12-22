@@ -132,3 +132,16 @@ func (a *App) ReviewIncomingRequest(id, action string) (bool, error) {
 		return answer == "Yes", err
 	})
 }
+
+// DismissInboxItem hides only the reviewed record; file contents and the
+// completed transfer receipt are not deleted.
+func (a *App) DismissInboxItem(key, digest string) (bool, error) {
+	return a.dismissInboxRecord(a.ctx, key, digest, func(item desktopDismissItem) (bool, error) {
+		answer, err := runtime.MessageDialog(a.ctx, runtime.MessageDialogOptions{
+			Type: runtime.QuestionDialog, Title: "Hide this inbox record?",
+			Message: fmt.Sprintf("Hide %s (%d bytes) from %s?\nStored path: %s\nContent SHA-256: %s\nThe stored bytes and completed transfer receipt will remain. This does not delete the file.", strconv.QuoteToASCII(item.Name), item.Size, strconv.QuoteToASCII(item.Sender), strconv.QuoteToASCII(item.Path), item.Digest),
+			Buttons: []string{"No", "Yes"}, DefaultButton: "No", CancelButton: "No",
+		})
+		return answer == "Yes", err
+	})
+}

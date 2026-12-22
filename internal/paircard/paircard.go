@@ -4,7 +4,6 @@ package paircard
 import (
 	"encoding/hex"
 	"errors"
-	"github.com/skip2/go-qrcode"
 	"net"
 	"net/netip"
 	"net/url"
@@ -102,5 +101,5 @@ func PNG(c Card) ([]byte, error) {
 	if e != nil {
 		return nil, e
 	}
-	return qrcode.Encode(content, qrcode.Medium, 384)
+	return alignedQRPNG(content)
 }
