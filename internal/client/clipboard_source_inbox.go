@@ -106,10 +106,11 @@ func ReadSourceInbox(ctx context.Context, state string, s SourceInboxStatus) (st
 	return out.Text, nil
 }
 
-// decodeSourceInboxStrict rejects duplicate keys (including nested metadata),
+// decodeSourceInboxStrict rejects duplicate keys under encoding/json's
+// case-insensitive field matching, including nested metadata, as well as
 // unknown fields and trailing values before decoding the bounded message.
 func decodeSourceInboxStrict(raw []byte, v any) bool {
-	if !utf8.Valid(raw) {
+	if len(raw) > clipboard.MaxTextBytes*6+1024 || !utf8.Valid(raw) {
 		return false
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
@@ -118,14 +119,22 @@ func decodeSourceInboxStrict(raw []byte, v any) bool {
 		if depth > 2 {
 			return false
 		}
-		seen := map[string]bool{}
+		// The typed status and read shapes contain fewer than a dozen
+		// fields per object. Bound key count and length before comparing
+		// under Unicode simple folding, which matches encoding/json.
+		seen := make([]string, 0, 12)
 		for d.More() {
 			k, e := d.Token()
 			s, ok := k.(string)
-			if e != nil || !ok || seen[s] {
+			if e != nil || !ok || len(s) > 128 || len(seen) >= 32 {
 				return false
 			}
-			seen[s] = true
+			for _, prior := range seen {
+				if strings.EqualFold(prior, s) {
+					return false
+				}
+			}
+			seen = append(seen, s)
 			token, e := d.Token()
 			if e != nil {
 				return false
