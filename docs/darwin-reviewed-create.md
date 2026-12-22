@@ -1,0 +1,11 @@
+# Darwin reviewed create-only synchronization
+
+This implementation is deliberately narrow: macOS APFS, with the daemon-private state and the approved receiving directory on the same filesystem. Windows, iOS and Android retain unsupported behavior. It does not enable arbitrary existing-file replacement, deletion, cross-volume writes, or a fallback to path-based rename/link.
+
+Every grant directory component is opened relative to a held no-follow directory descriptor. At prepare and publication, compare the actual reviewed directory identity, grant revision and peer pin. Physical ancestor identity checks reject overlap with daemon state even through case-insensitive aliases. Existing receiver names (including symlinks) always win.
+
+Apple's [clonefile(2) manual](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/man/man2/clonefile.2) documents descriptor-based `fclonefileat`, exclusive atomic creation and same-filesystem constraints. The sender's data is staged in an exclusive fresh file in the owner-only daemon-private `.partial` directory, not the user receiving folder. The staging name is removed before writing data and the held descriptor must have link count zero. The verified SHA-256 and existing review contract remain unchanged. A regular stage with owner-only 0600 mode, zero flags and no unexpected extended attributes can be cloned directly from its descriptor. The source ACL is not requested and the destination inherits its normal creation ACL. Unsupported volumes, staging conditions or clone operations fail closed.
+
+The private daemon state is already a trust boundary (it stores the identity and transfer metadata). This is not a defense against an attacker who can alter that private state. It prevents external programs modifying ordinary grant-folder pathname entries from substituting a staging source. A stage setup failure may leave a random empty private staging file; never delete an ambiguous pathname automatically.
+
+**Validation:** Darwin-only integration fixtures are provided for execution on real APFS. Cross-compilation on a Linux host does not establish that APFS accepts cloning an unlinked descriptor or that persistence is supported by the target volume. Do not mark native macOS tested until these fixtures pass with the actual platform. No fallback is allowed if clone publication is unsupported.

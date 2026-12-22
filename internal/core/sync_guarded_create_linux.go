@@ -41,3 +41,6 @@ func linkGuardedCreate(stage, dir *os.File, name string) error {
 	// through procfs. There is no fallback to a mutable staging pathname.
 	return unix.Linkat(unix.AT_FDCWD, "/proc/self/fd/"+strconv.FormatUint(uint64(stage.Fd()), 10), int(dir.Fd()), name, unix.AT_SYMLINK_FOLLOW)
 }
+
+func (d *daemon) validateGuardedCreateRoot(*os.File) error          { return nil }
+func (d *daemon) stageGuardedCreate(dir *os.File) (*os.File, error) { return stageGuardedCreate(dir) }
