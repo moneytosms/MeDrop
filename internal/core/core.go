@@ -118,6 +118,7 @@ type daemon struct {
 	clipboardAutoGeneration uint64
 	clipboardSourceTicket   clipboardSourceTicket
 	clipboardSourceGate     clipboard.AutoGate
+	clipboardSourceReceive  clipboardSourceReceive
 	stdinMu                 sync.Mutex
 	outgoingSyncMu          sync.Mutex
 	syncCreateLocalMu       sync.Mutex
@@ -307,6 +308,14 @@ func Run(ctx context.Context, dir, listen, name string) error {
 			d.receiveClipboardFileRequest(w, r)
 			return
 		}
+		if r.URL.Path == peerClipboardSourceNoticePath {
+			d.receiveClipboardSourceNotice(w, r)
+			return
+		}
+		if r.URL.Path == peerClipboardSourceAcceptPath {
+			d.receiveClipboardSourceAccept(w, r)
+			return
+		}
 		if r.URL.Path == peerClipboardPendingPath || r.URL.Path == peerClipboardDeclinePath || r.URL.Path == peerClipboardAcceptPendingPath {
 			d.receiveClipboardPending(w, r)
 			return
@@ -388,6 +397,7 @@ func Run(ctx context.Context, dir, listen, name string) error {
 	<-createResultsDone
 	d.mu.Lock()
 	d.clearClipboardOffer()
+	d.resetClipboardSourceReceiveLocked()
 	d.mu.Unlock()
 	if errors.Is(e, http.ErrServerClosed) {
 		return nil
@@ -470,6 +480,10 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 	}
 	if r.URL.Path == localClipboardPendingPath || r.URL.Path == localClipboardDeclinePendingPath {
 		d.controlClipboardPending(w, r)
+		return
+	}
+	if r.URL.Path == clipboardSourceReceivePath {
+		d.controlClipboardSourceReceive(w, r)
 		return
 	}
 	if r.URL.Path == clipboardSourcePath {
@@ -820,7 +834,8 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 	case "POST /v1/send":
 		var req struct {
 			Job
-			IncludeHidden bool `json:"include_hidden"`
+			IncludeHidden bool             `json:"include_hidden"`
+			GroupReview   *groupSendReview `json:"group_review,omitempty"`
 		}
 		if !decode(w, r, &req) {
 			return
@@ -830,9 +845,18 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 			http.Error(w, "invalid sources", 400)
 			return
 		}
+		if req.GroupReview != nil && (len(j.Paths) == 0 || j.Text != "" || req.IncludeHidden || !req.GroupReview.validFor(j.Peer, j.TargetFingerprint)) {
+			http.Error(w, "invalid reviewed group file send", 400)
+			return
+		}
 		d.mu.Lock()
 		paired, ok := d.data.Peers[j.Peer]
+		groupCurrent := d.groupSendMatchesLocked(req.GroupReview)
 		d.mu.Unlock()
+		if !groupCurrent {
+			http.Error(w, "reviewed group or member identity changed", 409)
+			return
+		}
 		if !ok {
 			http.Error(w, "unknown peer", 400)
 			return
@@ -926,6 +950,13 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		}
 		d.mu.Lock()
 		defer d.mu.Unlock()
+		// The source walk occurred outside d.mu. Revalidate before any queue
+		// mutation (including terminal-entry eviction) and never silently
+		// rebind an alias or accept an altered group.
+		if req.GroupReview != nil && (!d.groupSendMatchesLocked(req.GroupReview) || r.Context().Err() != nil) {
+			http.Error(w, "reviewed group or member identity changed", 409)
+			return
+		}
 		current, ok := d.data.Peers[j.Peer]
 		if len(d.data.Queue) >= 512 {
 			for i, v := range d.data.Queue {
