@@ -557,6 +557,8 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		emit(w, items)
 	case "POST /v1/inbox/dismiss":
 		d.controlInboxDismiss(w, r)
+	case "POST /v1/inbox/forward":
+		d.controlInboxForward(w, r)
 	case "GET /v1/queue":
 		d.mu.Lock()
 		rows := make([]queueEntry, 0, len(d.data.Queue))
@@ -749,7 +751,7 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 			if target.Spooled {
 				d.removeSpool(target.ID)
 			}
-			if target.Kind != "file" && len(target.Files) > 0 {
+			if target.Kind != "file" && !target.Spooled && len(target.Files) > 0 {
 				_ = os.Remove(target.Files[0].Path)
 			}
 			emit(w, map[string]bool{"discarded": true})
@@ -930,7 +932,7 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		if len(d.data.Queue) >= 512 {
 			for i, v := range d.data.Queue {
 				if v.terminal() && d.jobCancels[v.ID] == nil {
-					if v.Kind != "file" && len(v.Files) > 0 {
+					if v.Kind != "file" && !v.Spooled && len(v.Files) > 0 {
 						_ = os.Remove(v.Files[0].Path)
 					}
 					if v.Spooled {
@@ -1074,7 +1076,7 @@ func (d *daemon) workLane(ctx context.Context, smallOnly bool) {
 					}
 				}
 			}
-			if v.Kind != "file" {
+			if v.Kind != "file" && !v.Spooled {
 				_ = os.Remove(v.Files[0].Path)
 			}
 		} else {
