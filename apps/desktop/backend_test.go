@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"unicode/utf8"
 )
@@ -146,21 +147,40 @@ func TestQueueAndPermissions(t *testing.T) {
 	}
 }
 
-func TestClipboardSessionDefaultsAndStop(t *testing.T) {
-	a := &App{}
-	read := func() (string, error) { t.Fatal("read while disabled"); return "", nil }
-	if err := a.forwardClipboard(read); err != nil {
-		t.Fatal(err)
+func TestClipboardDraftSourceDefaultsAndStop(t *testing.T) {
+	pin := strings.Repeat("a", 64)
+	var statusCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/clipboard/auto" {
+			t.Error("unexpected source request")
+			w.WriteHeader(400)
+			return
+		}
+		statusCalls.Add(1)
+		_, _ = io.WriteString(w, `{"auto_sync":true,"paused":false,"target_eligible":true,"explicit_text_source":true,"peer":"fixture","fingerprint":"`+pin+`"}`)
+	}))
+	defer server.Close()
+	a := daemonFixture(t, strings.TrimPrefix(server.URL, "http://"))
+	if a.StartClipboardForwarding("fixture", pin) == nil || a.PollClipboardForwarding() == nil || statusCalls.Load() != 0 {
+		t.Fatal("legacy ambient source not closed")
 	}
-	if err := a.clip.start("fixture", strings.Repeat("a", 64), "current"); err != nil {
-		t.Fatal(err)
+	if _, err := a.OfferCopiedDraft("", "not authorized"); err == nil || statusCalls.Load() != 0 {
+		t.Fatal("received draft without explicit session")
 	}
-	if a.clip.remember("current") || !a.clip.remember("next") || a.clip.remember("next") {
-		t.Fatal("baseline or recent duplicate was not suppressed")
+	if _, err := a.StartDraftClipboardForwarding("fixture", strings.Repeat("b", 64)); err == nil {
+		t.Fatal("stale target selected")
 	}
-	a.StopClipboardForwarding()
-	if err := a.forwardClipboard(read); err != nil {
-		t.Fatal(err)
+	id, err := a.StartDraftClipboardForwarding("fixture", pin)
+	if err != nil || id == "" {
+		t.Fatal("explicit source failed")
+	}
+	a.StopDraftClipboardForwarding("not-current")
+	if a.clip.id != id {
+		t.Fatal("stale stop cleared a different source")
+	}
+	a.StopDraftClipboardForwarding(id)
+	if _, err := a.OfferCopiedDraft(id, "stale draft"); err == nil || a.clip.id != "" || statusCalls.Load() != 2 {
+		t.Fatal("stopped draft source accepted input")
 	}
 }
 
@@ -1010,5 +1030,293 @@ func TestChoosePairingImage(t *testing.T) {
 	cancel()
 	if got, err := a.choosePairingImage(cancelled, func() (string, error) { t.Fatal("cancelled context opened dialog"); return "", nil }); got != nil || err == nil {
 		t.Fatal("cancelled request accepted")
+	}
+}
+
+func TestNativeQRLeaseRequiresExactConfirmedSingleUse(t *testing.T) {
+	a := &App{}
+	token, err := a.reserveNativeQR(t.Context())
+	if err != nil || len(token) != 32 {
+		t.Fatal("reserve failed")
+	}
+	if _, err := a.reserveNativeQR(t.Context()); err == nil {
+		t.Fatal("duplicate reservation")
+	}
+	confirm := func() (bool, error) { return true, nil }
+	raw := "deviceshare://pair?v=1&name=synthetic"
+	scan := func(context.Context) (string, error) { return raw, nil }
+	if _, err := a.runNativeQR("wrong", func() (bool, error) { t.Fatal("wrong reservation asked permission"); return false, nil }, scan); err == nil {
+		t.Fatal("wrong reservation accepted")
+	}
+	a.cancelNativeQR("wrong")
+	value, err := a.runNativeQR(token, confirm, scan)
+	if err != nil || value != raw {
+		t.Fatal("confirmed scan failed")
+	}
+	if _, err := a.runNativeQR(token, confirm, scan); err == nil {
+		t.Fatal("reservation replayed")
+	}
+	token, err = a.reserveNativeQR(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if value, err := a.runNativeQR(token, func() (bool, error) { return false, nil }, func(context.Context) (string, error) { t.Fatal("declined camera started"); return "", nil }); err != nil || value != "" {
+		t.Fatal("decline failed")
+	}
+	token, err = a.reserveNativeQR(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.cancelNativeQR(token)
+	if _, err := a.runNativeQR(token, confirm, scan); err == nil {
+		t.Fatal("cancelled reservation ran")
+	}
+	for _, raw := range []string{"http://example.org", "deviceshare://pair?bad\n", "deviceshare://pair?" + strings.Repeat("a", 1024), "deviceshare://pair?\xff"} {
+		token, err = a.reserveNativeQR(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if value, err := a.runNativeQR(token, confirm, func(context.Context) (string, error) { return raw, nil }); err == nil || value != "" {
+			t.Fatal("malformed QR returned")
+		}
+	}
+}
+
+func TestNativeQRCancelDuringConfirmationAndScan(t *testing.T) {
+	a := &App{}
+	token, err := a.reserveNativeQR(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if value, err := a.runNativeQR(token, func() (bool, error) { a.cancelNativeQR(token); return true, nil }, func(context.Context) (string, error) { t.Fatal("camera ran after cancel"); return "", nil }); err == nil || value != "" {
+		t.Fatal("cancellation not recognized")
+	}
+	token, err = a.reserveNativeQR(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		_, err := a.runNativeQR(token, func() (bool, error) { return true, nil }, func(ctx context.Context) (string, error) {
+			close(started)
+			<-ctx.Done()
+			return "deviceshare://pair?late", nil
+		})
+		done <- err
+	}()
+	<-started
+	if _, err := a.reserveNativeQR(t.Context()); err == nil {
+		t.Fatal("overlapping camera accepted")
+	}
+	a.stopNativeQR()
+	if err := <-done; err == nil {
+		t.Fatal("late cancelled result accepted")
+	}
+	next, err := a.reserveNativeQR(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.cancelNativeQR(token)
+	if _, err := a.runNativeQR(next, func() (bool, error) { return false, nil }, nil); err != nil {
+		t.Fatal("stale cancellation affected new reservation")
+	}
+}
+
+func TestStartupShareSelectionIsLocalBoundedDraft(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "file with spaces.txt")
+	folder := filepath.Join(root, "folder")
+	if err := os.WriteFile(file, []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if paths, err := parseShareSelection(false, nil); err != nil || len(paths) != 0 {
+		t.Fatal("normal launch failed")
+	}
+	if _, err := parseShareSelection(false, []string{file}); err == nil {
+		t.Fatal("unflagged selection accepted")
+	}
+	paths, err := parseShareSelection(true, []string{file, folder, file})
+	if err != nil || len(paths) != 2 || paths[0] != file || paths[1] != folder {
+		t.Fatalf("selection failed: %v", err)
+	}
+	a := &App{quick: true, startupPaths: paths}
+	first := a.InitialShareSelection()
+	first[0] = "replacement"
+	if !a.QuickShare() || a.InitialShareSelection()[0] != file {
+		t.Fatal("selection draft was mutable")
+	}
+	for _, args := range [][]string{
+		nil, {"relative.txt"}, {"https://example.org/file"}, {"//remote/host/file"}, {`\\remote\host\file`},
+		{filepath.Join(root, "missing")}, {file, filepath.Join(root, "missing")}, {file + "\n"},
+		{strings.Repeat("x", 4097)}, {filepath.VolumeName(root) + string(filepath.Separator)},
+	} {
+		if files, err := parseShareSelection(true, args); err == nil || len(files) != 0 {
+			t.Fatal("invalid selection accepted")
+		}
+	}
+	many := make([]string, 257)
+	for i := range many {
+		many[i] = file
+	}
+	if _, err := parseShareSelection(true, many); err == nil {
+		t.Fatal("oversized selection accepted")
+	}
+	link := filepath.Join(root, "link")
+	if os.Symlink(file, link) == nil {
+		if _, err := parseShareSelection(true, []string{link}); err == nil {
+			t.Fatal("symlink selection accepted")
+		}
+	}
+}
+
+func TestDismissInboxRecordExactReviewAndReceipt(t *testing.T) {
+	key := strings.Repeat("a", 64) + "-" + strings.Repeat("b", 64) + "-0"
+	digest := strings.Repeat("d", 64)
+	item := desktopDismissItem{Key: key, Digest: digest, Name: "fixture", Path: "inbox/fixture", Size: 42, Sender: "lab", Kind: "file"}
+	var mu sync.Mutex
+	posts := 0
+	reply := `{"dismissed":true}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.Header.Get("Authorization") != "Bearer desktop-fixture-token" {
+			t.Error("missing auth")
+		}
+		switch r.Method + " " + r.URL.Path {
+		case "GET /v1/inbox":
+			_ = json.NewEncoder(w).Encode([]desktopDismissItem{item})
+		case "POST /v1/inbox/dismiss":
+			posts++
+			var body map[string]string
+			if json.NewDecoder(r.Body).Decode(&body) != nil || len(body) != 2 || body["transfer_key"] != key || body["expected_digest"] != digest {
+				t.Error("dismiss was not exact")
+			}
+			w.Write([]byte(reply))
+		default:
+			t.Error("unexpected route")
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	a := daemonFixture(t, strings.TrimPrefix(server.URL, "http://"))
+	count := func() int { mu.Lock(); defer mu.Unlock(); return posts }
+	yes := func(n desktopDismissItem) (bool, error) { return n.Key == key && n.Digest == digest, nil }
+	if ok, err := a.dismissInboxRecord(t.Context(), "bad", digest, yes); err == nil || ok || count() != 0 {
+		t.Fatal("invalid key accepted")
+	}
+	if ok, err := a.dismissInboxRecord(t.Context(), key, digest, func(desktopDismissItem) (bool, error) { return false, nil }); err != nil || ok || count() != 0 {
+		t.Fatal("cancelled dialog dismissed record")
+	}
+	if ok, err := a.dismissInboxRecord(t.Context(), key, digest, func(desktopDismissItem) (bool, error) {
+		mu.Lock()
+		item.Path = "inbox/changed"
+		mu.Unlock()
+		return true, nil
+	}); err == nil || ok || count() != 0 {
+		t.Fatal("changed record dismissed")
+	}
+	if ok, err := a.dismissInboxRecord(t.Context(), key, digest, yes); err != nil || !ok || count() != 1 {
+		t.Fatal("verified dismissal failed", err)
+	}
+	for _, bad := range []string{`{}`, `{"dismissed":false}`, `{"dismissed":false,"dismissed":true}`, `{"dismissed":true,"path":"extra"}`} {
+		mu.Lock()
+		reply = bad
+		mu.Unlock()
+		if ok, err := a.dismissInboxRecord(t.Context(), key, digest, yes); err == nil || ok {
+			t.Fatal("invalid receipt accepted")
+		}
+	}
+}
+
+func TestForwardInboxExactPinnedReviewAndReceipt(t *testing.T) {
+	key := strings.Repeat("a", 64) + "-" + strings.Repeat("b", 64) + "-1"
+	digest := strings.Repeat("d", 64)
+	pin := strings.Repeat("c", 64)
+	transferID := strings.Repeat("f", 64)
+	item := desktopDismissItem{Key: key, Digest: digest, Name: "fixture", Path: "inbox/fixture", Size: 42, Sender: "lab", Kind: "file"}
+	var mu sync.Mutex
+	currentPin := pin
+	posts := 0
+	status := http.StatusAccepted
+	reply := `{"transfer_id":"` + transferID + `"}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.Header.Get("Authorization") != "Bearer desktop-fixture-token" {
+			t.Error("missing auth")
+		}
+		switch r.Method + " " + r.URL.Path {
+		case "GET /v1/inbox":
+			_ = json.NewEncoder(w).Encode([]desktopDismissItem{item})
+		case "GET /v1/peers":
+			_ = json.NewEncoder(w).Encode([]map[string]string{{"name": "destination", "fingerprint": currentPin}})
+		case "POST /v1/inbox/forward":
+			posts++
+			var body map[string]string
+			if json.NewDecoder(r.Body).Decode(&body) != nil || len(body) != 4 || body["transfer_key"] != key || body["expected_digest"] != digest || body["peer"] != "destination" || body["target_fingerprint"] != pin {
+				t.Error("forward was not exact or pinned")
+			}
+			w.WriteHeader(status)
+			w.Write([]byte(reply))
+		default:
+			t.Error("unexpected route")
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	a := daemonFixture(t, strings.TrimPrefix(server.URL, "http://"))
+	count := func() int { mu.Lock(); defer mu.Unlock(); return posts }
+	yes := func(n desktopDismissItem) (bool, error) { return n.Key == key && n.Digest == digest, nil }
+	if id, err := a.forwardInboxRecord(t.Context(), key, digest, "destination", pin, func(desktopDismissItem) (bool, error) { return false, nil }); err != nil || id != "" || count() != 0 {
+		t.Fatal("cancelled dialog forwarded item")
+	}
+	if id, err := a.forwardInboxRecord(t.Context(), key, digest, "destination", pin, func(desktopDismissItem) (bool, error) {
+		mu.Lock()
+		currentPin = strings.Repeat("e", 64)
+		mu.Unlock()
+		return true, nil
+	}); err == nil || id != "" || count() != 0 {
+		t.Fatal("changed recipient forwarded")
+	}
+	mu.Lock()
+	currentPin = pin
+	item.Path = "/external/fixture"
+	mu.Unlock()
+	if id, err := a.forwardInboxRecord(t.Context(), key, digest, "destination", pin, func(desktopDismissItem) (bool, error) {
+		t.Fatal("external file reviewed as managed")
+		return false, nil
+	}); err == nil || id != "" || count() != 0 {
+		t.Fatal("external path forwarded")
+	}
+	mu.Lock()
+	item.Path = "inbox/fixture"
+	mu.Unlock()
+	if id, err := a.forwardInboxRecord(t.Context(), key, digest, "destination", pin, yes); err != nil || id != transferID || count() != 1 {
+		t.Fatal("verified forward failed", err)
+	}
+	mu.Lock()
+	status = http.StatusOK
+	mu.Unlock()
+	if id, err := a.forwardInboxRecord(t.Context(), key, digest, "destination", pin, yes); err == nil || id != "" {
+		t.Fatal("non-202 receipt accepted")
+	}
+	mu.Lock()
+	status = http.StatusAccepted
+	reply = `{"transfer_id":"` + transferID + `","extra":true}`
+	mu.Unlock()
+	if id, err := a.forwardInboxRecord(t.Context(), key, digest, "destination", pin, yes); err == nil || id != "" {
+		t.Fatal("extra receipt fields accepted")
+	}
+	for _, n := range []desktopDismissItem{
+		{Path: "inbox/../x", Kind: "file", Size: 1}, {Path: "inbox/ok", Kind: "file", Size: 512<<20 + 1},
+		{Path: "inbox/ok", Kind: "text", Size: 1<<20 + 1}, {Path: "inbox/ok", Kind: "unknown", Size: 0},
+	} {
+		if forwardManagedItem(n) {
+			t.Fatal("unsupported forward source accepted")
+		}
 	}
 }

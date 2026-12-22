@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/hex"
 	"errors"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -17,6 +18,7 @@ const maxPerPeerReceiving = 256
 // ReceivingSettings is the shared control API shape for receiver behaviour.
 type ReceivingSettings struct {
 	ConflictPolicy      string `json:"conflict_policy"`
+	RequireApproval     bool   `json:"require_approval"`
 	DefaultDir          string `json:"default_dir"`
 	PreserveTimes       bool   `json:"preserve_times"`
 	PreservePermissions bool   `json:"preserve_permissions"`
@@ -30,9 +32,10 @@ type PeerReceiving struct {
 
 // DaemonConfig is returned by GET /v1/config and persisted in the store.
 type DaemonConfig struct {
-	Clipboard ClipboardSettings        `json:"clipboard"`
-	Receiving ReceivingSettings        `json:"receiving"`
-	PerPeer   map[string]PeerReceiving `json:"per_peer"`
+	Clipboard            ClipboardSettings             `json:"clipboard"`
+	Receiving            ReceivingSettings             `json:"receiving"`
+	PerPeer              map[string]PeerReceiving      `json:"per_peer"`
+	IncomingPeerPolicies map[string]IncomingPeerPolicy `json:"incoming_peer_policies,omitempty"`
 }
 
 func defaultDaemonConfig() DaemonConfig {
@@ -54,6 +57,7 @@ func normalizeConfig(c *DaemonConfig) {
 func cloneConfig(c DaemonConfig) DaemonConfig {
 	out := c
 	out.PerPeer = make(map[string]PeerReceiving, len(c.PerPeer))
+	out.IncomingPeerPolicies = maps.Clone(c.IncomingPeerPolicies)
 	out.Clipboard.ExcludedApps = slices.Clone(c.Clipboard.ExcludedApps)
 	for name, value := range c.PerPeer {
 		out.PerPeer[name] = value
@@ -127,6 +131,14 @@ func validateStoredConfig(c DaemonConfig) error {
 			}
 		}
 	}
+	if len(c.IncomingPeerPolicies) > incomingPeerPolicyLimit {
+		return errors.New("too many incoming peer policies")
+	}
+	for name, policy := range c.IncomingPeerPolicies {
+		if validConfigPeerName(name) != nil || !validReceivingFingerprint(policy.Fingerprint) || (policy.Mode != "manual" && policy.Mode != "automatic") {
+			return errors.New("invalid stored incoming peer policy")
+		}
+	}
 	return validateClipboardConfig(c.Clipboard)
 }
 
@@ -175,6 +187,7 @@ func validateReceivingDir(input, stateDir string) (string, error) {
 
 type configReceivingPatch struct {
 	ConflictPolicy      *string `json:"conflict_policy"`
+	RequireApproval     *bool   `json:"require_approval"`
 	DefaultDir          *string `json:"default_dir"`
 	PreserveTimes       *bool   `json:"preserve_times"`
 	PreservePermissions *bool   `json:"preserve_permissions"`
@@ -214,6 +227,9 @@ func (d *daemon) controlConfig(w http.ResponseWriter, r *http.Request) {
 			patch.Clipboard.apply(&next.Clipboard)
 		}
 		if patch.Receiving != nil {
+			if patch.Receiving.RequireApproval != nil {
+				next.Receiving.RequireApproval = *patch.Receiving.RequireApproval
+			}
 			if patch.Receiving.ConflictPolicy != nil {
 				if !validConflictPolicy(*patch.Receiving.ConflictPolicy) {
 					http.Error(w, "invalid conflict policy", http.StatusBadRequest)
@@ -301,6 +317,9 @@ func (d *daemon) controlConfig(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		d.invalidateClipboardAutoLocked(old.Clipboard)
+		if old.Receiving != next.Receiving || !maps.Equal(old.PerPeer, next.PerPeer) {
+			d.invalidateIncomingApprovalsLocked()
+		}
 		emit(w, next)
 	default:
 		w.Header().Set("Allow", "GET, POST")

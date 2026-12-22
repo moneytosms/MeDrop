@@ -211,25 +211,77 @@ func TestLiveDesktopBridge(t *testing.T) {
 	if err != nil || string(before.Queue) != string(after.Queue) {
 		t.Fatalf("stale sends changed queue: %s -> %s, %v", before.Queue, after.Queue, err)
 	}
-	clipboard := func(text string) func() (string, error) {
-		return func() (string, error) { return text, nil }
+	if _, err := left.StartDraftClipboardForwarding("right", livePin); err == nil {
+		t.Fatal("draft auto source enabled by default")
 	}
-	if err := left.forwardClipboard(func() (string, error) { t.Fatal("disabled automation read clipboard"); return "", nil }); err != nil {
-		t.Fatal(err)
-	}
-	if err := left.clip.start("right", strings.Repeat("0", 64), "fixture baseline"); err != nil {
-		t.Fatal(err)
-	}
-	if err := left.forwardClipboard(clipboard("wrong identity")); err == nil {
-		t.Fatal("accepted stale fingerprint")
-	}
-	if err := left.clip.start("right", status(right).Fingerprint, "fixture baseline"); err != nil {
-		t.Fatal(err)
-	}
-	for _, value := range []string{"fixture baseline", "-----BEGIN OPENSSH PRIVATE KEY-----", strings.Repeat("x", 4097), note, note} {
-		if err := left.forwardClipboard(clipboard(value)); err != nil {
-			t.Fatal(err)
+	if result, err := left.reviewDraftClipboardPolicy("enable-target", "right", livePin, func(review draftPolicyReview) (bool, error) {
+		if review.CurrentPeer != "" || review.RequestedPin != livePin || !strings.Contains(review.CurrentMode, "disabled") {
+			t.Fatal("wrong live review before policy setup")
 		}
+		return false, nil
+	}); err != nil || result.State != "cancelled" {
+		t.Fatal("declined native review changed policy", err)
+	}
+	if _, err := left.StartDraftClipboardForwarding("right", livePin); err == nil {
+		t.Fatal("cancelled review started source")
+	}
+	// Another local client edits the saved policy while the native dialog is
+	// open. The reviewed transaction must reject the stale revision.
+	if _, err := left.reviewDraftClipboardPolicy("enable-target", "right", livePin, func(review draftPolicyReview) (bool, error) {
+		return true, left.request(t.Context(), http.MethodPost, "config", map[string]any{"clipboard": map[string]int{"max_payload_bytes": 2048}}, nil)
+	}); err == nil {
+		t.Fatal("stale native review enabled source")
+	}
+	if _, err := left.StartDraftClipboardForwarding("right", livePin); err == nil {
+		t.Fatal("stale review started source")
+	}
+	if result, err := left.reviewDraftClipboardPolicy("enable-target", "right", livePin, func(review draftPolicyReview) (bool, error) {
+		if review.CurrentPeer != "" {
+			t.Fatal("unexpected target after stale review")
+		}
+		return review.RequestedPeer == "right" && review.RequestedPin == livePin, nil
+	}); err != nil || result.State != "enabled" {
+		t.Fatal("live reviewed policy enable failed", err)
+	}
+	if _, err := left.StartDraftClipboardForwarding("right", stalePin); err == nil {
+		t.Fatal("stale draft target accepted")
+	}
+	session, err := left.StartDraftClipboardForwarding("right", livePin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result, err := left.OfferCopiedDraft(session, "token=synthetic"); err != nil || result.State != "skipped" {
+		t.Fatal("source did not filter recognizable secret", err)
+	}
+	if result, err := left.OfferCopiedDraft(session, note); err != nil || result.State != "offered" {
+		t.Fatal("draft source offer failed", err)
+	}
+	if got, err := right.PullClipboardPreview("left", status(left).Fingerprint); err != nil || got.Text != note {
+		t.Fatal("draft source exact bytes not retrieved", err)
+	}
+	if _, err := right.PullClipboardPreview("left", status(left).Fingerprint); err == nil {
+		t.Fatal("draft source offer was replayable")
+	}
+	snapshot, err := left.Snapshot()
+	if err != nil || string(snapshot.Queue) != "[]" {
+		t.Fatal("draft source wrote transfer queue")
+	}
+	if result, err := left.reviewDraftClipboardPolicy("pause-target", "right", livePin, func(review draftPolicyReview) (bool, error) {
+		return review.CurrentPeer == "right" && review.CurrentPin == livePin && strings.Contains(review.CurrentMode, "enabled"), nil
+	}); err != nil || result.State != "paused" {
+		t.Fatal("live reviewed pause failed", err)
+	}
+	if _, err := left.StartDraftClipboardForwarding("right", livePin); err == nil {
+		t.Fatal("paused policy started new source")
+	}
+	left.StopDraftClipboardForwarding(session)
+	if _, err := left.OfferCopiedDraft(session, "after stop"); err == nil {
+		t.Fatal("stopped draft source accepted input")
+	}
+	// Explicit manual sends still use the transfer queue and preserve the
+	// existing inbox export and discard assertions below.
+	if err := left.SendClipboard("right", livePin, note); err != nil {
+		t.Fatal(err)
 	}
 	deadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {

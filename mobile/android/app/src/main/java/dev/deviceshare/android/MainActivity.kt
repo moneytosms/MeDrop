@@ -1554,6 +1554,7 @@ class MainActivity : ComponentActivity() {
                     TextButton(enabled=!busy && listening,onClick={perform{ queueAction(job,"resume"); refresh() }}) { Text("Resume") }
             }
             Text("Inbox",style=MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+            IncomingApprovalPanel(session, foreground && privatePairResumed && listening, busy)
             for (item in inbox.take(30)) {
                 Text(item.optString("name") + " · " + item.optLong("size") + " bytes")
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -1586,6 +1587,20 @@ class MainActivity : ComponentActivity() {
                             notice="Copied"
                         }}) { Text("Copy") }
                 }
+                InboxRecordActions(item, trustedPeers, session,
+                    foreground && privatePairResumed && listening,
+                    busy || exporting || pendingExport != null || savingPNG || awaitingPNG || readyPNG != null,
+                    onDismissed = { key, digest ->
+                        inbox = inbox.filterNot { it.optString("transfer_key") == key && it.optString("digest") == digest }
+                        notice = "Inbox record dismissed. Saved file unchanged."
+                    },
+                    onForwarded = { id ->
+                        notice = "Forward queued. Delivery is not confirmed. Transfer ID: $id"
+                        if (!busy) perform {
+                            try { refresh() } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                            catch (_: Exception) { notice = "Forward queued. Refresh Transfers to inspect delivery. Transfer ID: $id" }
+                        }
+                    })
             }
         }
         }

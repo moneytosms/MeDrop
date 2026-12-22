@@ -1,6 +1,7 @@
 package client
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+	"unicode/utf8"
 
 	"deviceshare/internal/clipboard"
 )
@@ -113,21 +115,34 @@ func PullClipboardPNG(ctx context.Context, state, peer, destination string) (Cli
 	if err != nil {
 		return saved, nil, err
 	}
+	return PullClipboardPNGForPin(ctx, state, peer, pin, destination)
+}
+
+var ErrClipboardPNGPreflight = errors.New("PNG destination unavailable; no offer requested")
+
+// PullClipboardPNGForPin accepts the current image or text offer from the
+// explicitly reviewed identity. It is not a checked-generation operation.
+func PullClipboardPNGForPin(ctx context.Context, state, peer, pin, destination string) (ClipboardPNGPull, json.RawMessage, error) {
+	var saved ClipboardPNGPull
+	rawPin, e := hex.DecodeString(pin)
+	if peer == "" || e != nil || len(rawPin) != 32 {
+		return saved, nil, errors.New("invalid reviewed paired identity")
+	}
 	target, root, err := openInboxSaveParent(destination)
 	if err != nil {
-		return saved, nil, err
+		return saved, nil, fmt.Errorf("%w: %v", ErrClipboardPNGPreflight, err)
 	}
 	defer root.Close()
 	base := filepath.Base(target)
 	if _, err := root.Lstat(base); err == nil {
-		return saved, nil, errors.New("destination already exists")
+		return saved, nil, fmt.Errorf("%w: destination already exists", ErrClipboardPNGPreflight)
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return saved, nil, err
+		return saved, nil, fmt.Errorf("%w: %v", ErrClipboardPNGPreflight, err)
 	}
 	stage := ".device-share-" + rand.Text()
 	f, err := root.OpenFile(stage, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
-		return saved, nil, err
+		return saved, nil, fmt.Errorf("%w: %v", ErrClipboardPNGPreflight, err)
 	}
 	defer root.Remove(stage)
 	defer f.Close()
@@ -145,7 +160,9 @@ func PullClipboardPNG(ctx context.Context, state, peer, destination string) (Cli
 		PNG  []byte `json:"png"`
 		Text string `json:"text"`
 	}
-	if err := json.Unmarshal(raw, &reply); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if !utf8.Valid(raw) || decoder.Decode(&reply) != nil {
 		return saved, nil, errors.New("invalid clipboard reply")
 	}
 	if reply.Format != "png" {

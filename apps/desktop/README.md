@@ -21,7 +21,7 @@ Start the daemon as documented at repository root first. If it uses a nondefault
 - `cd frontend && npm ci && npm run build`: strict type and production bundle check.
 - Manual native check: start the daemon, launch desktop, pair against a separately started daemon, send a file and clipboard text, and inspect the destination. Verify picker cancellation and that exiting the GUI leaves the daemon running.
 
-This surface does not register autostart or include a global shortcut palette, platform file-manager hooks, automatic clipboard propagation, network diagnostics, synchronization controls, or an OS-native test matrix. It does not turn browser development mode into a daemon proxy.
+The desktop includes receiving settings, sync controls, network diagnostics, a compact Quick Share palette and optional user-session startup controls. OS shortcuts and file-manager launchers are user-configured, not automatically registered. Native device behavior still requires the OS-specific test matrix. Browser development mode is not a daemon proxy.
 
 For the live bridge test, build the daemon at repository root first:
 
@@ -66,8 +66,7 @@ Use **Pair** to enter a device's address and full certificate fingerprint
 manually, or paste the text from an existing pairing card and click **Preview
 pairing card**. The preview is untrusted. Compare the complete fingerprint on
 a separate trusted channel, check the confirmation, then save; perform the
-reverse pairing on the other device. QR image and camera inputs are also supported. This workflow does not
-implement one-time codes.
+reverse pairing on the other device. QR image and camera inputs are also supported. Separate local one-time offers and private pairing cards complement manual pairing without granting trust automatically.
 
 Select a trusted device to change what it may send you or to remove trust.
 Permission changes preserve the saved routes, and stale actions cannot act on
@@ -125,3 +124,69 @@ hook. No global camera-permission grant is added by Device Share; when
 camera access fails, use the native PNG picker or paste the printed card
 text. Installed picker and camera behavior must still be checked on each
 target OS.
+
+On Linux, an optional **Scan pairing QR with native camera** action is
+available when a compatible distro-installed ZBar scanner exists at
+`/usr/bin/zbarcam` and a local X11/XWayland display is available. It is
+not bundled or downloaded by Device Share; use your OS package manager
+to install the scanner if wanted. The action asks for confirmation in a
+native dialog, displays the scanner's local preview on the default
+`/dev/video0`, and reads at most one bounded QR result in memory.
+It uses QR-only raw one-shot mode, suppresses DBus broadcasts, and does
+not capture audio. Cancel, leaving the pairing panel, hiding the
+application or the one-minute timeout cancels the exact scan; shutdown
+also cancels it. The scanner's error output is not forwarded. No shell,
+PATH lookup, privilege elevation or WebView permission override is
+used. The private path only fills a draft; neither path grants trust.
+
+See the [upstream ZBar implementation](https://github.com/mchehab/zbar/blob/master/zbarcam/zbarcam.c)
+for the external tool's options and [LGPL license](https://github.com/mchehab/zbar/blob/master/COPYING).
+A compatible local camera, scanner package and native-window behavior
+still need physical Linux verification. No scanner is necessary for
+PNG/text pairing, and the existing WebView camera path remains available
+where supported.
+
+The optional `--share-selection -- /absolute/file /absolute/folder` launch
+opens a compact Quick Share draft from explicitly supplied local paths.
+It never sends on launch, does not start the daemon, and uses the normal
+fingerprint-pinned Send action after review. See [file-manager and keyboard
+handoff](integration/README.md) for user-configured Linux, Finder and Explorer
+launchers and uninstall steps. Native menu and shortcut behavior should be
+verified on each target system.
+
+With a matching daemon, **Receiving and conflict settings** exposes the
+default incoming approval setting. Devices inheriting the default use that
+policy; explicit per-device overrides may differ. Enabling it holds permitted
+trusted requests for inheriting devices before item acceptance. **Incoming transfer requests** loads exact
+metadata, including the complete sender fingerprint, content hash, decimal
+byte count, receiving folder, conflict policy and preservation choices. A
+separate native confirmation reviews the exact ID before approving or
+declining it; changed/expired requests fail closed. Approval permits this
+item, not trust or confirmed delivery. Replace policy is explicitly flagged.
+Turning off default approval is confirmed because pending permitted transfers
+from devices inheriting that policy may then continue automatically. The feature does not open,
+execute or read incoming payloads.
+
+**Hide inbox record** is available for exact completed-transfer IDs with
+verified content digests. It uses a native confirmation showing the item,
+sender, size, path and digest, and rechecks the exact record before hiding
+it. It never deletes the bytes or completed-transfer receipt and never
+uses a filesystem deletion fallback. If the daemon cannot confirm the
+dismissal, reload the inbox before retrying.
+
+With an eligible managed-inbox item selected, choose a trusted destination
+and use **Forward to …**. The native review binds the exact record digest and
+complete destination fingerprint, then queues a verified copy without
+moving or deleting the original. External receiving folders require a new
+explicit file selection. Native forwarding supports files up to 512 MiB
+and text/URL/clipboard items up to 1 MiB; the existing native kind is
+preserved. A queue receipt does not confirm delivery. If unconfirmed, check
+the queue before retrying; no arbitrary-path fallback is used.
+
+**Per-device incoming approval policies** loads the exact current policy
+revision, device fingerprint and effective behavior. Inherit follows the
+receiving default; Manual requires review; Automatic permits trusted items
+without separate approval, subject to existing content permissions. A native
+confirmation reviews the old/new mode and effective behavior; a changed
+revision or recipient fails closed. The new receipt must confirm the exact
+device and selected mode. This does not change trust or receiving folders.

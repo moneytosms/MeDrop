@@ -83,8 +83,21 @@ func OfferClipboardFileRef(ctx context.Context, state, peer string, ref Clipboar
 // This opt-in is additive: a text offer can still be returned and consumed.
 // No data is written to the OS clipboard or to a file.
 func PullClipboardAllowFileRef(ctx context.Context, state, peer string) (ClipboardFileRefPull, error) {
+	return pullClipboardAllowFileRef(ctx, state, map[string]any{"peer": peer, "accept_file_ref": true})
+}
+
+// PullClipboardAllowFileRefForPin binds the current additive file-reference
+// or text pull to the exact identity reviewed by the terminal user.
+func PullClipboardAllowFileRefForPin(ctx context.Context, state, peer, pin string) (ClipboardFileRefPull, error) {
+	raw, e := hex.DecodeString(pin)
+	if peer == "" || e != nil || len(raw) != 32 {
+		return ClipboardFileRefPull{}, errors.New("invalid reviewed paired identity")
+	}
+	return pullClipboardAllowFileRef(ctx, state, map[string]any{"peer": peer, "target_fingerprint": pin, "accept_file_ref": true})
+}
+func pullClipboardAllowFileRef(ctx context.Context, state string, payload map[string]any) (ClipboardFileRefPull, error) {
 	var out ClipboardFileRefPull
-	raw, err := callWithReplyLimit(ctx, state, "POST", "clipboard/pull", map[string]any{"peer": peer, "accept_file_ref": true}, clipboard.MaxTextBytes*6+1024)
+	raw, err := callWithReplyLimit(ctx, state, "POST", "clipboard/pull", payload, clipboard.MaxTextBytes*6+1024)
 	if err != nil {
 		return out, err
 	}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"flag"
 	"log"
@@ -16,17 +17,22 @@ var assets embed.FS
 func main() {
 	state := flag.String("state", defaultState(), "daemon state directory")
 	quick := flag.Bool("quick-share", false, "open a compact window with the device filter focused")
+	selection := flag.Bool("share-selection", false, "open a local file/folder draft from positional paths after --; never sends automatically")
 	daemon := flag.String("daemon", "", "absolute path to an explicitly trusted standalone daemon; never auto-starts")
 	flag.Parse()
-	app := &App{state: *state, quick: *quick, daemon: *daemon}
+	paths, err := parseShareSelection(*selection, flag.Args())
+	if err != nil {
+		log.Fatal(err)
+	}
+	app := &App{state: *state, quick: *quick || *selection, daemon: *daemon, startupPaths: paths}
 	width, height := 980, 700
-	if *quick {
+	if app.quick {
 		width, height = 650, 560
 	}
 	if err := wails.Run(&options.App{
 		Title: "Device Share", Width: width, Height: height, MinWidth: 620, MinHeight: 490,
 		AssetServer: &assetserver.Options{Assets: assets},
-		OnStartup:   app.startup, Bind: []interface{}{app},
+		OnStartup:   app.startup, OnShutdown: func(_ context.Context) { app.stopNativeQR() }, Bind: []interface{}{app},
 		DragAndDrop: &options.DragAndDrop{EnableFileDrop: true, DisableWebViewDrop: true},
 	}); err != nil {
 		log.Fatal(err)

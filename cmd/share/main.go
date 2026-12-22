@@ -68,6 +68,9 @@ func run(ctx context.Context, args []string) error {
 		}
 	}
 	if a[0] == "receive" {
+		if len(a) >= 2 && a[1] == "incoming" {
+			return runIncoming(ctx, *state, *machine, term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd()), a[2:], os.Stdin, os.Stdout, confirmIncoming)
+		}
 		if len(a) == 2 && (a[1] == "--help" || a[1] == "-h") {
 			_, err := fmt.Fprintln(os.Stdout, receiveUsage)
 			return err
@@ -117,6 +120,20 @@ func run(ctx context.Context, args []string) error {
 		}
 		return doctor(ctx, *state, os.Stdout)
 	case "discover":
+		if len(a) == 2 && a[1] == "--managed" {
+			raw, err := client.Call(ctx, *state, "GET", "discovery", nil)
+			if err != nil {
+				return errors.New("managed discovery status unavailable")
+			}
+			if !*machine {
+				fmt.Fprintln(os.Stderr, "Unverified candidates only. Compare full fingerprints before pairing.")
+			}
+			_, err = fmt.Fprintln(os.Stdout, string(raw))
+			return err
+		}
+		if len(a) != 1 {
+			return errors.New("usage: discover [--managed]")
+		}
 		if len(a) != 1 {
 			return errors.New("usage: discover")
 		}
@@ -163,6 +180,16 @@ func run(ctx context.Context, args []string) error {
 			p = map[string]string{"id": a[2], "action": a[1]}
 		}
 	case "inbox":
+		if len(a) == 2 && (a[1] == "--help" || a[1] == "-h" || a[1] == "help") {
+			_, err := fmt.Fprintln(os.Stdout, inboxUsage)
+			return err
+		}
+		if len(a) >= 2 && a[1] == "dismiss" {
+			return dismissInbox(ctx, *state, a[2:], *machine, os.Stdout)
+		}
+		if len(a) >= 2 && a[1] == "forward" {
+			return forwardInbox(ctx, *state, a[2:], *machine, os.Stdout)
+		}
 		if len(a) == 3 && a[1] == "read" {
 			return readInboxText(ctx, *state, a[2], *machine, os.Stdout)
 		}
@@ -170,7 +197,7 @@ func run(ctx context.Context, args []string) error {
 			return saveInbox(ctx, *state, a[2], a[3], *machine, os.Stdout)
 		}
 		if len(a) != 1 {
-			return errors.New("usage: inbox [read TRANSFER_KEY | save TRANSFER_KEY DESTINATION]")
+			return errors.New(inboxUsage)
 		}
 	case "devices":
 		if len(a) != 1 {
@@ -271,6 +298,7 @@ func run(ctx context.Context, args []string) error {
 			tune.addFlags(opts)
 			opts.StringVar(&reviewCreate, "review-create", "", "check one root-level name without sending a file")
 			opts.StringVar(&applyCreate, "apply-create", "", "review and explicitly create one new file on a paired Linux recipient")
+			opts.String("create-as", "", "explicit new destination basename for --review-create or --apply-create; never replaces")
 			opts.BoolVar(&applyBatch, "apply-create-batch", false, "review and explicitly create 2 to 8 new files on a paired Linux recipient")
 			opts.Func("create-file", "root-level file for --apply-create-batch (repeatable)", func(name string) error {
 				if len(createFiles) >= client.MaxReviewedCreateBatchItems {

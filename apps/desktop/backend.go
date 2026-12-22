@@ -55,11 +55,14 @@ type App struct {
 	pngSaveMu       sync.Mutex
 	pngOfferMu      sync.Mutex
 	pairImageMu     sync.Mutex
+	nativeQRMu      sync.Mutex
+	nativeQR        *nativeQRLease
 	historyMu       sync.Mutex
 	historySequence uint64
 	historyEntryIDs map[string]string
-	clip            clipboardSession
+	clip            draftSourceSession
 	quick           bool
+	startupPaths    []string
 	state           string
 	home            string
 	ctx             context.Context
@@ -94,9 +97,10 @@ func (e *daemonHTTPError) Error() string {
 }
 
 type requestOptions struct {
-	timeout    time.Duration
-	accept     map[int]bool
-	replyLimit int
+	timeout      time.Duration
+	accept       map[int]bool
+	replyLimit   int
+	expectStatus int
 }
 
 // errorDetail keeps a bounded, single-line literal summary of a local daemon error.
@@ -206,6 +210,9 @@ func (a *App) call(ctx context.Context, method, route string, payload any, resul
 	}
 	defer resp.Body.Close()
 	accepted := resp.StatusCode >= 200 && resp.StatusCode < 300 || opts.accept != nil && opts.accept[resp.StatusCode]
+	if opts.expectStatus != 0 {
+		accepted = resp.StatusCode == opts.expectStatus
+	}
 	if !accepted {
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return &daemonHTTPError{Status: resp.StatusCode, Detail: errorDetail(raw)}
@@ -281,75 +288,6 @@ func (a *App) SendClipboard(peer, pin, message string) error {
 		return errors.New("choose a device and enter clipboard text")
 	}
 	return a.enqueue(peer, pin, nil, message, "clipboard")
-}
-
-// clipboardSession holds only in-memory hashes, never clipboard history.
-type clipboardSession struct {
-	mu        sync.Mutex
-	peer, pin string
-	recent    [16][32]byte
-	next      int
-}
-
-func (c *clipboardSession) remember(text string) bool {
-	hash := sha256.Sum256([]byte(text))
-	for _, old := range c.recent {
-		if old == hash {
-			return false
-		}
-	}
-	c.recent[c.next] = hash
-	c.next = (c.next + 1) % len(c.recent)
-	return true
-}
-
-func (c *clipboardSession) start(peer, pin, baseline string) error {
-	if peer == "" || len(pin) != 64 {
-		return errors.New("select a trusted device")
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.peer, c.pin = peer, pin
-	c.recent = [16][32]byte{}
-	c.next = 0
-	c.remember(baseline)
-	return nil
-}
-
-func (a *App) StopClipboardForwarding() {
-	c := &a.clip
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.peer, c.pin = "", ""
-	c.recent = [16][32]byte{}
-	c.next = 0
-}
-
-func forwardableClipboard(text string) bool {
-	if len(text) == 0 || len(text) > 4096 || !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
-		return false
-	}
-	upper := strings.ToUpper(text)
-	return !(strings.Contains(upper, "-----BEGIN ") && strings.Contains(upper, "PRIVATE KEY-----"))
-}
-
-func (a *App) forwardClipboard(read func() (string, error)) error {
-	c := &a.clip
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.peer == "" {
-		return nil
-	}
-	text, err := read()
-	if err != nil {
-		return err
-	}
-	if !forwardableClipboard(text) || !c.remember(text) {
-		return nil
-	}
-	return a.request(context.Background(), http.MethodPost, "send", map[string]string{
-		"peer": c.peer, "target_fingerprint": c.pin, "kind": "clipboard", "text": text,
-	}, nil)
 }
 
 func (a *App) enqueue(peer, pin string, paths []string, message, kind string) error {
@@ -518,6 +456,50 @@ func (a *App) QueueAction(id, action string) error {
 }
 
 func (a *App) QuickShare() bool { return a.quick }
+
+// InitialShareSelection contains paths explicitly handed to this instance by
+// the OS launcher. Exposing them to the draft does not inspect file contents,
+// start a daemon, select a recipient, or enqueue anything.
+func (a *App) InitialShareSelection() []string { return append([]string{}, a.startupPaths...) }
+
+func parseShareSelection(enabled bool, args []string) ([]string, error) {
+	if !enabled {
+		if len(args) > 0 {
+			return nil, errors.New("unexpected paths; use --share-selection -- followed by local paths")
+		}
+		return nil, nil
+	}
+	if len(args) < 1 || len(args) > 256 {
+		return nil, errors.New("choose between 1 and 256 local files or folders")
+	}
+	var total int
+	paths := make([]string, 0, len(args))
+	seen := map[string]bool{}
+	for _, raw := range args {
+		total += len(raw)
+		if len(raw) > 4096 || total > 65536 || !utf8.ValidString(raw) || strings.IndexFunc(raw, unicode.IsControl) >= 0 ||
+			!filepath.IsAbs(raw) || strings.HasPrefix(raw, "//") || strings.HasPrefix(raw, `\`) {
+			return nil, errors.New("choose bounded absolute local paths, not network or device paths")
+		}
+		path := filepath.Clean(raw)
+		if filepath.Dir(path) == path {
+			return nil, errors.New("choose a file or folder rather than a volume root")
+		}
+		if runtime.GOOS == "windows" && strings.Contains(strings.TrimPrefix(path, filepath.VolumeName(path)), ":") {
+			return nil, errors.New("choose ordinary files or folders, not alternate streams")
+		}
+		if seen[path] {
+			continue
+		}
+		info, err := os.Lstat(path)
+		if err != nil || (!info.Mode().IsRegular() && !info.IsDir()) || info.Mode()&os.ModeSymlink != 0 {
+			return nil, errors.New("the selected item is missing or is not a regular file or folder")
+		}
+		seen[path] = true
+		paths = append(paths, path)
+	}
+	return paths, nil
+}
 
 func (a *App) CanStartDaemon() bool { return a.state != "" && filepath.IsAbs(a.daemon) }
 func (a *App) StartLocalDaemon() error {
@@ -865,6 +847,7 @@ type ReceivingConfig struct {
 	DefaultDir          string `json:"default_dir"`
 	PreserveTimes       bool   `json:"preserve_times"`
 	PreservePermissions bool   `json:"preserve_permissions"`
+	RequireApproval     *bool  `json:"require_approval,omitempty"`
 }
 
 type PeerReceivingConfig struct {
@@ -968,7 +951,7 @@ func validateReceivingPatch(raw json.RawMessage) (int, error) {
 			if s != "" && !validLocalPath(s, 4096) {
 				return 0, errors.New("default_dir must be an absolute folder path without control characters, or empty")
 			}
-		case "preserve_times", "preserve_permissions":
+		case "preserve_times", "preserve_permissions", "require_approval":
 			if _, ok := decodeBoolValue(val); !ok {
 				return 0, fmt.Errorf("%s must be true or false", key)
 			}
@@ -1740,4 +1723,261 @@ func (a *App) choosePairingImage(ctx context.Context, choose func() (string, err
 	draw.Draw(pixels, pixels.Bounds(), image.White, image.Point{}, draw.Src)
 	draw.Draw(pixels, pixels.Bounds(), decoded, decoded.Bounds().Min, draw.Over)
 	return &PairingImage{Width: cfg.Width, Height: cfg.Height, RGBA: base64.StdEncoding.EncodeToString(pixels.Pix)}, nil
+}
+
+// A reserved scan is local, short-lived, one-use and bound to the exact token.
+// Only the native-confirmed run can start the scanner; cancellation never
+// acts on a subsequent reservation.
+type nativeQRLease struct {
+	token   string
+	ctx     context.Context
+	cancel  context.CancelFunc
+	started bool
+}
+
+func (a *App) reserveNativeQR(parent context.Context) (string, error) {
+	a.nativeQRMu.Lock()
+	defer a.nativeQRMu.Unlock()
+	if old := a.nativeQR; old != nil {
+		if old.started || old.ctx.Err() == nil {
+			return "", errors.New("a native pairing scan is already open")
+		}
+		old.cancel()
+	}
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", errors.New("could not reserve native camera")
+	}
+	ctx, cancel := context.WithTimeout(parent, 60*time.Second)
+	if ctx.Err() != nil {
+		cancel()
+		return "", errors.New("native camera cancelled")
+	}
+	token := hex.EncodeToString(b[:])
+	a.nativeQR = &nativeQRLease{token: token, ctx: ctx, cancel: cancel}
+	return token, nil
+}
+func (a *App) cancelNativeQR(token string) {
+	a.nativeQRMu.Lock()
+	defer a.nativeQRMu.Unlock()
+	if current := a.nativeQR; current != nil && current.token == token {
+		current.cancel()
+		if !current.started {
+			a.nativeQR = nil
+		}
+	}
+}
+func (a *App) stopNativeQR() {
+	a.nativeQRMu.Lock()
+	defer a.nativeQRMu.Unlock()
+	if current := a.nativeQR; current != nil {
+		current.cancel()
+		if !current.started {
+			a.nativeQR = nil
+		}
+	}
+}
+func (a *App) runNativeQR(token string, confirm func() (bool, error), scan func(context.Context) (string, error)) (string, error) {
+	a.nativeQRMu.Lock()
+	current := a.nativeQR
+	if current == nil || current.token != token || current.started || current.ctx.Err() != nil {
+		a.nativeQRMu.Unlock()
+		return "", errors.New("native camera reservation expired or closed")
+	}
+	current.started = true
+	a.nativeQRMu.Unlock()
+	defer func() {
+		current.cancel()
+		a.nativeQRMu.Lock()
+		if a.nativeQR == current {
+			a.nativeQR = nil
+		}
+		a.nativeQRMu.Unlock()
+	}()
+	ok, err := confirm()
+	if err != nil {
+		return "", errors.New("could not request native camera permission")
+	}
+	if !ok {
+		return "", nil
+	}
+	if current.ctx.Err() != nil {
+		return "", errors.New("native camera cancelled")
+	}
+	raw, err := scan(current.ctx)
+	if current.ctx.Err() != nil {
+		return "", errors.New("native camera cancelled or timed out")
+	}
+	if err != nil {
+		return "", errors.New("native camera unavailable or scan failed; use a PNG or text")
+	}
+	if !validNativeQR(raw) {
+		return "", errors.New("no supported pairing card scanned; use a PNG or text")
+	}
+	return raw, nil
+}
+func validNativeQR(raw string) bool {
+	return len(raw) <= 1024 && strings.HasPrefix(raw, "deviceshare://pair?") && utf8.ValidString(raw) && strings.IndexFunc(raw, func(r rune) bool { return unicode.IsControl(r) }) == -1
+}
+
+var desktopDismissKey = regexp.MustCompile(`^[a-f0-9]{64}-[a-f0-9]{64}-(0|[1-9][0-9]{0,3})$`)
+var desktopDismissDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)
+
+type desktopDismissItem struct {
+	Key      string `json:"transfer_key"`
+	Digest   string `json:"digest"`
+	Name     string `json:"name"`
+	Path     string `json:"path"`
+	Kind     string `json:"kind"`
+	Size     int64  `json:"size"`
+	Sender   string `json:"sender"`
+	Received string `json:"received"`
+}
+
+func (a *App) dismissInboxRecord(ctx context.Context, key, digest string, confirm func(desktopDismissItem) (bool, error)) (bool, error) {
+	if !desktopDismissKey.MatchString(key) || !desktopDismissDigest.MatchString(digest) {
+		return false, errors.New("select an exact inbox record")
+	}
+	if !a.approvalMu.TryLock() {
+		return false, errors.New("another item is being reviewed")
+	}
+	defer a.approvalMu.Unlock()
+	find := func() (desktopDismissItem, error) { return a.findDesktopInboxRecord(ctx, key, digest) }
+	before, err := find()
+	if err != nil {
+		return false, err
+	}
+	ok, err := confirm(before)
+	if err != nil {
+		return false, errors.New("could not confirm inbox dismissal")
+	}
+	if !ok {
+		return false, nil
+	}
+	after, err := find()
+	if err != nil || after != before || ctx.Err() != nil {
+		return false, errors.New("inbox record changed; reload")
+	}
+	var raw json.RawMessage
+	err = a.call(ctx, http.MethodPost, "inbox/dismiss", map[string]string{"transfer_key": key, "expected_digest": digest}, &raw, requestOptions{replyLimit: 4096})
+	var compact bytes.Buffer
+	if err != nil || json.Compact(&compact, raw) != nil || compact.String() != `{"dismissed":true}` {
+		return false, errors.New("inbox dismissal unconfirmed; reload before retrying")
+	}
+	return true, nil
+}
+
+func (a *App) findDesktopInboxRecord(ctx context.Context, key, digest string) (desktopDismissItem, error) {
+	var rows []desktopDismissItem
+	if err := a.call(ctx, http.MethodGet, "inbox", nil, &rows, requestOptions{replyLimit: 2 << 20}); err != nil {
+		return desktopDismissItem{}, errors.New("inbox unavailable; reload before reviewing")
+	}
+	var found *desktopDismissItem
+	for _, row := range rows {
+		if row.Key != key {
+			continue
+		}
+		if found != nil || row.Digest != digest || row.Size < 0 || row.Name == "" || len(row.Name) > 4096 || len(row.Path) > 4096 || len(row.Sender) > 256 || len(row.Kind) > 64 || len(row.Received) > 128 {
+			return desktopDismissItem{}, errors.New("inbox record changed or is ambiguous; reload")
+		}
+		v := row
+		found = &v
+	}
+	if found == nil {
+		return desktopDismissItem{}, errors.New("inbox record is no longer available; reload")
+	}
+	return *found, nil
+}
+
+func forwardManagedItem(item desktopDismissItem) bool {
+	local := filepath.FromSlash(item.Path)
+	prefix := "inbox" + string(filepath.Separator)
+	if !strings.HasPrefix(local, prefix) || filepath.Clean(local) != local {
+		return false
+	}
+	rel := strings.TrimPrefix(local, prefix)
+	if rel == "." || !filepath.IsLocal(rel) {
+		return false
+	}
+	switch item.Kind {
+	case "file":
+		return item.Size >= 0 && item.Size <= 512<<20
+	case "text", "url", "clipboard":
+		return item.Size >= 0 && item.Size <= 1<<20
+	default:
+		return false
+	}
+}
+func (a *App) checkDesktopForwardPeer(ctx context.Context, name, pin string) error {
+	var peers []struct {
+		Name        string `json:"name"`
+		Fingerprint string `json:"fingerprint"`
+	}
+	if err := a.call(ctx, http.MethodGet, "peers", nil, &peers, requestOptions{replyLimit: 1 << 20}); err != nil {
+		return errors.New("trusted destination unavailable; select it again")
+	}
+	matches := 0
+	for _, p := range peers {
+		if p.Name == name {
+			if p.Fingerprint != pin {
+				return errors.New("trusted destination changed; select it again")
+			}
+			matches++
+		}
+	}
+	if matches != 1 {
+		return errors.New("trusted destination unavailable; select it again")
+	}
+	return nil
+}
+
+// Native forwarding is an exact managed-inbox record operation, never a
+// filesystem path or arbitrary send supplied by the WebView.
+func (a *App) forwardInboxRecord(ctx context.Context, key, digest, peer, pin string, confirm func(desktopDismissItem) (bool, error)) (string, error) {
+	if !desktopDismissKey.MatchString(key) || !desktopDismissDigest.MatchString(digest) || !desktopDismissDigest.MatchString(pin) || !validPeerName(peer) {
+		return "", errors.New("select an exact inbox record and trusted destination")
+	}
+	if !a.approvalMu.TryLock() {
+		return "", errors.New("another item is being reviewed")
+	}
+	defer a.approvalMu.Unlock()
+	find := func() (desktopDismissItem, error) {
+		item, err := a.findDesktopInboxRecord(ctx, key, digest)
+		if err != nil {
+			return desktopDismissItem{}, err
+		}
+		if !forwardManagedItem(item) {
+			return desktopDismissItem{}, errors.New("this item is not a supported managed-inbox source; choose a local file explicitly")
+		}
+		if err := a.checkDesktopForwardPeer(ctx, peer, pin); err != nil {
+			return desktopDismissItem{}, err
+		}
+		return item, nil
+	}
+	before, err := find()
+	if err != nil {
+		return "", err
+	}
+	ok, err := confirm(before)
+	if err != nil {
+		return "", errors.New("could not confirm inbox forward")
+	}
+	if !ok {
+		return "", nil
+	}
+	after, err := find()
+	if err != nil || after != before || ctx.Err() != nil {
+		return "", errors.New("inbox record or trusted destination changed; review again")
+	}
+	var raw json.RawMessage
+	err = a.call(ctx, http.MethodPost, "inbox/forward", map[string]string{"transfer_key": key, "expected_digest": digest, "peer": peer, "target_fingerprint": pin}, &raw, requestOptions{timeout: 30 * time.Second, replyLimit: 4096, expectStatus: http.StatusAccepted})
+	var receipt struct {
+		ID string `json:"transfer_id"`
+	}
+	var compact bytes.Buffer
+	if err != nil || json.Unmarshal(raw, &receipt) != nil || !desktopDismissDigest.MatchString(receipt.ID) || json.Compact(&compact, raw) != nil ||
+		compact.String() != fmt.Sprintf(`{"transfer_id":"%s"}`, receipt.ID) {
+		return "", errors.New("inbox forward unconfirmed; check the queue before retrying")
+	}
+	return receipt.ID, nil
 }
