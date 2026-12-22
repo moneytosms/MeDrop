@@ -3,7 +3,6 @@ package tui
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -21,14 +20,17 @@ const fileApprovalMax int64 = 512 << 20
 type fileApproval struct {
 	phase, path, noticeText string
 	notice                  client.ClipboardRequestNotice
-	info                    os.FileInfo
+	info                    *client.ReviewedClipboardRequestFile
 	page                    int
+	prepareCancel           context.CancelFunc
 }
 type fileApprovalReply struct {
-	id      int
-	initial bool
-	notice  client.ClipboardRequestNotice
-	text    string
+	id        int
+	initial   bool
+	notice    client.ClipboardRequestNotice
+	text      string
+	prepared  *client.ReviewedClipboardRequestFile
+	selection bool
 }
 
 func reviewableFileNotice(n client.ClipboardRequestNotice, now time.Time) bool {
@@ -63,6 +65,16 @@ func (m screen) openFileApproval() (screen, tea.Cmd) {
 
 func (m screen) onFileApproval(r fileApprovalReply) screen {
 	if m.mode != fileApprovalMode || m.request != r.id {
+		return m
+	}
+	if r.selection && m.fileApproval.phase == "preparing" {
+		a := &m.fileApproval
+		a.prepareCancel = nil
+		if r.prepared == nil || !reviewableFileNotice(a.notice, time.Now()) {
+			a.phase, a.noticeText = "path", "Could not review current local file. Choose it again."
+			return m
+		}
+		a.info, a.phase, a.noticeText, a.page = r.prepared, "confirm", "", 0
 		return m
 	}
 	if r.initial && m.fileApproval.phase == "loading" && r.text == "" && reviewableFileNotice(r.notice, time.Now()) {
@@ -104,12 +116,19 @@ func (m screen) sendApprovedFile() (screen, tea.Cmd) {
 func (m screen) fileApprovalKey(k tea.KeyMsg) (screen, tea.Cmd) {
 	a := &m.fileApproval
 	if k.Type == tea.KeyCtrlC {
+		if a.prepareCancel != nil {
+			a.prepareCancel()
+		}
 		return m, tea.Quit
 	}
-	if a.phase == "working" {
+	if a.phase == "working" || k.Alt {
 		return m, nil
 	}
 	if k.Type == tea.KeyEsc {
+		if a.prepareCancel != nil {
+			a.prepareCancel()
+		}
+		m.request++
 		m.fileApproval = fileApproval{}
 		return m.loadClipboardFileRequests()
 	}
@@ -138,14 +157,25 @@ func (m screen) fileApprovalKey(k tea.KeyMsg) (screen, tea.Cmd) {
 			if !filepath.IsAbs(a.path) || filepath.Clean(a.path) != a.path || filepath.Base(a.path) != a.notice.FileRef.Name {
 				return m, nil
 			}
-			info, err := os.Lstat(a.path)
-			if err != nil || !info.Mode().IsRegular() || info.Size() != a.notice.FileRef.SizeBytes || info.Size() > fileApprovalMax {
+			if k.Paste {
 				return m, nil
 			}
-			a.info, a.phase, a.noticeText, a.page = info, "confirm", "", 0
+			c, cancel := context.WithDeadline(m.ctx, a.notice.Expires)
+			path, notice := a.path, a.notice
+			m.request++
+			id := m.request
+			a.phase, a.prepareCancel, a.noticeText = "preparing", cancel, ""
+			return m, func() tea.Msg {
+				defer cancel()
+				info, err := client.PrepareClipboardRequestFile(c, notice, path)
+				if err != nil {
+					info = nil
+				}
+				return fileApprovalReply{id: id, selection: true, prepared: info}
+			}
 		}
 	case "confirm":
-		if k.Paste {
+		if k.Paste || m.width < 42 || m.height < 10 {
 			return m, nil
 		}
 		n := m.fileApprovalHeight()
@@ -185,6 +215,9 @@ func (m screen) fileApprovalDetails() []string {
 		"Expires: " + a.notice.Expires.UTC().Format(time.RFC3339),
 		"Local file: " + strconv.QuoteToASCII(a.path),
 	}
+	if a.info != nil {
+		lines = append(lines, "SHA256: "+a.info.Digest())
+	}
 	width := m.width
 	if width <= 0 {
 		width = 80
@@ -208,6 +241,8 @@ func (m screen) fileApprovalView() string {
 	switch a.phase {
 	case "loading":
 		line("Reading current request...")
+	case "preparing":
+		line("Reviewing selected file identity and digest...")
 	case "working":
 		line("Confirming queue result...")
 		return b.String()
