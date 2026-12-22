@@ -50,6 +50,7 @@ type screen struct {
 	clipboardPending   clipboardPendingState
 	compose            composeState
 	browserShare       browserShareDraft
+	sourceInbox        sourceInboxDraft
 	pairCard           pairCardDraft
 	fileApproval       fileApproval
 	fileDismiss        fileDismissState
@@ -204,6 +205,8 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onBrowserShareStarted(x)
 	case browserShareEnded:
 		return m.onBrowserShareEnded(x), nil
+	case sourceInboxReply:
+		return m.onSourceInbox(x), nil
 	case incomingReviewReply:
 		return m.onIncomingReview(x), nil
 	case fileDismissReply:
@@ -262,6 +265,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		if m.mode == browserShareMode && (m.width != x.Width || m.height != x.Height) {
 			m.browserShare.offset = 0
+		}
+		if m.mode == sourceInboxMode && (m.width != x.Width || m.height != x.Height) {
+			m.sourceInbox.offset = 0
 		}
 		if m.width != x.Width || m.height != x.Height {
 			m.incomingReview.page = 0
@@ -344,6 +350,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		if m.mode == browserShareMode {
 			return m.browserShareKey(x)
+		}
+		if m.mode == sourceInboxMode {
+			return m.sourceInboxKey(x)
 		}
 		if m.mode == pairCardMode {
 			return m.pairCardKey(x)
@@ -538,6 +547,10 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if !x.Paste && !x.Alt {
 				return m.openBrowserShare()
 			}
+		case "E":
+			if !x.Paste && !x.Alt {
+				return m.openSourceInbox()
+			}
 		case "M":
 			if !x.Paste && !x.Alt {
 				m.target = choice{}
@@ -722,6 +735,9 @@ func (m screen) fit(s string) string {
 func (m screen) View() string {
 	if m.mode == browserShareMode {
 		return m.browserShareView()
+	}
+	if m.mode == sourceInboxMode {
+		return m.sourceInboxView()
 	}
 	if m.mode == pairCardMode {
 		return m.pairCardView()
@@ -924,7 +940,7 @@ func (m screen) View() string {
 	line("p Devices  f Send  i Inbox  q Queue")
 	line("P Pair  T Trust  Q Queue actions  I Inbox details")
 	line("n Networks  S Settings  g Sync overview  s Status")
-	line("H Clipboard history  C Clipboard policy")
+	line("H Clipboard history  C Clipboard policy  E App inbox")
 	line("L Receive a clipboard offer  F File requests")
 	line("O Check a pending clipboard offer")
 	line("M Send text / clipboard")
