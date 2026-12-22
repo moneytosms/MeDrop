@@ -65,11 +65,8 @@ func TestBrowserUploadFeedbackKeepsUsedLinkClosed(t *testing.T) {
 func TestBrowserUploadFailureFeedbackDoesNotConsumeLink(t *testing.T) {
 	const host = "localhost"
 	const path = "/upload/fixture"
-	const deadline = "2026-12-22T00:17:32Z"
-	expires, err := time.Parse(time.RFC3339, deadline)
-	if err != nil {
-		t.Fatal(err)
-	}
+	expires := time.Now().UTC().Add(time.Minute).Truncate(time.Second)
+	deadline := expires.Format(time.RFC3339)
 
 	for _, tt := range []struct {
 		name        string

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"deviceshare/internal/core"
+	"deviceshare/internal/routepolicy"
 	"flag"
 	"fmt"
 	"os"
@@ -17,10 +18,18 @@ func main() {
 	state := flag.String("state", filepath.Join(cfg, "device-share"), "private state directory")
 	listen := flag.String("listen", "127.0.0.1:0", "explicit peer TCP bind address")
 	label := flag.String("name", name, "local display name")
+	discoveryInterface := flag.String("discovery-interface", "", "opt in to strict Linux IPv4 discovery on this exact private interface")
+	allow := flag.String("peer-allow-cidrs", "", "native outbound destination allowlist (comma-separated CIDRs; empty means unrestricted)")
+	block := flag.String("peer-block-cidrs", "", "native outbound destination blocklist (comma-separated CIDRs; wins over allow)")
 	flag.Parse()
+	policy, err := routepolicy.Parse(*allow, *block)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	if err := core.Run(ctx, *state, *listen, *label); err != nil {
+	if err := core.RunWithNetworkPolicy(ctx, *state, *listen, *label, *discoveryInterface, policy); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

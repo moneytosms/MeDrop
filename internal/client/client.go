@@ -25,6 +25,10 @@ func callWithReplyLimit(ctx context.Context, state, method, route string, payloa
 }
 
 func callWithReplyHeaders(ctx context.Context, state, method, route string, payload any, limit int, headers http.Header) (json.RawMessage, http.Header, int, error) {
+	return callWithReplyHeadersTimeout(ctx, state, method, route, payload, limit, headers, 15*time.Second)
+}
+
+func callWithReplyHeadersTimeout(ctx context.Context, state, method, route string, payload any, limit int, headers http.Header, timeout time.Duration) (json.RawMessage, http.Header, int, error) {
 	addr, err := os.ReadFile(filepath.Join(state, "control.addr"))
 	if err != nil {
 		return nil, nil, 0, fmt.Errorf("daemon address: %w", err)
@@ -60,7 +64,7 @@ func callWithReplyHeaders(ctx context.Context, state, method, route string, payl
 	if b != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	c := http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	c := http.Client{Timeout: timeout, Transport: &http.Transport{DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, err := c.Do(req)
 	if err != nil {
 		return nil, nil, 0, err

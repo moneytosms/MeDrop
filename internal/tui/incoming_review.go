@@ -20,6 +20,7 @@ type incomingReviewState struct {
 	index, page             int
 	policy, policyAvailable bool
 	target                  client.IncomingNotice
+	peer                    incomingPeerPolicyState
 }
 type incomingReviewReply struct {
 	id                      int
@@ -111,11 +112,11 @@ func (m screen) incomingReviewPages() ([][]string, bool) {
 	}
 	lines := incomingReviewLines(d.target, d.action)
 	if d.phase == "policy-review" {
-		lines = []string{"Review native receiving policy", fmt.Sprintf("Require approval now: %t", d.policy), fmt.Sprintf("Require approval after save: %t", !d.policy)}
+		lines = []string{"Review default native receiving policy", fmt.Sprintf("Require approval now: %t", d.policy), fmt.Sprintf("Require approval after save: %t", !d.policy)}
 		if d.policy {
-			lines = append(lines, "Turning approval off restores automatic acceptance for permitted trusted senders, including queued items.")
+			lines = append(lines, "Turning default approval off restores automatic acceptance for permitted inheriting trusted senders, including queued items. Device overrides still apply.")
 		} else {
-			lines = append(lines, "Each native incoming item requires a separate approval.")
+			lines = append(lines, "Each inheriting native incoming item requires a separate approval. Device overrides still apply.")
 		}
 		lines = append(lines, "All existing incoming approval notices and leases are invalidated.", "This does not change peer trust or separate sync/browser/clipboard-offer paths.")
 	}
@@ -161,6 +162,9 @@ func (m screen) submitIncomingReview() (screen, tea.Cmd) {
 }
 func (m screen) incomingReviewKey(k tea.KeyMsg) (screen, tea.Cmd) {
 	d := &m.incomingReview
+	if d.phase == "peer-policy" {
+		return m.incomingPeerPolicyKey(k)
+	}
 	if k.Paste || k.Alt {
 		return m, nil
 	}
@@ -195,6 +199,8 @@ func (m screen) incomingReviewKey(k tea.KeyMsg) (screen, tea.Cmd) {
 			d.index = min(d.index+1, max(0, len(d.rows)-1))
 		case "k", "up":
 			d.index = max(0, d.index-1)
+		case "p":
+			return m.openIncomingPeerPolicies()
 		case "t":
 			if d.policyAvailable {
 				d.phase = "policy-review"
@@ -249,6 +255,9 @@ func (m screen) incomingReviewKey(k tea.KeyMsg) (screen, tea.Cmd) {
 }
 func (m screen) incomingReviewView() string {
 	d := m.incomingReview
+	if d.phase == "peer-policy" {
+		return m.incomingPeerPolicyView()
+	}
 	var b strings.Builder
 	line := func(s string) { fmt.Fprintln(&b, m.fit(s)) }
 	line("Native incoming requests")
@@ -270,7 +279,7 @@ func (m screen) incomingReviewView() string {
 				policy = "automatic for permitted peers"
 			}
 		}
-		line("Policy: " + policy)
+		line("Default: " + policy)
 		if len(d.rows) == 0 {
 			line("No requests.")
 		}
@@ -289,8 +298,9 @@ func (m screen) incomingReviewView() string {
 		}
 		line("j/k Move  a Review approval")
 		line("d Review decline  r Refresh")
+		line("p Per-device policies")
 		if d.policyAvailable {
-			line("t Review policy change")
+			line("t Review default policy change")
 		}
 	case "review", "policy-review":
 		pages, ok := m.incomingReviewPages()

@@ -22,14 +22,30 @@ type networkDiscovery struct {
 func networks(ctx context.Context, state string, machine bool, args []string) error {
 	flags := flag.NewFlagSet("networks", flag.ContinueOnError)
 	browse := flags.Bool("discover", false, "explicitly browse the LAN for unverified device hints")
+	probe := flags.String("probe", "", "probe only this already paired device")
+	pin := flags.String("fingerprint", "", "exact full fingerprint of the selected paired device")
 	if err := flags.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			return nil
 		}
 		return err
 	}
-	if flags.NArg() != 0 {
-		return errors.New("usage: networks [--discover]")
+	if flags.NArg() != 0 || (*probe == "") != (*pin == "") || *browse && *probe != "" {
+		return errors.New("usage: networks [--discover] | networks --probe PEER --fingerprint FULL_PIN")
+	}
+	if *probe != "" {
+		observation, err := client.ProbePeerReachability(ctx, state, *probe, *pin)
+		if err != nil {
+			return err
+		}
+		if !machine {
+			fmt.Fprintln(os.Stderr, "Point-in-time authenticated observation; not trust or delivery. Offline means no permitted endpoint reached by this probe.")
+		}
+		enc := json.NewEncoder(os.Stdout)
+		if !machine {
+			enc.SetIndent("", "  ")
+		}
+		return enc.Encode(observation)
 	}
 	out := struct {
 		client.NetworkReport
