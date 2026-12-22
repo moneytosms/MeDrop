@@ -212,6 +212,10 @@ func (m screen) clipboardPolicyKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	switch key.String() {
+	case "e":
+		if !key.Alt && m.width >= 42 && m.height >= 10 {
+			return m.openClipboardFormats()
+		}
 	case "u":
 		if reviewableClipboardResume(m.clipboardPolicy.status) {
 			s := m.clipboardPolicy.status
@@ -350,6 +354,12 @@ func (m screen) clipboardPolicyView() string {
 	if size < len(rows) {
 		line("j/k Scroll  PgUp/PgDn")
 	}
-	line("r Refresh  esc Back")
+	if m.clipboardPolicy.busy {
+		line("esc Back")
+	} else if m.width >= 42 && m.height >= 10 {
+		line("e Edit formats/size  r Refresh  esc Back")
+	} else {
+		line("r Refresh  esc Back")
+	}
 	return b.String()
 }
