@@ -23,13 +23,14 @@ import (
 )
 
 type Session struct {
-	state     string
-	ctx       context.Context
-	cancel    context.CancelFunc
-	done      chan struct{}
-	err       error
-	richPull  sync.Mutex
-	richOffer sync.Mutex
+	state         string
+	ctx           context.Context
+	cancel        context.CancelFunc
+	done          chan struct{}
+	err           error
+	richPull      sync.Mutex
+	richOffer     sync.Mutex
+	historyAction sync.Mutex
 }
 
 func Start(state, listen, name string) *Session {
