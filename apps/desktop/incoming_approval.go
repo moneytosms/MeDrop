@@ -211,3 +211,98 @@ func sameDesktopIncoming(a, b desktopIncomingNotice) bool {
 	b.Expires = time.Time{}
 	return a == b
 }
+
+// Exact per-device approval policy. Keep required booleans nullable on the
+// wire so an omitted field cannot be mistaken for automatic acceptance.
+type DesktopIncomingPeerPolicy struct {
+	DisplayPeer     string `json:"display_peer,omitempty"`
+	Peer            string `json:"peer"`
+	Fingerprint     string `json:"fingerprint"`
+	Mode            string `json:"mode"`
+	RequireApproval *bool  `json:"require_approval"`
+}
+type DesktopIncomingPolicy struct {
+	Revision               string                      `json:"revision"`
+	DefaultRequireApproval *bool                       `json:"default_require_approval"`
+	Peers                  []DesktopIncomingPeerPolicy `json:"peers"`
+}
+
+func validApprovalMode(mode string) bool {
+	return mode == "inherit" || mode == "manual" || mode == "automatic"
+}
+func effectiveApproval(mode string, defaultValue bool) bool {
+	return mode == "manual" || mode == "inherit" && defaultValue
+}
+func (a *App) incomingPolicy(ctx context.Context) (DesktopIncomingPolicy, error) {
+	var p DesktopIncomingPolicy
+	if err := a.call(ctx, http.MethodGet, "incoming/policy", nil, &p, requestOptions{replyLimit: 1 << 20, expectStatus: http.StatusOK}); err != nil ||
+		!validIncomingHex(p.Revision) || p.DefaultRequireApproval == nil || p.Peers == nil || len(p.Peers) > 1024 {
+		return DesktopIncomingPolicy{}, errors.New("incoming approval policy unavailable; use a matching daemon")
+	}
+	seen := map[string]bool{}
+	for i, entry := range p.Peers {
+		if !validPeerName(entry.Peer) || seen[entry.Peer] || !validIncomingHex(entry.Fingerprint) || !validApprovalMode(entry.Mode) ||
+			entry.RequireApproval == nil || *entry.RequireApproval != effectiveApproval(entry.Mode, *p.DefaultRequireApproval) {
+			return DesktopIncomingPolicy{}, errors.New("invalid incoming approval policy response")
+		}
+		seen[entry.Peer] = true
+		p.Peers[i].DisplayPeer = strconv.QuoteToASCII(entry.Peer)
+	}
+	return p, nil
+}
+func (a *App) IncomingPolicy() (DesktopIncomingPolicy, error) {
+	return a.incomingPolicy(context.Background())
+}
+func policyModeText(v bool) string {
+	if v {
+		return "Manual approval required"
+	}
+	return "Automatic acceptance of permitted trusted items"
+}
+func (a *App) reviewIncomingPolicy(ctx context.Context, peer, pin, revision, expected, mode string, confirm func(bool, bool) (bool, error)) (bool, error) {
+	if !validPeerName(peer) || !validIncomingHex(pin) || !validIncomingHex(revision) || !validApprovalMode(expected) || !validApprovalMode(mode) || expected == mode {
+		return false, errors.New("select a changed policy for an exact trusted device")
+	}
+	if !a.approvalMu.TryLock() {
+		return false, errors.New("another item is being reviewed")
+	}
+	defer a.approvalMu.Unlock()
+	check := func() (bool, bool, error) {
+		p, err := a.incomingPolicy(ctx)
+		if err != nil || p.Revision != revision {
+			return false, false, errors.New("incoming policy changed; reload before reviewing")
+		}
+		for _, row := range p.Peers {
+			if row.Peer == peer && row.Fingerprint == pin && row.Mode == expected {
+				return *row.RequireApproval, effectiveApproval(mode, *p.DefaultRequireApproval), nil
+			}
+		}
+		return false, false, errors.New("trusted device or policy changed; reload")
+	}
+	old, newValue, err := check()
+	if err != nil {
+		return false, err
+	}
+	ok, err := confirm(old, newValue)
+	if err != nil {
+		return false, errors.New("could not confirm incoming approval policy")
+	}
+	if !ok {
+		return false, nil
+	}
+	oldNow, newNow, err := check()
+	if err != nil || oldNow != old || newNow != newValue || ctx.Err() != nil {
+		return false, errors.New("incoming policy changed; reload")
+	}
+	var receipt struct {
+		Revision string `json:"revision"`
+		DesktopIncomingPeerPolicy
+	}
+	fields := map[string]string{"peer": peer, "fingerprint": pin, "revision": revision, "expected_mode": expected, "mode": mode}
+	if err := a.call(ctx, http.MethodPost, "incoming/policy", fields, &receipt, requestOptions{replyLimit: 4096, expectStatus: http.StatusOK}); err != nil ||
+		receipt.Revision == revision || !validIncomingHex(receipt.Revision) || receipt.Peer != peer || receipt.Fingerprint != pin ||
+		receipt.Mode != mode || receipt.RequireApproval == nil || *receipt.RequireApproval != newValue {
+		return false, errors.New("incoming approval policy unconfirmed; reload before retrying")
+	}
+	return true, nil
+}

@@ -217,3 +217,19 @@ func (a *App) ScanNativePairingCamera(token string) (string, error) {
 		return answer == "Yes", err
 	}, runNativeCamera)
 }
+
+// ReviewPeerIncomingPolicy changes neither peer trust nor other receiving settings.
+func (a *App) ReviewPeerIncomingPolicy(peer, pin, revision, expected, mode string) (bool, error) {
+	return a.reviewIncomingPolicy(a.ctx, peer, pin, revision, expected, mode, func(old, newValue bool) (bool, error) {
+		warning := "Existing pending approvals may become invalid when policy changes."
+		if !newValue {
+			warning += " This device's queued, permitted items may proceed without review under the selected effective policy."
+		}
+		answer, err := runtime.MessageDialog(a.ctx, runtime.MessageDialogOptions{
+			Type: runtime.QuestionDialog, Title: "Change this device's incoming approval policy?",
+			Message: fmt.Sprintf("Device: %s\nFull fingerprint: %s\nCurrent mode: %s (%s)\nNew mode: %s (%s)\n\n%s", strconv.QuoteToASCII(peer), pin, expected, policyModeText(old), mode, policyModeText(newValue), warning),
+			Buttons: []string{"No", "Yes"}, DefaultButton: "No", CancelButton: "No",
+		})
+		return answer == "Yes", err
+	})
+}
