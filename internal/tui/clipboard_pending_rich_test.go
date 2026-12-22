@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -134,7 +135,7 @@ func TestCheckedRichTUIExactMetadataNoOverwriteAndStaleReceipt(t *testing.T) {
 			step(key(path, true))
 			step(enter)
 		}
-		if path != "" && !strings.Contains(strings.ReplaceAll(m.View(), "\n", ""), path) {
+		if path != "" && !strings.Contains(strings.ReplaceAll(m.View(), "\n", ""), strconv.QuoteToASCII(path)) {
 			t.Fatal("destination missing from review", m.View())
 		}
 		if step(key("y", true)) != nil {

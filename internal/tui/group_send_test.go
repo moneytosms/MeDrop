@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -81,7 +82,7 @@ func TestGroupSendReviewPagesExactPinsAndPartialReceipt(t *testing.T) {
 	step(key(source, true))
 	step(tea.KeyMsg{Type: tea.KeyEnter})
 	v := m.View()
-	if !strings.Contains(v, a) || !strings.Contains(v, b) || !strings.Contains(v, c) || !strings.Contains(v, source) || !strings.Contains(v, "not a frozen snapshot") || writes.Load() != 0 {
+	if !strings.Contains(v, a) || !strings.Contains(v, b) || !strings.Contains(v, c) || !strings.Contains(strings.ReplaceAll(v, "\n", ""), strconv.QuoteToASCII(source)) || !strings.Contains(v, "not a frozen snapshot") || writes.Load() != 0 {
 		t.Fatal("review missing identity or source", v)
 	}
 	if step(key("y", true)) != nil {

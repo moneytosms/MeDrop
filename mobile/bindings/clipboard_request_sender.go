@@ -120,8 +120,19 @@ func (s *Session) reviewedRequestSource(name string, size int64, source string) 
 	if len(parts) != 2 || !strings.HasPrefix(parts[0], "reference-") || len(parts[0]) != 46 || parts[1] != name {
 		return "", errSenderNotice
 	}
+	// The trusted private root may have an OS-owned ancestor alias (for
+	// example /var or an Android user-data alias). Reject a symlink at the
+	// outbox itself and any redirection below the canonical private root.
+	rootInfo, e := os.Lstat(root)
+	if e != nil || !rootInfo.IsDir() || rootInfo.Mode()&os.ModeSymlink != 0 {
+		return "", errSenderNotice
+	}
+	canonicalRoot, e := filepath.EvalSymlinks(root)
+	if e != nil {
+		return "", errSenderNotice
+	}
 	resolved, e := filepath.EvalSymlinks(path)
-	if e != nil || resolved != path {
+	if e != nil || resolved != filepath.Join(canonicalRoot, rel) {
 		return "", errSenderNotice
 	}
 	info, e := os.Lstat(path)

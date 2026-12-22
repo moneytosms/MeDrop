@@ -10,6 +10,12 @@ import (
 
 func TestAndroidSenderExactFileApproval(t *testing.T) {
 	root := t.TempDir()
+	// Exercise legitimate ancestor aliases even on hosts where TempDir is
+	// already canonical; Windows may not allow making symlinks in CI.
+	alias := filepath.Join(t.TempDir(), "private-root")
+	if os.Symlink(root, alias) == nil {
+		root = alias
+	}
 	left := Start(filepath.Join(root, "engine"), "127.0.0.1:0", "android")
 	defer left.Stop()
 	right := Start(t.TempDir(), "127.0.0.1:0", "desktop")
@@ -57,6 +63,12 @@ func TestAndroidSenderExactFileApproval(t *testing.T) {
 	}
 	if e = os.WriteFile(path, payload, 0600); e != nil {
 		t.Fatal(e)
+	}
+	redirect := filepath.Join(root, "outbox", "reference-11111111-1111-4111-8111-111111111111")
+	if e = os.Symlink(filepath.Dir(path), redirect); e == nil {
+		if _, e = left.PrepareFileRequest(n.ID, n.Peer, n.Fingerprint, n.FileRef.Name, n.FileRef.SizeBytes, filepath.Join(redirect, "report.pdf")); e == nil {
+			t.Fatal("redirected path beneath outbox accepted")
+		}
 	}
 	if _, e = left.PrepareFileRequest(n.ID, n.Peer, strings.Repeat("a", 64), n.FileRef.Name, n.FileRef.SizeBytes, path); e == nil {
 		t.Fatal("wrong pin approved")
