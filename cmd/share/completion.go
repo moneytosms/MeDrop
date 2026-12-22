@@ -72,13 +72,15 @@ func writeCompletion(out io.Writer, shell string) error {
         break ;;
       share) options='%s'; break ;;
       receive)
-        options='inbox read save accept pending decline accept-pending'
+        options='inbox read save accept pending decline accept-pending incoming'
         if (( COMP_CWORD > i+1 )); then
           options=
           if (( COMP_CWORD == i+3 )) && [[ "${COMP_WORDS[i+1]}" == accept ]]; then
             options='--save-png --copy'
           elif (( COMP_CWORD == i+3 )) && [[ "${COMP_WORDS[i+1]}" == accept-pending ]]; then
             options='--copy'
+          elif (( COMP_CWORD == i+2 )) && [[ "${COMP_WORDS[i+1]}" == incoming ]]; then
+            options='list approve decline'
           fi
         fi
         break ;;
@@ -115,7 +117,7 @@ complete -o bashdefault -o default -F _device_share_complete share
 `, commands, clipboardActions, clipboardAutoActions, clipboardRequestActions, clipboardFormats, privatePairingActions, browserShareFlags, watchActions, watchAddFlags, nativeSyncFlags, syncGrantFlags, trustActions)
 	case "zsh":
 		fmt.Fprintf(out, "#compdef share\n_arguments '1:command:(%s)' '*::argument:->arguments'\n", commands)
-		fmt.Fprintf(out, "if [[ $state == arguments ]]; then\n  case $words[1] in\n    daemon) compadd -- start stop status ;;\n    history) compadd -- list delete clear ;;\n    clip)\n      case $words[2] in\n        auto) compadd -- %s ;;\n        history) compadd -- list delete clear ;;\n        requests) (( CURRENT == 3 )) && compadd -- %s ;;\n        offer)\n          if (( CURRENT == 4 )); then compadd -- --format\n          elif (( CURRENT == 5 )) && [[ $words[4] == --format ]]; then compadd -- %s\n          fi ;;\n        pull) (( CURRENT == 4 )) && compadd -- --allow-file-ref --save-png ;;\n        *) (( CURRENT == 2 )) && compadd -- %s ;;\n      esac ;;\n    pair)\n      case $words[2]:$words[3] in\n        remote:) compadd -- %s ;;\n        remote:start|remote:redeem) compadd -- --allow-private ;;\n        :) compadd -- remote inspect ;;\n      esac ;;\n    share) compadd -- %s; _files ;;\n    receive)\n      if (( CURRENT == 2 )); then compadd -- inbox read save accept pending decline accept-pending\n      elif (( CURRENT == 4 )) && [[ $words[2] == accept ]]; then compadd -- --save-png --copy\n      elif (( CURRENT == 4 )) && [[ $words[2] == accept-pending ]]; then compadd -- --copy\n      fi ;;\n    transfers) compadd -- list cancel retry pause resume discard prioritize expire --peer --status ;;\n    config) if (( CURRENT == 2 )); then compadd -- show get set receive-folder; elif (( CURRENT == 4 )) && [[ $words[2] == receive-folder ]]; then compadd -- --set --clear; elif (( CURRENT == 5 )) && [[ $words[4] == --set ]]; then _directories; fi ;;\n    watch)\n      if (( CURRENT == 2 )); then\n        compadd -- %s\n      elif [[ $words[2] == add ]]; then\n        local n\n        local -i watch_flags=1\n        for ((n=3; n<CURRENT; n++)); do\n          case $words[n] in\n            --|-|[^-]*) watch_flags=0; break ;;\n          esac\n        done\n        (( watch_flags )) && compadd -- %s\n        _files\n      fi ;;\n    sync) compadd -- %s; _files ;;\n    sync-grants) compadd -- add revoke %s; _files ;;\n    trust) compadd -- %s ;;\n    *) _files ;;\n  esac\nfi\n", clipboardAutoActions, clipboardRequestActions, clipboardFormats, clipboardActions, privatePairingActions, browserShareFlags, watchActions, watchAddFlags, nativeSyncFlags, syncGrantFlags, trustActions)
+		fmt.Fprintf(out, "if [[ $state == arguments ]]; then\n  case $words[1] in\n    daemon) compadd -- start stop status ;;\n    history) compadd -- list delete clear ;;\n    clip)\n      case $words[2] in\n        auto) compadd -- %s ;;\n        history) compadd -- list delete clear ;;\n        requests) (( CURRENT == 3 )) && compadd -- %s ;;\n        offer)\n          if (( CURRENT == 4 )); then compadd -- --format\n          elif (( CURRENT == 5 )) && [[ $words[4] == --format ]]; then compadd -- %s\n          fi ;;\n        pull) (( CURRENT == 4 )) && compadd -- --allow-file-ref --save-png ;;\n        *) (( CURRENT == 2 )) && compadd -- %s ;;\n      esac ;;\n    pair)\n      case $words[2]:$words[3] in\n        remote:) compadd -- %s ;;\n        remote:start|remote:redeem) compadd -- --allow-private ;;\n        :) compadd -- remote inspect ;;\n      esac ;;\n    share) compadd -- %s; _files ;;\n    receive)\n      if (( CURRENT == 2 )); then compadd -- inbox read save accept pending decline accept-pending incoming\n      elif (( CURRENT == 4 )) && [[ $words[2] == accept ]]; then compadd -- --save-png --copy\n      elif (( CURRENT == 4 )) && [[ $words[2] == accept-pending ]]; then compadd -- --copy\n      elif (( CURRENT == 3 )) && [[ $words[2] == incoming ]]; then compadd -- list approve decline\n      fi ;;\n    transfers) compadd -- list cancel retry pause resume discard prioritize expire --peer --status ;;\n    config) if (( CURRENT == 2 )); then compadd -- show get set receive-folder; elif (( CURRENT == 4 )) && [[ $words[2] == receive-folder ]]; then compadd -- --set --clear; elif (( CURRENT == 5 )) && [[ $words[4] == --set ]]; then _directories; fi ;;\n    watch)\n      if (( CURRENT == 2 )); then\n        compadd -- %s\n      elif [[ $words[2] == add ]]; then\n        local n\n        local -i watch_flags=1\n        for ((n=3; n<CURRENT; n++)); do\n          case $words[n] in\n            --|-|[^-]*) watch_flags=0; break ;;\n          esac\n        done\n        (( watch_flags )) && compadd -- %s\n        _files\n      fi ;;\n    sync) compadd -- %s; _files ;;\n    sync-grants) compadd -- add revoke %s; _files ;;\n    trust) compadd -- %s ;;\n    *) _files ;;\n  esac\nfi\n", clipboardAutoActions, clipboardRequestActions, clipboardFormats, clipboardActions, privatePairingActions, browserShareFlags, watchActions, watchAddFlags, nativeSyncFlags, syncGrantFlags, trustActions)
 	case "fish":
 		for _, c := range strings.Fields(commands) {
 			fmt.Fprintf(out, "complete -c share -n '__fish_use_subcommand' -a %s\n", c)
@@ -174,7 +176,8 @@ end`)
 		for _, flag := range strings.Fields(browserShareFlags) {
 			fmt.Fprintf(out, "complete -c share -n '__fish_seen_subcommand_from share' -l %s -r\n", strings.TrimPrefix(flag, "--"))
 		}
-		fmt.Fprintln(out, "complete -c share -n '__fish_seen_subcommand_from receive' -a 'inbox read save accept pending decline accept-pending'")
+		fmt.Fprintln(out, "complete -c share -n '__fish_seen_subcommand_from receive' -a 'inbox read save accept pending decline accept-pending incoming'")
+		fmt.Fprintln(out, "complete -c share -n '__fish_seen_subcommand_from receive; and __fish_seen_subcommand_from incoming' -a 'list approve decline'")
 		fmt.Fprintln(out, "complete -c share -n '__fish_seen_subcommand_from receive; and __fish_seen_subcommand_from accept accept-pending' -l copy")
 		fmt.Fprintln(out, "complete -c share -n '__fish_seen_subcommand_from receive; and __fish_seen_subcommand_from accept' -l save-png -r")
 		fmt.Fprintln(out, "complete -c share -n '__fish_seen_subcommand_from transfers' -a 'list cancel retry pause resume discard prioritize expire'")

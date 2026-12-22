@@ -131,6 +131,9 @@ type daemon struct {
 	active                  map[string]struct{}
 	jobCancels              map[string]context.CancelFunc
 	outbound                *transferProgress // One worker; belongs to the current job.
+
+	incomingApprovalGeneration uint64
+	incomingApprovals          map[string]incomingNotice
 }
 
 func fingerprint(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
@@ -504,6 +507,10 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		d.controlPeerBook(w, r)
 		return
 	}
+	if r.URL.Path == "/v1/incoming" || r.URL.Path == "/v1/incoming/decision" {
+		d.controlIncoming(w, r)
+		return
+	}
 	if r.URL.Path == "/v1/config" {
 		d.controlConfig(w, r)
 		return
@@ -641,6 +648,9 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 			return
 		}
 		d.invalidateClipboardAutoLocked(oldClipboard)
+		if r.URL.Path == "/v1/revoke" || !exists || !sameIncomingPermissions(old.Permissions, p.Permissions) {
+			d.invalidateIncomingApprovalsLocked()
+		}
 		d.clipboardFileRequestLocked(time.Now()) // Never revive a ticket after revocation or permission loss.
 		if r.URL.Path == "/v1/revoke" && exists {
 			if d.clipboardOffer != nil && d.clipboardOffer.pin == old.Fingerprint {
@@ -1148,6 +1158,9 @@ func sendFile(ctx context.Context, c *http.Client, p Peer, j Job, i int, x File,
 		return sendResult{}, e
 	}
 	head.Body.Close()
+	if head.StatusCode == http.StatusTooEarly {
+		return sendResult{}, errors.New("waiting for recipient approval")
+	}
 	if head.StatusCode != 200 {
 		return sendResult{}, fmt.Errorf("receiver status %d", head.StatusCode)
 	}
