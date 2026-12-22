@@ -9,6 +9,7 @@ pairing; WireGuard and other VPNs supply a route, not identity or permission.
 
 - [Product brief](SPEC.md) describes the intended product, not release status.
 - [Architecture](ARCHITECTURE.md) explains the shared engine and trust boundaries.
+- [Sixth candidate validation](docs/RC-STATUS.md) records exact source and tests; [V1 implementation map](docs/V1-IMPLEMENTATION-MAP.md) separates remaining engineering from device acceptance.
 - [Security](SECURITY.md) covers where not to expose the service.
 - [Benchmark protocol](BENCHMARKS.md) and [reference tools](docs/REFERENCES.md).
 - Run local checks with `./scripts/check.sh`. See the [evidence log](docs/TEST-EVIDENCE.md) for actually

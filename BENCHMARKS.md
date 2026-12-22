@@ -252,3 +252,20 @@ these small, uncontrolled samples cannot establish an optimization effect,
 regression, or comparable throughput. They remain loopback observations only.
 The optional 10,000-file scenario and physical network/device measurements
 still require execution.
+
+### Final sixth product-source repeat (Dec 22, exact `3ea2e9d`)
+
+Exact source `3ea2e9dbb3dd0085b3ceb50d015581781a84cb03` (tree
+`5cf57da05acd7bd487bea5a2119063609ee2776f`), Linux amd64, Go 1.26.12,
+built with `go build -buildvcs=false -trimpath ./cmd/shared`.
+Daemon SHA-256: `74f86af20650aa13c1ba4efd7f99366a1e5884fede5eedbe0a010684a0610275`.
+
+- [Three 4 MiB gated bulk trials with distinct 256-byte text recipients](benchmarks/queue-fairness-final-main3ea2e9.json):
+  all six independent hashes verified, and text arrived before gate release in
+  all three trials. Median observed arrival 678.86 ms, range 437.07–840.13 ms.
+- [16 × 4 KiB corpus](benchmarks/small-corpus-final-main3ea2e9.json):
+  every receipt independently verified; observed completion 1.159 s.
+
+These are small synthetic loopback observations with polling and the artificial
+gate, not physical throughput, p95, competitive results or the 10,000-file case.
+The later test-harness and documentation additions do not change product code.

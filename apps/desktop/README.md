@@ -66,8 +66,7 @@ Use **Pair** to enter a device's address and full certificate fingerprint
 manually, or paste the text from an existing pairing card and click **Preview
 pairing card**. The preview is untrusted. Compare the complete fingerprint on
 a separate trusted channel, check the confirmation, then save; perform the
-reverse pairing on the other device. QR image and camera inputs are also supported. This workflow does not
-implement one-time codes.
+reverse pairing on the other device. QR image and camera inputs are also supported. Separate local one-time offers and private pairing cards complement manual pairing without granting trust automatically.
 
 Select a trusted device to change what it may send you or to remove trust.
 Permission changes preserve the saved routes, and stale actions cannot act on
