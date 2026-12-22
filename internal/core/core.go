@@ -84,6 +84,7 @@ type FileResult struct {
 	StoredAs string `json:"stored_as,omitempty"`
 }
 type Item struct {
+	Dismissed   bool      `json:"dismissed,omitempty"` // Preserve completed-transfer receipts after hiding the inbox row.
 	TransferKey string    `json:"transfer_key"`
 	Digest      string    `json:"digest"`
 	Name        string    `json:"name"`
@@ -524,7 +525,15 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 	case "GET /v1/inbox":
 		d.mu.Lock()
 		defer d.mu.Unlock()
-		emit(w, append([]Item{}, d.data.Inbox...))
+		items := []Item{}
+		for _, item := range d.data.Inbox {
+			if !item.Dismissed {
+				items = append(items, item)
+			}
+		}
+		emit(w, items)
+	case "POST /v1/inbox/dismiss":
+		d.controlInboxDismiss(w, r)
 	case "GET /v1/queue":
 		d.mu.Lock()
 		rows := make([]queueEntry, 0, len(d.data.Queue))
