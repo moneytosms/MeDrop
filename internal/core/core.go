@@ -830,7 +830,8 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 	case "POST /v1/send":
 		var req struct {
 			Job
-			IncludeHidden bool `json:"include_hidden"`
+			IncludeHidden bool             `json:"include_hidden"`
+			GroupReview   *groupSendReview `json:"group_review,omitempty"`
 		}
 		if !decode(w, r, &req) {
 			return
@@ -840,9 +841,18 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 			http.Error(w, "invalid sources", 400)
 			return
 		}
+		if req.GroupReview != nil && (len(j.Paths) == 0 || j.Text != "" || req.IncludeHidden || !req.GroupReview.validFor(j.Peer, j.TargetFingerprint)) {
+			http.Error(w, "invalid reviewed group file send", 400)
+			return
+		}
 		d.mu.Lock()
 		paired, ok := d.data.Peers[j.Peer]
+		groupCurrent := d.groupSendMatchesLocked(req.GroupReview)
 		d.mu.Unlock()
+		if !groupCurrent {
+			http.Error(w, "reviewed group or member identity changed", 409)
+			return
+		}
 		if !ok {
 			http.Error(w, "unknown peer", 400)
 			return
@@ -936,6 +946,13 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		}
 		d.mu.Lock()
 		defer d.mu.Unlock()
+		// The source walk occurred outside d.mu. Revalidate before any queue
+		// mutation (including terminal-entry eviction) and never silently
+		// rebind an alias or accept an altered group.
+		if req.GroupReview != nil && (!d.groupSendMatchesLocked(req.GroupReview) || r.Context().Err() != nil) {
+			http.Error(w, "reviewed group or member identity changed", 409)
+			return
+		}
 		current, ok := d.data.Peers[j.Peer]
 		if len(d.data.Queue) >= 512 {
 			for i, v := range d.data.Queue {
