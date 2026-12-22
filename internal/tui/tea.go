@@ -55,6 +55,8 @@ type screen struct {
 	browserShare       browserShareDraft
 	sourceInbox        sourceInboxDraft
 	issuer             issuerDraft
+	peerBook           bookDraft
+	groupSend          groupSendDraft
 	pairCard           pairCardDraft
 	fileApproval       fileApproval
 	fileDismiss        fileDismissState
@@ -237,6 +239,10 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onIssuer(x)
 	case issuerExpired:
 		return m.onIssuerExpired(x), nil
+	case groupSendReply:
+		return m.onGroupSend(x), nil
+	case bookReply:
+		return m.onBook(x), nil
 	case incomingReviewReply:
 		return m.onIncomingReview(x), nil
 	case fileDismissReply:
@@ -306,6 +312,14 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.mode == clipboardFormatsMode && (m.width != x.Width || m.height != x.Height) {
 			m.clipboardFormats.offset = 0
+		}
+		if m.width != x.Width || m.height != x.Height {
+			if m.mode == groupSendMode {
+				m.groupSend.offset = 0
+			}
+			if m.mode == bookMode {
+				m.peerBook.offset = 0
+			}
 		}
 		if m.width != x.Width || m.height != x.Height {
 			m.incomingReview.page = 0
@@ -401,6 +415,12 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.mode == clipboardFormatsMode {
 			return m.clipboardFormatKey(x)
+		}
+		if m.mode == groupSendMode {
+			return m.groupSendKey(x)
+		}
+		if m.mode == bookMode {
+			return m.bookKey(x)
 		}
 		if m.mode == pairCardMode {
 			return m.pairCardKey(x)
@@ -612,6 +632,14 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if !x.Paste && !x.Alt {
 				return m.openIssuer()
 			}
+		case "V":
+			if !x.Paste && !x.Alt {
+				return m.openAdHocSend()
+			}
+		case "G":
+			if !x.Paste && !x.Alt {
+				return m.openBook()
+			}
 		case "M":
 			if !x.Paste && !x.Alt {
 				m.target = choice{}
@@ -808,6 +836,12 @@ func (m screen) View() string {
 	}
 	if m.mode == clipboardFormatsMode {
 		return m.clipboardFormatView()
+	}
+	if m.mode == groupSendMode {
+		return m.groupSendView()
+	}
+	if m.mode == bookMode {
+		return m.bookView()
 	}
 	if m.mode == pairCardMode {
 		return m.pairCardView()
@@ -1015,8 +1049,9 @@ func (m screen) View() string {
 	line("H Clipboard history  C Clipboard policy  E App inbox")
 	line("L Receive a clipboard offer  F File requests")
 	line("O Check a pending clipboard offer")
-	line("M Send text / clipboard")
+	line("M Send text / clipboard  V Send to selected devices")
 	line("K Inspect pairing card  Y Create private pairing offer")
+	line("G Favorites/groups")
 	line("J Recent transfers  X Browser share")
 	line("N Native incoming requests")
 	line("j/k Scroll  x Quit")
