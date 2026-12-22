@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/hex"
 	"errors"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -17,6 +18,7 @@ const maxPerPeerReceiving = 256
 // ReceivingSettings is the shared control API shape for receiver behaviour.
 type ReceivingSettings struct {
 	ConflictPolicy      string `json:"conflict_policy"`
+	RequireApproval     bool   `json:"require_approval"`
 	DefaultDir          string `json:"default_dir"`
 	PreserveTimes       bool   `json:"preserve_times"`
 	PreservePermissions bool   `json:"preserve_permissions"`
@@ -175,6 +177,7 @@ func validateReceivingDir(input, stateDir string) (string, error) {
 
 type configReceivingPatch struct {
 	ConflictPolicy      *string `json:"conflict_policy"`
+	RequireApproval     *bool   `json:"require_approval"`
 	DefaultDir          *string `json:"default_dir"`
 	PreserveTimes       *bool   `json:"preserve_times"`
 	PreservePermissions *bool   `json:"preserve_permissions"`
@@ -214,6 +217,9 @@ func (d *daemon) controlConfig(w http.ResponseWriter, r *http.Request) {
 			patch.Clipboard.apply(&next.Clipboard)
 		}
 		if patch.Receiving != nil {
+			if patch.Receiving.RequireApproval != nil {
+				next.Receiving.RequireApproval = *patch.Receiving.RequireApproval
+			}
 			if patch.Receiving.ConflictPolicy != nil {
 				if !validConflictPolicy(*patch.Receiving.ConflictPolicy) {
 					http.Error(w, "invalid conflict policy", http.StatusBadRequest)
@@ -301,6 +307,9 @@ func (d *daemon) controlConfig(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		d.invalidateClipboardAutoLocked(old.Clipboard)
+		if old.Receiving != next.Receiving || !maps.Equal(old.PerPeer, next.PerPeer) {
+			d.invalidateIncomingApprovalsLocked()
+		}
 		emit(w, next)
 	default:
 		w.Header().Set("Allow", "GET, POST")
