@@ -96,9 +96,10 @@ func (e *daemonHTTPError) Error() string {
 }
 
 type requestOptions struct {
-	timeout    time.Duration
-	accept     map[int]bool
-	replyLimit int
+	timeout      time.Duration
+	accept       map[int]bool
+	replyLimit   int
+	expectStatus int
 }
 
 // errorDetail keeps a bounded, single-line literal summary of a local daemon error.
@@ -208,6 +209,9 @@ func (a *App) call(ctx context.Context, method, route string, payload any, resul
 	}
 	defer resp.Body.Close()
 	accepted := resp.StatusCode >= 200 && resp.StatusCode < 300 || opts.accept != nil && opts.accept[resp.StatusCode]
+	if opts.expectStatus != 0 {
+		accepted = resp.StatusCode == opts.expectStatus
+	}
 	if !accepted {
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return &daemonHTTPError{Status: resp.StatusCode, Detail: errorDetail(raw)}
@@ -798,6 +802,7 @@ type ReceivingConfig struct {
 	DefaultDir          string `json:"default_dir"`
 	PreserveTimes       bool   `json:"preserve_times"`
 	PreservePermissions bool   `json:"preserve_permissions"`
+	RequireApproval     *bool  `json:"require_approval,omitempty"`
 }
 
 type PeerReceivingConfig struct {
@@ -901,7 +906,7 @@ func validateReceivingPatch(raw json.RawMessage) (int, error) {
 			if s != "" && !validLocalPath(s, 4096) {
 				return 0, errors.New("default_dir must be an absolute folder path without control characters, or empty")
 			}
-		case "preserve_times", "preserve_permissions":
+		case "preserve_times", "preserve_permissions", "require_approval":
 			if _, ok := decodeBoolValue(val); !ok {
 				return 0, fmt.Errorf("%s must be true or false", key)
 			}

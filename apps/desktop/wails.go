@@ -118,6 +118,21 @@ func (a *App) ChoosePairingPNG() (*PairingImage, error) {
 	})
 }
 
+// ReviewIncomingRequest accepts only an opaque exact ID and decision.
+func (a *App) ReviewIncomingRequest(id, action string) (bool, error) {
+	return a.decideDesktopIncoming(a.ctx, id, action, func(n desktopIncomingNotice) (bool, error) {
+		title := "Approve incoming item?"
+		if action == "decline" {
+			title = "Decline incoming item?"
+		}
+		answer, err := runtime.MessageDialog(a.ctx, runtime.MessageDialogOptions{
+			Type: runtime.QuestionDialog, Title: title, Message: n.confirmation(action),
+			Buttons: []string{"No", "Yes"}, DefaultButton: "No", CancelButton: "No",
+		})
+		return answer == "Yes", err
+	})
+}
+
 // Linux native camera is optional and never runs as a consequence of
 // discovery, a file import or a failed WebView camera request.
 func (a *App) NativePairingCameraAvailable() bool { return nativeQRAvailable() }

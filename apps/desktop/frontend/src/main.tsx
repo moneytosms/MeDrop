@@ -3,6 +3,7 @@ import {createRoot} from 'react-dom/client';
 import './style.css';
 import {ClipboardPNGReviewPanel,type PNGReviewAPI} from './clipboard-png-review';
 import {PairCamera} from './pair-camera';
+import {IncomingApprovalPanel,type IncomingAPI} from './incoming-approval';
 import {NativePairCamera} from './native-pair-camera';
 import {PairOffer, type PairingOffer} from './pair-offer';
 import {PrivatePair, type PrivatePairAPI} from './private-pair';
@@ -21,7 +22,7 @@ type OfferFormat = 'text'|'html'|'url';
 type ClipPreview = {format:OfferFormat,text:string};
 const offerFormatName:Record<OfferFormat,string> = {text:'Plain text',html:'HTML source',url:'HTTP(S) URL'};
 type Config = {
- receiving:{conflict_policy:string,default_dir:string,preserve_times:boolean,preserve_permissions:boolean};
+ receiving:{conflict_policy:string,default_dir:string,preserve_times:boolean,preserve_permissions:boolean,require_approval?:boolean};
  per_peer:Record<string,{receiving_dir:string}>;
 };
 type SyncGrant = {name:string,peer:string,root:string,fingerprint?:string,revision?:string};
@@ -35,7 +36,7 @@ type Diagnostics = {
  os:string,arch:string,status:DaemonStatus,peers:DiagnosticPeer[],optional_tools:Record<string,boolean>;
 };
 type AutostartStatus = {supported:boolean,installed:boolean,path:string,platform:string,message:string};
-type Backend = PrivatePairAPI & FileRequestAPI & PNGReviewAPI & {
+type Backend = PrivatePairAPI & FileRequestAPI & PNGReviewAPI & IncomingAPI & {
  ClipboardHistory():Promise<ClipboardHistoryView>;
  ClearClipboardHistory():Promise<ClipboardHistoryClear>;
  RemoveClipboardHistoryEntry(key:string):Promise<ClipboardHistoryRemoval>;
@@ -331,6 +332,7 @@ function ReceivingPanel(){
  const [defaultDir,setDefaultDir]=useState('');
  const [preserveTimes,setPreserveTimes]=useState(false);
  const [preservePermissions,setPreservePermissions]=useState(false);
+ const [requireApproval,setRequireApproval]=useState<boolean|undefined>(undefined);
  const [peerDirs,setPeerDirs]=useState<Record<string,string>>({});
  const [savedState,setSavedState]=useState('');
  const [busy,setBusy]=useState(false);
@@ -342,12 +344,13 @@ function ReceivingPanel(){
   setDefaultDir(cfg.receiving?.default_dir??'');
   setPreserveTimes(!!cfg.receiving?.preserve_times);
   setPreservePermissions(!!cfg.receiving?.preserve_permissions);
+  setRequireApproval(typeof cfg.receiving?.require_approval==='boolean'?cfg.receiving.require_approval:undefined);
   const dirs:Record<string,string>={};
   for(const [name,value] of Object.entries(cfg.per_peer??{}))dirs[name]=value?.receiving_dir??'';
   setPeerDirs(dirs);
   const r=cfg.receiving;
   const savedDirs=Object.entries(dirs).filter(([,value])=>value).map(([name,value])=>name+'='+value).join(', ')||'none';
-  setSavedState('Saved conflict policy: '+(r?.conflict_policy||'unknown')+' · Default receiving dir: '+(r?.default_dir||'not set')+' · Preserve times: '+(r?.preserve_times?'on':'off')+' · Preserve permissions: '+(r?.preserve_permissions?'on':'off')+' · Per-device receiving dirs: '+savedDirs);
+  setSavedState('Saved conflict policy: '+(r?.conflict_policy||'unknown')+' · Default receiving dir: '+(r?.default_dir||'not set')+' · Preserve times: '+(r?.preserve_times?'on':'off')+' · Preserve permissions: '+(r?.preserve_permissions?'on':'off')+' · Incoming approvals: '+(typeof r?.require_approval==='boolean'?(r.require_approval?'on':'off'):'unavailable')+' · Per-device receiving dirs: '+savedDirs);
  };
  const fetchState=useCallback(async()=>{
   try{
@@ -363,12 +366,15 @@ function ReceivingPanel(){
   setMessage('');
   if(!CONFLICT_POLICIES.includes(policy as (typeof CONFLICT_POLICIES)[number])){setError('Conflict policy must be one of reject, rename, skip, replace or compare.');return;}
   if(!validFolderInput(defaultDir)){setError(folderRule('Default receiving dir'));return;}
+  const approvalChanged=typeof requireApproval==='boolean'&&requireApproval!==config?.receiving?.require_approval;
+  if(approvalChanged&&!requireApproval&&!window.confirm('Turn off incoming approvals? Queued, permitted transfers from trusted devices may proceed without a separate review.'))return;
   setError('');
   setBusy(true);
   void (async()=>{
    try{
-    await bridge().UpdateConfig(JSON.stringify({receiving:{conflict_policy:policy,default_dir:defaultDir,preserve_times:preserveTimes,preserve_permissions:preservePermissions}}));
+    await bridge().UpdateConfig(JSON.stringify({receiving:{conflict_policy:policy,default_dir:defaultDir,preserve_times:preserveTimes,preserve_permissions:preservePermissions,...(approvalChanged?{require_approval:requireApproval}:{})}}));
     const cfg=await bridge().GetConfig();
+    if(approvalChanged&&cfg.receiving?.require_approval!==requireApproval)throw Error('Incoming approval setting was not confirmed. Reload settings and check before retrying.');
     applyConfig(cfg);
     setMessage('Receiving settings saved.');
    }catch(e){setError(errorText(e));}
@@ -407,6 +413,8 @@ function ReceivingPanel(){
     <label>Default receiving dir<input value={defaultDir} onChange={e=>setDefaultDir(e.target.value)} placeholder="/absolute/received" spellCheck={false}/></label>
     <label className="check-line"><input type="checkbox" checked={preserveTimes} onChange={e=>setPreserveTimes(e.target.checked)}/> Preserve modification times</label>
     <label className="check-line"><input type="checkbox" checked={preservePermissions} onChange={e=>setPreservePermissions(e.target.checked)}/> Preserve file permissions</label>
+    {typeof requireApproval==='boolean'&&<label className="check-line"><input type="checkbox" checked={requireApproval} onChange={e=>setRequireApproval(e.target.checked)}/> Require approval for incoming items from trusted devices</label>}
+    {typeof requireApproval!=='boolean'&&<p className="muted">Incoming approval mode is unavailable in this daemon version.</p>}
     <button type="submit" disabled={busy}>Save receiving settings</button>
    </form>
    <h3>Per-device receiving folder</h3>
@@ -782,6 +790,7 @@ function App(){
      <div className="section-title"><div><small className="eyebrow">04 · SETTINGS &amp; TOOLS</small><h2 id="settings">Sync, receiving and diagnostics</h2></div></div>
      <SyncPanel/>
      <ReceivingPanel/>
+     <IncomingApprovalPanel getAPI={bridge} offline={!!connectionError}/>
      <DiagnosticsPanel/>
      <NativePanel notifyEnabled={notifications} onNotifyChange={changeNotifications} nativeMessage={nativeMessage}/>
     </section>
