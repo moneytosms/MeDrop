@@ -166,6 +166,13 @@ func run(ctx context.Context, args []string) error {
 			p = map[string]string{"id": a[2], "action": a[1]}
 		}
 	case "inbox":
+		if len(a) == 2 && (a[1] == "--help" || a[1] == "-h" || a[1] == "help") {
+			_, err := fmt.Fprintln(os.Stdout, inboxUsage)
+			return err
+		}
+		if len(a) >= 2 && a[1] == "dismiss" {
+			return dismissInbox(ctx, *state, a[2:], *machine, os.Stdout)
+		}
 		if len(a) == 3 && a[1] == "read" {
 			return readInboxText(ctx, *state, a[2], *machine, os.Stdout)
 		}
@@ -173,7 +180,7 @@ func run(ctx context.Context, args []string) error {
 			return saveInbox(ctx, *state, a[2], a[3], *machine, os.Stdout)
 		}
 		if len(a) != 1 {
-			return errors.New("usage: inbox [read TRANSFER_KEY | save TRANSFER_KEY DESTINATION]")
+			return errors.New(inboxUsage)
 		}
 	case "devices":
 		if len(a) != 1 {
