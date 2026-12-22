@@ -28,3 +28,9 @@ java -Djava.awt.headless=true -cp "$d:$jar" dev.deviceshare.android.PairQrImageH
 # No private listener or trust state is used for the v3 decoder fixture.
 go run ./mobile/android/testdata/privateqr "$d"
 java -Djava.awt.headless=true -cp "$d:$jar" dev.deviceshare.android.PairQrImageHostTest "$d/private.png" "$d/private.txt"
+# Fixed synthetic symbols previously failed even with TRY_HARDER on this
+# exact ZXing version. Check the canonical URI through image and all Y strides.
+go run ./mobile/android/testdata/qrregression "$d"
+for image in "$d"/regression-*.png; do
+    java -Djava.awt.headless=true -cp "$d:$jar" dev.deviceshare.android.PairQrImageHostTest "$image" "${image%.png}.txt"
+done
