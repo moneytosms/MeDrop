@@ -51,8 +51,15 @@ jobs:
           cache-dependency-path: apps/desktop/frontend/package-lock.json
       - run: npm ci && npm run build
         working-directory: apps/desktop/frontend
-      - run: go test backend.go backend_test.go
+      - name: Portable desktop bridge and helper tests
         working-directory: apps/desktop
+        shell: bash
+        run: |
+          set -euo pipefail
+          listed=$(go list -buildvcs=false -f '{{range .GoFiles}}{{println .}}{{end}}{{range .TestGoFiles}}{{println .}}{{end}}' .)
+          mapfile -t files < <(printf '%s\n' "$listed" | grep -Ev '^(main|wails)\.go$')
+          test "${#files[@]}" -gt 0
+          go test -race "${files[@]}"
       - name: Cross-compile desktop (build only)
         run: GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -tags production .
         working-directory: apps/desktop
