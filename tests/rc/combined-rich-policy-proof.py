@@ -52,8 +52,20 @@ class Terminal:
         while time.monotonic()<end:self.pump(.08)
     def close(self):
         with contextlib.suppress(ProcessLookupError):os.kill(self.pid,signal.SIGTERM)
-        with contextlib.suppress(ChildProcessError):os.waitpid(self.pid,0)
-        os.close(self.fd)
+        # A wedged terminal must not hold the fixture or its temporary state.
+        try:
+            deadline=time.monotonic()+3
+            while time.monotonic()<deadline:
+                ended,_=os.waitpid(self.pid,os.WNOHANG)
+                if ended:break
+                time.sleep(.05)
+            else:
+                with contextlib.suppress(ProcessLookupError):os.kill(self.pid,signal.SIGKILL)
+                os.waitpid(self.pid,0)
+        except ChildProcessError:
+            pass
+        finally:
+            os.close(self.fd)
 
 def card(st):return 'deviceshare://pair?'+urllib.parse.urlencode({'v':'1','name':st['name'],'addr':st['address'],'sha256':st['fingerprint']})
 

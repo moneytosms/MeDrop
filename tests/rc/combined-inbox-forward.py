@@ -23,6 +23,13 @@ with tempfile.TemporaryDirectory(prefix="inbox-forward-pty-") as tmp:
         raise AssertionError("daemon not ready")
     def inbox():
         return json.loads(cmd(b,"--json","inbox").stdout)
+    def wait_child(child,timeout=5):
+        until=time.monotonic()+timeout
+        while time.monotonic()<until:
+            ended,rc=os.waitpid(child,os.WNOHANG)
+            if ended:return ended,rc
+            time.sleep(.05)
+        raise AssertionError("terminal did not exit in time")
     def screen(word):
         end=time.monotonic()+12;out=bytearray()
         while time.monotonic()<end:
@@ -82,7 +89,7 @@ with tempfile.TemporaryDirectory(prefix="inbox-forward-pty-") as tmp:
             assert time.monotonic()<until
             time.sleep(.05)
         assert inbox()==items
-        os.write(fd,b"\x03");ended,rc=os.waitpid(pid,0);children.discard(ended);os.close(fd);fd=None
+        os.write(fd,b"\x03");ended,rc=wait_child(pid);children.discard(ended);os.close(fd);fd=None
         assert os.waitstatus_to_exitcode(rc)==0
         for row in items:assert (b/row["path"]).read_bytes()==data
         for row in dest_inbox():assert (a/row["path"]).read_bytes()==data
@@ -90,6 +97,7 @@ with tempfile.TemporaryDirectory(prefix="inbox-forward-pty-") as tmp:
     finally:
         for child in children:
             with contextlib.suppress(ProcessLookupError):os.kill(child,signal.SIGTERM)
-            with contextlib.suppress(ChildProcessError):os.waitpid(child,0)
+            with contextlib.suppress(ChildProcessError,ProcessLookupError):
+                os.kill(child,signal.SIGKILL);os.waitpid(child,0)
         for p in processes:p.terminate()
         for p in processes:p.wait(timeout=5)

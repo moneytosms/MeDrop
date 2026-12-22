@@ -17,5 +17,5 @@ go build -buildvcs=false -o "$bin/share" ./cmd/share
 go build -buildvcs=false -o "$bin/shared" ./cmd/shared
 for fixture in paired-tui-proof.py combined-inbox-dismiss.py combined-inbox-forward.py combined-incoming-approval.py combined-rich-policy-proof.py; do
   printf '\n== %s ==\n' "$fixture"
-  python3 "tests/rc/$fixture"
+  timeout --signal=INT --kill-after=10s 180s python3 -u "tests/rc/$fixture"
 done
