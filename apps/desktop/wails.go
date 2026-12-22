@@ -233,3 +233,16 @@ func (a *App) ReviewPeerIncomingPolicy(peer, pin, revision, expected, mode strin
 		return answer == "Yes", err
 	})
 }
+
+// ForwardInboxItem accepts only the exact saved record and selected trusted
+// destination. Native approval neither changes trust nor reads any path.
+func (a *App) ForwardInboxItem(key, digest, peer, pin string) (string, error) {
+	return a.forwardInboxRecord(a.ctx, key, digest, peer, pin, func(item desktopDismissItem) (bool, error) {
+		answer, err := runtime.MessageDialog(a.ctx, runtime.MessageDialogOptions{
+			Type: runtime.QuestionDialog, Title: "Forward received item?",
+			Message: fmt.Sprintf("Queue a verified copy of %s (%d bytes, %s) from %s to %s?\nSource SHA-256: %s\nDestination full fingerprint: %s\nThe original remains. A queued transfer is not a delivery confirmation.", strconv.QuoteToASCII(item.Name), item.Size, item.Kind, strconv.QuoteToASCII(item.Sender), strconv.QuoteToASCII(peer), item.Digest, pin),
+			Buttons: []string{"No", "Yes"}, DefaultButton: "No", CancelButton: "No",
+		})
+		return answer == "Yes", err
+	})
+}

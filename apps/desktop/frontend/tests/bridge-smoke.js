@@ -24,6 +24,8 @@ const privateFixture = () => ({id:'ABCDEFGHIJKLMNOPQRSTUVWX',code:'23456-ABCDE',
 const actions = [];
 let transfer;
 let extraPeers = false;
+const inboxForwardCalls=[];
+let inboxForwardAnswer=false;
 let favoriteNames = [];
 const inboxDismissCalls=[];
 let inboxDismissAnswer=false;
@@ -184,6 +186,7 @@ window.go = { main: { App: {
   SendClipboard: async (...args) => { actions.push(['clipboard', ...args]); },
   QueueAction: async (...args) => { actions.push(['queue', ...args]); },
   SaveInbox: async (...args) => { actions.push(['save', ...args]); return true; },
+  ForwardInboxItem: async(...args)=>{inboxForwardCalls.push(args);return inboxForwardAnswer?'f'.repeat(64):'';},
   DismissInboxItem: async(key,digest)=>{
     inboxDismissCalls.push([key,digest]);
     if(!inboxDismissAnswer)return false;
@@ -1014,6 +1017,22 @@ addEventListener('load', async () => {
     await click('Hide inbox record');
     await waitFor(()=>!document.body.innerText.includes('Dismiss fixture')&&document.body.innerText.includes('Stored bytes and the completed transfer receipt remain.')&&inboxDismissCalls.length===2,'exact inbox dismissal');
     if(JSON.stringify(inboxDismissCalls[1])!==JSON.stringify([dismissalKey,dismissalDigest]))throw Error('dismissal passed unexpected path or fields');
+
+    const forwardKey='a'.repeat(64)+'-'+'b'.repeat(64)+'-1';
+    const forwardDigest='e'.repeat(64);
+    inboxItems.push({kind:'file',path:'inbox/forward-fixture',name:'Forward fixture',transfer_key:forwardKey,digest:forwardDigest,size:18,sender:'Left'});
+    const rightRadio=await waitFor(()=>[...document.querySelectorAll('input[type=radio]')].find(el=>el.closest('label')?.textContent.includes('Right')),'forward target');
+    rightRadio.click();
+    await waitFor(()=>document.body.innerText.includes('Forward fixture')&&[...document.querySelectorAll('button')].some(b=>b.textContent==='Forward to Right'),'eligible exact forward');
+    if(inboxForwardCalls.length)throw Error('selecting device forwarded automatically');
+    await click('Forward to Right');
+    await waitFor(()=>document.body.innerText.includes('No forward queued.')&&inboxForwardCalls.length===1,'forward cancelled');
+    inboxForwardAnswer=true;
+    await click('Forward to Right');
+    await waitFor(()=>document.body.innerText.includes('Original remains; delivery is not yet confirmed.')&&inboxForwardCalls.length===2,'forward queued');
+    if(JSON.stringify(inboxForwardCalls[1])!==JSON.stringify([forwardKey,forwardDigest,'Right','b'.repeat(64)]))throw Error('forward lost exact source and destination pin');
+    await click('Inbox');
+    await waitFor(()=>document.body.innerText.includes('Forward fixture'),'original remains in inbox');
 
     // Scoped draft source: no active system clipboard watcher, no synthetic
     // copy events, no retargeting. CDP provides a real trusted key below; the
