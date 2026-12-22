@@ -128,6 +128,9 @@ func clipboardTerminalExcerpt(text string) string {
 }
 
 func (m screen) clipboardPullKey(key tea.KeyMsg) (screen, tea.Cmd) {
+	if key.Paste || key.Alt {
+		return m, nil
+	}
 	if key.String() == "ctrl+c" {
 		return m, tea.Quit
 	}
@@ -203,7 +206,7 @@ func (m screen) clipboardPullView() string {
 		line("Fingerprint: " + p.Pin[:24])
 		line(p.Pin[24:48])
 		line(p.Pin[48:])
-		line("Pulling consumes the one-time offer.")
+		line("Pulling consumes the current one-time offer.")
 		line("May save it if local history is on.")
 		line("No system clipboard write.")
 		line("y Pull   n Back")
