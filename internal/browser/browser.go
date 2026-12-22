@@ -22,7 +22,7 @@ import (
 )
 
 func Serve(ctx context.Context, path string, announce func(string)) error {
-	return serve(ctx, path, "127.0.0.1:0", "", "", "", 0, nil, announceLinks(announce))
+	return serve(ctx, path, "127.0.0.1:0", "", "", "", 0, nil, nil, announceLinks(announce))
 }
 
 func ServeTLS(ctx context.Context, path, bindAddr, cert, key string, announce func(string)) error {
@@ -49,10 +49,10 @@ func ServeTLSWithLinks(ctx context.Context, path, bindAddr, cert, key, uploadDir
 	if err := validateTLSOptions(bindAddr, cert, key); err != nil {
 		return err
 	}
-	return serve(ctx, path, bindAddr, cert, key, uploadDir, limit, nil, publish)
+	return serve(ctx, path, bindAddr, cert, key, uploadDir, limit, nil, nil, publish)
 }
 
-func serve(ctx context.Context, path, bindAddr, cert, key, uploadDir string, limit uint64, preview *contentPreview, publish func(download, upload string) error) error {
+func serve(ctx context.Context, path, bindAddr, cert, key, uploadDir string, limit uint64, preview *contentPreview, identity *TLSIdentity, publish func(download, upload string) error) error {
 	var f *os.File
 	var fi os.FileInfo
 	var e error
@@ -79,7 +79,13 @@ func serve(ctx context.Context, path, bindAddr, cert, key, uploadDir string, lim
 	token := "/" + hex.EncodeToString(b[:])
 	scheme := "http"
 	var configs *tls.Config
-	if cert != "" {
+	if identity != nil {
+		if identity.bind != bindAddr || !identity.validNow() {
+			return errors.New("prepared private HTTPS identity unavailable")
+		}
+		scheme = "https"
+		configs = &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{identity.cert}}
+	} else if cert != "" {
 		pair, e := tls.LoadX509KeyPair(cert, key)
 		if e != nil {
 			return e
