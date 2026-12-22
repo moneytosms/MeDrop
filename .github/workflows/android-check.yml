@@ -3,11 +3,19 @@ on:
   pull_request:
     paths:
       - 'mobile/**'
+      # Go Mobile compiles the shared engine and client, not only mobile files.
+      - 'internal/**'
+      - 'go.mod'
+      - 'go.sum'
       - '.github/workflows/android-check.yml'
   push:
     branches: [main, v1-validation]
     paths:
       - 'mobile/**'
+      # Go Mobile compiles the shared engine and client, not only mobile files.
+      - 'internal/**'
+      - 'go.mod'
+      - 'go.sum'
       - '.github/workflows/android-check.yml'
   workflow_dispatch:
     inputs:
