@@ -46,6 +46,12 @@ share sync --review-create NAME --peer ALIAS --fingerprint FULL_PIN --grant GRAN
 This checks destination absence at one point in time. It neither verifies
 source bytes nor reserves the destination, and it is not approval to apply.
 Do not combine it with write, metadata-preservation or dry-run flags.
+An explicit `--create-as NEW_NAME` can check an alternate new destination
+while reading the named original file locally; it neither checks nor changes
+the original destination. Use the same flag with `--apply-create NAME` to
+review both names and the frozen bytes, then create only the alternate
+name if still absent. This is a conflict copy, not a replacement; no
+automatic suffix selection or overwrite is permitted.
 
 Use `share --json sync-grants` to inspect the receiving grant and its
 `revision`, then `share sync-grants revoke --revision REVISION NAME`
