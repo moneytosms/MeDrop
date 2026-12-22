@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"deviceshare/internal/routepolicy"
 	"encoding/json"
 	"errors"
 	"io"
@@ -170,6 +171,8 @@ func probeReachabilityEndpoint(ctx context.Context, endpoint, pin string, cert t
 	result.ObservedAt = time.Now().UTC()
 	if err != nil {
 		switch {
+		case errors.Is(err, routepolicy.ErrBlocked):
+			result.Status = "not_probed"
 		case errors.Is(err, probePinMismatch):
 			result.Status = "auth_mismatch"
 		case errors.Is(err, probeCertificateInvalid):
@@ -323,7 +326,7 @@ func (d *daemon) controlReachability(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "probe no longer current; review the paired device", 409)
 			return
 		}
-		v.Routes = append(v.Routes, probeReachabilityEndpoint(ctx, endpoint, q.pin, d.cert, (&net.Dialer{Timeout: 800 * time.Millisecond}).DialContext))
+		v.Routes = append(v.Routes, probeReachabilityEndpoint(ctx, endpoint, q.pin, d.cert, d.routePolicy.Dialer(800*time.Millisecond)))
 	}
 	v.ObservedAt = time.Now().UTC()
 	v.Status, v.LastSeen = summarizeReachability(v.Routes)
