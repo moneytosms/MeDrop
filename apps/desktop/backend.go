@@ -5,11 +5,15 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"image"
+	"image/draw"
+	"image/png"
 	"io"
 	"net"
 	"net/http"
@@ -50,6 +54,7 @@ type App struct {
 	pngReview       *stagedPNGReview
 	pngSaveMu       sync.Mutex
 	pngOfferMu      sync.Mutex
+	pairImageMu     sync.Mutex
 	historyMu       sync.Mutex
 	historySequence uint64
 	historyEntryIDs map[string]string
@@ -1674,4 +1679,65 @@ func (a *App) RemoveAutostart() error {
 		return errors.New("could not remove the autostart entry")
 	}
 	return nil
+}
+
+// PairingImage holds only tightly bounded RGBA pixels from a user-selected
+// local file. It does not contain a path, file metadata, or an interpreted card.
+type PairingImage struct {
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+	RGBA   string `json:"rgba"`
+}
+
+func (a *App) choosePairingImage(ctx context.Context, choose func() (string, error)) (*PairingImage, error) {
+	if !a.pairImageMu.TryLock() {
+		return nil, errors.New("a pairing image dialog is already open")
+	}
+	defer a.pairImageMu.Unlock()
+	if ctx.Err() != nil {
+		return nil, errors.New("pairing image selection cancelled")
+	}
+	path, err := choose()
+	if err != nil {
+		return nil, errors.New("could not choose a pairing PNG")
+	}
+	if path == "" {
+		return nil, nil
+	}
+	if ctx.Err() != nil {
+		return nil, errors.New("pairing image selection cancelled")
+	}
+	const maxImageBytes = 4 * 1024 * 1024
+	before, err := os.Lstat(path)
+	if !filepath.IsAbs(path) || err != nil || !before.Mode().IsRegular() || before.Size() < 24 || before.Size() > maxImageBytes {
+		return nil, errors.New("choose a regular pairing PNG under 4 MiB")
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, errors.New("could not open the selected pairing PNG")
+	}
+	defer file.Close()
+	unchanged := func(fi os.FileInfo, err error) bool {
+		return err == nil && fi.Mode().IsRegular() && os.SameFile(before, fi) && before.Size() == fi.Size() && before.ModTime().Equal(fi.ModTime())
+	}
+	if !unchanged(file.Stat()) {
+		return nil, errors.New("selected pairing PNG changed; choose it again")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, before.Size()+1))
+	if err != nil || int64(len(data)) != before.Size() || !unchanged(file.Stat()) || ctx.Err() != nil {
+		return nil, errors.New("could not read the selected pairing PNG")
+	}
+	cfg, err := png.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width < 1 || cfg.Height < 1 || cfg.Width > 1024 || cfg.Height > 1024 {
+		return nil, errors.New("choose a valid pairing PNG no larger than 1,024 × 1,024 pixels")
+	}
+	decoded, err := png.Decode(bytes.NewReader(data))
+	if err != nil || decoded.Bounds().Dx() != cfg.Width || decoded.Bounds().Dy() != cfg.Height || ctx.Err() != nil {
+		return nil, errors.New("could not decode the selected pairing PNG")
+	}
+	// Composite transparency over white just as a printed QR would appear.
+	pixels := image.NewRGBA(image.Rect(0, 0, cfg.Width, cfg.Height))
+	draw.Draw(pixels, pixels.Bounds(), image.White, image.Point{}, draw.Src)
+	draw.Draw(pixels, pixels.Bounds(), decoded, decoded.Bounds().Min, draw.Over)
+	return &PairingImage{Width: cfg.Width, Height: cfg.Height, RGBA: base64.StdEncoding.EncodeToString(pixels.Pix)}, nil
 }

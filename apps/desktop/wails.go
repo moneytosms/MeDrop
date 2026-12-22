@@ -126,3 +126,14 @@ func (a *App) ApproveClipboardFileRequest(noticeID string) (DesktopClipboardFile
 		return result == "Yes", err
 	})
 }
+
+// ChoosePairingPNG reads only a local file selected through the native dialog.
+// The WebView receives bounded pixels for the existing offline QR decoder.
+func (a *App) ChoosePairingPNG() (*PairingImage, error) {
+	return a.choosePairingImage(a.ctx, func() (string, error) {
+		return runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
+			Title:   "Choose a pairing QR PNG",
+			Filters: []runtime.FileFilter{{DisplayName: "PNG images", Pattern: "*.png"}},
+		})
+	})
+}
