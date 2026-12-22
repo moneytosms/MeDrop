@@ -1,10 +1,7 @@
 package dev.deviceshare.android;
 
-import com.google.zxing.BinaryBitmap;
 import com.google.zxing.PlanarYUVLuminanceSource;
 import com.google.zxing.ReaderException;
-import com.google.zxing.common.HybridBinarizer;
-import com.google.zxing.qrcode.QRCodeReader;
 
 /**
  * Decodes one QR frame from the camera's Y plane locally. It has no Android
@@ -33,7 +30,7 @@ final class PairQrFrame {
             }
         }
         var source = new PlanarYUVLuminanceSource(data, width, height, 0, 0, width, height, false);
-        String text = new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(source))).getText();
+        String text = PairQrImage.decodeSymbol(source);
         // Encoded card URIs are ASCII, with percent-escaped UTF-8 in the fields.
         if (text.length() > 1024 || !text.chars().allMatch(ch -> ch >= 0x21 && ch <= 0x7e)) {
             throw new IllegalArgumentException();
