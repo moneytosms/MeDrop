@@ -39,7 +39,7 @@ private fun incomingRows(raw: String): List<IncomingRequest> {
 }
 
 // Keep directionality/format and control characters inert in the review.
-private fun incomingLiteral(value: String): String = buildString {
+internal fun incomingLiteral(value: String): String = buildString {
     append('"')
     for (c in value) {
         when {

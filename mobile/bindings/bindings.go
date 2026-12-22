@@ -242,13 +242,11 @@ func (s *Session) PullClipboard(peer, pin string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	var reply struct {
-		Text string `json:"text"`
-	}
-	if err := json.Unmarshal([]byte(raw), &reply); err != nil || reply.Text == "" || len(reply.Text) > 64<<10 {
+	preview, err := decodeClipboardPreview([]byte(raw))
+	if err != nil || preview.format == "png" {
 		return "", errors.New("invalid clipboard response")
 	}
-	return reply.Text, nil
+	return preview.text, nil
 }
 
 // CancelClipboardOffer only cancels the exact receipt, never a later offer.
