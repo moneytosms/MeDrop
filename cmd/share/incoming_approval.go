@@ -14,7 +14,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-const incomingUsage = "usage: receive incoming [list | approve ID | decline ID]"
+const incomingUsage = "usage: receive incoming [list | approve ID | decline ID | policy ...]"
 
 // Use existing pager; wrap to reject Alt-modified events as well as paste.
 type incomingConfirmation struct{ syncCreateConfirmation }
@@ -54,6 +54,9 @@ func confirmIncoming(ctx context.Context, in io.Reader, out io.Writer, n client.
 }
 
 func runIncoming(ctx context.Context, state string, machine, interactive bool, args []string, in io.Reader, out io.Writer, confirm func(context.Context, io.Reader, io.Writer, client.IncomingNotice, string) bool) error {
+	if len(args) > 0 && args[0] == "policy" {
+		return runIncomingPeerPolicy(ctx, state, machine, interactive, args[1:], in, out, confirmIncomingPeerPolicy)
+	}
 	if len(args) == 0 || (len(args) == 1 && args[0] == "list") {
 		rows, e := client.ListIncoming(ctx, state)
 		if e != nil {
@@ -63,7 +66,7 @@ func runIncoming(ctx context.Context, state string, machine, interactive bool, a
 			return json.NewEncoder(out).Encode(rows)
 		}
 		if len(rows) == 0 {
-			_, e = fmt.Fprintln(out, "No incoming requests. Enable receiving.require_approval to review native transfers.")
+			_, e = fmt.Fprintln(out, "No incoming requests. Enable default or per-device receiving approval to review native transfers.")
 			return e
 		}
 		for _, n := range rows {
