@@ -35,6 +35,7 @@ jobs:
           (cd "$a" && sha256sum -c "$archive.sha256" && tar -xzf "$archive")
           bin="$a/device-share-ci-linux-amd64/bin"
           python3 tests/smoke.py --cli "$bin/share" --daemon "$bin/shared" --native-sync
+          python3 tests/clipboard_reviewed_copy.py --cli "$bin/share" --daemon "$bin/shared" --require-writer
   desktop-windows-build:
     runs-on: ubuntu-latest
     steps:

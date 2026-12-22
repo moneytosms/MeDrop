@@ -17,6 +17,7 @@ python3 tests/linux_user_service.py
 python3 tests/peer_book.py --cli "$scratch/share" --daemon "$scratch/shared"
 if [ "$(uname -s)" = Linux ]; then
   python3 tests/tui_trust_pty.py --cli "$scratch/share" --daemon "$scratch/shared"
+  python3 tests/clipboard_reviewed_copy.py --cli "$scratch/share" --daemon "$scratch/shared"
 fi
 python3 tests/group_delivery.py --cli "$scratch/share" --daemon "$scratch/shared"
 python3 tests/route_fallback.py --cli "$scratch/share" --daemon "$scratch/shared"

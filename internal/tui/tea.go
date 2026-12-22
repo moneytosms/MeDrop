@@ -61,6 +61,8 @@ type screen struct {
 	pendingQueue       queueConfirmation
 	inboxTarget        choice
 	inboxDestination   string
+
+	clipboardWriterPreflight func() (client.ClipboardTextWriter, error)
 }
 
 func (m screen) load(route string) (screen, tea.Cmd) {
