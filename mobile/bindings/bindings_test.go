@@ -184,10 +184,8 @@ func TestAndroidPinnedTrustRequests(t *testing.T) {
 	s := Start(t.TempDir(), "127.0.0.1:0", "android")
 	defer s.Stop()
 	awaitStatus(t, s)
-	peer := Start(t.TempDir(), "127.0.0.1:0", "peer")
-	defer peer.Stop()
-	info := awaitStatus(t, peer)
-	pin, addr := info["fingerprint"], info["address"]
+	// These trust API calls do not dial the peer; real transfer tests use two daemons.
+	pin, addr := strings.Repeat("ab", 32), "192.0.2.10:49821"
 	call := func(route string, payload map[string]any, ok bool) {
 		t.Helper()
 		b, e := json.Marshal(payload)
