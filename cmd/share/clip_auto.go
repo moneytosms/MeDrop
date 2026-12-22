@@ -6,17 +6,21 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"strings"
 
 	"deviceshare/internal/client"
 )
 
-const clipAutoUsage = "usage: clip auto status|pause|resume|clear | clip auto select PAIRED_PEER FULL_FINGERPRINT"
+const clipAutoUsage = "usage: clip auto status|pause|resume|clear | clip auto select PAIRED_PEER FULL_FINGERPRINT | clip auto offer-source PAIRED_PEER FULL_FINGERPRINT -"
 
 func runClipAuto(ctx context.Context, state string, machine bool, args []string, out io.Writer) error {
 	action := "status"
 	if len(args) > 0 {
 		action = args[0]
+	}
+	if action == "offer-source" {
+		return runClipAutoSource(ctx, state, args, os.Stdin, out)
 	}
 	payload := map[string]string{"action": action}
 	switch action {
