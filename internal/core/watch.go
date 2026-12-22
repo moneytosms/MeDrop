@@ -104,6 +104,10 @@ func (d *daemon) controlWatch(w http.ResponseWriter, r *http.Request) {
 		if q.Action == "pause" {
 			v.Paused = true
 		} else if q.Action == "resume" {
+			if _, blocked := d.data.BlockedPeers[v.Fingerprint]; blocked {
+				http.Error(w, "identity blocked", http.StatusConflict)
+				return
+			}
 			v.Paused = false
 			v.Next = time.Now()
 			v.Failures = 0

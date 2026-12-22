@@ -9,12 +9,13 @@ import (
 func TestAndroidPeerBookExactPinnedReview(t *testing.T) {
 	left := Start(t.TempDir(), "127.0.0.1:0", "android")
 	defer left.Stop()
+	awaitStatus(t, left)
 	one := Start(t.TempDir(), "127.0.0.1:0", "one")
 	defer one.Stop()
+	a := awaitStatus(t, one)
 	two := Start(t.TempDir(), "127.0.0.1:0", "two")
 	defer two.Stop()
-	awaitStatus(t, left)
-	a, b := awaitStatus(t, one), awaitStatus(t, two)
+	b := awaitStatus(t, two)
 	for _, p := range []map[string]string{a, b} {
 		raw, _ := json.Marshal(map[string]any{"name": p["name"], "address": p["address"], "fingerprint": p["fingerprint"]})
 		if _, e := left.Call("POST", "peers", string(raw)); e != nil {

@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
+	"deviceshare/internal/routepolicy"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -25,6 +26,7 @@ import (
 	"unicode"
 
 	"deviceshare/internal/clipboard"
+	"deviceshare/internal/discovery"
 )
 
 type Permissions struct {
@@ -102,15 +104,21 @@ type Item struct {
 	Received    time.Time `json:"received"`
 }
 type db struct {
-	Watches  map[string]SyncWatch
-	Grants   map[string]SyncGrant
-	Peers    map[string]Peer
-	PeerBook peerBook
-	Queue    []Job
-	Inbox    []Item
-	Config   DaemonConfig `json:"Config,omitempty"`
+	Watches      map[string]SyncWatch
+	Grants       map[string]SyncGrant
+	Peers        map[string]Peer
+	BlockedPeers map[string]BlockedPeer `json:"BlockedPeers,omitempty"`
+	PeerBook     peerBook
+	Queue        []Job
+	Inbox        []Item
+	Config       DaemonConfig `json:"Config,omitempty"`
 }
 type daemon struct {
+	routePolicy             routepolicy.Policy
+	reachabilityMu          sync.Mutex
+	reachabilityGeneration  uint64
+	reachability            map[string]reachabilityCacheEntry
+	scopedDiscovery         *discovery.ScopedDiscovery
 	pairingOffers           pairingOffers
 	remotePairing           remotePairingControl
 	clipboardOffer          *clipboardOffer
@@ -145,6 +153,7 @@ type daemon struct {
 	outbound                map[string]*transferProgress // Local progress by exact active job ID.
 
 	incomingApprovalGeneration uint64
+	incomingPolicyRevision     string
 	incomingApprovals          map[string]incomingNotice
 }
 
@@ -221,6 +230,23 @@ func validCert(raw [][]byte) error {
 	return nil
 }
 func Run(ctx context.Context, dir, listen, name string) error {
+	return RunWithDiscovery(ctx, dir, listen, name, "")
+}
+
+// RunWithDiscovery enables a bounded explicit scoped LAN adapter for this
+// daemon invocation only. Existing API callers use Run, which never advertises.
+func RunWithDiscovery(ctx context.Context, dir, listen, name, discoveryInterface string) error {
+	return RunWithNetworkPolicy(ctx, dir, listen, name, discoveryInterface, routepolicy.Policy{})
+}
+
+// RunWithNetworkPolicy enforces the selected native outbound CIDRs for the
+// entire daemon lifetime. No mutable policy or cached connection can bypass it.
+func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInterface string, policy routepolicy.Policy) error {
+	if discoveryInterface != "" {
+		if err := discovery.ValidateScopedDiscovery(listen, discoveryInterface); err != nil {
+			return err
+		}
+	}
 	if dir == "" || name == "" {
 		return errors.New("state and name required")
 	}
@@ -237,7 +263,7 @@ func Run(ctx context.Context, dir, listen, name string) error {
 		return fmt.Errorf("state locked: %w", e)
 	}
 	defer unlock()
-	d := &daemon{dir: dir, inbound: make(chan struct{}, 4), active: make(map[string]struct{}), jobCancels: make(map[string]context.CancelFunc), outbound: make(map[string]*transferProgress)}
+	d := &daemon{routePolicy: policy, dir: dir, inbound: make(chan struct{}, 4), active: make(map[string]struct{}), jobCancels: make(map[string]context.CancelFunc), outbound: make(map[string]*transferProgress)}
 	store, e := openStore(dir)
 	if e != nil {
 		return e
@@ -295,6 +321,13 @@ func Run(ctx context.Context, dir, listen, name string) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	d.remotePairing.ctx = ctx
+	if discoveryInterface != "" {
+		d.scopedDiscovery, e = discovery.StartScopedDiscovery(ctx, name, pl.Addr().String(), discoveryInterface)
+		if e != nil {
+			return e
+		}
+		defer d.scopedDiscovery.Stop()
+	}
 	ts := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{d.cert}, ClientAuth: tls.RequireAnyClientCert, VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
 		if e := validCert(raw); e != nil {
 			return e
@@ -305,6 +338,14 @@ func Run(ctx context.Context, dir, listen, name string) error {
 		return nil
 	}}
 	peer := &http.Server{BaseContext: func(net.Listener) context.Context { return ctx }, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == peerDeviceInfoPath {
+			d.receiveDeviceInfo(w, r)
+			return
+		}
+		if r.URL.Path == peerReachabilityPath {
+			d.receiveReachability(w, r)
+			return
+		}
 		if r.URL.Path == peerClipboardFileRequestPath {
 			d.receiveClipboardFileRequest(w, r)
 			return
@@ -315,6 +356,10 @@ func Run(ctx context.Context, dir, listen, name string) error {
 		}
 		if r.URL.Path == peerClipboardSourceAcceptPath {
 			d.receiveClipboardSourceAccept(w, r)
+			return
+		}
+		if r.URL.Path == peerPendingRichInspect || r.URL.Path == peerPendingRichAccept {
+			d.receivePendingRich(w, r)
 			return
 		}
 		if r.URL.Path == peerClipboardPendingPath || r.URL.Path == peerClipboardDeclinePath || r.URL.Path == peerClipboardAcceptPendingPath {
@@ -467,12 +512,24 @@ func safeRelative(s string) bool {
 	return true
 }
 func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
+	if r.URL.Path == localDeviceInfoPath {
+		d.controlDeviceInfo(w, r)
+		return
+	}
+	if r.URL.Path == localReachabilityPath {
+		d.controlReachability(w, r)
+		return
+	}
 	switch r.URL.Path {
 	case "/v1/pair/remote/start", "/v1/pair/remote/redeem", "/v1/pair/remote/status", "/v1/pair/remote/cancel":
 		d.controlRemotePairing(w, r, self)
 		return
 	case "/v1/pair/offers", "/v1/pair/claim", "/v1/pair/offers/cancel":
 		d.controlPairingOffers(w, r, self)
+		return
+	}
+	if r.URL.Path == localPendingRichInspect || r.URL.Path == localPendingRichAccept {
+		d.controlPendingRich(w, r)
 		return
 	}
 	if r.URL.Path == localClipboardAcceptPendingPath {
@@ -543,6 +600,10 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		d.controlPeerBook(w, r)
 		return
 	}
+	if r.URL.Path == "/v1/incoming/policy" {
+		d.controlIncomingPolicy(w, r)
+		return
+	}
 	if r.URL.Path == "/v1/incoming" || r.URL.Path == "/v1/incoming/decision" {
 		d.controlIncoming(w, r)
 		return
@@ -552,10 +613,22 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		return
 	}
 	switch r.Method + " " + r.URL.Path {
+	case "GET /v1/peers/blocked", "POST /v1/peers/unblock":
+		d.controlBlockedPeers(w, r)
 	case "POST /v1/pair-card/preview":
 		previewPairCard(w, r)
 	case "GET /v1/status":
 		emit(w, self)
+	case "GET /v1/networks/outbound-policy":
+		w.Header().Set("Cache-Control", "no-store")
+		if r.URL.ForceQuery || r.URL.RawQuery != "" {
+			http.Error(w, "invalid outbound policy request", http.StatusBadRequest)
+			return
+		}
+		emit(w, d.routePolicy.View())
+	case "GET /v1/discovery":
+		w.Header().Set("Cache-Control", "no-store")
+		emit(w, d.scopedDiscovery.Status())
 	case "GET /v1/peers":
 		d.mu.Lock()
 		defer d.mu.Unlock()
@@ -574,8 +647,14 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 			}
 		}
 		emit(w, items)
+	case "GET /v1/inbox/archived":
+		d.controlInboxArchived(w, r)
+	case "POST /v1/inbox/restore":
+		d.controlInboxRestore(w, r)
 	case "POST /v1/inbox/dismiss":
 		d.controlInboxDismiss(w, r)
+	case "POST /v1/inbox/forward":
+		d.controlInboxForward(w, r)
 	case "GET /v1/queue":
 		d.mu.Lock()
 		rows := make([]queueEntry, 0, len(d.data.Queue))
@@ -595,7 +674,9 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		}
 		d.mu.Unlock()
 		emit(w, rows)
-	case "POST /v1/peers", "POST /v1/revoke":
+	case "POST /v1/peers", "POST /v1/revoke", "POST /v1/peers/block":
+		blocking := r.URL.Path == "/v1/peers/block"
+		revoking := r.URL.Path == "/v1/revoke" || blocking
 		var request struct {
 			Peer
 			RequireExisting bool `json:"require_existing,omitempty"`
@@ -606,11 +687,11 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		}
 		p := request.Peer
 		p.Fingerprint = strings.ToLower(p.Fingerprint)
-		if request.RequireExisting && request.RequireNew || request.RequireNew && r.URL.Path == "/v1/revoke" {
+		if request.RequireExisting && request.RequireNew || request.RequireNew && revoking {
 			http.Error(w, "invalid peer preconditions", 400)
 			return
 		}
-		if p.Name == "" || len(p.Name) > 100 {
+		if p.Name == "" || len(p.Name) > 100 || blocking && (!validSyncDigest(p.Fingerprint) || p.Address != "" || len(p.Endpoints) != 0 || p.Permissions != nil || request.RequireExisting || request.RequireNew) {
 			http.Error(w, "invalid peer name", 400)
 			return
 		}
@@ -618,7 +699,7 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		old, exists := d.data.Peers[p.Name]
-		comparePin := request.RequireExisting || (r.URL.Path == "/v1/revoke" && p.Fingerprint != "")
+		comparePin := blocking || request.RequireExisting || (revoking && p.Fingerprint != "")
 		if request.RequireNew && exists || comparePin && (!exists || old.Fingerprint != p.Fingerprint) {
 			http.Error(w, "peer changed; reload before editing", 409)
 			return
@@ -627,6 +708,10 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 			p.Address, p.Endpoints = old.Address, old.Endpoints
 		}
 		if r.URL.Path == "/v1/peers" {
+			if _, denied := d.data.BlockedPeers[p.Fingerprint]; denied {
+				http.Error(w, "identity blocked; unblock separately before pairing", 409)
+				return
+			}
 			b, e := hex.DecodeString(p.Fingerprint)
 			if e != nil || len(b) != 32 || p.Fingerprint == self.Fingerprint || !validEndpoint(p.Address) || len(p.Endpoints) > 7 {
 				http.Error(w, "invalid peer parameters", 400)
@@ -644,8 +729,19 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		oldBook := d.data.PeerBook
 		oldFolder := d.data.Config.PerPeer[p.Name]
 		removedPinnedFolder := false
-		if r.URL.Path == "/v1/revoke" {
+		oldIncomingPolicy, hadIncomingPolicy := d.data.Config.IncomingPeerPolicies[p.Name]
+		var blocked BlockedPeer
+		var paused blockPausedState
+		if blocking {
+			if len(d.data.BlockedPeers) >= maxBlockedPeers {
+				http.Error(w, "blocked identity limit reached", 409)
+				return
+			}
+			blocked, paused = d.blockPeerLocked(old)
+		}
+		if revoking {
 			delete(d.data.Peers, p.Name)
+			delete(d.data.Config.IncomingPeerPolicies, p.Name)
 			if exists && oldFolder.PeerFingerprint != "" {
 				delete(d.data.Config.PerPeer, p.Name)
 				removedPinnedFolder = true
@@ -681,6 +777,12 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		}
 		if e := d.save(); e != nil {
 			d.data.Config.Clipboard = oldClipboard
+			if hadIncomingPolicy {
+				d.data.Config.IncomingPeerPolicies[p.Name] = oldIncomingPolicy
+			}
+			if blocking {
+				d.rollbackBlockLocked(blocked, paused)
+			}
 			if removedPinnedFolder {
 				d.data.Config.PerPeer[p.Name] = oldFolder
 			}
@@ -697,11 +799,12 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 			return
 		}
 		d.invalidateClipboardAutoLocked(oldClipboard)
-		if r.URL.Path == "/v1/revoke" || !exists || !sameIncomingPermissions(old.Permissions, p.Permissions) {
+		d.invalidateReachabilityLocked(p.Name)
+		if revoking || !exists || !sameIncomingPermissions(old.Permissions, p.Permissions) {
 			d.invalidateIncomingApprovalsLocked()
 		}
 		d.clipboardFileRequestLocked(time.Now()) // Never revive a ticket after revocation or permission loss.
-		if r.URL.Path == "/v1/revoke" && exists {
+		if revoking && exists {
 			if d.clipboardOffer != nil && d.clipboardOffer.pin == old.Fingerprint {
 				d.clearClipboardOffer()
 			}
@@ -712,6 +815,13 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 					}
 				}
 			}
+		}
+		if blocking {
+			if _, active := paused.watches[d.watchID]; active && d.watchCancel != nil {
+				d.watchCancel()
+			}
+			emit(w, blocked)
+			return
 		}
 		emit(w, map[string]bool{"ok": true})
 	case "POST /v1/queue":
@@ -740,6 +850,10 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		}
 		old := append([]Job(nil), d.data.Queue...)
 		j := &d.data.Queue[index]
+		if _, blocked := d.data.BlockedPeers[j.TargetFingerprint]; blocked && (req.Action == "resume" || req.Action == "retry") {
+			http.Error(w, "identity blocked", 409)
+			return
+		}
 		cancel := false
 		switch req.Action {
 		case "expire":
@@ -768,7 +882,7 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 			if target.Spooled {
 				d.removeSpool(target.ID)
 			}
-			if target.Kind != "file" && len(target.Files) > 0 {
+			if target.Kind != "file" && !target.Spooled && len(target.Files) > 0 {
 				_ = os.Remove(target.Files[0].Path)
 			}
 			emit(w, map[string]bool{"discarded": true})
@@ -966,7 +1080,7 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		if len(d.data.Queue) >= 512 {
 			for i, v := range d.data.Queue {
 				if v.terminal() && d.jobCancels[v.ID] == nil {
-					if v.Kind != "file" && len(v.Files) > 0 {
+					if v.Kind != "file" && !v.Spooled && len(v.Files) > 0 {
 						_ = os.Remove(v.Files[0].Path)
 					}
 					if v.Spooled {
@@ -1098,6 +1212,7 @@ func (d *daemon) workLane(ctx context.Context, smallOnly bool) {
 				current.Address = success
 				current.Endpoints = fallback
 				d.data.Peers[p.Name] = current
+				d.invalidateReachabilityLocked(p.Name)
 			}
 			v.Status = "complete"
 			v.Error = ""
@@ -1110,7 +1225,7 @@ func (d *daemon) workLane(ctx context.Context, smallOnly bool) {
 					}
 				}
 			}
-			if v.Kind != "file" {
+			if v.Kind != "file" && !v.Spooled {
 				_ = os.Remove(v.Files[0].Path)
 			}
 		} else {
@@ -1144,7 +1259,7 @@ func (d *daemon) send(ctx context.Context, j Job, p Peer, progress *transferProg
 		}
 		return nil
 	}}
-	t := &http.Transport{TLSClientConfig: cfg, DialContext: (&net.Dialer{Timeout: 4 * time.Second}).DialContext, TLSHandshakeTimeout: 6 * time.Second, ResponseHeaderTimeout: 30 * time.Second}
+	t := &http.Transport{TLSClientConfig: cfg, DialContext: d.routePolicy.Dialer(4 * time.Second), TLSHandshakeTimeout: 6 * time.Second, ResponseHeaderTimeout: 30 * time.Second}
 	defer t.CloseIdleConnections()
 	c := &http.Client{Transport: t, Timeout: 50 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	outcomes := make([]FileResult, 0, len(j.Files))
