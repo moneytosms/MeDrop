@@ -53,7 +53,7 @@ func (d *daemon) receiveSettingsLocked(peerName, pin string) receiveSettings {
 	}
 	return receiveSettings{
 		conflictPolicy:      policy,
-		requireApproval:     cfg.Receiving.RequireApproval,
+		requireApproval:     d.requiresIncomingApprovalLocked(peerName, pin),
 		preserveTimes:       cfg.Receiving.PreserveTimes,
 		preservePermissions: cfg.Receiving.PreservePermissions,
 		configuredDir:       configured,

@@ -1,5 +1,9 @@
 let nativePairingPixels=null;
 const handoffSends=[];
+const fanoutCalls=[];
+let nativeCameraCalls=[], delayNativeReserve=false, finishNativeReserve, nativeScanResult='';
+const nativeToken='1234567890abcdef1234567890abcdef';
+
 async function fixturePixels(blob) {
   const bitmap=await createImageBitmap(blob);
   const canvas=document.createElement('canvas');canvas.width=bitmap.width;canvas.height=bitmap.height;
@@ -20,13 +24,19 @@ const privateFixture = () => ({id:'ABCDEFGHIJKLMNOPQRSTUVWX',code:'23456-ABCDE',
 const actions = [];
 let transfer;
 let extraPeers = false;
+const inboxForwardCalls=[];
+let inboxForwardAnswer=false;
 let favoriteNames = [];
 const inboxDismissCalls=[];
 let inboxDismissAnswer=false;
 const inboxItems = [{ kind: 'clipboard', path: 'inbox/item', name: 'Received text' }];
+const archivedItems=[];let archiveReads=0,restoreAnswer=false;const restoreCalls=[];
 let sentOffers = 0;
 let clipboardReads = 0;
 const draftSourceActions=[];
+let deliveryAccepted=false,deliveryState="received";
+const sourceInboxActions=[];let sourceInboxStatusCalls=0,sourceInboxEnabled=false,sourceInboxAccept=false,sourceInboxCurrent;
+const sourceInboxView=()=>({enabled:sourceInboxEnabled,peer:sourceInboxEnabled?"Right":undefined,fingerprint:sourceInboxEnabled?"b".repeat(64):undefined,format:sourceInboxEnabled?"text":undefined,runtime:"volatile_application_inbox",current:sourceInboxCurrent});
 const draftPolicyActions=[];
 let draftEnableState="cancelled";
 let historyCalls = 0;
@@ -58,6 +68,9 @@ let watches = [];
 let nextWatch = 0x65;
 let autostartInstalled = false;
 let incomingReads=0,incomingDecisionAnswer=false;
+const peerPolicyCalls=[];
+let peerPolicyReads=0,peerPolicyAnswer=false;
+let peerPolicy={revision:'a'.repeat(64),default_require_approval:false,peers:[{peer:'Right',display_peer:'"Right"',fingerprint:'b'.repeat(64),mode:'inherit',require_approval:false}]};
 const incomingDecisions=[];
 let incomingFixture={id:'c'.repeat(64),peer:'"Right"',fingerprint:'b'.repeat(64),name:'"literal\nname"',relative:'"folder/file"',kind:'file',sha256:'d'.repeat(64),size_bytes:'9007199254740993',mtime:'Not specified',mode:'Not specified',conflict_policy:'replace',receiving_directory:'"local inbox"',preserve_times:false,preserve_permissions:false,state:'pending',expires:new Date(Date.now()+600000).toISOString()};
 let config = {
@@ -132,6 +145,13 @@ window.go = { main: { App: {
     return {status:'verify_fingerprints_on_both_devices',peer:{name:'Private fixture',address:'192.168.1.10:4520',fingerprint:'f'.repeat(64)}};
   },
   ChoosePairingPNG: async () => nativePairingPixels,
+  NativePairingCameraAvailable: async()=>true,
+  ReserveNativePairingCamera: async()=>{
+    nativeCameraCalls.push(['reserve']);
+    return delayNativeReserve?new Promise(resolve=>{finishNativeReserve=resolve;}):nativeToken;
+  },
+  CancelNativePairingCamera: async token=>{nativeCameraCalls.push(['cancel',token]);},
+  ScanNativePairingCamera: async token=>{nativeCameraCalls.push(['scan',token]);return nativeScanResult;},
   PreviewPairCard: async (raw) => {
     pairPreviewCalls++;
     const u = new URL(raw);
@@ -147,27 +167,57 @@ window.go = { main: { App: {
   QuickShare: async () => true,
   InitialShareSelection: async()=>["/synthetic/handoff note.txt","/synthetic/handoff folder"],
   Send: async(...args)=>{handoffSends.push(args);},
+  ShareOneToMany: async(kind,peers)=>{
+    fanoutCalls.push([kind,clone(peers)]);
+    return {state:'partial',receipts:[{peer:'Right',state:'queued',id:'f'.repeat(64)},{peer:'Left',state:'unconfirmed'}]};
+  },
   PasteClipboard: async () => { clipboardReads++; return 'sample clipboard'; },
   EnableDraftClipboardPolicy:async (...args)=>{draftPolicyActions.push(['enable',...args]);return {state:draftEnableState};},
   PauseDraftClipboardPolicy:async (...args)=>{draftPolicyActions.push(['pause',...args]);return {state:'paused'};},
   StartDraftClipboardForwarding: async (...args) => {draftSourceActions.push(['start',...args]);return 'draft-session-fixture';},
   StopDraftClipboardForwarding: async (...args) => {draftSourceActions.push(['stop',...args]);},
-  OfferCopiedDraft: async (...args) => {draftSourceActions.push(['offer',...args]);return {state:'offered',offer_id:receiptC,expires:new Date(Date.now()+60000).toISOString()};},
+  StartDraftClipboardDelivery:async (...args)=>{draftSourceActions.push(['start-delivery',...args]);return deliveryAccepted?'delivery-session-fixture':'';},
+  OfferCopiedDraft: async (...args) => {draftSourceActions.push(['offer',...args]);return {state:'offered',offer_id:receiptC,expires:new Date(Date.now()+60000).toISOString(),...(args[0]==='delivery-session-fixture'?{auto_delivery:deliveryState}:{})};},
+  SourceInboxStatus:async()=>{sourceInboxStatusCalls++;return clone(sourceInboxView());},
+  EnableSourceInbox:async (...args)=>{sourceInboxActions.push(['enable',...args]);if(sourceInboxAccept)sourceInboxEnabled=true;return {state:sourceInboxAccept?'enabled':'cancelled',status:clone(sourceInboxView())};},
+  PauseSourceInbox:async (...args)=>{sourceInboxActions.push(['pause',...args]);sourceInboxEnabled=false;sourceInboxCurrent=undefined;return {state:'paused',status:clone(sourceInboxView())};},
+  ClearSourceInbox:async (...args)=>{sourceInboxActions.push(['clear',...args]);sourceInboxCurrent=undefined;return {state:'cleared',status:clone(sourceInboxView())};},
+  ReadSourceInbox:async (...args)=>{sourceInboxActions.push(['read',...args]);return {state:'received',...clone(sourceInboxCurrent),text:'<b>app inbox literal</b>'};},
+  CopySourceInbox:async (...args)=>{sourceInboxActions.push(['copy',...args]);},
   SendClipboard: async (...args) => { actions.push(['clipboard', ...args]); },
   QueueAction: async (...args) => { actions.push(['queue', ...args]); },
   SaveInbox: async (...args) => { actions.push(['save', ...args]); return true; },
+  ForwardInboxItem: async(...args)=>{inboxForwardCalls.push(args);return inboxForwardAnswer?'f'.repeat(64):'';},
   DismissInboxItem: async(key,digest)=>{
     inboxDismissCalls.push([key,digest]);
     if(!inboxDismissAnswer)return false;
     const i=inboxItems.findIndex(item=>item.transfer_key===key&&item.digest===digest);
     if(i<0)throw Error('missing record');
-    inboxItems.splice(i,1);
+    const [item]=inboxItems.splice(i,1);
+    archivedItems.push({transfer_key:key,digest,name:JSON.stringify(item.name),sender:JSON.stringify(item.sender),kind:'"file"',size_bytes:'9007199254740993',received:new Date().toISOString()});
+    return true;
+  },
+  ArchivedInboxReceipts:async()=>{archiveReads++;return clone(archivedItems);},
+  RestoreInboxReceipt:async(key,digest)=>{
+    restoreCalls.push([key,digest]);
+    if(!restoreAnswer)return false;
+    const i=archivedItems.findIndex(item=>item.transfer_key===key&&item.digest===digest);
+    if(i<0)throw Error('stale archived receipt');
+    const [item]=archivedItems.splice(i,1);
+    inboxItems.push({transfer_key:key,digest,name:JSON.parse(item.name),sender:JSON.parse(item.sender),kind:'file',path:'inbox/dismiss-fixture'});
     return true;
   },
   InboxText: async () => '<b>literal content</b>',
   CopyText: async (text) => { actions.push(['copy', text]); },
   GetConfig: async () => clone(config),
   IncomingRequests: async()=>{incomingReads++;return [clone(incomingFixture)];},
+  IncomingPolicy: async()=>{peerPolicyReads++;return clone(peerPolicy);},
+  ReviewPeerIncomingPolicy: async(...args)=>{
+    peerPolicyCalls.push(args);
+    if(!peerPolicyAnswer)return false;
+    peerPolicy={...peerPolicy,revision:'c'.repeat(64),peers:[{...peerPolicy.peers[0],mode:args[4],require_approval:args[4]==='manual'}]};
+    return true;
+  },
   ReviewIncomingRequest: async(id,action)=>{
     incomingDecisions.push([id,action]);
     if(!incomingDecisionAnswer)return false;
@@ -331,6 +381,23 @@ addEventListener('load', async () => {
       await click('Choose private QR PNG (native picker)');
       await waitFor(()=>privateCard.value===expected&&!privateCard.disabled,'native picker cancellation preserves draft');
       if(callCounts()!==checkpoint)throw Error('native picker cancellation caused network or trust activity');
+      if(nativeCameraCalls.length)throw Error('native camera started without click');
+      delayNativeReserve=true;
+      await click('Scan private QR with native camera');
+      await waitFor(()=>typeof finishNativeReserve==='function','native camera reservation pending');
+      await click('Close private camera');
+      finishNativeReserve(nativeToken);
+      await waitFor(()=>nativeCameraCalls.some(x=>x[0]==='cancel'),'late native reservation cancelled');
+      if(nativeCameraCalls.some(x=>x[0]==='scan'))throw Error('closed native camera started scan');
+      delayNativeReserve=false;
+      nativeScanResult=expected;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(privateCard,'');
+      privateCard.dispatchEvent(new Event('input',{bubbles:true}));
+      await click('Scan private QR with native camera');
+      await waitFor(()=>privateCard.value===expected&&!privateCard.disabled,'native camera private draft');
+      if(callCounts()!==checkpoint||!nativeCameraCalls.some(x=>x[0]==='scan'&&x[1]===nativeToken))throw Error('native camera went beyond private draft');
+
+
 
       const frame = document.createElement('canvas');
       frame.width = frame.height = 460;
@@ -760,10 +827,10 @@ addEventListener('load', async () => {
     await waitFor(() => configUpdates.length === 2, 'per-peer config saved');
     if (JSON.stringify(JSON.parse(configUpdates[1])) !== JSON.stringify({ per_peer: { Right: { receiving_dir: '/tmp/right' } } })) throw Error('unexpected per-peer partial: ' + configUpdates[1]);
     await waitFor(() => recvPanel.querySelector('.saved-state')?.textContent.includes('Right=/tmp/right'), 'saved per-peer state shown');
-    const approvalToggle=fieldIn(recvPanel,'Require approval for incoming items from trusted devices');
+    const approvalToggle=fieldIn(recvPanel,'Require approval by default for incoming items from trusted devices');
     approvalToggle.click();
     await clickIn(recvPanel,'Save receiving settings');
-    await waitFor(()=>configUpdates.length===3&&JSON.parse(configUpdates[2]).receiving.require_approval===true&&recvPanel.querySelector('.saved-state')?.textContent.includes('Incoming approvals: on'),'incoming approval enabled');
+    await waitFor(()=>configUpdates.length===3&&JSON.parse(configUpdates[2]).receiving.require_approval===true&&recvPanel.querySelector('.saved-state')?.textContent.includes('Default incoming approvals: on'),'incoming approval enabled');
     approvalToggle.click();
     confirmAnswer=false;
     await clickIn(recvPanel,'Save receiving settings');
@@ -786,6 +853,23 @@ addEventListener('load', async () => {
     await clickIn(incomingPanel,'Review and decline');
     await waitFor(()=>incomingPanel.textContent.includes('Declined this exact request.')&&incomingDecisions.length===3,'exact decline receipt');
     if(JSON.stringify(incomingDecisions[2])!==JSON.stringify([incomingFixture.id,'decline']))throw Error('decline supplied unexpected metadata or decision');
+
+
+    const peerPolicyPanel=await panelBySummary('Per-device incoming approval policies');
+    if(peerPolicyReads||peerPolicyCalls.length)throw Error('per-device policy auto-loaded or changed');
+    await clickIn(peerPolicyPanel,'Load per-device approval policies');
+    await waitFor(()=>peerPolicyPanel.textContent.includes('Current: inherit')&&peerPolicyPanel.textContent.includes('b'.repeat(64)),'exact peer policy loaded');
+    const mode=peerPolicyPanel.querySelector('select');
+    setSelect(mode,'manual');
+    await clickIn(peerPolicyPanel,'Review policy change');
+    await waitFor(()=>peerPolicyPanel.textContent.includes('Policy change cancelled.')&&peerPolicyCalls.length===1,'peer policy cancel');
+    peerPolicyAnswer=true;
+    await clickIn(peerPolicyPanel,'Review policy change');
+    await waitFor(()=>peerPolicyPanel.textContent.includes('Exact incoming approval policy saved.')&&peerPolicyCalls.length===2,'peer policy receipt');
+    if(JSON.stringify(peerPolicyCalls[1])!==JSON.stringify(['Right','b'.repeat(64),'a'.repeat(64),'inherit','manual']))throw Error('peer policy did not carry exact identity, revision and modes');
+    await clickIn(peerPolicyPanel,'Load per-device approval policies');
+    await waitFor(()=>peerPolicyPanel.textContent.includes('Current: manual')&&peerPolicyPanel.textContent.includes('Manual approval'),'saved effective peer policy reloaded');
+
 
 
     // Diagnostics: daemon status, peer preferred/fallback routes, doctor tools, platform.
@@ -945,6 +1029,35 @@ addEventListener('load', async () => {
     await click('Hide inbox record');
     await waitFor(()=>!document.body.innerText.includes('Dismiss fixture')&&document.body.innerText.includes('Stored bytes and the completed transfer receipt remain.')&&inboxDismissCalls.length===2,'exact inbox dismissal');
     if(JSON.stringify(inboxDismissCalls[1])!==JSON.stringify([dismissalKey,dismissalDigest]))throw Error('dismissal passed unexpected path or fields');
+    if(archiveReads||restoreCalls.length)throw Error('archive loaded or restored without opening');
+    const archivePanel=await panelBySummary('Archived inbox receipts');
+    await waitFor(()=>archivePanel.textContent.includes('Dismiss fixture')&&archivePanel.textContent.includes('9007199254740993 bytes'),'archive metadata list');
+    if(archivePanel.textContent.includes('inbox/dismiss-fixture')||archivePanel.textContent.includes('Reveal in folder')||archivePanel.textContent.includes('Save as'))throw Error('archive exposed filesystem operations');
+    await clickIn(archivePanel,'Review and restore receipt');
+    await waitFor(()=>archivePanel.textContent.includes('Restoration cancelled.')&&restoreCalls.length===1,'restore native cancellation');
+    restoreAnswer=true;
+    await clickIn(archivePanel,'Review and restore receipt');
+    await waitFor(()=>archivePanel.textContent.includes('Receipt visibility restored.')&&archivePanel.textContent.includes('No archived receipts.')&&restoreCalls.length===2,'exact receipt restored');
+    if(JSON.stringify(restoreCalls[1])!==JSON.stringify([dismissalKey,dismissalDigest]))throw Error('restore passed unexpected path or fields');
+    await waitFor(()=>[...document.querySelectorAll('.activity .transfer > li')].some(el=>el.textContent.includes('Dismiss fixture')),'restored inbox receipt visible');
+    archivePanel.querySelector('summary').click();
+
+
+    const forwardKey='a'.repeat(64)+'-'+'b'.repeat(64)+'-1';
+    const forwardDigest='e'.repeat(64);
+    inboxItems.push({kind:'file',path:'inbox/forward-fixture',name:'Forward fixture',transfer_key:forwardKey,digest:forwardDigest,size:18,sender:'Left'});
+    const rightRadio=await waitFor(()=>[...document.querySelectorAll('input[type=radio]')].find(el=>el.closest('label')?.textContent.includes('Right')),'forward target');
+    rightRadio.click();
+    await waitFor(()=>document.body.innerText.includes('Forward fixture')&&[...document.querySelectorAll('button')].some(b=>b.textContent==='Forward to Right'),'eligible exact forward');
+    if(inboxForwardCalls.length)throw Error('selecting device forwarded automatically');
+    await click('Forward to Right');
+    await waitFor(()=>document.body.innerText.includes('No forward queued.')&&inboxForwardCalls.length===1,'forward cancelled');
+    inboxForwardAnswer=true;
+    await click('Forward to Right');
+    await waitFor(()=>document.body.innerText.includes('Original remains; delivery is not yet confirmed.')&&inboxForwardCalls.length===2,'forward queued');
+    if(JSON.stringify(inboxForwardCalls[1])!==JSON.stringify([forwardKey,forwardDigest,'Right','b'.repeat(64)]))throw Error('forward lost exact source and destination pin');
+    await click('Inbox');
+    await waitFor(()=>document.body.innerText.includes('Forward fixture'),'original remains in inbox');
 
     // Scoped draft source: no active system clipboard watcher, no synthetic
     // copy events, no retargeting. CDP provides a real trusted key below; the
@@ -991,6 +1104,93 @@ addEventListener('load', async () => {
     if(JSON.stringify(draftPolicyActions.at(-1))!==JSON.stringify(['pause','Right','b'.repeat(64)]) || JSON.stringify(draftSourceActions.at(-1))!==JSON.stringify(['stop','draft-session-fixture']) || clipboardReads!==sourceReads)throw Error('pause changed wrong target or read clipboard');
 
 
+    // Separate delivery mode requires native opt-in, not the ordinary draft
+    // choice. Actual trusted copy events (default OS write prevented by the
+    // isolated fixture) cover confirmed vs unknown/manual fallback receipts.
+    const deliveryPanel=await panelBySummary('Automatic draft offers');
+    await clickIn(deliveryPanel,'Review and enable policy…');
+    await waitFor(()=>document.body.innerText.includes('Automatic policy enabled for Right.'),'delivery policy ready');
+    await clickIn(deliveryPanel,'Review and start app-inbox delivery…');
+    await waitFor(()=>document.body.innerText.includes('Draft delivery not started.'),'declined delivery session');
+    if(document.body.innerText.includes('Stop draft offers')||JSON.stringify(draftSourceActions.at(-1))!==JSON.stringify(['start-delivery','Right','b'.repeat(64)]))throw Error('declined delivery started or wrong pin');
+    deliveryAccepted=true;
+    await clickIn(deliveryPanel,'Review and start app-inbox delivery…');
+    await waitFor(()=>document.body.innerText.includes('opted-in application inbox'),'separate delivery session');
+    const deliveryDraft=await waitFor(()=>document.querySelector('.text-zone textarea'),'delivery draft');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(deliveryDraft,'before delivered after');
+    deliveryDraft.dispatchEvent(new Event('input',{bubbles:true}));deliveryDraft.focus();deliveryDraft.setSelectionRange(7,16);
+    deliveryDraft.addEventListener('copy',e=>e.preventDefault(),true);
+    document.body.dataset.qa='copy-draft-delivered';
+    await waitFor(()=>document.body.innerText.includes('Draft delivered to Right’s volatile application inbox.'),'confirmed app inbox delivery');
+    if(JSON.stringify(draftSourceActions.at(-1))!==JSON.stringify(['offer','delivery-session-fixture','delivered'])||document.body.innerText.includes('Last clipboard offer: Right')||clipboardReads!==sourceReads)throw Error('confirmed delivery presented a pending or wrong offer');
+    await waitFor(()=>[...document.querySelectorAll('button')].find(b=>b.textContent==='Stop draft offers'&&!b.disabled),'confirmed copy completed');
+    deliveryState='not_confirmed';
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(deliveryDraft,'before uncertain after');
+    deliveryDraft.dispatchEvent(new Event('input',{bubbles:true}));deliveryDraft.focus();deliveryDraft.setSelectionRange(7,16);
+    document.body.dataset.qa='copy-draft-unconfirmed';
+    await waitFor(()=>document.body.innerText.includes('Automatic delivery not confirmed.')&&document.body.innerText.includes('Last clipboard offer: Right'),'unknown delivery remains manual offer');
+    if(JSON.stringify(draftSourceActions.at(-1))!==JSON.stringify(['offer','delivery-session-fixture','uncertain'])||clipboardReads!==sourceReads)throw Error('unconfirmed delivery lost reviewed source');
+    await click('Stop draft offers');
+    await waitFor(()=>!document.body.innerText.includes('Stop draft offers'),'delivery session stopped');
+
+    // Receiver metadata-only view, separate native exact-sender consent,
+    // literal reveal, explicit checked copy, exact clear and pause.
+    if(sourceInboxStatusCalls||sourceInboxActions.length)throw Error('opened app inbox or source text automatically');
+    const inboxSourcePanel=await panelBySummary('Application text inbox');
+    await waitFor(()=>inboxSourcePanel.textContent.includes('Application inbox is off.'),'app inbox default off');
+    await clickIn(inboxSourcePanel,'Review and enable text inbox…');
+    await waitFor(()=>inboxSourcePanel.textContent.includes('Application inbox unchanged.'),'declined receive consent');
+    if(JSON.stringify(sourceInboxActions.at(-1))!==JSON.stringify(['enable','Right','b'.repeat(64)]))throw Error('wrong exact receiving sender');
+    sourceInboxAccept=true;
+    await clickIn(inboxSourcePanel,'Review and enable text inbox…');
+    await waitFor(()=>inboxSourcePanel.textContent.includes('Receiving from Right'),'receiving enabled');
+    const appGen='1'.repeat(64),appDigest='2'.repeat(64),sourceLiteral='<b>app inbox literal</b>';
+    sourceInboxCurrent={generation:appGen,digest:appDigest,format:'text',size:24,received:new Date().toISOString(),expires:new Date(Date.now()+60000).toISOString()};
+    await clickIn(inboxSourcePanel,'Refresh app inbox');
+    await waitFor(()=>inboxSourcePanel.textContent.includes('Latest text'),'latest application inbox metadata');
+    if(inboxSourcePanel.textContent.includes(sourceLiteral)||sourceInboxActions.some(a=>a[0]==='read'||a[0]==='copy'))throw Error('application inbox implicitly read or copied text');
+    await clickIn(inboxSourcePanel,'Reveal app inbox text');
+    const sourcePreview=await waitFor(()=>inboxSourcePanel.querySelector('pre'),'literal app inbox preview');
+    if(sourcePreview.textContent!==sourceLiteral||sourcePreview.querySelector('b,a')||JSON.stringify(sourceInboxActions.at(-1))!==JSON.stringify(['read','Right','b'.repeat(64),appGen]))throw Error('wrong literal exact preview');
+    if(sourceInboxActions.some(a=>a[0]==='copy'))throw Error('review automatically copied');
+    await clickIn(inboxSourcePanel,'Copy reviewed app inbox text');
+    await waitFor(()=>inboxSourcePanel.textContent.includes('Reviewed app inbox text copied'),'explicit checked copy');
+    if(JSON.stringify(sourceInboxActions.at(-1))!==JSON.stringify(['copy','Right','b'.repeat(64),appGen,appDigest]))throw Error('copy lost exact generation/digest');
+    const secondGen='3'.repeat(64);
+    sourceInboxCurrent={...sourceInboxCurrent,generation:secondGen,digest:'4'.repeat(64)};
+    await clickIn(inboxSourcePanel,'Refresh app inbox');
+    await waitFor(()=>!inboxSourcePanel.querySelector('pre'),'replacement clears old revealed text');
+    await clickIn(inboxSourcePanel,'Review and clear app inbox item…');
+    await waitFor(()=>inboxSourcePanel.textContent.includes('Exact volatile item cleared.'),'exact clear');
+    if(JSON.stringify(sourceInboxActions.at(-1))!==JSON.stringify(['clear','Right','b'.repeat(64),secondGen]))throw Error('clear changed a different generation');
+    await clickIn(inboxSourcePanel,'Review and pause app inbox…');
+    await waitFor(()=>inboxSourcePanel.textContent.includes('Application inbox is off.'),'receiver paused');
+    if(JSON.stringify(sourceInboxActions.at(-1))!==JSON.stringify(['pause','Right','b'.repeat(64)])||clipboardReads!==sourceReads)throw Error('pause wrong sender or ambient clipboard read');
+    inboxSourcePanel.querySelector('summary').click();
+
+    // Multi-device draft starts with no recipients; exact selections and
+    // separate partial receipt rows are preserved without retrying.
+    extraPeers=true;
+    const fanoutPanel=await panelBySummary('Share one file or folder with multiple devices');
+    const fanoutBtn=()=>[...fanoutPanel.querySelectorAll('button')].find(b=>b.textContent==='Choose one file for selected devices…');
+    await waitFor(()=>fanoutPanel.querySelectorAll('input[type=checkbox]').length===3,'three exact fanout choices');
+    if(!fanoutBtn().disabled||fanoutCalls.length||[...fanoutPanel.querySelectorAll('input[type=checkbox]')].some(x=>x.checked))throw Error('implicit fanout recipient');
+    const selectRecipient=(name)=>{
+      const option=[...fanoutPanel.querySelectorAll('label')].find(l=>l.textContent.startsWith(name));
+      if(!option)throw Error('missing fanout recipient '+name);
+      option.querySelector('input').click();
+    };
+    selectRecipient('Right');
+    if(!fanoutBtn().disabled)throw Error('one peer enabled fanout');
+    selectRecipient('Left');
+    await waitFor(()=>!fanoutBtn().disabled,'explicit two-peer selection');
+    if(fanoutCalls.length)throw Error('selection triggered queue');
+    await clickIn(fanoutPanel,'Choose one file for selected devices…');
+    await waitFor(()=>fanoutPanel.textContent.includes('Unconfirmed; check queue'),'partial receipt visible');
+    if(JSON.stringify(fanoutCalls)!==JSON.stringify([['file',[{name:'Right',fingerprint:'b'.repeat(64)},{name:'Left',fingerprint:'c'.repeat(64)}]]])||!fanoutPanel.textContent.includes('Queued (not delivered)')||!fanoutBtn().disabled)throw Error('wrong exact fanout request or uncertain batch retried');
+    await clickIn(fanoutPanel,'Dismiss batch result');
+    if(!fanoutBtn().disabled||fanoutCalls.length!==1)throw Error('dismiss triggered retry');
+    fanoutPanel.querySelector('summary').click();
     noOverflow('final');
     if (!document.querySelector('.device-note')?.textContent.includes('Reachability')) throw Error('missing trust/availability distinction');
     document.body.dataset.qa = 'pass';
