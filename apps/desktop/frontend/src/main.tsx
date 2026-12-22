@@ -9,6 +9,7 @@ import {PrivatePair, type PrivatePairAPI} from './private-pair';
 import {ClipboardHistoryPanel, type ClipboardHistoryView, type ClipboardHistoryClear, type ClipboardHistoryRemoval} from './clipboard-history';
 import {FileRequestsPanel, type FileRequestAPI} from './clipboard-file-requests';
 import {SourceInboxPanel,type SourceInboxAPI} from './clipboard-source-inbox';
+import {FanoutPanel,type FanoutAPI} from './fanout';
 
 type Permissions = {files:boolean,text:boolean,clipboard:boolean};
 type Peer = {name:string,address:string,fingerprint:string,endpoints?:string[],permissions?:Permissions};
@@ -36,7 +37,7 @@ type Diagnostics = {
  os:string,arch:string,status:DaemonStatus,peers:DiagnosticPeer[],optional_tools:Record<string,boolean>;
 };
 type AutostartStatus = {supported:boolean,installed:boolean,path:string,platform:string,message:string};
-type Backend = PrivatePairAPI & FileRequestAPI & PNGReviewAPI & IncomingAPI & SourceInboxAPI & {
+type Backend = PrivatePairAPI & FileRequestAPI & PNGReviewAPI & IncomingAPI & SourceInboxAPI & FanoutAPI & {
  ClipboardHistory():Promise<ClipboardHistoryView>;
  ClearClipboardHistory():Promise<ClipboardHistoryClear>;
  RemoveClipboardHistoryEntry(key:string):Promise<ClipboardHistoryRemoval>;
@@ -719,6 +720,7 @@ function App(){
     </label>)}
     {peers.length>0&&visiblePeers.length===0&&<p className="muted">No matching devices.</p>}{peers.length===0&&<p className="muted">No trusted devices yet. Pair one to start sharing.</p>}</fieldset><p className="device-note">Trust is saved. Reachability is checked when you send.</p></div>
     {book&&Object.keys(book.groups).length>0&&<details className="permission-panel"><summary>Saved device groups</summary><ul>{Object.entries(book.groups).map(([group,names])=><li key={group}>{group}: {names.join(', ')}</li>)}</ul><p className="muted">Listing a group does not send anything.</p></details>}
+    <FanoutPanel api={bridge} peers={peers} disabled={busy||!!connectionError} onQueued={()=>{setPanel('queue');void update()}}/>
     {peer&&book&&<button disabled={busy||!!connectionError} onClick={()=>void act(async()=>{await bridge().SetFavorite(peer.name,peer.fingerprint,!favorites.includes(peer.name));setAnnouncement('Favorite updated.');})}>{favorites.includes(peer.name)?'Remove favorite':'Add favorite'}</button>}
     {peer&&<details className="permission-panel" onToggle={e=>setClipboardOpen(e.currentTarget.open)}><summary>One-time clipboard sharing</summary>
     <p className="muted">Text offers use only what is already in the Clipboard composer. The selected device can retrieve it once for a short time. URLs and HTML stay as text in the preview. Copy is optional.</p>
