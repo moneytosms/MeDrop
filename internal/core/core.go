@@ -116,6 +116,7 @@ type daemon struct {
 	clipboardOffer          *clipboardOffer
 	clipboardFileRequest    *clipboardFileRequest
 	clipboardAutoGeneration uint64
+	clipboardReviewRevision string
 	clipboardSourceTicket   clipboardSourceTicket
 	clipboardSourceGate     clipboard.AutoGate
 	clipboardSourceReceive  clipboardSourceReceive
@@ -492,6 +493,10 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 	}
 	if r.URL.Path == clipboardSourceReceivePath {
 		d.controlClipboardSourceReceive(w, r)
+		return
+	}
+	if r.URL.Path == clipboardAutoReviewedPath {
+		d.controlClipboardAutoReviewed(w, r)
 		return
 	}
 	if r.URL.Path == clipboardSourcePath {
