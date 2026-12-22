@@ -78,6 +78,18 @@ merged as a single giant PR.
 Third-batch code requires fresh exact combined checks and native platform
 acceptance. It extends, but does not make, a complete V1 release.
 
+## Fourth integration additions
+
+- Networks TUI: explicitly choose a paired device, review exact full pin
+  and configured route set, and request a bounded probe. Route revision
+  changes reject stale confirmation; opening Diagnostics never probes.
+- Clipboard settings TUI: review and save only explicitly changed format
+  preferences and bounded maximum payload. This does not enable automatic
+  capture, select targets or change history/paused policies.
+- [V1 implementation map](V1-IMPLEMENTATION-MAP.md) records the third exact
+  source scope and concrete outstanding implementation/release tasks.
+  Fourth additions extend that snapshot; the map is not a completion claim.
+
 ## Verification boundary
 
 Combined core and CLI passed Go vet, all Go tests and targeted races;

@@ -49,6 +49,7 @@ type screen struct {
 	receiverGrant      receiverGrantDraft
 	revokeGrant        grantRevokeState
 	clipboardPolicy    clipboardPolicyViewState
+	clipboardFormats   clipboardFormatsDraft
 	clipboardPull      clipboardPullState
 	richReceive        richReceiveDraft
 	clipboardPending   clipboardPendingState
@@ -59,6 +60,7 @@ type screen struct {
 	issuer             issuerDraft
 	peerBook           bookDraft
 	groupSend          groupSendDraft
+	networkProbe       networkProbeDraft
 	archiveInbox       archiveInboxDraft
 	lan                discoveryDraft
 	discoveryBrowse    func(context.Context) ([]discovery.Candidate, error)
@@ -257,6 +259,8 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onDiscovery(x), nil
 	case archiveInboxReply:
 		return m.onArchiveInbox(x), nil
+	case networkProbeReply:
+		return m.onNetworkProbe(x), nil
 	case groupSendReply:
 		return m.onGroupSend(x), nil
 	case bookReply:
@@ -283,6 +287,8 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onRichReceive(x), nil
 	case clipboardPullReply:
 		return m.onClipboardPull(x), nil
+	case clipboardFormatsReply:
+		return m.onClipboardFormats(x), nil
 	case clipboardPolicyReply:
 		if m.mode == clipboardPolicyMode && m.request == x.id {
 			if m.clipboardPolicy.resumeCancel != nil {
@@ -292,6 +298,12 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.WindowSizeMsg:
+		if m.mode == clipboardFormatsMode && (m.width != x.Width || m.height != x.Height) {
+			m.clipboardFormats.offset = 0
+		}
+		if m.mode == networkProbeMode && (m.width != x.Width || m.height != x.Height) {
+			m.networkProbe.offset = 0
+		}
 		if m.mode == sourceInboxMode && (m.width != x.Width || m.height != x.Height) {
 			m.sourceInbox.offset = 0
 		}
@@ -410,6 +422,12 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.KeyMsg:
+		if m.mode == clipboardFormatsMode {
+			return m.clipboardFormatKey(x)
+		}
+		if m.mode == networkProbeMode {
+			return m.networkProbeKey(x)
+		}
 		if m.mode == sourceInboxMode {
 			return m.sourceInboxKey(x)
 		}
@@ -769,6 +787,10 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if !x.Paste && !x.Alt {
 				return m.openIncomingReview()
 			}
+		case "v":
+			if m.title == networkTitle && !x.Paste && !x.Alt {
+				return m.openNetworkProbe()
+			}
 		case "n":
 			return m.loadNetworks()
 		case "S":
@@ -862,6 +884,12 @@ func (m screen) fit(s string) string {
 }
 
 func (m screen) View() string {
+	if m.mode == clipboardFormatsMode {
+		return m.clipboardFormatView()
+	}
+	if m.mode == networkProbeMode {
+		return m.networkProbeView()
+	}
 	if m.mode == sourceInboxMode {
 		return m.sourceInboxView()
 	}
@@ -1087,7 +1115,7 @@ func (m screen) View() string {
 		return w.String()
 	}
 	if m.title == networkTitle {
-		line("n Refresh")
+		line("n Refresh  v Review paired probe")
 		line("j/k Scroll")
 		line("esc Back  x Quit")
 		return w.String()
