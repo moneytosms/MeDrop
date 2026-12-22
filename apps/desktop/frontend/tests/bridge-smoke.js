@@ -1,3 +1,14 @@
+let nativePairingPixels=null;
+async function fixturePixels(blob) {
+  const bitmap=await createImageBitmap(blob);
+  const canvas=document.createElement('canvas');canvas.width=bitmap.width;canvas.height=bitmap.height;
+  const ctx=canvas.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.drawImage(bitmap,0,0);bitmap.close();
+  const bytes=ctx.getImageData(0,0,canvas.width,canvas.height).data;
+  let str='';
+  for (let i=0;i<bytes.length;i+=16384) str+=String.fromCharCode(...bytes.subarray(i,i+16384));
+  return {width:canvas.width,height:canvas.height,rgba:btoa(str)};
+}
 const requirePairingFixtures = document.currentScript?.dataset.requirePairingFixtures === '1';
 const pairingOfferCalls = [];
 const privatePairCalls = [];
@@ -111,6 +122,7 @@ window.go = { main: { App: {
     privatePairCalls.push(['redeem',allow]);
     return {status:'verify_fingerprints_on_both_devices',peer:{name:'Private fixture',address:'192.168.1.10:4520',fingerprint:'f'.repeat(64)}};
   },
+  ChoosePairingPNG: async () => nativePairingPixels,
   PreviewPairCard: async (raw) => {
     pairPreviewCalls++;
     const u = new URL(raw);
@@ -265,6 +277,20 @@ addEventListener('load', async () => {
       await waitFor(() => privateCard.value === expected, 'private QR loaded as draft');
       const callCounts = () => [privatePairCalls.length, pairingOfferCalls.length, pairPreviewCalls, actions.length].join(',');
       const checkpoint = callCounts();
+      nativePairingPixels=await fixturePixels(bytes);
+      const originalBitmap=window.createImageBitmap;
+      try {
+        window.createImageBitmap=undefined;
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(privateCard,'');
+        privateCard.dispatchEvent(new Event('input',{bubbles:true}));
+        await click('Choose private QR PNG (native picker)');
+        await waitFor(()=>privateCard.value===expected,'native private QR draft without WebView decoder');
+        if(callCounts()!==checkpoint) throw Error('native private image caused network or trust activity');
+      } finally {window.createImageBitmap=originalBitmap;nativePairingPixels=null;}
+      await click('Choose private QR PNG (native picker)');
+      await waitFor(()=>privateCard.value===expected&&!privateCard.disabled,'native picker cancellation preserves draft');
+      if(callCounts()!==checkpoint)throw Error('native picker cancellation caused network or trust activity');
+
       const frame = document.createElement('canvas');
       frame.width = frame.height = 460;
       const ctx = frame.getContext('2d');
@@ -349,6 +375,16 @@ addEventListener('load', async () => {
       selectFile(new File([await fixture.blob()], 'pair.png',{type:'image/png'}));
       await waitFor(()=>card.value===raw&&!verify.disabled, 'decoded actual QR PNG');
       if (verify.checked || !save.disabled || actions.length!==3) throw Error('QR preview granted trust');
+      nativePairingPixels=await fixturePixels(await (await fetch('/pair-smoke.png')).blob());
+      const originalBitmap=window.createImageBitmap;
+      try {
+        window.createImageBitmap=undefined;
+        setInput(card,'');
+        await click('Choose pairing QR PNG (native picker)');
+        await waitFor(()=>card.value===raw&&!verify.disabled,'native legacy QR without WebView decoder');
+        if (verify.checked || !save.disabled || actions.length!==3) throw Error('native PNG preview granted trust');
+      } finally {window.createImageBitmap=originalBitmap;nativePairingPixels=null;}
+
       const scanButton = 'Scan pairing QR with camera';
       let requests = 0;
       const mockCamera = (start) => Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {

@@ -30,3 +30,26 @@ export async function readPairingPNG(file: File): Promise<string> {
     image.close();
   }
 }
+
+export type PairingPixels = {width:number,height:number,rgba:string};
+
+// Pixel data originated in a native file picker and was decoded by Go.
+// This path does not depend on the installed WebView's PNG decoder/canvas.
+export function readPairingPixels(image: PairingPixels): string {
+  if (!image || !Number.isSafeInteger(image.width) || !Number.isSafeInteger(image.height) ||
+      image.width < 1 || image.height < 1 || image.width > 1024 || image.height > 1024) {
+    throw new Error('The selected pairing image has invalid dimensions.');
+  }
+  const count = 4 * image.width * image.height;
+  if (typeof image.rgba !== 'string' || image.rgba.length !== 4 * Math.ceil(count / 3)) {
+    throw new Error('Could not read the selected pairing image.');
+  }
+  const bytes = atob(image.rgba);
+  if (bytes.length !== count) throw new Error('Could not read the selected pairing image.');
+  const pixels = Uint8ClampedArray.from(bytes, c => c.charCodeAt(0));
+  const result = scan(pixels, image.width, image.height, {inversionAttempts: 'dontInvert'});
+  if (!result || new TextEncoder().encode(result.data).length > 1024) {
+    throw new Error('No supported pairing QR code found in this PNG.');
+  }
+  return result.data;
+}
