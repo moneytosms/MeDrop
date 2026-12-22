@@ -60,6 +60,7 @@ type Backend = PrivatePairAPI & FileRequestAPI & PNGReviewAPI & IncomingAPI & So
  QueueAction(id:string,action:QueueAction):Promise<void>;
  QuickShare():Promise<boolean>;
  InitialShareSelection():Promise<string[]>;
+ OpenInboxOnLaunch():Promise<boolean>;
  CanStartDaemon():Promise<boolean>;
  StartLocalDaemon():Promise<void>;
  SetPeerPermissions(name:string,fingerprint:string,p:Permissions):Promise<void>;
@@ -527,6 +528,11 @@ function App(){
  const [selected,setSelected]=useState('');const [selectedPin,setSelectedPin]=useState('');const [filter,setFilter]=useState('');const search=useRef<HTMLInputElement>(null);const [paths,setPaths]=useState<string[]>([]);
  const [message,setMessage]=useState('');const [compose,setCompose]=useState<'files'|'text'|'clipboard'>('files');
  const [panel,setPanel]=useState<'inbox'|'queue'>('queue');const [showPair,setShowPair]=useState(false);
+ useEffect(()=>{
+  let active=true;
+  void window.go?.main.App?.OpenInboxOnLaunch?.().then(open=>{if(active&&open)setPanel('inbox');}).catch(()=>{});
+  return()=>{active=false};
+ },[]);
  const [camera,setCamera]=useState(false);
  const [privateCamera,setPrivateCamera]=useState(false);
  const [preview,setPreview]=useState<{path:string,text:string}>();
