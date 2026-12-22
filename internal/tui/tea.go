@@ -53,6 +53,7 @@ type screen struct {
 	archiveInbox       archiveInboxDraft
 	lan                discoveryDraft
 	discoveryBrowse    func(context.Context) ([]discovery.Candidate, error)
+	networkProbe       networkProbeDraft
 	clipboardPull      clipboardPullState
 	richReceive        richReceiveDraft
 	clipboardPending   clipboardPendingState
@@ -308,6 +309,8 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onArchiveInbox(x), nil
 	case discoveryReply:
 		return m.onDiscovery(x), nil
+	case networkProbeReply:
+		return m.onNetworkProbe(x), nil
 	case clipboardPullReply:
 		return m.onClipboardPull(x), nil
 	case clipboardFormatsReply:
@@ -323,6 +326,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		if m.mode == archiveInboxMode && (m.width != x.Width || m.height != x.Height) {
 			m.archiveInbox.offset = 0
+		}
+		if m.mode == networkProbeMode && (m.width != x.Width || m.height != x.Height) {
+			m.networkProbe.offset = 0
 		}
 		if m.mode == browserShareMode && (m.width != x.Width || m.height != x.Height) {
 			m.browserShare.offset = 0
@@ -480,6 +486,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.mode == discoveryMode {
 			return m.discoveryKey(x)
+		}
+		if m.mode == networkProbeMode {
+			return m.networkProbeKey(x)
 		}
 		if m.mode == clipboardPullMode {
 			return m.clipboardPullKey(x)
@@ -789,6 +798,10 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if !x.Paste && !x.Alt {
 				return m.openIncomingReview()
 			}
+		case "v":
+			if m.title == networkTitle && !x.Paste && !x.Alt {
+				return m.openNetworkProbe()
+			}
 		case "n":
 			return m.loadNetworks()
 		case "S":
@@ -933,6 +946,9 @@ func (m screen) View() string {
 	}
 	if m.mode == discoveryMode {
 		return m.discoveryView()
+	}
+	if m.mode == networkProbeMode {
+		return m.networkProbeView()
 	}
 	if m.mode == clipboardPullMode {
 		return m.clipboardPullView()
@@ -1108,7 +1124,7 @@ func (m screen) View() string {
 		return w.String()
 	}
 	if m.title == networkTitle {
-		line("n Refresh")
+		line("n Refresh  v Review paired probe")
 		line("j/k Scroll")
 		line("esc Back  x Quit")
 		return w.String()
