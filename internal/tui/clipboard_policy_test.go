@@ -85,11 +85,48 @@ func TestClipboardPolicyIsExplicitAndNeverDisplaysPin(t *testing.T) {
 	if !strings.Contains(narrow.View(), "Saved auto formats:\nImages: on\nHTML: off\nFile references: on") {
 		t.Fatalf("terminal resize hid a format: %q", narrow.View())
 	}
-	width, _ := ready.Update(tea.WindowSizeMsg{Width: 10, Height: 8})
-	for _, line := range strings.Split(width.View(), "\n") {
-		if len(line) > 10 {
-			t.Fatalf("layout overflow: %q", line)
+	small, _ := ready.Update(tea.WindowSizeMsg{Width: 48, Height: 8})
+	assertViewport := func(model tea.Model, width, height int) {
+		t.Helper()
+		rows := strings.Split(strings.TrimSuffix(model.View(), "\n"), "\n")
+		if len(rows) > height {
+			t.Fatalf("height overflow: %d lines", len(rows))
 		}
+		for _, row := range rows {
+			if len(row) > width {
+				t.Fatalf("width overflow: %q", row)
+			}
+		}
+	}
+	assertViewport(small, 48, 8)
+	if !strings.Contains(small.View(), "Policy: enabled") || !strings.Contains(small.View(), "p Pause") || !strings.Contains(small.View(), "r Refresh  esc Back") {
+		t.Fatal("missing policy or controls")
+	}
+	for range 30 {
+		var cmd tea.Cmd
+		small, cmd = small.Update(key('j'))
+		if cmd != nil {
+			t.Fatal("scroll made a network request")
+		}
+		assertViewport(small, 48, 8)
+	}
+	if !strings.Contains(small.View(), "Auto text policy cap: 64 KiB") || calls.Load() != 1 || configReads.Load() != 1 || pauses.Load() != 0 {
+		t.Fatal("policy cap unreachable or scrolling made requests")
+	}
+	wide, _ := small.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	assertViewport(wide, 120, 40)
+	if !strings.Contains(wide.View(), "Policy: enabled") || !strings.Contains(wide.View(), "Auto text policy cap: 64 KiB") {
+		t.Fatal("resize lost rows")
+	}
+	width, _ := ready.Update(tea.WindowSizeMsg{Width: 10, Height: 8})
+	assertViewport(width, 10, 8)
+	if _, cmd := width.Update(key('p')); cmd != nil {
+		t.Fatal("blind pause on tiny terminal")
+	}
+	tiny, _ := ready.Update(tea.WindowSizeMsg{Width: 48, Height: 1})
+	assertViewport(tiny, 48, 1)
+	if _, cmd := tiny.Update(key('p')); cmd != nil {
+		t.Fatal("blind pause on one line")
 	}
 	wait, act := ready.Update(key('p'))
 	if act == nil {

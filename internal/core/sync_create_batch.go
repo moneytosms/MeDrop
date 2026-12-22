@@ -82,6 +82,23 @@ func (s *syncCreateBatches) drop(p *syncCreateBatch) {
 	p.timer.Stop()
 	_ = p.dir.Close()
 }
+
+// An authenticated dismissal releases only idle reservations. It cannot
+// interrupt a claimed item, roll back files or change a historical receipt.
+func (s *syncCreateBatches) cancelIdle(token, pin string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p := s.pending[token]; p != nil && p.pin == pin && !p.busy {
+		s.drop(p)
+	}
+}
+
+func cancelSyncBatchToken(r *http.Request) (string, bool) {
+	token := singleReviewHeader(r.Header, syncCreateTokenHeader)
+	return token, validReceivingFingerprint(token) && r.ContentLength == 0 && len(r.TransferEncoding) == 0 &&
+		len(r.Header.Values(syncCreateBatchIndexHeader)) == 0
+}
+
 func (s *syncCreateBatches) claim(token, pin string, index int) *syncCreateBatch {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -193,8 +210,13 @@ func (d *daemon) receiveSyncCreateBatch(w http.ResponseWriter, r *http.Request) 
 	if r.URL.Path == peerSyncApplyBatchPath {
 		method = http.MethodPut
 	}
-	if r.Method != method {
-		w.Header().Set("Allow", method)
+	canceling := r.URL.Path == peerSyncPrepareBatchPath && r.Method == http.MethodDelete
+	if r.Method != method && !canceling {
+		allow := method
+		if method == http.MethodPost {
+			allow = "POST, DELETE"
+		}
+		w.Header().Set("Allow", allow)
 		http.Error(w, "method not allowed", 405)
 		return
 	}
@@ -218,6 +240,17 @@ func (d *daemon) receiveSyncCreateBatch(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	pin := fingerprint(r.TLS.PeerCertificates[0].Raw)
+	if canceling {
+		token, ok := cancelSyncBatchToken(r)
+		if !ok {
+			http.Error(w, "invalid review dismissal", http.StatusBadRequest)
+			return
+		}
+		d.syncCreateBatches.cancelIdle(token, pin)
+		// Do not reveal whether an idle token belonged to this peer.
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if method == http.MethodPost {
 		d.prepareSyncCreateBatch(w, r, pin)
 		return
