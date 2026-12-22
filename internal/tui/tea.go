@@ -196,6 +196,15 @@ func (m screen) submit(route string, p any) (screen, tea.Cmd) {
 func (m screen) Init() tea.Cmd { return nil }
 func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch x := msg.(type) {
+	case inboxDismissDone:
+		if m.mode == inboxDismissWorking && m.request == x.id {
+			m.mode, m.title, m.body, m.page = "", "Inbox dismissal", "Could not confirm dismissal. Refresh inbox before retrying.", 0
+			m.choices = nil
+			if x.confirmed {
+				m.body = "Dismissed from inbox. Saved file and transfer receipt retained."
+			}
+		}
+		return m, nil
 	case browserQRReply:
 		return m.onBrowserQRReply(x), nil
 	case browserFilePrepared:
@@ -342,6 +351,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.KeyMsg:
+		if m.mode == inboxDismissMode || m.mode == inboxDismissWorking {
+			return m.inboxDismissKey(x)
+		}
 		if m.mode == browserShareMode {
 			return m.browserShareKey(x)
 		}
@@ -490,6 +502,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			if len(choices) > m.page {
 				selected := choices[m.page]
+				if m.mode == "inbox" && x.String() == "d" && !x.Paste && !x.Alt && selected.Receipt != nil {
+					return m.beginInboxDismiss(selected)
+				}
 				if m.mode == "queue actions" {
 					actions := map[string]string{"c": "cancel", "r": "retry", "a": "prioritize", "p": "pause", "u": "resume", "d": "discard"}
 					if act := actions[x.String()]; act != "" {
@@ -720,6 +735,9 @@ func (m screen) fit(s string) string {
 }
 
 func (m screen) View() string {
+	if m.mode == inboxDismissMode || m.mode == inboxDismissWorking {
+		return m.inboxDismissView()
+	}
 	if m.mode == browserShareMode {
 		return m.browserShareView()
 	}
@@ -866,6 +884,7 @@ func (m screen) View() string {
 			line("enter open device")
 		case "inbox":
 			line("enter Save a verified copy  I Details")
+			line("d Review dismissal")
 		case "choose peer":
 			line("enter send to selected peer")
 		}
