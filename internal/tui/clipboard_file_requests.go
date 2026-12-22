@@ -65,6 +65,6 @@ func formatClipboardFileRequests(raw []byte, now time.Time) string {
 	if !r.Expires.After(now) {
 		return empty
 	}
-	return fmt.Sprintf("Requested by: %s\nFile name: %s\nDeclared size: %d bytes\nExpires: %s\n\nReview only. This screen does not send files.\nUse share clip requests for explicit approval.",
+	return fmt.Sprintf("Requested by: %s\nFile name: %s\nDeclared size: %d bytes\nExpires: %s\n\nReview only. This screen does not send files.\nUse a to review approval or D to review dismissal.",
 		strconv.QuoteToASCII(r.Peer), strconv.QuoteToASCII(name), *r.File.Size, r.Expires.UTC().Format(time.RFC3339))
 }

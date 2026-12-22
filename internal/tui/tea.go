@@ -49,6 +49,7 @@ type screen struct {
 	clipboardPull      clipboardPullState
 	clipboardPending   clipboardPendingState
 	fileApproval       fileApproval
+	fileDismiss        fileDismissState
 	historySetting     clipboardHistorySettingState
 	historyDelete      historyDeleteState
 	retention          retentionState
@@ -189,6 +190,8 @@ func (m screen) submit(route string, p any) (screen, tea.Cmd) {
 func (m screen) Init() tea.Cmd { return nil }
 func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch x := msg.(type) {
+	case fileDismissReply:
+		return m.onFileDismiss(x), nil
 	case fileApprovalReply:
 		return m.onFileApproval(x), nil
 	case grantRevokeReply:
@@ -310,6 +313,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.KeyMsg:
+		if m.mode == fileDismissMode {
+			return m.fileDismissKey(x)
+		}
 		if m.mode == fileApprovalMode {
 			return m.fileApprovalKey(x)
 		}
@@ -522,6 +528,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m.openApplyCreateDraft()
 			}
 		case "D":
+			if m.title == clipboardFileRequestsTitle && !x.Paste {
+				return m.openFileDismiss()
+			}
 			if m.title == clipboardHistoryTitle && !x.Paste {
 				return m.openHistoryDelete()
 			}
@@ -647,6 +656,9 @@ func (m screen) fit(s string) string {
 }
 
 func (m screen) View() string {
+	if m.mode == fileDismissMode {
+		return m.fileDismissView()
+	}
 	if m.mode == fileApprovalMode {
 		return m.fileApprovalView()
 	}
@@ -795,6 +807,7 @@ func (m screen) View() string {
 	line("")
 	if m.title == clipboardFileRequestsTitle {
 		line("a Review approval")
+		line("D Review dismissal")
 		line("F Refresh  j/k Scroll  esc Back")
 		return w.String()
 	}
