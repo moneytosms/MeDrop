@@ -187,8 +187,17 @@ func run(ctx context.Context, args []string) error {
 			_, err := fmt.Fprintln(os.Stdout, inboxUsage)
 			return err
 		}
+		if len(a) == 2 && a[1] == "archived" {
+			return listArchivedInbox(ctx, *state, *machine, os.Stdout)
+		}
+		if len(a) >= 2 && a[1] == "restore" {
+			return restoreInbox(ctx, *state, a[2:], *machine, os.Stdout)
+		}
 		if len(a) >= 2 && a[1] == "dismiss" {
 			return dismissInbox(ctx, *state, a[2:], *machine, os.Stdout)
+		}
+		if len(a) >= 2 && a[1] == "forward" {
+			return forwardInbox(ctx, *state, a[2:], *machine, os.Stdout)
 		}
 		if len(a) == 3 && a[1] == "read" {
 			return readInboxText(ctx, *state, a[2], *machine, os.Stdout)
