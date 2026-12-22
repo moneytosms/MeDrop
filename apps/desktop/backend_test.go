@@ -1,9 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -943,5 +948,67 @@ func TestAutostartTempHomeAndRendering(t *testing.T) {
 	}
 	if got := windowsQuoteArg(`C:\Program Files\Device Share\`); got != `"C:\Program Files\Device Share\\"` {
 		t.Fatalf("windows quoting = %q", got)
+	}
+}
+
+func TestChoosePairingImage(t *testing.T) {
+	a := &App{}
+	ctx := t.Context()
+	writePNG := func(name string, im image.Image) string {
+		t.Helper()
+		p := filepath.Join(t.TempDir(), name)
+		var b bytes.Buffer
+		if err := png.Encode(&b, im); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, b.Bytes(), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	fixture := image.NewNRGBA(image.Rect(0, 0, 2, 1))
+	fixture.SetNRGBA(0, 0, color.NRGBA{A: 255})
+	// Transparent black should be composited over white.
+	path := writePNG("card.png", fixture)
+	choose := func(path string) func() (string, error) { return func() (string, error) { return path, nil } }
+	if got, err := a.choosePairingImage(ctx, choose("")); got != nil || err != nil {
+		t.Fatal("cancel did not return cleanly")
+	}
+	got, err := a.choosePairingImage(ctx, choose(path))
+	if err != nil || got == nil || got.Width != 2 || got.Height != 1 {
+		t.Fatalf("valid PNG failed: %v", err)
+	}
+	data, err := base64.StdEncoding.DecodeString(got.RGBA)
+	if err != nil || !bytes.Equal(data, []byte{0, 0, 0, 255, 255, 255, 255, 255}) {
+		t.Fatal("unexpected pixels")
+	}
+	bad := filepath.Join(t.TempDir(), "corrupt.png")
+	if err := os.WriteFile(bad, make([]byte, 30), 0600); err != nil {
+		t.Fatal(err)
+	}
+	oversize := writePNG("too-wide.png", image.NewRGBA(image.Rect(0, 0, 1025, 1)))
+	for _, p := range []string{bad, oversize, "relative.png", filepath.Dir(path)} {
+		if got, err := a.choosePairingImage(ctx, choose(p)); got != nil || err == nil {
+			t.Fatal("invalid selection accepted")
+		}
+	}
+	symlink := filepath.Join(t.TempDir(), "link.png")
+	if os.Symlink(path, symlink) == nil {
+		if got, err := a.choosePairingImage(ctx, choose(symlink)); got != nil || err == nil {
+			t.Fatal("symlink accepted")
+		}
+	}
+	if got, err := a.choosePairingImage(ctx, func() (string, error) {
+		if inner, err := a.choosePairingImage(ctx, choose(path)); inner != nil || err == nil {
+			t.Fatal("concurrent dialog accepted")
+		}
+		return "", nil
+	}); got != nil || err != nil {
+		t.Fatal("outer cancel failed")
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if got, err := a.choosePairingImage(cancelled, func() (string, error) { t.Fatal("cancelled context opened dialog"); return "", nil }); got != nil || err == nil {
+		t.Fatal("cancelled request accepted")
 	}
 }

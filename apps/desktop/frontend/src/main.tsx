@@ -610,12 +610,18 @@ function App(){
    if(action==='discard'&&!window.confirm('Remove this record from the queue? Received files are not affected.'))return;
    void act(async()=>{await bridge().QueueAction(id,action);setAnnouncement({cancel:'Transfer cancelled.',retry:'Transfer queued for retry.',prioritize:'Transfer moved to the front.',discard:'Queue record removed.',pause:'Transfer paused.',resume:'Transfer queued to resume.'}[action]);});
   };
- const previewCard=(image?:File, scanned?:string)=>{setCamera(false);setVerified(false);void act(async()=>{
-    const raw=image ? await (await import('./qr-image')).readPairingPNG(image) : scanned ?? card;
+ const previewCard=(image?:File, scanned?:string, native=false)=>{setCamera(false);setPrivateCamera(false);setVerified(false);void act(async()=>{
+    let raw:string;
+    if(native){
+      const selected=await bridge().ChoosePairingPNG();
+      if(!selected)return;
+      raw=(await import('./qr-image')).readPairingPixels(selected);
+    }else raw=image ? await (await import('./qr-image')).readPairingPNG(image) : scanned ?? card;
     const v=await bridge().PreviewPairCard(raw);
     setCard(raw);setName(v.name);setAddr(v.address);setPin(v.fingerprint);setVerified(false);
     setAnnouncement('Card preview loaded. No trust has been granted.');
   });};
+ useEffect(()=>{if(connectionError){setCamera(false);setPrivateCamera(false);setVerified(false);}},[connectionError]);
  const visiblePeers=peers.filter(p=>p.name.toLowerCase().includes(filter.trim().toLowerCase()));
  const displayed=(panel==='inbox'?data?.inbox:data?.queue)??[];
  const send=()=>act(async()=>{
@@ -642,12 +648,13 @@ function App(){
      <label>Pairing QR image (PNG)<input type="file" accept="image/png,.png" disabled={busy||!!connectionError} onChange={e=>{
        const image=e.currentTarget.files?.[0];e.currentTarget.value='';if(image)previewCard(image);
      }}/></label>
+     <button type="button" disabled={busy||!!connectionError} onClick={()=>previewCard(undefined,undefined,true)}>Choose pairing QR PNG (native picker)</button>
      <button type="button" disabled={!card.trim()||busy||!!connectionError} onClick={()=>previewCard()}>Preview pairing card</button>
 
      <button type="button" disabled={!camera&&(busy||!!connectionError)} onClick={()=>{
        setCamera(!camera);setPrivateCamera(false);setVerified(false);
      }}>{camera?'Close camera':'Scan pairing QR with camera'}</button>
-     {camera&&<PairCamera onCard={raw=>previewCard(undefined,raw)} />}
+     {camera&&!connectionError&&<PairCamera onCard={raw=>previewCard(undefined,raw)} />}
 
      <label>Device name<input value={name} onChange={e=>{setName(e.target.value);setVerified(false)}} required /></label>
      <label>Address and port<input value={addr} placeholder="192.168.1.20:42000" onChange={e=>{setAddr(e.target.value);setVerified(false)}} spellCheck={false} required /></label>
