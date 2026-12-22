@@ -74,7 +74,22 @@ Permission changes preserve the saved routes, and stale actions cannot act on
 a replacement fingerprint. This workflow requires the matching daemon build.
 
 The device list prioritizes favorites and displays existing CLI-created groups
-without sending to them. Favorite edits bind to the selected fingerprint. In
+without sending to them. Favorite edits bind to the selected fingerprint.
+
+**Share one file or folder with multiple devices** independently selects two
+to eight paired identities. It opens a new native picker, then a default-No
+review of the chosen path and every selected device's full fingerprint. A
+changed identity blocks the exact set; each job uses the reviewed recipient
+guard at the daemon. Queuing is not delivery and the sequence is not atomic.
+The source remains a live local path, not an immutable snapshot. Keep it in
+place until the jobs finish. The panel exposes each confirmed job ID, an
+unconfirmed attempt and any untouched recipients; it never auto-retries a
+partial batch. This desktop panel does not send saved groups or larger sets.
+Use the matching daemon and check the transfer queue before another attempt.
+Native dialogs and multi-device transfers still require target-platform
+validation.
+
+In
 **One-time clipboard sharing**, the offer action confirms and sends only the
 current Clipboard composer text and replaces any previous offer from this device.
 Cancel targets the latest receipt created in this window, even after selecting a
