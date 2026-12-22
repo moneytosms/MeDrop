@@ -14,6 +14,7 @@ import (
 // copied draft selection requires an independent daemon-side policy ticket.
 type draftSourceSession struct {
 	mu            sync.Mutex
+	reviewMu      sync.Mutex
 	id, peer, pin string
 }
 
@@ -46,15 +47,16 @@ func (a *App) StartDraftClipboardForwarding(peer, pin string) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var status struct {
-		Enabled        bool   `json:"auto_sync"`
-		Paused         *bool  `json:"paused"`
-		Eligible       bool   `json:"target_eligible"`
-		ExplicitSource bool   `json:"explicit_text_source"`
-		Peer           string `json:"peer"`
-		Fingerprint    string `json:"fingerprint"`
+		Enabled                bool   `json:"auto_sync"`
+		Paused                 *bool  `json:"paused"`
+		Eligible               bool   `json:"target_eligible"`
+		ExplicitSource         bool   `json:"explicit_text_source"`
+		ExplicitSourceExcluded bool   `json:"explicit_source_excluded"`
+		Peer                   string `json:"peer"`
+		Fingerprint            string `json:"fingerprint"`
 	}
-	if err := a.request(context.Background(), http.MethodPost, "clipboard/auto", map[string]string{"action": "status"}, &status); err != nil || !status.Enabled || status.Paused == nil || *status.Paused || !status.Eligible || !status.ExplicitSource || status.Peer != peer || status.Fingerprint != pin {
-		return "", errors.New("enable the automatic clipboard policy for this exact device in the CLI or TUI first")
+	if err := a.request(context.Background(), http.MethodPost, "clipboard/auto", map[string]string{"action": "status"}, &status); err != nil || !status.Enabled || status.Paused == nil || *status.Paused || !status.Eligible || !status.ExplicitSource || status.ExplicitSourceExcluded || status.Peer != peer || status.Fingerprint != pin {
+		return "", errors.New("review and enable the automatic clipboard policy for this exact device first; app exclusions disable draft sources")
 	}
 	s.id, s.peer, s.pin = rand.Text(), peer, pin
 	return s.id, nil
