@@ -35,7 +35,7 @@ func TestTrustPairExplicitConfirmation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	var m tea.Model = screen{ctx: context.Background(), state: state}
+	var m tea.Model = screen{ctx: context.Background(), state: state, width: 80, height: 24}
 	var cmd tea.Cmd
 	key := func(k tea.KeyMsg) { m, cmd = m.Update(k) }
 	runes := func(s string) { key(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)}) }
@@ -72,7 +72,7 @@ func TestTrustPairExplicitConfirmation(t *testing.T) {
 
 func TestTrustPermissionsAndRevokeRequireExplicitAction(t *testing.T) {
 	p := trustPeer{Name: "bench", Fingerprint: strings.Repeat("a", 64)}
-	m := screen{mode: "trust", trust: trustEditor{peers: []trustPeer{p}}}
+	m := screen{mode: "trust", width: 80, height: 24, trust: trustEditor{peers: []trustPeer{p}}}
 	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	if cmd != nil || !strings.Contains(next.View(), "Files: true") {
 		t.Fatal(next.View())
