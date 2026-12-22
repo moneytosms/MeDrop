@@ -49,6 +49,9 @@ def main():
             if os_name == "darwin":
                 service = ROOT / "packaging/macos/dev.deviceshare.daemon.plist"
                 add(service.name, service.read_bytes())
+            elif os_name == "windows":
+                for source, name in (("user-startup.py", "user-startup.py"), ("README.md", "WINDOWS-STARTUP.md")):
+                    add(name, (ROOT / "packaging/windows" / source).read_bytes())
             add("GO-MODULES.txt", b"".join(modules))
             add("GO-TOOLCHAIN.txt", subprocess.check_output(["go", "version"]))
         with ZipFile(archive) as package:

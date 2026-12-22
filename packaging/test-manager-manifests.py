@@ -28,11 +28,13 @@ def synthetic_binary(target):
     return data
 
 
-def fixture(directory, target, binary_target=None, extra=None):
+def fixture(directory, target, binary_target=None, extra=None, omit=None):
     stem = f"device-share-0.1.0-{target}"
     archive = directory / (stem + ".zip")
     with ZipFile(archive, "w") as z:
         def add(name, data, mode=0o100644):
+            if name == omit:
+                return
             entry = ZipInfo(stem + "/" + name)
             entry.create_system = 3
             entry.external_attr = mode << 16
@@ -44,10 +46,13 @@ def fixture(directory, target, binary_target=None, extra=None):
             add(doc, b"test")
         if target.startswith("darwin-"):
             add("dev.deviceshare.daemon.plist", b"test")
+        else:
+            add("user-startup.py", b"test")
+            add("WINDOWS-STARTUP.md", b"test")
         if extra:
             add(extra, b"unexpected")
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-    archive.with_suffix(".zip.sha256").write_text(f"{digest}  {archive.name}\n", encoding="ascii")
+    archive.with_suffix(".zip.sha256").write_bytes(f"{digest}  {archive.name}\n".encode("ascii"))
     return digest
 
 
@@ -96,6 +101,21 @@ class ManifestsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             stager.stage("0.1.0", "v0.1.0", self.root, self.root / "output")
         self.assertFalse((self.root / "output").exists())
+
+    def test_windows_startup_layout_is_exact_and_platform_specific(self):
+        for target in ("windows-amd64", "windows-arm64"):
+            for name in ("user-startup.py", "WINDOWS-STARTUP.md"):
+                with self.subTest(target=target, missing=name):
+                    fixture(self.root, target, omit=name)
+                    with self.assertRaisesRegex(ValueError, "unexpected or missing ZIP entries"):
+                        stager.validate_archive(self.root, "0.1.0", target)
+            fixture(self.root, target, extra="unreviewed-startup.py")
+            with self.assertRaises(ValueError):
+                stager.validate_archive(self.root, "0.1.0", target)
+        for target in ("darwin-amd64", "darwin-arm64"):
+            fixture(self.root, target, extra="user-startup.py")
+            with self.assertRaises(ValueError):
+                stager.validate_archive(self.root, "0.1.0", target)
 
     def test_reject_interpolated_tag(self):
         with self.assertRaises(ValueError):
