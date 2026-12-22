@@ -1,4 +1,5 @@
 let nativePairingPixels=null;
+const handoffSends=[];
 async function fixturePixels(blob) {
   const bitmap=await createImageBitmap(blob);
   const canvas=document.createElement('canvas');canvas.width=bitmap.width;canvas.height=bitmap.height;
@@ -142,6 +143,8 @@ window.go = { main: { App: {
   Pair: async (...args) => { actions.push(['pair', ...args]); },
   CanStartDaemon: async () => false,
   QuickShare: async () => true,
+  InitialShareSelection: async()=>["/synthetic/handoff note.txt","/synthetic/handoff folder"],
+  Send: async(...args)=>{handoffSends.push(args);},
   PasteClipboard: async () => { clipboardReads++; return 'sample clipboard'; },
   StartDraftClipboardForwarding: async (...args) => {draftSourceActions.push(['start',...args]);return 'draft-session-fixture';},
   StopDraftClipboardForwarding: async (...args) => {draftSourceActions.push(['stop',...args]);},
@@ -245,6 +248,16 @@ async function click(name) {
 
 addEventListener('load', async () => {
   try {
+    await waitFor(()=>document.querySelectorAll('.picked li').length===2&&document.body.innerText.includes('2 selected items ready'),'startup selection draft in quick palette');
+    const send=()=>[...document.querySelectorAll('button')].find(el=>el.textContent==='Send');
+    if(!send()?.disabled||handoffSends.length||actions.length)throw Error('startup selection sent without explicit device and Send');
+    const destination=await waitFor(()=>[...document.querySelectorAll('[role=option]')].find(el=>el.textContent.includes('Right')),'trusted quick destination');
+    destination.click();
+    await waitFor(()=>isEnabled(send()),'reviewed selection ready to send');
+    if(handoffSends.length||actions.length)throw Error('selecting quick destination sent files implicitly');
+    await click('Send');
+    await waitFor(()=>handoffSends.length===1&&!document.querySelector('.picked li'),'explicit handoff transfer');
+    if(JSON.stringify(handoffSends[0])!==JSON.stringify(['Right','b'.repeat(64),['/synthetic/handoff note.txt','/synthetic/handoff folder'],'']))throw Error('handoff lost exact selected device or paths');
     (await waitFor(() => document.querySelector('input[type=radio]'), 'trusted peer')).click();
     await click('Resume');
     await waitFor(() => actions.length === 1, 'queue command');
@@ -607,8 +620,10 @@ addEventListener('load', async () => {
       if (document.documentElement.scrollWidth > innerWidth + 1) throw Error('horizontal overflow: ' + label);
     };
 
-    // Quick palette: opens from --quick-share, then keyboard navigation and ordering.
-    const initialPalette = await waitFor(() => document.querySelector('.palette'), 'palette opened by QuickShare flag');
+    // Startup handoff already proved --quick-share opened the palette. Reopen
+    // it explicitly to exercise close, navigation and ordering.
+    await click('Quick palette');
+    const initialPalette = await waitFor(() => document.querySelector('.palette'), 'palette reopened explicitly');
     if (!initialPalette.querySelector('#palette-search')) throw Error('palette search missing');
     initialPalette.querySelector('.palette-close').click();
     await waitFor(() => !document.querySelector('.palette'), 'palette close button');
