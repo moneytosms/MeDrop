@@ -134,6 +134,6 @@ func formatNetworkReport(report client.NetworkReport) string {
 	if shown == 0 {
 		line("  None for the current paired devices.")
 	}
-	line("  Use share networks --probe PEER --fingerprint FULL_PIN explicitly.")
+	line("  Use v to review a paired probe, or share networks --probe PEER --fingerprint FULL_PIN.")
 	return strings.TrimSuffix(b.String(), "\n")
 }
