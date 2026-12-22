@@ -48,14 +48,12 @@ packaging only, not full application or OS installation behavior.
 
 ## Desktop and Android are separate deliverables
 
-This first workflow intentionally does not stage a Wails desktop bundle, a
-DMG, installer or AppImage. Desktop production frontend and Windows build-only
-checks already run in Core checks; build the exact selected commit separately
-using the pinned Wails CLI and component prerequisites in
-[`apps/desktop/README.md`](../apps/desktop/README.md). Native desktop package
-workflow/artifact layout, matching hashes and installed WebView acceptance
-are still engineering/release work. Do not confuse a Windows cross-compiled
-executable with a native installed application.
+This CLI workflow does not stage a Wails desktop bundle or an installer. Use
+the separate [native desktop test artifact staging](RC-DESKTOP.md) workflow
+or local helper on the same exact commit. Native hosted build evidence,
+installed WebView acceptance, DMG/MSI/AppImage or suitable installer are still
+separate gates. Do not confuse a Windows cross-compiled executable with a
+native installed application.
 
 The existing manually dispatchable **Android build checks** workflow pins the
 Go Mobile/NDK/Gradle/JDK prerequisites, assembles and verifies the debug APK
