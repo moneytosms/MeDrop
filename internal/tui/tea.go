@@ -50,6 +50,7 @@ type screen struct {
 	clipboardPolicy    clipboardPolicyViewState
 	clipboardFormats   clipboardFormatsDraft
 	clipboardPull      clipboardPullState
+	richReceive        richReceiveDraft
 	clipboardPending   clipboardPendingState
 	compose            composeState
 	browserShare       browserShareDraft
@@ -288,6 +289,8 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onCompose(x), nil
 	case clipboardPendingMessage:
 		return m.onClipboardPending(x), nil
+	case richReceiveResult:
+		return m.onRichReceive(x), nil
 	case clipboardPullReply:
 		return m.onClipboardPull(x), nil
 	case clipboardFormatsReply:
@@ -442,6 +445,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.mode == clipboardPendingMode {
 			return m.clipboardPendingKey(x)
+		}
+		if m.mode == richReceiveMode {
+			return m.richReceiveKey(x)
 		}
 		if m.mode == clipboardPullMode {
 			return m.clipboardPullKey(x)
@@ -758,6 +764,10 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.loadClipboardPolicy(false)
 		case "F":
 			return m.loadClipboardFileRequests()
+		case "U":
+			if !x.Paste && !x.Alt {
+				return m.openRichReceive()
+			}
 		case "L":
 			return m.openClipboardPull()
 		case "O":
@@ -863,6 +873,9 @@ func (m screen) View() string {
 	}
 	if m.mode == clipboardPendingMode {
 		return m.clipboardPendingView()
+	}
+	if m.mode == richReceiveMode {
+		return m.richReceiveView()
 	}
 	if m.mode == clipboardPullMode {
 		return m.clipboardPullView()
@@ -1048,6 +1061,7 @@ func (m screen) View() string {
 	line("n Networks  S Settings  g Sync overview  s Status")
 	line("H Clipboard history  C Clipboard policy  E App inbox")
 	line("L Receive a clipboard offer  F File requests")
+	line("U Receive PNG / file reference")
 	line("O Check a pending clipboard offer")
 	line("M Send text / clipboard  V Send to selected devices")
 	line("K Inspect pairing card  Y Create private pairing offer")
