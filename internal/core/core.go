@@ -55,21 +55,24 @@ type Peer struct {
 	Permissions *Permissions `json:"permissions,omitempty"`
 }
 type Job struct {
-	Spooled           bool         `json:"spooled,omitempty"`
-	TargetFingerprint string       `json:"target_fingerprint"`
-	ID                string       `json:"id"`
-	Peer              string       `json:"peer"`
-	Paths             []string     `json:"paths"`
-	Text              string       `json:"text"`
-	Kind              string       `json:"kind"`
-	Status            string       `json:"status"`
-	Error             string       `json:"error,omitempty"`
-	Attempts          int          `json:"attempts"`
-	Next              time.Time    `json:"next"`
-	Created           time.Time    `json:"created,omitzero"`
-	Expires           *time.Time   `json:"expires,omitempty"`
-	Files             []File       `json:"files,omitempty"`
-	Results           []FileResult `json:"results,omitempty"`
+	// Volatile classification of the last attempt; not persisted or accepted
+	// from callers. A restart waits for ordinary backoff and reclassifies.
+	networkRetryEligible bool
+	Spooled              bool         `json:"spooled,omitempty"`
+	TargetFingerprint    string       `json:"target_fingerprint"`
+	ID                   string       `json:"id"`
+	Peer                 string       `json:"peer"`
+	Paths                []string     `json:"paths"`
+	Text                 string       `json:"text"`
+	Kind                 string       `json:"kind"`
+	Status               string       `json:"status"`
+	Error                string       `json:"error,omitempty"`
+	Attempts             int          `json:"attempts"`
+	Next                 time.Time    `json:"next"`
+	Created              time.Time    `json:"created,omitzero"`
+	Expires              *time.Time   `json:"expires,omitempty"`
+	Files                []File       `json:"files,omitempty"`
+	Results              []FileResult `json:"results,omitempty"`
 }
 type File struct {
 	ExpectedSHA256 string `json:"expected_sha256,omitempty"` // Immutable snapshot commitment, not the source mtime.
@@ -354,6 +357,8 @@ func Run(ctx context.Context, dir, listen, name string) error {
 	go func() { done <- control.Serve(cl) }()
 	jobs := make(chan struct{})
 	watchDone := make(chan struct{})
+	networkRetryDone := make(chan struct{})
+	go func() { defer close(networkRetryDone); d.networkRetryLoop(ctx) }()
 	historyDone := make(chan struct{})
 	go func() { defer close(historyDone); d.sweepClipboardHistory(ctx) }()
 	createResultsDone := make(chan struct{})
@@ -374,6 +379,7 @@ func Run(ctx context.Context, dir, listen, name string) error {
 	d.syncCreateBatches.close()
 	<-jobs
 	<-watchDone
+	<-networkRetryDone
 	<-historyDone
 	<-createResultsDone
 	d.mu.Lock()
@@ -738,6 +744,7 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 				return
 			}
 			j.Status = "paused"
+			j.networkRetryEligible = false
 			j.Error = ""
 			cancel = true
 		case "resume":
@@ -753,6 +760,7 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 				return
 			}
 			j.Status = "cancelled"
+			j.networkRetryEligible = false
 			j.Error = ""
 			cancel = true
 		case "retry":
@@ -764,6 +772,7 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 			j.Error = ""
 			j.Next = time.Now()
 			j.Attempts = 0
+			j.networkRetryEligible = false
 		case "prioritize":
 			if j.Status != "queued" {
 				http.Error(w, "can prioritize queued transfers only", 409)
@@ -966,6 +975,7 @@ func (d *daemon) work(ctx context.Context) {
 					p = Peer{}
 				}
 				d.data.Queue[i].Status = "sending"
+				d.data.Queue[i].networkRetryEligible = false
 				runCtx, finish = context.WithCancel(ctx)
 				d.jobCancels[v.ID] = finish
 				progress = newTransferProgress(j)
@@ -979,6 +989,7 @@ func (d *daemon) work(ctx context.Context) {
 		}
 		e := errors.New("peer revoked")
 		success := ""
+		networkOnly := p.Address != ""
 		var outcomes []FileResult
 		if p.Address != "" {
 			seen := map[string]bool{}
@@ -990,6 +1001,9 @@ func (d *daemon) work(ctx context.Context) {
 				route := p
 				route.Address = ep
 				outcomes, e = d.send(runCtx, j, route, progress)
+				if !networkDialFailure(e) {
+					networkOnly = false
+				}
 				if e == nil {
 					success = ep
 					break
@@ -999,6 +1013,7 @@ func (d *daemon) work(ctx context.Context) {
 				}
 			}
 		}
+		networkOnly = networkOnly && runCtx.Err() == nil
 		finish()
 		d.mu.Lock()
 		delete(d.jobCancels, j.ID)
@@ -1042,6 +1057,7 @@ func (d *daemon) work(ctx context.Context) {
 			}
 		} else {
 			v.Attempts++
+			v.networkRetryEligible = networkOnly
 			v.Status = "queued"
 			v.Error = e.Error()
 			wait := v.Attempts
