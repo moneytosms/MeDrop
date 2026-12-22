@@ -39,8 +39,16 @@ func TestSharedDaemon(t *testing.T) {
 
 func awaitStatus(t *testing.T, session *Session) map[string]string {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	// Windows hosted runners can be heavily loaded during SQLite/keychain startup.
+	// Wait for readiness within a finite budget, but report an actual daemon
+	// exit immediately instead of mistaking it for slow startup.
+	deadline := time.Now().Add(15 * time.Second)
 	for {
+		select {
+		case <-session.done:
+			t.Fatalf("daemon exited before readiness: %v", session.err)
+		default:
+		}
 		data, err := session.Call("GET", "status", "")
 		if err == nil {
 			var status map[string]string

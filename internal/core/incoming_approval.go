@@ -48,6 +48,7 @@ func (n incomingNotice) equalManifest(o incomingNotice) bool {
 // All incoming approval state is protected by d.mu.
 func (d *daemon) invalidateIncomingApprovalsLocked() {
 	d.incomingApprovalGeneration++
+	d.incomingPolicyRevision = ""
 	d.incomingApprovals = nil
 }
 
@@ -132,7 +133,7 @@ func (d *daemon) incomingGateLocked(w http.ResponseWriter, r *http.Request, n in
 // changes and revocation invalidate both a pending request and an active lease.
 func (d *daemon) incomingGateStillValidLocked(g incomingGate, n incomingNotice) bool {
 	if g.approvedID == "" {
-		return !d.data.Config.Receiving.RequireApproval
+		return !d.requiresIncomingApprovalLocked(n.Peer, n.Fingerprint)
 	}
 	if g.generation != d.incomingApprovalGeneration {
 		return false
@@ -177,12 +178,8 @@ func (d *daemon) controlIncoming(w http.ResponseWriter, r *http.Request) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		d.sweepIncomingApprovalsLocked(time.Now())
-		if !d.data.Config.Receiving.RequireApproval {
-			http.Error(w, "incoming approval disabled", 409)
-			return
-		}
 		for key, n := range d.incomingApprovals {
-			if n.ID != request.ID {
+			if n.ID != request.ID || !d.requiresIncomingApprovalLocked(n.Peer, n.Fingerprint) {
 				continue
 			}
 			if request.Action == "approve" {
