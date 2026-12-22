@@ -197,3 +197,12 @@ without separate approval, subject to existing content permissions. A native
 confirmation reviews the old/new mode and effective behavior; a changed
 revision or recipient fails closed. The new receipt must confirm the exact
 device and selected mode. This does not change trust or receiving folders.
+
+With an eligible managed-inbox item selected, choose a trusted destination
+and use **Forward to …**. The native review binds the exact record digest and
+complete destination fingerprint, then queues a verified copy without
+moving or deleting the original. External receiving folders require a new
+explicit file selection. Native forwarding supports files up to 512 MiB
+and text/URL/clipboard items up to 1 MiB; the existing native kind is
+preserved. A queue receipt does not confirm delivery. If unconfirmed, check
+the queue before retrying; no arbitrary-path fallback is used.
