@@ -110,9 +110,9 @@ internal fun IncomingApprovalPanel(engine: bindings.Session?, active: Boolean, b
     if (!open || !active || engine == null) return
     Text("Review native transfers before receiving content when manual approval is enabled. Each item is reviewed separately.",
         style = MaterialTheme.typography.bodySmall)
-    Text("Policy: " + when (policy) {
-        true -> "Review required"
-        false -> "Automatic for permitted trusted senders"
+    Text("Default policy: " + when (policy) {
+        true -> "Review required for inheriting devices"
+        false -> "Automatic for permitted inheriting trusted senders"
         null -> "Not loaded"
     })
     TextButton(enabled = !busy && !blocked, onClick = {
@@ -126,7 +126,11 @@ internal fun IncomingApprovalPanel(engine: bindings.Session?, active: Boolean, b
         }
     }) { Text("Load incoming requests") }
     TextButton(enabled = !busy && !blocked && policy != null, onClick = { policyReview = policy?.not() }) {
-        Text("Review receiving policy change")
+        Text("Review default policy change")
+    }
+    IncomingPeerPolicyPanel(engine, active, blocked || busy) {
+        rows = null
+        message = "Peer policy changed. Reload incoming requests."
     }
     if (message.isNotBlank()) Text(message, style = MaterialTheme.typography.bodySmall)
     if (rows?.isEmpty() == true) Text("No incoming requests.")
@@ -164,9 +168,9 @@ internal fun IncomingApprovalPanel(engine: bindings.Session?, active: Boolean, b
             dismissButton = { TextButton(onClick = { decision = null }) { Text("Cancel") } })
     }
     policyReview?.let { required ->
-        AlertDialog(onDismissRequest = { policyReview = null }, title = { Text("Change native receiving policy?") },
-            text = { Text(if (required) "Require explicit approval for each native incoming item. Existing approval notices are invalidated." else
-                "Turning review off restores automatic acceptance for permitted trusted senders, including queued items. Existing approval notices are invalidated.") },
+        AlertDialog(onDismissRequest = { policyReview = null }, title = { Text("Change default native receiving policy?") },
+            text = { Text(if (required) "Require explicit approval for each inheriting native incoming item. Device overrides still apply. Existing approval notices are invalidated." else
+                "Turning default review off restores automatic acceptance for permitted inheriting trusted senders, including queued items. Device overrides still apply. Existing approval notices are invalidated.") },
             confirmButton = { TextButton(enabled = !busy && !blocked, onClick = {
                 policyReview = null
                 run { session ->

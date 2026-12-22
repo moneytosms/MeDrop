@@ -257,6 +257,11 @@ func normalizeLoadedDB(data *db) {
 		data.PeerBook.Groups = map[string]map[string]string{}
 	}
 	normalizeConfig(&data.Config)
+	for name, policy := range data.Config.IncomingPeerPolicies {
+		if p, ok := data.Peers[name]; !ok || p.Fingerprint != policy.Fingerprint {
+			delete(data.Config.IncomingPeerPolicies, name)
+		}
+	}
 }
 
 func (s *sqliteStore) importLocked(data db, meta map[string]string) error {
