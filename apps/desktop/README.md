@@ -126,6 +126,14 @@ camera access fails, use the native PNG picker or paste the printed card
 text. Installed picker and camera behavior must still be checked on each
 target OS.
 
+The optional `--share-selection -- /absolute/file /absolute/folder` launch
+opens a compact Quick Share draft from explicitly supplied local paths.
+It never sends on launch, does not start the daemon, and uses the normal
+fingerprint-pinned Send action after review. See [file-manager and keyboard
+handoff](integration/README.md) for user-configured Linux, Finder and Explorer
+launchers and uninstall steps. Native menu and shortcut behavior should be
+verified on each target system.
+
 With a matching daemon, **Receiving and conflict settings** exposes the
 optional incoming approval mode. Enabling it holds permitted trusted
 requests before item acceptance. **Incoming transfer requests** loads exact
