@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"deviceshare/internal/client"
 	tea "github.com/charmbracelet/bubbletea"
@@ -26,6 +27,7 @@ type choice struct {
 	Pin          string
 	Progress     *queueProgress
 	Receipt      *client.InboxReceipt
+	QueueStatus  string
 }
 type selection struct {
 	id      int
@@ -50,6 +52,8 @@ type screen struct {
 	clipboardPending   clipboardPendingState
 	compose            composeState
 	browserShare       browserShareDraft
+	sourceInbox        sourceInboxDraft
+	issuer             issuerDraft
 	pairCard           pairCardDraft
 	fileApproval       fileApproval
 	fileDismiss        fileDismissState
@@ -154,6 +158,7 @@ func (m screen) selectionCommand(mode string, id int) tea.Cmd {
 				Name, ID, Peer, Status, Fingerprint, Address string
 				Endpoints                                    []string
 				Progress                                     *queueProgress
+				Expires                                      *time.Time
 			}
 			if e = json.Unmarshal(raw, &data); e != nil {
 				return selection{id, mode, nil, e}
@@ -166,7 +171,11 @@ func (m screen) selectionCommand(mode string, id int) tea.Cmd {
 					if v.Status == "sending" {
 						progress = v.Progress
 					}
-					rows = append(rows, choice{Label: v.Status + " · " + v.Peer + " · " + v.ID, Value: v.ID, Progress: progress})
+					label := v.Status + " · " + v.Peer + " · " + v.ID
+					if v.Expires != nil {
+						label += " · expiry " + v.Expires.UTC().Format(time.RFC3339)
+					}
+					rows = append(rows, choice{Label: label, Value: v.ID, Progress: progress, QueueStatus: v.Status})
 				}
 			}
 		}
@@ -196,14 +205,37 @@ func (m screen) submit(route string, p any) (screen, tea.Cmd) {
 func (m screen) Init() tea.Cmd { return nil }
 func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch x := msg.(type) {
+	case inboxDismissDone:
+		if m.mode == inboxDismissWorking && m.request == x.id {
+			m.mode, m.title, m.body, m.page = "", "Inbox dismissal", "Could not confirm dismissal. Refresh inbox before retrying.", 0
+			m.choices = nil
+			if x.confirmed {
+				m.body = "Dismissed from inbox. Saved file and transfer receipt retained."
+			}
+		}
+		return m, nil
+	case queueExpiryReply:
+		return m.onQueueExpiry(x), nil
 	case browserQRReply:
 		return m.onBrowserQRReply(x), nil
+	case browserUploadPrepared:
+		return m.onBrowserUploadPrepared(x), nil
+	case browserTLSPrepared:
+		return m.onBrowserTLSPrepared(x), nil
 	case browserFilePrepared:
 		return m.onBrowserFilePrepared(x), nil
 	case browserShareStarted:
 		return m.onBrowserShareStarted(x)
 	case browserShareEnded:
 		return m.onBrowserShareEnded(x), nil
+	case sourceInboxReply:
+		return m.onSourceInbox(x), nil
+	case incomingPeerPolicyReply:
+		return m.onIncomingPeerPolicy(x), nil
+	case issuerReply:
+		return m.onIssuer(x)
+	case issuerExpired:
+		return m.onIssuerExpired(x), nil
 	case incomingReviewReply:
 		return m.onIncomingReview(x), nil
 	case fileDismissReply:
@@ -263,11 +295,15 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.mode == browserShareMode && (m.width != x.Width || m.height != x.Height) {
 			m.browserShare.offset = 0
 		}
+		if m.mode == sourceInboxMode && (m.width != x.Width || m.height != x.Height) {
+			m.sourceInbox.offset = 0
+		}
 		if m.mode == clipboardPendingMode && (m.width != x.Width || m.height != x.Height) {
 			m.clipboardPending.offset = 0
 		}
 		if m.width != x.Width || m.height != x.Height {
 			m.incomingReview.page = 0
+			m.incomingReview.peer.page = 0
 		}
 		if d := m.syncDraft.applyCreate; d != nil && (m.width != x.Width || m.height != x.Height) {
 			m.syncDraft.createPage = 0
@@ -345,8 +381,17 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.KeyMsg:
+		if m.mode == inboxDismissMode || m.mode == inboxDismissWorking {
+			return m.inboxDismissKey(x)
+		}
 		if m.mode == browserShareMode {
 			return m.browserShareKey(x)
+		}
+		if m.mode == sourceInboxMode {
+			return m.sourceInboxKey(x)
+		}
+		if m.mode == pairIssuerMode {
+			return m.issuerKey(x)
 		}
 		if m.mode == pairCardMode {
 			return m.pairCardKey(x)
@@ -493,7 +538,16 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			if len(choices) > m.page {
 				selected := choices[m.page]
+				if m.mode == "inbox" && x.String() == "d" && !x.Paste && !x.Alt && selected.Receipt != nil {
+					return m.beginInboxDismiss(selected)
+				}
 				if m.mode == "queue actions" {
+					if x.String() == "e" && !x.Paste && !x.Alt && (selected.QueueStatus == "queued" || selected.QueueStatus == "paused") {
+						return m.confirmQueue("expire", selected), nil
+					}
+					if x.Paste || x.Alt {
+						return m, nil
+					}
 					actions := map[string]string{"c": "cancel", "r": "retry", "a": "prioritize", "p": "pause", "u": "resume", "d": "discard"}
 					if act := actions[x.String()]; act != "" {
 						if act == "cancel" || act == "discard" {
@@ -540,6 +594,14 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "X":
 			if !x.Paste && !x.Alt {
 				return m.openBrowserShare()
+			}
+		case "E":
+			if !x.Paste && !x.Alt {
+				return m.openSourceInbox()
+			}
+		case "Y":
+			if !x.Paste && !x.Alt {
+				return m.openIssuer()
 			}
 		case "M":
 			if !x.Paste && !x.Alt {
@@ -723,8 +785,17 @@ func (m screen) fit(s string) string {
 }
 
 func (m screen) View() string {
+	if m.mode == inboxDismissMode || m.mode == inboxDismissWorking {
+		return m.inboxDismissView()
+	}
 	if m.mode == browserShareMode {
 		return m.browserShareView()
+	}
+	if m.mode == sourceInboxMode {
+		return m.sourceInboxView()
+	}
+	if m.mode == pairIssuerMode {
+		return m.issuerView()
 	}
 	if m.mode == pairCardMode {
 		return m.pairCardView()
@@ -863,12 +934,14 @@ func (m screen) View() string {
 		case "queue actions":
 			line("c cancel  p pause  u resume")
 			line("r retry  a prioritize  d discard")
+			line("e Set waiting transfer expiry")
 		case "files":
 			line("enter open / send  s send folder")
 		case "devices":
 			line("enter open device")
 		case "inbox":
 			line("enter Save a verified copy  I Details")
+			line("d Review dismissal")
 		case "choose peer":
 			line("enter send to selected peer")
 		}
@@ -927,11 +1000,11 @@ func (m screen) View() string {
 	line("p Devices  f Send  i Inbox  q Queue")
 	line("P Pair  T Trust  Q Queue actions  I Inbox details")
 	line("n Networks  S Settings  g Sync overview  s Status")
-	line("H Clipboard history  C Clipboard policy")
+	line("H Clipboard history  C Clipboard policy  E App inbox")
 	line("L Receive a clipboard offer  F File requests")
 	line("O Check a pending clipboard offer")
 	line("M Send text / clipboard")
-	line("K Inspect pairing card")
+	line("K Inspect pairing card  Y Create private pairing offer")
 	line("J Recent transfers  X Browser share")
 	line("N Native incoming requests")
 	line("j/k Scroll  x Quit")

@@ -25,13 +25,20 @@ type NetworkPeer struct {
 	Fingerprint string   `json:"fingerprint"`
 }
 
+type NativeOutboundPolicy struct {
+	Active bool     `json:"active"`
+	Allow  []string `json:"allow_cidrs"`
+	Block  []string `json:"block_cidrs"`
+}
 type NetworkReport struct {
-	DaemonReachable bool               `json:"daemon_reachable"`
-	Listener        *NetworkPeer       `json:"listener,omitempty"`
-	ListenScope     string             `json:"listen_scope"`
-	Interfaces      []NetworkInterface `json:"interfaces"`
-	Peers           []NetworkPeer      `json:"configured_peers"`
-	Warnings        []string           `json:"warnings,omitempty"`
+	NativeOutboundPolicy *NativeOutboundPolicy `json:"native_outbound_policy,omitempty"`
+	DaemonReachable      bool                  `json:"daemon_reachable"`
+	Listener             *NetworkPeer          `json:"listener,omitempty"`
+	ListenScope          string                `json:"listen_scope"`
+	Interfaces           []NetworkInterface    `json:"interfaces"`
+	Peers                []NetworkPeer         `json:"configured_peers"`
+	Reachability         []PeerObservation     `json:"reachability,omitempty"`
+	Warnings             []string              `json:"warnings,omitempty"`
 }
 
 func addressScope(endpoint string) string {
@@ -94,6 +101,14 @@ func InspectNetworks(ctx context.Context, state string) NetworkReport {
 	report.DaemonReachable = true
 	report.Listener = &status
 	report.ListenScope = addressScope(status.Address)
+	// Keep the legacy identity/status payload unchanged for clients that
+	// reuse it as a string-only pairing card. Policy is separate and optional.
+	if rawPolicy, policyErr := Call(local, state, "GET", "networks/outbound-policy", nil); policyErr == nil {
+		var policy NativeOutboundPolicy
+		if json.Unmarshal(rawPolicy, &policy) == nil && policy.Allow != nil && policy.Block != nil && policy.Active == (len(policy.Allow)+len(policy.Block) > 0) {
+			report.NativeOutboundPolicy = &policy
+		}
+	}
 	raw, err = Call(local, state, "GET", "peers", nil)
 	var peers []NetworkPeer
 	if err != nil || json.Unmarshal(raw, &peers) != nil {
@@ -102,5 +117,43 @@ func InspectNetworks(ctx context.Context, state string) NetworkReport {
 	}
 	report.Peers = append(report.Peers, peers...)
 	slices.SortFunc(report.Peers, func(a, b NetworkPeer) int { return strings.Compare(a.Name, b.Name) })
+	// Optional read-only observation cache. An older daemon simply leaves it
+	// unavailable; opening diagnostics never probes the network.
+	if observations, err := ReadPeerReachability(local, state); err == nil {
+		for _, observation := range observations {
+			for _, peer := range report.Peers {
+				if observationMatchesPeer(observation, peer) {
+					report.Reachability = append(report.Reachability, observation)
+					break
+				}
+			}
+		}
+	}
 	return report
+}
+
+// The peers and cached observations come from separate read-only calls. A
+// concurrent peer or route edit must not associate an observation with a
+// different identity or configured endpoint list in this diagnostics view.
+func observationMatchesPeer(observation PeerObservation, peer NetworkPeer) bool {
+	if observation.Peer != peer.Name || observation.Fingerprint != peer.Fingerprint {
+		return false
+	}
+	seen := map[string]bool{}
+	routes := []string{}
+	for _, ep := range append([]string{peer.Address}, peer.Endpoints...) {
+		if !seen[ep] {
+			seen[ep] = true
+			routes = append(routes, ep)
+		}
+	}
+	if len(routes) != len(observation.Routes) {
+		return false
+	}
+	for i, ep := range routes {
+		if ep != observation.Routes[i].Endpoint {
+			return false
+		}
+	}
+	return true
 }
