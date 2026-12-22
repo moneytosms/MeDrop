@@ -8,6 +8,7 @@ import {PairOffer, type PairingOffer} from './pair-offer';
 import {PrivatePair, type PrivatePairAPI} from './private-pair';
 import {ClipboardHistoryPanel, type ClipboardHistoryView, type ClipboardHistoryClear, type ClipboardHistoryRemoval} from './clipboard-history';
 import {FileRequestsPanel, type FileRequestAPI} from './clipboard-file-requests';
+import {SourceInboxPanel,type SourceInboxAPI} from './clipboard-source-inbox';
 
 type Permissions = {files:boolean,text:boolean,clipboard:boolean};
 type Peer = {name:string,address:string,fingerprint:string,endpoints?:string[],permissions?:Permissions};
@@ -35,7 +36,7 @@ type Diagnostics = {
  os:string,arch:string,status:DaemonStatus,peers:DiagnosticPeer[],optional_tools:Record<string,boolean>;
 };
 type AutostartStatus = {supported:boolean,installed:boolean,path:string,platform:string,message:string};
-type Backend = PrivatePairAPI & FileRequestAPI & PNGReviewAPI & IncomingAPI & {
+type Backend = PrivatePairAPI & FileRequestAPI & PNGReviewAPI & IncomingAPI & SourceInboxAPI & {
  ClipboardHistory():Promise<ClipboardHistoryView>;
  ClearClipboardHistory():Promise<ClipboardHistoryClear>;
  RemoveClipboardHistoryEntry(key:string):Promise<ClipboardHistoryRemoval>;
@@ -47,8 +48,9 @@ type Backend = PrivatePairAPI & FileRequestAPI & PNGReviewAPI & IncomingAPI & {
  SaveClipboardPNG(peer:string,pin:string):Promise<{saved:boolean,preview?:ClipPreview}>;
  Snapshot():Promise<Snapshot>; Send(peer:string,pin:string, paths:string[], text:string):Promise<void>;
  SendClipboard(peer:string,pin:string,text:string):Promise<void>;
- StartDraftClipboardForwarding(peer:string,pin:string):Promise<string>; StopDraftClipboardForwarding(id:string):Promise<void>;
- OfferCopiedDraft(id:string,text:string):Promise<{state:"offered"|"skipped",offer_id?:string,expires?:string}>;
+ StartDraftClipboardForwarding(peer:string,pin:string):Promise<string>; StartDraftClipboardDelivery(peer:string,pin:string):Promise<string>; StopDraftClipboardForwarding(id:string):Promise<void>;
+ EnableDraftClipboardPolicy(peer:string,pin:string):Promise<{state:"enabled"|"cancelled"}>; PauseDraftClipboardPolicy(peer:string,pin:string):Promise<{state:"paused"|"cancelled"}>;
+ OfferCopiedDraft(id:string,text:string):Promise<{state:"offered"|"skipped",offer_id?:string,expires?:string,auto_delivery?:"received"|"not_confirmed"}>;
  ChooseFiles():Promise<string[]>; ChooseFolder():Promise<string>; PasteClipboard():Promise<string>;
  DismissInboxItem(key:string,digest:string):Promise<boolean>;
  SaveInbox(path:string):Promise<boolean>; InboxText(path:string):Promise<string>; CopyText(text:string):Promise<void>; Pair(name:string,address:string,fingerprint:string):Promise<void>;
@@ -58,6 +60,7 @@ type Backend = PrivatePairAPI & FileRequestAPI & PNGReviewAPI & IncomingAPI & {
  QueueAction(id:string,action:QueueAction):Promise<void>;
  QuickShare():Promise<boolean>;
  InitialShareSelection():Promise<string[]>;
+ OpenInboxOnLaunch():Promise<boolean>;
  CanStartDaemon():Promise<boolean>;
  StartLocalDaemon():Promise<void>;
  SetPeerPermissions(name:string,fingerprint:string,p:Permissions):Promise<void>;
@@ -525,12 +528,17 @@ function App(){
  const [selected,setSelected]=useState('');const [selectedPin,setSelectedPin]=useState('');const [filter,setFilter]=useState('');const search=useRef<HTMLInputElement>(null);const [paths,setPaths]=useState<string[]>([]);
  const [message,setMessage]=useState('');const [compose,setCompose]=useState<'files'|'text'|'clipboard'>('files');
  const [panel,setPanel]=useState<'inbox'|'queue'>('queue');const [showPair,setShowPair]=useState(false);
+ useEffect(()=>{
+  let active=true;
+  void window.go?.main.App?.OpenInboxOnLaunch?.().then(open=>{if(active&&open)setPanel('inbox');}).catch(()=>{});
+  return()=>{active=false};
+ },[]);
  const [camera,setCamera]=useState(false);
  const [privateCamera,setPrivateCamera]=useState(false);
  const [preview,setPreview]=useState<{path:string,text:string}>();
  const [name,setName]=useState('');const [addr,setAddr]=useState('');const [pin,setPin]=useState('');
  const [card,setCard]=useState('');const [verified,setVerified]=useState(false);
- const [forward,setForward]=useState<{name:string,pin:string,id:string}>();
+ const [forward,setForward]=useState<{name:string,pin:string,id:string,deliver?:boolean}>();
  const [busy,setBusy]=useState(false);const [canStart,setCanStart]=useState(false);
  const [paletteOpen,setPaletteOpen]=useState(false);
  const [recents,setRecents]=useState<string[]>(loadRecents);
@@ -601,6 +609,13 @@ function App(){
  const peer=peers.find(p=>p.name===selected&&p.fingerprint===selectedPin);
  const permissions=peer?.permissions??{files:true,text:true,clipboard:true};
  const stopForward=async()=>{const id=forward?.id;setForward(undefined);if(id)await bridge().StopDraftClipboardForwarding(id);};
+ const changeDraftPolicy=(action:'enable'|'pause',target:{name:string,pin:string})=>void act(async()=>{
+  const result=action==='enable'?await bridge().EnableDraftClipboardPolicy(target.name,target.pin):await bridge().PauseDraftClipboardPolicy(target.name,target.pin);
+  if(result.state==='cancelled'){setAnnouncement('Automatic policy unchanged.');return;}
+  if(action==='enable'&&result.state==='enabled'){setAnnouncement('Automatic policy enabled for '+target.name+'. Start draft copy offers separately.');return;}
+  if(action==='pause'&&result.state==='paused'){if(forward?.name===target.name&&forward.pin===target.pin)await stopForward();setAnnouncement('Automatic policy paused for '+target.name+'.');return;}
+  throw new Error('Automatic policy update unavailable.');
+ });
  const forwardPeer=data?.peers?.find(p=>p.name===forward?.name&&p.fingerprint===forward?.pin);
  useEffect(()=>{if(forward&&(compose!=='clipboard'||selected!==forward.name||selectedPin!==forward.pin||!!connectionError||(data&&!forwardPeer))){
    setForward(undefined);void bridge().StopDraftClipboardForwarding(forward.id).catch(()=>{});
@@ -613,7 +628,12 @@ function App(){
   void act(async()=>{
    try{
     const result=await bridge().OfferCopiedDraft(source.id,chosen);
-    if(result.state==='offered'&&result.offer_id&&result.expires){setOutgoingOffer({peer:source.name,offer_id:result.offer_id,expires:result.expires});setAnnouncement('Copied draft offered once to '+source.name+'.');}
+    if(result.state==='offered'&&result.offer_id&&result.expires){
+     if(source.deliver&&result.auto_delivery==='received'){setOutgoingOffer(undefined);setAnnouncement('Draft delivered to '+source.name+'’s volatile application inbox.');}
+     else if(source.deliver&&result.auto_delivery==='not_confirmed'){setOutgoingOffer({peer:source.name,offer_id:result.offer_id,expires:result.expires});setAnnouncement('Automatic delivery not confirmed. Check the recipient’s app inbox; the manual offer may still be available. Do not replay automatically.');}
+     else if(!source.deliver&&!result.auto_delivery){setOutgoingOffer({peer:source.name,offer_id:result.offer_id,expires:result.expires});setAnnouncement('Copied draft offered once to '+source.name+'.');}
+     else{throw new Error('Draft delivery receipt unavailable.');}
+    }
     else if(result.state==='skipped'){setAnnouncement('Draft copy kept local under the automatic source policy.');}
     else{throw new Error('Draft offer receipt unavailable.');}
    }catch(e){setForward(undefined);void bridge().StopDraftClipboardForwarding(source.id).catch(()=>{});throw e;}
@@ -659,7 +679,7 @@ function App(){
   <header><span className="glyph" aria-hidden="true">⇄</span><div><h1>Device Share</h1><small>{data?.status.name||'Your local workspace'}</small></div>
    <span className={'status '+(data&&!connectionError?'online':'')}>{connectionError?'Disconnected':data?'Daemon online':'Connecting'}</span><label className="appearance"><span className="sr">Appearance</span><select value={theme} onChange={e=>setTheme(e.target.value as Theme)}><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label></header>
   {connectionError&&<aside role="status" className="connection">{connectionError} <button onClick={()=>void update()}>Retry</button>{canStart&&<button disabled={busy} onClick={()=>{if(window.confirm('Start the configured local daemon? It listens only on this computer and may remain running after you close the window.'))void act(async()=>{await bridge().StartLocalDaemon();setAnnouncement('Local daemon is running.')})}}>Start local daemon</button>}</aside>}
-  {forward&&<aside className="connection" role="status">Copying selected text from the Clipboard draft may create a one-time offer to {forward.name}. No system clipboard monitoring. <button disabled={busy} onClick={()=>void act(stopForward)}>Stop draft offers</button></aside>}
+  {forward&&<aside className="connection" role="status">{forward.deliver?<>Copying selected draft text may deliver to {forward.name}’s opted-in application inbox. Unconfirmed delivery may leave a manual offer. No system clipboard monitoring.</>:<>Copying selected text from the Clipboard draft may create a one-time offer to {forward.name}. No system clipboard monitoring.</>} <button disabled={busy} onClick={()=>void act(stopForward)}>Stop draft offers</button> <button disabled={busy||!!connectionError} onClick={()=>changeDraftPolicy('pause',forward)}>Review and pause policy…</button></aside>}
   <main>
    <section className="devices" aria-labelledby="devices">
     <div className="section-title"><div><small className="eyebrow">01 · DESTINATION</small><h2 id="devices">Choose a device</h2></div><button onClick={()=>{setShowPair(x=>!x);setCamera(false);setPrivateCamera(false);setVerified(false)}} disabled={busy} aria-expanded={showPair}>{showPair?'Close pairing':'＋ Pair'}</button></div>
@@ -748,7 +768,7 @@ function App(){
       setOutgoingOffer(current=>current?.offer_id===outgoingOffer.offer_id?undefined:current);
       setAnnouncement(cancelled?'Clipboard offer for '+outgoingOffer.peer+' cancelled.':'Clipboard offer for '+outgoingOffer.peer+' is no longer available. It may have expired, been replaced, or already been retrieved.');
     })}>Cancel clipboard offer</button></div>}
-    {peer&&!forward&&<details className="permission-panel"><summary>Automatic draft offers</summary><p className="muted">Optional: when you explicitly copy selected text from the Clipboard draft here, offer it once to this trusted device. Other apps’ clipboard contents are never monitored. Enable and resume the automatic clipboard policy for this exact peer in the CLI or TUI first. App exclusions disable unattributed sources. Off when you change devices or restart. Do not copy secrets; filtering is only best effort.</p><button disabled={busy||!!connectionError} onClick={()=>{if(!window.confirm('Offer selected text you copy from the Clipboard draft to '+peer.name+'?\nFingerprint: '+peer.fingerprint+'\nNo system clipboard monitoring.'))return;void act(async()=>{const id=await bridge().StartDraftClipboardForwarding(peer.name,peer.fingerprint);setCompose('clipboard');setForward({name:peer.name,pin:peer.fingerprint,id});})}}>Start draft copy offers</button></details>}
+    {peer&&!forward&&<details className="permission-panel"><summary>Automatic draft offers</summary><p className="muted">Optional: when you explicitly copy selected text from the Clipboard draft here, offer it once to this trusted device. Other apps’ clipboard contents are never monitored. Review and enable the automatic clipboard policy for this exact peer first. Enabling policy does not start draft offers. App exclusions disable unattributed sources. Off when you change devices or restart. Do not copy secrets; filtering is only best effort.</p><div className="actions"><button disabled={busy||!!connectionError} onClick={()=>changeDraftPolicy('enable',{name:peer.name,pin:peer.fingerprint})}>Review and enable policy…</button><button disabled={busy||!!connectionError} onClick={()=>changeDraftPolicy('pause',{name:peer.name,pin:peer.fingerprint})}>Review and pause policy…</button></div><button disabled={busy||!!connectionError} onClick={()=>{if(!window.confirm('Offer selected text you copy from the Clipboard draft to '+peer.name+'?\nFingerprint: '+peer.fingerprint+'\nNo system clipboard monitoring.'))return;void act(async()=>{const id=await bridge().StartDraftClipboardForwarding(peer.name,peer.fingerprint);setCompose('clipboard');setForward({name:peer.name,pin:peer.fingerprint,id});})}}>Start draft copy offers</button> <button disabled={busy||!!connectionError} onClick={()=>void act(async()=>{const id=await bridge().StartDraftClipboardDelivery(peer.name,peer.fingerprint);if(!id){setAnnouncement('Draft delivery not started.');return;}setCompose('clipboard');setForward({name:peer.name,pin:peer.fingerprint,id,deliver:true});})}>Review and start app-inbox delivery…</button><p className="muted">App-inbox delivery is a separate choice. The receiving device must explicitly enable its text inbox for this sender.</p></details>}
     {peer&&<details className="permission-panel"><summary>Receive permissions</summary><p className="muted">Choose what {peer.name} can send to this device. This does not change what you can send to them.</p><fieldset disabled={busy||!!connectionError}><legend className="sr">Allow incoming content</legend>{(['files','text','clipboard'] as const).map(key=><label key={key}><input type="checkbox" checked={permissions[key]} onChange={e=>setPermission(key,e.target.checked)}/>{key==='files'?'Files and folders':key==='text'?'Text and URLs':'Clipboard'}</label>)}</fieldset></details>}
     {peer&&<button className="danger" disabled={busy||!!connectionError} onClick={()=>{if(window.confirm('Remove trust for '+peer.name+'?'))void act(async()=>{await bridge().Revoke(peer.name,peer.fingerprint);setSelected('');setAnnouncement('Device trust removed.')})}}>Remove trust</button>}
     <FileRequestsPanel api={bridge} offline={!!connectionError}/>
@@ -769,6 +789,7 @@ function App(){
       <div className="submit"><span>{peer?'Destination: '+peer.name:'Select a device to continue'}</span>
       <button className="primary" disabled={busy||!!connectionError||!peer||(compose==='files'?!paths.length:!message)} onClick={()=>void send()}>{busy?'Working…':'Send'}</button></div>
       {actionError&&<p role="alert" className="error">{actionError}</p>}<p className="announcement" role="status">{announcement}</p>
+      <SourceInboxPanel api={bridge} selected={peer?{name:peer.name,pin:peer.fingerprint}:undefined} offline={!!connectionError}/>
       <ClipboardHistoryPanel load={()=>bridge().ClipboardHistory()} clearSaved={()=>bridge().ClearClipboardHistory()} removeEntry={key=>bridge().RemoveClipboardHistoryEntry(key)} offline={!!connectionError}/>
     </section>
     <section className="activity" aria-labelledby="activity"><div className="section-title"><div><small className="eyebrow">03 · HISTORY</small><h2 id="activity">Activity</h2></div><div className="switch" role="group" aria-label="Activity view">
