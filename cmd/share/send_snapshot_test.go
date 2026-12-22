@@ -32,7 +32,7 @@ func TestSnapshotCommandPinsAndVerifiesReceipt(t *testing.T) {
 			t.Error("bad snapshot request")
 		}
 		w.WriteHeader(http.StatusAccepted)
-		json.NewEncoder(w).Encode(map[string]any{"id": "job", "peer": "desk", "target_fingerprint": pin, "kind": "file", "status": "queued", "spooled": n == 1})
+		json.NewEncoder(w).Encode(map[string]any{"id": "job", "peer": "desk", "target_fingerprint": pin, "kind": "file", "status": "queued", "spooled": n == 1, "files": []map[string]any{{"name": "doc.txt", "size": len(payload), "expected_sha256": hex.EncodeToString(hash[:])}}})
 	}))
 	defer s.Close()
 	for name, v := range map[string]string{"control.addr": strings.TrimPrefix(s.URL, "http://"), "control.token": "token"} {

@@ -57,8 +57,13 @@ func sendSnapshot(ctx context.Context, state string, args []string, out io.Write
 		ID, Peer, Kind, Status string
 		Pin                    string `json:"target_fingerprint"`
 		Spooled                bool
+		Files                  []struct {
+			Name           string
+			Size           int64
+			ExpectedSHA256 string `json:"expected_sha256"`
+		}
 	}
-	if json.Unmarshal(raw, &receipt) != nil || receipt.ID == "" || receipt.Peer != peer || receipt.Pin != pin || receipt.Status != "queued" || receipt.Kind != "file" || !receipt.Spooled {
+	if json.Unmarshal(raw, &receipt) != nil || receipt.ID == "" || receipt.Peer != peer || receipt.Pin != pin || receipt.Status != "queued" || receipt.Kind != "file" || !receipt.Spooled || len(receipt.Files) != 1 || receipt.Files[0].Name != filepath.Base(path) || receipt.Files[0].Size != n || receipt.Files[0].ExpectedSHA256 != digest {
 		return errors.New("snapshot queue not confirmed; inspect queue before retrying")
 	}
 	_, e = fmt.Fprintln(out, string(raw))

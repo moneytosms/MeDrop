@@ -39,7 +39,7 @@ func TestPinnedSnapshotRejectsMismatchAndSendsExactBytes(t *testing.T) {
 			t.Fatalf("snapshot result %d, want %d", resp.StatusCode, want)
 		}
 		var j Job
-		if want == 202 && (json.Unmarshal(raw, &j) != nil || !j.Spooled || j.TargetFingerprint != pin || j.Status != "queued") {
+		if want == 202 && (json.Unmarshal(raw, &j) != nil || !j.Spooled || j.TargetFingerprint != pin || j.Status != "queued" || len(j.Files) != 1 || j.Files[0].ExpectedSHA256 != sha) {
 			t.Fatal("invalid durable snapshot receipt")
 		}
 		return j

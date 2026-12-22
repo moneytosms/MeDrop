@@ -205,6 +205,9 @@ func (d *daemon) receiveStreamChecked(w http.ResponseWriter, r *http.Request, pe
 	now := time.Now()
 	j := Job{ID: id, Peer: peer, TargetFingerprint: p.Fingerprint, Kind: "file", Status: "queued", Next: now, Created: now, Spooled: true,
 		Files: []File{{Path: filepath.Join(d.dir, rel), Name: name, Size: n, Digest: strconv.FormatInt(st.ModTime().UnixNano(), 10)}}}
+	if snapshot != nil {
+		j.Files[0].ExpectedSHA256 = snapshot.digest
+	}
 	d.data.Queue = append(d.data.Queue, j)
 	if e = d.save(); e != nil {
 		d.data.Queue = d.data.Queue[:len(d.data.Queue)-1]
