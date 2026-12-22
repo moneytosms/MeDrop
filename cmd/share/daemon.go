@@ -20,7 +20,7 @@ import (
 	"deviceshare/internal/client"
 )
 
-const daemonUsage = "usage: daemon status | daemon stop | daemon start [--state DIR] [--listen IP:PORT] [--name NAME] [--foreground]"
+const daemonUsage = "usage: daemon status | daemon stop | daemon start [--state DIR] [--listen IP:PORT] [--name NAME] [--discovery-interface IFACE] [--foreground]"
 
 var daemonMesh = netip.MustParsePrefix("100.64.0.0/10")
 
@@ -121,6 +121,7 @@ func startDaemonCommand(ctx context.Context, state string, machine bool, args []
 	label := f.String("name", name, "local device name")
 	dir := f.String("state", state, "private state directory")
 	fg := f.Bool("foreground", false, "keep the daemon in the current session")
+	discoveryInterface := f.String("discovery-interface", "", "opt in to strict Linux IPv4 discovery on this exact private interface")
 	if err := f.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -153,6 +154,9 @@ func startDaemonCommand(ctx context.Context, state string, machine bool, args []
 		return err
 	}
 	cmd := exec.Command(bin, "--state", abs, "--listen", addr, "--name", *label)
+	if *discoveryInterface != "" {
+		cmd.Args = append(cmd.Args, "--discovery-interface", *discoveryInterface)
+	}
 	if *fg {
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, out, os.Stderr
 		return cmd.Run()
