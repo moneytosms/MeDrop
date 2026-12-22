@@ -1,7 +1,13 @@
 name: Core checks
 on:
   push:
+    # Focused branches are checked on their pull request merge refs.
+    # Keep post-merge main and independent candidate verification.
+    branches: [main, v1-validation]
   pull_request:
+concurrency:
+  group: core-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 permissions:
   contents: read
 jobs:
