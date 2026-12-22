@@ -1554,6 +1554,7 @@ class MainActivity : ComponentActivity() {
                     TextButton(enabled=!busy && listening,onClick={perform{ queueAction(job,"resume"); refresh() }}) { Text("Resume") }
             }
             Text("Inbox",style=MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+            IncomingApprovalPanel(session, foreground && privatePairResumed && listening, busy)
             for (item in inbox.take(30)) {
                 Text(item.optString("name") + " · " + item.optLong("size") + " bytes")
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {

@@ -51,6 +51,7 @@ type screen struct {
 	compose            composeState
 	fileApproval       fileApproval
 	fileDismiss        fileDismissState
+	incomingReview     incomingReviewState
 	historySetting     clipboardHistorySettingState
 	historyDelete      historyDeleteState
 	retention          retentionState
@@ -193,6 +194,8 @@ func (m screen) submit(route string, p any) (screen, tea.Cmd) {
 func (m screen) Init() tea.Cmd { return nil }
 func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch x := msg.(type) {
+	case incomingReviewReply:
+		return m.onIncomingReview(x), nil
 	case fileDismissReply:
 		return m.onFileDismiss(x), nil
 	case fileApprovalReply:
@@ -245,6 +248,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.WindowSizeMsg:
+		if m.width != x.Width || m.height != x.Height {
+			m.incomingReview.page = 0
+		}
 		if d := m.syncDraft.applyCreate; d != nil && (m.width != x.Width || m.height != x.Height) {
 			m.syncDraft.createPage = 0
 		}
@@ -318,6 +324,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.KeyMsg:
+		if m.mode == incomingReviewMode {
+			return m.incomingReviewKey(x)
+		}
 		if m.mode == composeMode {
 			return m.composeKey(x)
 		}
@@ -586,6 +595,10 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.selectFrom("queue")
 		case "s":
 			return m.load("status")
+		case "N":
+			if !x.Paste && !x.Alt {
+				return m.openIncomingReview()
+			}
 		case "n":
 			return m.loadNetworks()
 		case "S":
@@ -673,6 +686,9 @@ func (m screen) fit(s string) string {
 }
 
 func (m screen) View() string {
+	if m.mode == incomingReviewMode {
+		return m.incomingReviewView()
+	}
 	if m.mode == composeMode {
 		return m.composeView()
 	}
@@ -873,6 +889,7 @@ func (m screen) View() string {
 	line("O Check a pending clipboard offer")
 	line("M Send text / clipboard")
 	line("J Recent transfers")
+	line("N Native incoming requests")
 	line("j/k Scroll  x Quit")
 	return w.String()
 }
