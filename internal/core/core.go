@@ -25,6 +25,7 @@ import (
 	"unicode"
 
 	"deviceshare/internal/clipboard"
+	"deviceshare/internal/discovery"
 )
 
 type Permissions struct {
@@ -111,6 +112,7 @@ type db struct {
 	Config   DaemonConfig `json:"Config,omitempty"`
 }
 type daemon struct {
+	scopedDiscovery         *discovery.ScopedDiscovery
 	pairingOffers           pairingOffers
 	remotePairing           remotePairingControl
 	clipboardOffer          *clipboardOffer
@@ -221,6 +223,17 @@ func validCert(raw [][]byte) error {
 	return nil
 }
 func Run(ctx context.Context, dir, listen, name string) error {
+	return RunWithDiscovery(ctx, dir, listen, name, "")
+}
+
+// RunWithDiscovery enables a bounded explicit scoped LAN adapter for this
+// daemon invocation only. Existing API callers use Run, which never advertises.
+func RunWithDiscovery(ctx context.Context, dir, listen, name, discoveryInterface string) error {
+	if discoveryInterface != "" {
+		if err := discovery.ValidateScopedDiscovery(listen, discoveryInterface); err != nil {
+			return err
+		}
+	}
 	if dir == "" || name == "" {
 		return errors.New("state and name required")
 	}
@@ -295,6 +308,13 @@ func Run(ctx context.Context, dir, listen, name string) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	d.remotePairing.ctx = ctx
+	if discoveryInterface != "" {
+		d.scopedDiscovery, e = discovery.StartScopedDiscovery(ctx, name, pl.Addr().String(), discoveryInterface)
+		if e != nil {
+			return e
+		}
+		defer d.scopedDiscovery.Stop()
+	}
 	ts := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{d.cert}, ClientAuth: tls.RequireAnyClientCert, VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
 		if e := validCert(raw); e != nil {
 			return e
@@ -556,6 +576,9 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		previewPairCard(w, r)
 	case "GET /v1/status":
 		emit(w, self)
+	case "GET /v1/discovery":
+		w.Header().Set("Cache-Control", "no-store")
+		emit(w, d.scopedDiscovery.Status())
 	case "GET /v1/peers":
 		d.mu.Lock()
 		defer d.mu.Unlock()
