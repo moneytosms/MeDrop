@@ -41,6 +41,18 @@ type contentPreview struct {
 // caller's deadline, whichever comes first. The optional file uses
 // ?download=1; visiting the preview never consumes a file attempt.
 func ServeContent(ctx context.Context, content ShareContent, opts ShareOptions, publish func(preview, upload string) error) error {
+	return serveContent(ctx, content, opts, nil, publish)
+}
+
+// ServeContentWithIdentity uses only a previously parsed identity; it cannot
+// read or replace certificate files, bind broadly, or accept uploads.
+func ServeContentWithIdentity(ctx context.Context, content ShareContent, identity *TLSIdentity, publish func(preview, upload string) error) error {
+	if !identity.validNow() {
+		return errors.New("prepared private HTTPS identity unavailable")
+	}
+	return serveContent(ctx, content, ShareOptions{}, identity, publish)
+}
+func serveContent(ctx context.Context, content ShareContent, opts ShareOptions, identity *TLSIdentity, publish func(preview, upload string) error) error {
 	if publish == nil || (content.File == "" && content.Text == "" && content.URL == "") {
 		return errors.New("choose text, a URL, or a file to share")
 	}
@@ -53,19 +65,29 @@ func ServeContent(ctx context.Context, content ShareContent, opts ShareOptions, 
 	if opts.DownloadLimit != 0 && content.File == "" {
 		return errors.New("a download limit requires a shared file")
 	}
-	if opts.Listen == "" && opts.Cert == "" && opts.Key == "" && opts.UploadDir == "" && opts.DownloadLimit == 0 {
+	if identity != nil {
+		if !identity.validNow() {
+			return errors.New("prepared private HTTPS identity unavailable")
+		}
+		opts.Listen = identity.bind
+	} else if opts.Listen == "" && opts.Cert == "" && opts.Key == "" && opts.UploadDir == "" && opts.DownloadLimit == 0 {
 		opts.Listen = "127.0.0.1:0"
 	} else if err := validateTLSOptions(opts.Listen, opts.Cert, opts.Key); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, shareLifetime)
+	if identity != nil {
+		bounded, stop := context.WithDeadline(ctx, identity.notAfter)
+		defer stop()
+		ctx = bounded
+	}
 	defer cancel()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	deadline, _ := ctx.Deadline()
 	preview := &contentPreview{Text: content.Text, URL: content.URL, Expires: deadline}
-	return serve(ctx, content.File, opts.Listen, opts.Cert, opts.Key, opts.UploadDir, opts.DownloadLimit, preview, publish)
+	return serve(ctx, content.File, opts.Listen, opts.Cert, opts.Key, opts.UploadDir, opts.DownloadLimit, preview, identity, publish)
 }
 
 func validateShareURL(raw string) error {
