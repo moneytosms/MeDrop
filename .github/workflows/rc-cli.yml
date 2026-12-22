@@ -1,0 +1,54 @@
+name: Unsigned CLI test artifacts
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  stage-cli:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: linux-amd64
+          - os: ubuntu-latest
+            target: linux-arm64
+          - os: macos-latest
+            target: darwin-amd64
+          - os: macos-latest
+            target: darwin-arm64
+          - os: windows-latest
+            target: windows-amd64
+          - os: windows-latest
+            target: windows-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      GOTELEMETRY: 'off'
+      GOTOOLCHAIN: local
+      RC_TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check staging fixture and build exact source
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -B packaging/test-build-rc-cli.py
+          python -B packaging/build-rc-cli.py "$GITHUB_SHA" "$RC_TARGET" "$RUNNER_TEMP/rc-cli"
+      - name: Retain only the verified CLI archive, checksum and source record
+        uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ github.sha }}-${{ matrix.target }}
+          path: ${{ runner.temp }}/rc-cli/*
+          if-no-files-found: error
+          retention-days: 7
