@@ -298,6 +298,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.mode == sourceInboxMode && (m.width != x.Width || m.height != x.Height) {
 			m.sourceInbox.offset = 0
 		}
+		if m.mode == clipboardPendingMode && (m.width != x.Width || m.height != x.Height) {
+			m.clipboardPending.offset = 0
+		}
 		if m.width != x.Width || m.height != x.Height {
 			m.incomingReview.page = 0
 			m.incomingReview.peer.page = 0
