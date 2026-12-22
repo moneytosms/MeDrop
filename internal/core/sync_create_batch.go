@@ -3,6 +3,7 @@ package core
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -278,7 +279,11 @@ func (d *daemon) prepareSyncCreateBatch(w http.ResponseWriter, r *http.Request, 
 	}
 	dir, err := d.guardedCreateRoot(grant)
 	if err != nil {
-		http.Error(w, "destination unavailable", 409)
+		if errors.Is(err, errGuardedCreateUnsupported) {
+			http.Error(w, errGuardedCreateUnsupported.Error(), 501)
+		} else {
+			http.Error(w, "destination unavailable", 409)
+		}
 		return
 	}
 	owned := true

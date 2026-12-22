@@ -24,6 +24,7 @@ const (
 )
 
 var errGuardedCreatePublicationUnknown = errors.New("publication outcome not confirmed")
+var errGuardedCreateUnsupported = errors.New("reviewed create unavailable on this filesystem or staging domain")
 
 type syncCreateSelection struct {
 	Grant    string `json:"grant"`
@@ -209,7 +210,15 @@ func (d *daemon) guardedCreateRoot(g SyncGrant) (*os.File, error) {
 	if err != nil || under(dst, state) || under(state, dst) {
 		return nil, errors.New("destination unavailable")
 	}
-	return openGuardedCreateDir(dst)
+	dir, err := openGuardedCreateDir(dst)
+	if err != nil {
+		return nil, err
+	}
+	if err = d.validateGuardedCreateRoot(dir); err != nil {
+		dir.Close()
+		return nil, err
+	}
+	return dir, nil
 }
 
 func (d *daemon) prepareGuardedSyncCreate(w http.ResponseWriter, r *http.Request, pin string) {
@@ -239,7 +248,11 @@ func (d *daemon) prepareGuardedSyncCreate(w http.ResponseWriter, r *http.Request
 	}
 	dir, err := d.guardedCreateRoot(g)
 	if err != nil {
-		http.Error(w, "destination unavailable", http.StatusConflict)
+		if errors.Is(err, errGuardedCreateUnsupported) {
+			http.Error(w, errGuardedCreateUnsupported.Error(), http.StatusNotImplemented)
+		} else {
+			http.Error(w, "destination unavailable", http.StatusConflict)
+		}
 		return
 	}
 	ownsDir := true
@@ -308,9 +321,13 @@ func (d *daemon) applyGuardedSyncCreateRecord(w http.ResponseWriter, r *http.Req
 		http.Error(w, "bounded upload unavailable", http.StatusServiceUnavailable)
 		return false
 	}
-	stage, err := stageGuardedCreate(record.dir)
+	stage, err := d.stageGuardedCreate(record.dir)
 	if err != nil {
-		http.Error(w, "safe staging unavailable", http.StatusServiceUnavailable)
+		if errors.Is(err, errGuardedCreateUnsupported) {
+			http.Error(w, errGuardedCreateUnsupported.Error(), http.StatusNotImplemented)
+		} else {
+			http.Error(w, "safe staging unavailable", http.StatusServiceUnavailable)
+		}
 		return false
 	}
 	defer stage.Close()
@@ -321,7 +338,9 @@ func (d *daemon) applyGuardedSyncCreateRecord(w http.ResponseWriter, r *http.Req
 		return false
 	}
 	if err := d.publishGuardedSyncCreate(r.Context(), record, stage); err != nil {
-		if errors.Is(err, errGuardedCreatePublicationUnknown) {
+		if errors.Is(err, errGuardedCreateUnsupported) {
+			http.Error(w, errGuardedCreateUnsupported.Error(), http.StatusNotImplemented)
+		} else if errors.Is(err, errGuardedCreatePublicationUnknown) {
 			http.Error(w, "publication could not be confirmed", http.StatusInternalServerError)
 		} else {
 			http.Error(w, "reviewed create rejected", http.StatusConflict)
@@ -330,7 +349,7 @@ func (d *daemon) applyGuardedSyncCreateRecord(w http.ResponseWriter, r *http.Req
 	}
 	if record.dir.Sync() != nil {
 		// Link succeeded. Never remove the published file or assert a retry is safe.
-		http.Error(w, "file linked but persistence could not be confirmed", http.StatusInternalServerError)
+		http.Error(w, "file created but persistence could not be confirmed", http.StatusInternalServerError)
 		return false
 	}
 	d.recordSyncCreateResult(r.Context(), record)
@@ -362,10 +381,10 @@ func (d *daemon) publishGuardedSyncCreate(ctx context.Context, record *syncCreat
 	if e1 != nil || e2 != nil || !os.SameFile(before, after) || ctx.Err() != nil || !time.Now().Before(record.expires) {
 		return errors.New("reviewed root changed")
 	}
-	// Link from the actual verified descriptor, never a source path. Existing
-	// regular files, symlinks, and any concurrently created name all win.
+	// Publish from the actual verified descriptor, never a source path.
+	// Existing regular files, symlinks, and any concurrently created name all win.
 	if err := linkGuardedCreate(stage, record.dir, record.Name); err != nil {
-		if errors.Is(err, os.ErrExist) {
+		if errors.Is(err, os.ErrExist) || errors.Is(err, errGuardedCreateUnsupported) {
 			return err
 		}
 		return errGuardedCreatePublicationUnknown
