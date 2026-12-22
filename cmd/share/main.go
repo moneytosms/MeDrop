@@ -284,6 +284,7 @@ func run(ctx context.Context, args []string) error {
 			tune.addFlags(opts)
 			opts.StringVar(&reviewCreate, "review-create", "", "check one root-level name without sending a file")
 			opts.StringVar(&applyCreate, "apply-create", "", "review and explicitly create one new file on a paired Linux recipient")
+			opts.String("create-as", "", "explicit new destination basename for --review-create or --apply-create; never replaces")
 			opts.BoolVar(&applyBatch, "apply-create-batch", false, "review and explicitly create 2 to 8 new files on a paired Linux recipient")
 			opts.Func("create-file", "root-level file for --apply-create-batch (repeatable)", func(name string) error {
 				if len(createFiles) >= client.MaxReviewedCreateBatchItems {
