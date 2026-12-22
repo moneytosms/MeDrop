@@ -10,7 +10,7 @@ import (
 
 const commands = "status devices peers trust peer-book transfers discover inbox receive queue pair revoke send send-group text url clip stop tui share sync sync-grants watch scp rsync doctor version completion networks config history daemon"
 
-const nativeSyncFlags = "--review-create --apply-create --apply-create-batch --create-file --create-result --fingerprint --dry-run --peer --grant --include-hidden --ignore-file --exclude --gitignore --delete --preserve-times --preserve-permissions"
+const nativeSyncFlags = "--review-create --apply-create --create-as --apply-create-batch --create-file --create-result --fingerprint --dry-run --peer --grant --include-hidden --ignore-file --exclude --gitignore --delete --preserve-times --preserve-permissions"
 const watchActions = "list add pause resume remove"
 const watchAddFlags = "--gitignore --delete --preserve-times --preserve-permissions"
 const syncGrantFlags = "--allow-delete --allow-metadata --revision"
