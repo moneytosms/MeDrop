@@ -199,6 +199,8 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch x := msg.(type) {
 	case browserQRReply:
 		return m.onBrowserQRReply(x), nil
+	case browserUploadPrepared:
+		return m.onBrowserUploadPrepared(x), nil
 	case browserTLSPrepared:
 		return m.onBrowserTLSPrepared(x), nil
 	case browserFilePrepared:
