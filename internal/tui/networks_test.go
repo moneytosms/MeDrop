@@ -17,7 +17,7 @@ import (
 
 func TestNetworksViewReadsStatusAndConfiguredPeers(t *testing.T) {
 	state := t.TempDir()
-	requests := make(chan string, 3)
+	requests := make(chan string, 4)
 	pin := strings.Repeat("a", 64)
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "GET" || r.Header.Get("Authorization") != "Bearer test-token" {
@@ -31,6 +31,8 @@ func TestNetworksViewReadsStatusAndConfiguredPeers(t *testing.T) {
 		switch r.URL.Path {
 		case "/v1/status":
 			fmt.Fprintf(w, `{"name":"local","address":"127.0.0.1:3000","fingerprint":"%s","token":"never display"}`, pin)
+		case "/v1/networks/outbound-policy":
+			fmt.Fprint(w, `{"active":false,"allow_cidrs":[],"block_cidrs":[]}`)
 		case "/v1/peers":
 			fmt.Fprintf(w, `[{"name":"phone\n\u001b[31m","address":"192.168.1.2:3000","endpoints":["[fd00::1]:3000"],"fingerprint":"%s"}]`, pin)
 		case "/v1/networks/reachability":
@@ -76,7 +78,7 @@ func TestNetworksViewReadsStatusAndConfiguredPeers(t *testing.T) {
 	for route := range requests {
 		routes = append(routes, route)
 	}
-	if !slices.Equal(routes, []string{"/v1/status", "/v1/peers", "/v1/networks/reachability"}) {
+	if !slices.Equal(routes, []string{"/v1/status", "/v1/networks/outbound-policy", "/v1/peers", "/v1/networks/reachability"}) {
 		t.Fatalf("unexpected routes: %v", routes)
 	}
 

@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
+	"deviceshare/internal/routepolicy"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -113,6 +114,7 @@ type db struct {
 	Config       DaemonConfig `json:"Config,omitempty"`
 }
 type daemon struct {
+	routePolicy             routepolicy.Policy
 	reachabilityMu          sync.Mutex
 	reachabilityGeneration  uint64
 	reachability            map[string]reachabilityCacheEntry
@@ -234,6 +236,12 @@ func Run(ctx context.Context, dir, listen, name string) error {
 // RunWithDiscovery enables a bounded explicit scoped LAN adapter for this
 // daemon invocation only. Existing API callers use Run, which never advertises.
 func RunWithDiscovery(ctx context.Context, dir, listen, name, discoveryInterface string) error {
+	return RunWithNetworkPolicy(ctx, dir, listen, name, discoveryInterface, routepolicy.Policy{})
+}
+
+// RunWithNetworkPolicy enforces the selected native outbound CIDRs for the
+// entire daemon lifetime. No mutable policy or cached connection can bypass it.
+func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInterface string, policy routepolicy.Policy) error {
 	if discoveryInterface != "" {
 		if err := discovery.ValidateScopedDiscovery(listen, discoveryInterface); err != nil {
 			return err
@@ -255,7 +263,7 @@ func RunWithDiscovery(ctx context.Context, dir, listen, name, discoveryInterface
 		return fmt.Errorf("state locked: %w", e)
 	}
 	defer unlock()
-	d := &daemon{dir: dir, inbound: make(chan struct{}, 4), active: make(map[string]struct{}), jobCancels: make(map[string]context.CancelFunc), outbound: make(map[string]*transferProgress)}
+	d := &daemon{routePolicy: policy, dir: dir, inbound: make(chan struct{}, 4), active: make(map[string]struct{}), jobCancels: make(map[string]context.CancelFunc), outbound: make(map[string]*transferProgress)}
 	store, e := openStore(dir)
 	if e != nil {
 		return e
@@ -595,6 +603,13 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		previewPairCard(w, r)
 	case "GET /v1/status":
 		emit(w, self)
+	case "GET /v1/networks/outbound-policy":
+		w.Header().Set("Cache-Control", "no-store")
+		if r.URL.ForceQuery || r.URL.RawQuery != "" {
+			http.Error(w, "invalid outbound policy request", http.StatusBadRequest)
+			return
+		}
+		emit(w, d.routePolicy.View())
 	case "GET /v1/discovery":
 		w.Header().Set("Cache-Control", "no-store")
 		emit(w, d.scopedDiscovery.Status())
@@ -1228,7 +1243,7 @@ func (d *daemon) send(ctx context.Context, j Job, p Peer, progress *transferProg
 		}
 		return nil
 	}}
-	t := &http.Transport{TLSClientConfig: cfg, DialContext: (&net.Dialer{Timeout: 4 * time.Second}).DialContext, TLSHandshakeTimeout: 6 * time.Second, ResponseHeaderTimeout: 30 * time.Second}
+	t := &http.Transport{TLSClientConfig: cfg, DialContext: d.routePolicy.Dialer(4 * time.Second), TLSHandshakeTimeout: 6 * time.Second, ResponseHeaderTimeout: 30 * time.Second}
 	defer t.CloseIdleConnections()
 	c := &http.Client{Transport: t, Timeout: 50 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	outcomes := make([]FileResult, 0, len(j.Files))

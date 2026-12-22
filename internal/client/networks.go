@@ -25,14 +25,20 @@ type NetworkPeer struct {
 	Fingerprint string   `json:"fingerprint"`
 }
 
+type NativeOutboundPolicy struct {
+	Active bool     `json:"active"`
+	Allow  []string `json:"allow_cidrs"`
+	Block  []string `json:"block_cidrs"`
+}
 type NetworkReport struct {
-	DaemonReachable bool               `json:"daemon_reachable"`
-	Listener        *NetworkPeer       `json:"listener,omitempty"`
-	ListenScope     string             `json:"listen_scope"`
-	Interfaces      []NetworkInterface `json:"interfaces"`
-	Peers           []NetworkPeer      `json:"configured_peers"`
-	Reachability    []PeerObservation  `json:"reachability,omitempty"`
-	Warnings        []string           `json:"warnings,omitempty"`
+	NativeOutboundPolicy *NativeOutboundPolicy `json:"native_outbound_policy,omitempty"`
+	DaemonReachable      bool                  `json:"daemon_reachable"`
+	Listener             *NetworkPeer          `json:"listener,omitempty"`
+	ListenScope          string                `json:"listen_scope"`
+	Interfaces           []NetworkInterface    `json:"interfaces"`
+	Peers                []NetworkPeer         `json:"configured_peers"`
+	Reachability         []PeerObservation     `json:"reachability,omitempty"`
+	Warnings             []string              `json:"warnings,omitempty"`
 }
 
 func addressScope(endpoint string) string {
@@ -95,6 +101,14 @@ func InspectNetworks(ctx context.Context, state string) NetworkReport {
 	report.DaemonReachable = true
 	report.Listener = &status
 	report.ListenScope = addressScope(status.Address)
+	// Keep the legacy identity/status payload unchanged for clients that
+	// reuse it as a string-only pairing card. Policy is separate and optional.
+	if rawPolicy, policyErr := Call(local, state, "GET", "networks/outbound-policy", nil); policyErr == nil {
+		var policy NativeOutboundPolicy
+		if json.Unmarshal(rawPolicy, &policy) == nil && policy.Allow != nil && policy.Block != nil && policy.Active == (len(policy.Allow)+len(policy.Block) > 0) {
+			report.NativeOutboundPolicy = &policy
+		}
+	}
 	raw, err = Call(local, state, "GET", "peers", nil)
 	var peers []NetworkPeer
 	if err != nil || json.Unmarshal(raw, &peers) != nil {

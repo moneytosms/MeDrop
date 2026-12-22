@@ -40,6 +40,8 @@ func TestInspectNetworks(t *testing.T) {
 		switch r.URL.Path {
 		case "/v1/status":
 			fmt.Fprint(w, `{"name":"Test","address":"127.0.0.1:1234","fingerprint":"public-pin"}`)
+		case "/v1/networks/outbound-policy":
+			fmt.Fprint(w, `{"active":true,"allow_cidrs":["127.0.0.0/8"],"block_cidrs":[]}`)
 		case "/v1/peers":
 			if badPeers.Load() {
 				http.Error(w, "secret upstream detail", http.StatusInternalServerError)
@@ -63,7 +65,7 @@ func TestInspectNetworks(t *testing.T) {
 	}
 	got := InspectNetworks(ctx, state)
 	if !got.DaemonReachable || got.Listener == nil || got.Listener.Fingerprint != "public-pin" || got.ListenScope != "loopback" ||
-		len(got.Peers) != 2 || got.Peers[0].Name != "Alpha" || len(got.Peers[1].Endpoints) != 1 ||
+		got.NativeOutboundPolicy == nil || !got.NativeOutboundPolicy.Active || len(got.NativeOutboundPolicy.Allow) != 1 || got.NativeOutboundPolicy.Allow[0] != "127.0.0.0/8" || len(got.Peers) != 2 || got.Peers[0].Name != "Alpha" || len(got.Peers[1].Endpoints) != 1 ||
 		got.Peers[1].Endpoints[0] != "[fd00::2]:1234" {
 		t.Fatalf("incorrect online report: %+v", got)
 	}
