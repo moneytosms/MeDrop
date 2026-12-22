@@ -1102,3 +1102,53 @@ func TestDismissInboxRecordExactReviewAndReceipt(t *testing.T) {
 		}
 	}
 }
+
+func TestStartupShareSelectionIsLocalBoundedDraft(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "file with spaces.txt")
+	folder := filepath.Join(root, "folder")
+	if err := os.WriteFile(file, []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if paths, err := parseShareSelection(false, nil); err != nil || len(paths) != 0 {
+		t.Fatal("normal launch failed")
+	}
+	if _, err := parseShareSelection(false, []string{file}); err == nil {
+		t.Fatal("unflagged selection accepted")
+	}
+	paths, err := parseShareSelection(true, []string{file, folder, file})
+	if err != nil || len(paths) != 2 || paths[0] != file || paths[1] != folder {
+		t.Fatalf("selection failed: %v", err)
+	}
+	a := &App{quick: true, startupPaths: paths}
+	first := a.InitialShareSelection()
+	first[0] = "replacement"
+	if !a.QuickShare() || a.InitialShareSelection()[0] != file {
+		t.Fatal("selection draft was mutable")
+	}
+	for _, args := range [][]string{
+		nil, {"relative.txt"}, {"https://example.org/file"}, {"//remote/host/file"}, {`\\remote\host\file`},
+		{filepath.Join(root, "missing")}, {file, filepath.Join(root, "missing")}, {file + "\n"},
+		{strings.Repeat("x", 4097)}, {filepath.VolumeName(root) + string(filepath.Separator)},
+	} {
+		if files, err := parseShareSelection(true, args); err == nil || len(files) != 0 {
+			t.Fatal("invalid selection accepted")
+		}
+	}
+	many := make([]string, 257)
+	for i := range many {
+		many[i] = file
+	}
+	if _, err := parseShareSelection(true, many); err == nil {
+		t.Fatal("oversized selection accepted")
+	}
+	link := filepath.Join(root, "link")
+	if os.Symlink(file, link) == nil {
+		if _, err := parseShareSelection(true, []string{link}); err == nil {
+			t.Fatal("symlink selection accepted")
+		}
+	}
+}
