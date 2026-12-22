@@ -38,6 +38,19 @@ func (a *App) ChooseFiles() ([]string, error) {
 func (a *App) ChooseFolder() (string, error) {
 	return runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{Title: "Choose a folder to share"})
 }
+
+// ShareOneToMany uses a new native picker and a native exact-recipient review.
+func (a *App) ShareOneToMany(kind string, peers []FanoutPeer) (FanoutResult, error) {
+	return a.queueReviewedFanout(a.ctx, kind, peers, func() (string, error) {
+		if kind == "folder" {
+			return runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{Title: "Choose one folder to share with selected devices"})
+		}
+		return runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{Title: "Choose one file to share with selected devices"})
+	}, func(path string, recipients []FanoutPeer) (bool, error) {
+		answer, err := runtime.MessageDialog(a.ctx, runtime.MessageDialogOptions{Type: runtime.QuestionDialog, Title: "Review exact multi-device share", Message: fanoutReviewMessage(path, recipients), Buttons: []string{"No", "Yes"}, DefaultButton: "No", CancelButton: "No"})
+		return answer == "Yes", err
+	})
+}
 func (a *App) PasteClipboard() (string, error) { return runtime.ClipboardGetText(a.ctx) }
 func (a *App) CopyText(text string) error      { return runtime.ClipboardSetText(a.ctx, text) }
 
@@ -178,6 +191,56 @@ func (a *App) DismissInboxItem(key, digest string) (bool, error) {
 		answer, err := runtime.MessageDialog(a.ctx, runtime.MessageDialogOptions{
 			Type: runtime.QuestionDialog, Title: "Hide this inbox record?",
 			Message: fmt.Sprintf("Hide %s (%d bytes) from %s?\nStored path: %s\nContent SHA-256: %s\nThe stored bytes and completed transfer receipt will remain. This does not delete the file.", strconv.QuoteToASCII(item.Name), item.Size, strconv.QuoteToASCII(item.Sender), strconv.QuoteToASCII(item.Path), item.Digest),
+			Buttons: []string{"No", "Yes"}, DefaultButton: "No", CancelButton: "No",
+		})
+		return answer == "Yes", err
+	})
+}
+
+// Linux native camera is optional and never runs as a consequence of
+// discovery, a file import or a failed WebView camera request.
+func (a *App) NativePairingCameraAvailable() bool { return nativeQRAvailable() }
+func (a *App) ReserveNativePairingCamera() (string, error) {
+	if !nativeQRAvailable() {
+		return "", fmt.Errorf("native camera unavailable")
+	}
+	return a.reserveNativeQR(a.ctx)
+}
+func (a *App) CancelNativePairingCamera(token string) { a.cancelNativeQR(token) }
+func (a *App) ScanNativePairingCamera(token string) (string, error) {
+	return a.runNativeQR(token, func() (bool, error) {
+		answer, err := runtime.MessageDialog(a.ctx, runtime.MessageDialogOptions{
+			Type: runtime.QuestionDialog, Title: "Open local QR camera?",
+			Message: "Open the optional system QR scanner for up to one minute? It shows a local camera preview and reads the first QR code. Nothing is connected or trusted automatically.",
+			Buttons: []string{"No", "Yes"}, DefaultButton: "No", CancelButton: "No",
+		})
+		return answer == "Yes", err
+	}, runNativeCamera)
+}
+
+// ReviewPeerIncomingPolicy changes neither peer trust nor other receiving settings.
+func (a *App) ReviewPeerIncomingPolicy(peer, pin, revision, expected, mode string) (bool, error) {
+	return a.reviewIncomingPolicy(a.ctx, peer, pin, revision, expected, mode, func(old, newValue bool) (bool, error) {
+		warning := "Existing pending approvals may become invalid when policy changes."
+		if !newValue {
+			warning += " This device's queued, permitted items may proceed without review under the selected effective policy."
+		}
+		answer, err := runtime.MessageDialog(a.ctx, runtime.MessageDialogOptions{
+			Type: runtime.QuestionDialog, Title: "Change this device's incoming approval policy?",
+			Message: fmt.Sprintf("Device: %s\nFull fingerprint: %s\nCurrent mode: %s (%s)\nNew mode: %s (%s)\n\n%s", strconv.QuoteToASCII(peer), pin, expected, policyModeText(old), mode, policyModeText(newValue), warning),
+			Buttons: []string{"No", "Yes"}, DefaultButton: "No", CancelButton: "No",
+		})
+		return answer == "Yes", err
+	})
+}
+
+// ForwardInboxItem accepts only the exact saved record and selected trusted
+// destination. Native approval neither changes trust nor reads any path.
+func (a *App) ForwardInboxItem(key, digest, peer, pin string) (string, error) {
+	return a.forwardInboxRecord(a.ctx, key, digest, peer, pin, func(item desktopDismissItem) (bool, error) {
+		answer, err := runtime.MessageDialog(a.ctx, runtime.MessageDialogOptions{
+			Type: runtime.QuestionDialog, Title: "Forward received item?",
+			Message: fmt.Sprintf("Queue a verified copy of %s (%d bytes, %s) from %s to %s?\nSource SHA-256: %s\nDestination full fingerprint: %s\nThe original remains. A queued transfer is not a delivery confirmation.", strconv.QuoteToASCII(item.Name), item.Size, item.Kind, strconv.QuoteToASCII(item.Sender), strconv.QuoteToASCII(peer), item.Digest, pin),
 			Buttons: []string{"No", "Yes"}, DefaultButton: "No", CancelButton: "No",
 		})
 		return answer == "Yes", err

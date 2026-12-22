@@ -200,6 +200,8 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch x := msg.(type) {
 	case browserQRReply:
 		return m.onBrowserQRReply(x), nil
+	case browserUploadPrepared:
+		return m.onBrowserUploadPrepared(x), nil
 	case browserTLSPrepared:
 		return m.onBrowserTLSPrepared(x), nil
 	case browserFilePrepared:
@@ -210,6 +212,8 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onBrowserShareEnded(x), nil
 	case sourceInboxReply:
 		return m.onSourceInbox(x), nil
+	case incomingPeerPolicyReply:
+		return m.onIncomingPeerPolicy(x), nil
 	case issuerReply:
 		return m.onIssuer(x)
 	case issuerExpired:
@@ -278,6 +282,7 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.width != x.Width || m.height != x.Height {
 			m.incomingReview.page = 0
+			m.incomingReview.peer.page = 0
 		}
 		if d := m.syncDraft.applyCreate; d != nil && (m.width != x.Width || m.height != x.Height) {
 			m.syncDraft.createPage = 0

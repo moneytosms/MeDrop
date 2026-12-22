@@ -31,6 +31,7 @@ func (m screen) browserQRReviewRows() ([]string, bool) {
 		"Destination: " + strconv.QuoteToASCII(d.qrPath),
 		"Loopback-only QR: usable only on this device, not by another phone or computer.",
 		"This PNG is a private bearer credential. Do not distribute it.",
+		"QR encodes the preview link only, never the upload capability.",
 		"No overwrite. The QR file remains after share stop/expiry, but its link becomes inactive.",
 		"Current share expires: " + d.expiry.UTC().Format(time.RFC3339),
 	}

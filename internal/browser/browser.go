@@ -16,13 +16,14 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode"
 )
 
 func Serve(ctx context.Context, path string, announce func(string)) error {
-	return serve(ctx, path, "127.0.0.1:0", "", "", "", 0, nil, nil, announceLinks(announce))
+	return serve(ctx, path, "127.0.0.1:0", "", "", "", 0, nil, nil, nil, announceLinks(announce))
 }
 
 func ServeTLS(ctx context.Context, path, bindAddr, cert, key string, announce func(string)) error {
@@ -49,10 +50,10 @@ func ServeTLSWithLinks(ctx context.Context, path, bindAddr, cert, key, uploadDir
 	if err := validateTLSOptions(bindAddr, cert, key); err != nil {
 		return err
 	}
-	return serve(ctx, path, bindAddr, cert, key, uploadDir, limit, nil, nil, publish)
+	return serve(ctx, path, bindAddr, cert, key, uploadDir, limit, nil, nil, nil, publish)
 }
 
-func serve(ctx context.Context, path, bindAddr, cert, key, uploadDir string, limit uint64, preview *contentPreview, identity *TLSIdentity, publish func(download, upload string) error) error {
+func serve(ctx context.Context, path, bindAddr, cert, key, uploadDir string, limit uint64, preview *contentPreview, identity *TLSIdentity, uploadRoot *os.Root, publish func(download, upload string) error) error {
 	var f *os.File
 	var fi os.FileInfo
 	var e error
@@ -106,18 +107,26 @@ func serve(ctx context.Context, path, bindAddr, cert, key, uploadDir string, lim
 	mux := http.NewServeMux()
 	deadline, _ := ctx.Deadline()
 	uploadRoute := ""
-	if uploadDir != "" {
-		dir, e := os.OpenRoot(uploadDir)
-		if e != nil {
-			return e
+	if uploadRoot != nil || uploadDir != "" {
+		dir := uploadRoot
+		if dir == nil {
+			var e error
+			dir, e = os.OpenRoot(uploadDir)
+			if e != nil {
+				return e
+			}
+			defer dir.Close()
 		}
-		defer dir.Close()
+		if configs == nil {
+			return errors.New("uploads require HTTPS")
+		}
 		var uploadToken [24]byte
 		if _, e = rand.Read(uploadToken[:]); e != nil {
 			return e
 		}
 		uploadRoute = "/upload/" + hex.EncodeToString(uploadToken[:])
-		registerUpload(mux, dir, uploadRoute, l.Addr().String(), deadline)
+		stopUploads := registerUpload(mux, dir, uploadRoute, l.Addr().String(), deadline)
+		defer stopUploads()
 	}
 	var remaining atomic.Uint64
 	remaining.Store(limit)
@@ -174,6 +183,7 @@ func serve(ctx context.Context, path, bindAddr, cert, key, uploadDir string, lim
 		http.ServeContent(w, r, filepath.Base(path), fi.ModTime(), io.NewSectionReader(f, 0, fi.Size()))
 	})
 	s := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 16 << 10}
+	defer s.Close()
 	done := make(chan struct{})
 	defer close(done)
 	go func() {
@@ -260,16 +270,33 @@ func serveLimited(w http.ResponseWriter, r *http.Request, f *os.File, size int64
 
 const maxUpload = 64 << 20
 
-func registerUpload(mux *http.ServeMux, dir *os.Root, route, host string, deadline time.Time) {
+func registerUpload(mux *http.ServeMux, dir *os.Root, route, host string, deadline time.Time) func() {
+	var lifecycle sync.Mutex
+	var inFlight sync.WaitGroup
+	closing := false
+	expired := func() bool { return !deadline.IsZero() && !time.Now().Before(deadline) }
 	occupied := make(chan struct{}, 1)
 	var finished atomic.Bool
 	mux.HandleFunc(route, func(w http.ResponseWriter, r *http.Request) {
+		lifecycle.Lock()
+		if closing {
+			lifecycle.Unlock()
+			renderUploadResult(w, deadline, http.StatusGone, "expired")
+			return
+		}
+		inFlight.Add(1)
+		lifecycle.Unlock()
+		defer inFlight.Done()
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 		if r.Host != host {
 			http.Error(w, "wrong host", http.StatusForbidden)
+			return
+		}
+		if expired() || r.Context().Err() != nil {
+			renderUploadResult(w, deadline, http.StatusGone, "expired")
 			return
 		}
 		switch r.Method {
@@ -359,6 +386,10 @@ func registerUpload(mux *http.ServeMux, dir *os.Root, route, host string, deadli
 				failUpload(http.StatusBadRequest, "invalid", "choose one file")
 				return
 			}
+			if expired() || r.Context().Err() != nil {
+				failUpload(http.StatusGone, "expired", "upload share expired or stopped")
+				return
+			}
 			if syncErr != nil || closeErr != nil || dir.Link(tmp, dst) != nil {
 				failUpload(http.StatusInternalServerError, "storage", "cannot publish upload")
 				return
@@ -375,4 +406,5 @@ func registerUpload(mux *http.ServeMux, dir *os.Root, route, host string, deadli
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		}
 	})
+	return func() { lifecycle.Lock(); closing = true; lifecycle.Unlock(); inFlight.Wait() }
 }

@@ -3,18 +3,20 @@ import {createRoot} from 'react-dom/client';
 import './style.css';
 import {ClipboardPNGReviewPanel,type PNGReviewAPI} from './clipboard-png-review';
 import {PairCamera} from './pair-camera';
-import {IncomingApprovalPanel,type IncomingAPI} from './incoming-approval';
+import {NativePairCamera} from './native-pair-camera';
+import {IncomingApprovalPanel,IncomingPeerPolicyPanel,type IncomingAPI} from './incoming-approval';
 import {PairOffer, type PairingOffer} from './pair-offer';
 import {PrivatePair, type PrivatePairAPI} from './private-pair';
 import {ClipboardHistoryPanel, type ClipboardHistoryView, type ClipboardHistoryClear, type ClipboardHistoryRemoval} from './clipboard-history';
 import {FileRequestsPanel, type FileRequestAPI} from './clipboard-file-requests';
 import {SourceInboxPanel,type SourceInboxAPI} from './clipboard-source-inbox';
+import {FanoutPanel,type FanoutAPI} from './fanout';
 
 type Permissions = {files:boolean,text:boolean,clipboard:boolean};
 type Peer = {name:string,address:string,fingerprint:string,endpoints?:string[],permissions?:Permissions};
 type QueueAction = "cancel"|"retry"|"prioritize"|"discard"|"pause"|"resume";
 type Theme = "system"|"light"|"dark";
-type Entry = {progress?:unknown,id?:string,peer?:string,name?:string,path?:string,paths?:string[],sender?:string,filename?:string,kind?:string,text?:string,status?:string,state?:string,error?:string,transfer_key?:string,received?:string,digest?:string};
+type Entry = {progress?:unknown,id?:string,peer?:string,name?:string,path?:string,paths?:string[],sender?:string,filename?:string,kind?:string,text?:string,status?:string,state?:string,error?:string,transfer_key?:string,received?:string,digest?:string,size?:number};
 type Snapshot = {status:Peer,peers:Peer[]|null,inbox:Entry[]|null,queue:Entry[]|null};
 type PeerBook = {favorites:string[], groups:Record<string,string[]>};
 type OfferReceipt = {offer_id:string,expires:string};
@@ -36,7 +38,7 @@ type Diagnostics = {
  os:string,arch:string,status:DaemonStatus,peers:DiagnosticPeer[],optional_tools:Record<string,boolean>;
 };
 type AutostartStatus = {supported:boolean,installed:boolean,path:string,platform:string,message:string};
-type Backend = PrivatePairAPI & FileRequestAPI & PNGReviewAPI & IncomingAPI & SourceInboxAPI & {
+type Backend = PrivatePairAPI & FileRequestAPI & PNGReviewAPI & IncomingAPI & SourceInboxAPI & FanoutAPI & {
  ClipboardHistory():Promise<ClipboardHistoryView>;
  ClearClipboardHistory():Promise<ClipboardHistoryClear>;
  RemoveClipboardHistoryEntry(key:string):Promise<ClipboardHistoryRemoval>;
@@ -53,6 +55,7 @@ type Backend = PrivatePairAPI & FileRequestAPI & PNGReviewAPI & IncomingAPI & So
  OfferCopiedDraft(id:string,text:string):Promise<{state:"offered"|"skipped",offer_id?:string,expires?:string,auto_delivery?:"received"|"not_confirmed"}>;
  ChooseFiles():Promise<string[]>; ChooseFolder():Promise<string>; PasteClipboard():Promise<string>;
  DismissInboxItem(key:string,digest:string):Promise<boolean>;
+ ForwardInboxItem(key:string,digest:string,peer:string,pin:string):Promise<string>;
  SaveInbox(path:string):Promise<boolean>; InboxText(path:string):Promise<string>; CopyText(text:string):Promise<void>; Pair(name:string,address:string,fingerprint:string):Promise<void>;
  StartPairingOffer():Promise<PairingOffer>; CancelPairingOffer(id:string):Promise<void>;
  PreviewPairCard(raw:string):Promise<{name:string,address:string,fingerprint:string}>;
@@ -355,7 +358,7 @@ function ReceivingPanel(){
   setPeerDirs(dirs);
   const r=cfg.receiving;
   const savedDirs=Object.entries(dirs).filter(([,value])=>value).map(([name,value])=>name+'='+value).join(', ')||'none';
-  setSavedState('Saved conflict policy: '+(r?.conflict_policy||'unknown')+' · Default receiving dir: '+(r?.default_dir||'not set')+' · Preserve times: '+(r?.preserve_times?'on':'off')+' · Preserve permissions: '+(r?.preserve_permissions?'on':'off')+' · Incoming approvals: '+(typeof r?.require_approval==='boolean'?(r.require_approval?'on':'off'):'unavailable')+' · Per-device receiving dirs: '+savedDirs);
+  setSavedState('Saved conflict policy: '+(r?.conflict_policy||'unknown')+' · Default receiving dir: '+(r?.default_dir||'not set')+' · Preserve times: '+(r?.preserve_times?'on':'off')+' · Preserve permissions: '+(r?.preserve_permissions?'on':'off')+' · Default incoming approvals: '+(typeof r?.require_approval==='boolean'?(r.require_approval?'on':'off'):'unavailable')+' · Per-device receiving dirs: '+savedDirs);
  };
  const fetchState=useCallback(async()=>{
   try{
@@ -372,7 +375,7 @@ function ReceivingPanel(){
   if(!CONFLICT_POLICIES.includes(policy as (typeof CONFLICT_POLICIES)[number])){setError('Conflict policy must be one of reject, rename, skip, replace or compare.');return;}
   if(!validFolderInput(defaultDir)){setError(folderRule('Default receiving dir'));return;}
   const approvalChanged=typeof requireApproval==='boolean'&&requireApproval!==config?.receiving?.require_approval;
-  if(approvalChanged&&!requireApproval&&!window.confirm('Turn off incoming approvals? Queued, permitted transfers from trusted devices may proceed without a separate review.'))return;
+  if(approvalChanged&&!requireApproval&&!window.confirm('Turn off default incoming approvals? Queued permitted transfers from devices inheriting the default may proceed without a separate review. Per-device manual overrides remain separate.'))return;
   setError('');
   setBusy(true);
   void (async()=>{
@@ -418,7 +421,7 @@ function ReceivingPanel(){
     <label>Default receiving dir<input value={defaultDir} onChange={e=>setDefaultDir(e.target.value)} placeholder="/absolute/received" spellCheck={false}/></label>
     <label className="check-line"><input type="checkbox" checked={preserveTimes} onChange={e=>setPreserveTimes(e.target.checked)}/> Preserve modification times</label>
     <label className="check-line"><input type="checkbox" checked={preservePermissions} onChange={e=>setPreservePermissions(e.target.checked)}/> Preserve file permissions</label>
-    {typeof requireApproval==='boolean'&&<label className="check-line"><input type="checkbox" checked={requireApproval} onChange={e=>setRequireApproval(e.target.checked)}/> Require approval for incoming items from trusted devices</label>}
+    {typeof requireApproval==='boolean'&&<label className="check-line"><input type="checkbox" checked={requireApproval} onChange={e=>setRequireApproval(e.target.checked)}/> Require approval by default for incoming items from trusted devices</label>}
     {typeof requireApproval!=='boolean'&&<p className="muted">Incoming approval mode is unavailable in this daemon version.</p>}
     <button type="submit" disabled={busy}>Save receiving settings</button>
    </form>
@@ -535,6 +538,14 @@ function App(){
  },[]);
  const [camera,setCamera]=useState(false);
  const [privateCamera,setPrivateCamera]=useState(false);
+ const [nativeAvailable,setNativeAvailable]=useState(false);
+ const [nativeCamera,setNativeCamera]=useState(false);
+ const [privateNativeCamera,setPrivateNativeCamera]=useState(false);
+ useEffect(()=>{
+  let active=true;
+  void window.go?.main.App?.NativePairingCameraAvailable?.().then(available=>{if(active)setNativeAvailable(available)}).catch(()=>{});
+  return ()=>{active=false};
+ },[]);
  const [preview,setPreview]=useState<{path:string,text:string}>();
  const [name,setName]=useState('');const [addr,setAddr]=useState('');const [pin,setPin]=useState('');
  const [card,setCard]=useState('');const [verified,setVerified]=useState(false);
@@ -666,7 +677,7 @@ function App(){
     setCard(raw);setName(v.name);setAddr(v.address);setPin(v.fingerprint);setVerified(false);
     setAnnouncement('Card preview loaded. No trust has been granted.');
   });};
- useEffect(()=>{if(connectionError){setCamera(false);setPrivateCamera(false);setVerified(false);}},[connectionError]);
+ useEffect(()=>{if(connectionError||busy){setCamera(false);setPrivateCamera(false);setVerified(false);}},[connectionError,busy]);
  const visiblePeers=peers.filter(p=>p.name.toLowerCase().includes(filter.trim().toLowerCase()));
  const displayed=(panel==='inbox'?data?.inbox:data?.queue)??[];
  const send=()=>act(async()=>{
@@ -684,7 +695,7 @@ function App(){
    <section className="devices" aria-labelledby="devices">
     <div className="section-title"><div><small className="eyebrow">01 · DESTINATION</small><h2 id="devices">Choose a device</h2></div><button onClick={()=>{setShowPair(x=>!x);setCamera(false);setPrivateCamera(false);setVerified(false)}} disabled={busy} aria-expanded={showPair}>{showPair?'Close pairing':'＋ Pair'}</button></div>
     {showPair&&<PairOffer getAPI={bridge} disabled={busy||!!connectionError} />}
-    {showPair&&<PrivatePair getAPI={bridge} disabled={busy||!!connectionError} localPin={data?.status.fingerprint||''} cameraOpen={privateCamera} onCameraChange={open=>{setPrivateCamera(open);if(open){setCamera(false);setVerified(false);}}} onReview={p=>{
+    {showPair&&<PrivatePair getAPI={bridge} disabled={busy||!!connectionError} localPin={data?.status.fingerprint||''} cameraOpen={privateCamera} nativeAvailable={nativeAvailable} nativeCamera={privateNativeCamera} onCameraChange={(open,native=false)=>{setPrivateCamera(open);setPrivateNativeCamera(native);if(open){setCamera(false);setVerified(false);}}} onReview={p=>{
       setName(p.name);setAddr(p.address);setPin(p.fingerprint);setCard('');setCamera(false);setVerified(false);
     }}/>}
     {showPair&&<form onSubmit={e=>{e.preventDefault();if(!verified||camera||privateCamera)return;void act(async()=>{await bridge().Pair(name.trim(),addr.trim(),pin.trim());setShowPair(false);setSelected(name.trim());setSelectedPin(pin.trim().toLowerCase());setName('');setAddr('');setPin('');setCard('');setVerified(false);setAnnouncement('Peer saved. Pair back on the other device.');})}}>
@@ -697,9 +708,10 @@ function App(){
      <button type="button" disabled={!card.trim()||busy||!!connectionError} onClick={()=>previewCard()}>Preview pairing card</button>
 
      <button type="button" disabled={!camera&&(busy||!!connectionError)} onClick={()=>{
-       setCamera(!camera);setPrivateCamera(false);setVerified(false);
+       setCamera(!camera);setNativeCamera(false);setPrivateCamera(false);setVerified(false);
      }}>{camera?'Close camera':'Scan pairing QR with camera'}</button>
-     {camera&&!connectionError&&<PairCamera onCard={raw=>previewCard(undefined,raw)} />}
+     {nativeAvailable&&!camera&&<button type="button" disabled={busy||!!connectionError} onClick={()=>{setCamera(true);setNativeCamera(true);setPrivateCamera(false);setVerified(false)}}>Scan pairing QR with native camera</button>}
+     {camera&&!connectionError&&(nativeCamera?<NativePairCamera getAPI={bridge} onCard={raw=>previewCard(undefined,raw)}/>:<PairCamera onCard={raw=>previewCard(undefined,raw)} />)}
 
      <label>Device name<input value={name} onChange={e=>{setName(e.target.value);setVerified(false)}} required /></label>
      <label>Address and port<input value={addr} placeholder="192.168.1.20:42000" onChange={e=>{setAddr(e.target.value);setVerified(false)}} spellCheck={false} required /></label>
@@ -719,6 +731,7 @@ function App(){
     </label>)}
     {peers.length>0&&visiblePeers.length===0&&<p className="muted">No matching devices.</p>}{peers.length===0&&<p className="muted">No trusted devices yet. Pair one to start sharing.</p>}</fieldset><p className="device-note">Trust is saved. Reachability is checked when you send.</p></div>
     {book&&Object.keys(book.groups).length>0&&<details className="permission-panel"><summary>Saved device groups</summary><ul>{Object.entries(book.groups).map(([group,names])=><li key={group}>{group}: {names.join(', ')}</li>)}</ul><p className="muted">Listing a group does not send anything.</p></details>}
+    <FanoutPanel api={bridge} peers={peers} disabled={busy||!!connectionError} onQueued={()=>{setPanel('queue');void update()}}/>
     {peer&&book&&<button disabled={busy||!!connectionError} onClick={()=>void act(async()=>{await bridge().SetFavorite(peer.name,peer.fingerprint,!favorites.includes(peer.name));setAnnouncement('Favorite updated.');})}>{favorites.includes(peer.name)?'Remove favorite':'Add favorite'}</button>}
     {peer&&<details className="permission-panel" onToggle={e=>setClipboardOpen(e.currentTarget.open)}><summary>One-time clipboard sharing</summary>
     <p className="muted">Text offers use only what is already in the Clipboard composer. The selected device can retrieve it once for a short time. URLs and HTML stay as text in the preview. Copy is optional.</p>
@@ -817,6 +830,13 @@ function App(){
          setAnnouncement('Inbox record hidden. Stored bytes and the completed transfer receipt remain.');
         }else setAnnouncement('No inbox record was hidden.');
        })}>Hide inbox record</button>}
+      {panel==='inbox'&&peer&&/^[a-f0-9]{64}-[a-f0-9]{64}-(0|[1-9][0-9]{0,3})$/.test(e.transfer_key||'')&&/^[a-f0-9]{64}$/.test(e.digest||'')&&
+       /^inbox[\\/]/.test(e.path||'')&&['file','text','url','clipboard'].includes(e.kind||'')&&byteCount(e.size)&&e.size<=(e.kind==='file'?512*1024*1024:1024*1024)&&
+       <button type="button" disabled={busy||!!connectionError} onClick={()=>void act(async()=>{
+        const id=await bridge().ForwardInboxItem(e.transfer_key!,e.digest!,peer.name,peer.fingerprint);
+        if(id){setPanel('queue');setAnnouncement('Forward queued. Original remains; delivery is not yet confirmed.');}
+        else setAnnouncement('No forward queued.');
+       })}>Forward to {peer.name}</button>}
       {panel==="inbox"&&preview?.path===e.path&&preview&&<pre className="inbox-preview">{preview.text}</pre>}</li>)}</ul>:<p className="muted">{panel==='queue'?'No queued transfers.':'Nothing received yet.'}</p>}
     </section>
     <section className="settings" aria-labelledby="settings">
@@ -824,6 +844,7 @@ function App(){
      <SyncPanel/>
      <ReceivingPanel/>
      <IncomingApprovalPanel getAPI={bridge} offline={!!connectionError}/>
+     <IncomingPeerPolicyPanel getAPI={bridge} offline={!!connectionError}/>
      <DiagnosticsPanel/>
      <NativePanel notifyEnabled={notifications} onNotifyChange={changeNotifications} nativeMessage={nativeMessage}/>
     </section>

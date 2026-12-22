@@ -12,11 +12,17 @@ import (
 // A dismissed item remains in the durable completed-transfer ledger. Hiding an
 // inbox row neither deletes its file nor allows its original transfer to replay.
 func (d *daemon) controlInboxDismiss(w http.ResponseWriter, r *http.Request) {
+	d.controlInboxVisibility(w, r, true)
+}
+func (d *daemon) controlInboxRestore(w http.ResponseWriter, r *http.Request) {
+	d.controlInboxVisibility(w, r, false)
+}
+func (d *daemon) controlInboxVisibility(w http.ResponseWriter, r *http.Request, dismiss bool) {
 	w.Header().Set("Cache-Control", "no-store")
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(5 * time.Second))
 	key, digest, ok := parseInboxDismiss(http.MaxBytesReader(w, r.Body, 1024))
 	if !ok || r.URL.ForceQuery || r.URL.RawQuery != "" || r.Context().Err() != nil {
-		http.Error(w, "invalid inbox dismissal", http.StatusBadRequest)
+		http.Error(w, "invalid inbox visibility request", http.StatusBadRequest)
 		return
 	}
 	d.mu.Lock()
@@ -40,17 +46,23 @@ func (d *daemon) controlInboxDismiss(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "inbox record unavailable", http.StatusNotFound)
 		return
 	}
-	if !d.data.Inbox[index].Dismissed {
-		d.data.Inbox[index].Dismissed = true
+	if d.data.Inbox[index].Dismissed != dismiss {
+		d.data.Inbox[index].Dismissed = dismiss
 		if err := d.save(); err != nil {
-			d.data.Inbox[index].Dismissed = false
-			http.Error(w, "inbox dismissal could not be saved", http.StatusInternalServerError)
+			d.data.Inbox[index].Dismissed = !dismiss
+			http.Error(w, "inbox visibility could not be saved", http.StatusInternalServerError)
 			return
 		}
 	}
-	emit(w, struct {
-		Dismissed bool `json:"dismissed"`
-	}{true})
+	if dismiss {
+		emit(w, struct {
+			Dismissed bool `json:"dismissed"`
+		}{true})
+	} else {
+		emit(w, struct {
+			Restored bool `json:"restored"`
+		}{true})
+	}
 }
 
 func parseInboxDismiss(body io.Reader) (key, digest string, valid bool) {
@@ -84,12 +96,16 @@ func parseInboxDismiss(body io.Reader) (key, digest string, valid bool) {
 		!haveKey || !haveDigest || !validReceivingFingerprint(digest) {
 		return "", "", false
 	}
-	peer, rest, a := strings.Cut(key, "-")
-	job, seq, b := strings.Cut(rest, "-")
-	n, err := strconv.Atoi(seq)
-	if !a || !b || !validReceivingFingerprint(peer) || !validReceivingFingerprint(job) ||
-		err != nil || n < 0 || n >= 10000 || strconv.Itoa(n) != seq {
+	if !validInboxTransferKey(key) {
 		return "", "", false
 	}
 	return key, digest, true
+}
+
+func validInboxTransferKey(key string) bool {
+	peer, rest, a := strings.Cut(key, "-")
+	job, seq, b := strings.Cut(rest, "-")
+	n, err := strconv.Atoi(seq)
+	return a && b && validReceivingFingerprint(peer) && validReceivingFingerprint(job) &&
+		err == nil && n >= 0 && n < 10000 && strconv.Itoa(n) == seq
 }
