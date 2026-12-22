@@ -52,8 +52,11 @@ let grants = [];
 let watches = [];
 let nextWatch = 0x65;
 let autostartInstalled = false;
+let incomingReads=0,incomingDecisionAnswer=false;
+const incomingDecisions=[];
+let incomingFixture={id:'c'.repeat(64),peer:'"Right"',fingerprint:'b'.repeat(64),name:'"literal\nname"',relative:'"folder/file"',kind:'file',sha256:'d'.repeat(64),size_bytes:'9007199254740993',mtime:'Not specified',mode:'Not specified',conflict_policy:'replace',receiving_directory:'"local inbox"',preserve_times:false,preserve_permissions:false,state:'pending',expires:new Date(Date.now()+600000).toISOString()};
 let config = {
-  receiving: { conflict_policy: 'reject', default_dir: '', preserve_times: false, preserve_permissions: false },
+  receiving: { conflict_policy: 'reject', default_dir: '', preserve_times: false, preserve_permissions: false, require_approval:false },
   per_peer: {},
 };
 const clone = value => JSON.parse(JSON.stringify(value));
@@ -147,6 +150,13 @@ window.go = { main: { App: {
   InboxText: async () => '<b>literal content</b>',
   CopyText: async (text) => { actions.push(['copy', text]); },
   GetConfig: async () => clone(config),
+  IncomingRequests: async()=>{incomingReads++;return [clone(incomingFixture)];},
+  ReviewIncomingRequest: async(id,action)=>{
+    incomingDecisions.push([id,action]);
+    if(!incomingDecisionAnswer)return false;
+    incomingFixture={...incomingFixture,state:action==='approve'?'approved':'declined'};
+    return true;
+  },
   UpdateConfig: async (partialJson) => {
     configUpdates.push(partialJson);
     const patch = JSON.parse(partialJson);
@@ -721,6 +731,33 @@ addEventListener('load', async () => {
     await waitFor(() => configUpdates.length === 2, 'per-peer config saved');
     if (JSON.stringify(JSON.parse(configUpdates[1])) !== JSON.stringify({ per_peer: { Right: { receiving_dir: '/tmp/right' } } })) throw Error('unexpected per-peer partial: ' + configUpdates[1]);
     await waitFor(() => recvPanel.querySelector('.saved-state')?.textContent.includes('Right=/tmp/right'), 'saved per-peer state shown');
+    const approvalToggle=fieldIn(recvPanel,'Require approval for incoming items from trusted devices');
+    approvalToggle.click();
+    await clickIn(recvPanel,'Save receiving settings');
+    await waitFor(()=>configUpdates.length===3&&JSON.parse(configUpdates[2]).receiving.require_approval===true&&recvPanel.querySelector('.saved-state')?.textContent.includes('Incoming approvals: on'),'incoming approval enabled');
+    approvalToggle.click();
+    confirmAnswer=false;
+    await clickIn(recvPanel,'Save receiving settings');
+    await new Promise(resolve=>setTimeout(resolve,80));
+    if(configUpdates.length!==3)throw Error('disabled incoming approval without confirmation');
+    confirmAnswer=true;
+    // Keep mode enabled for request review fixture.
+    approvalToggle.click();
+    if(incomingReads!==0||incomingDecisions.length)throw Error('incoming requests loaded or changed before panel opened');
+    const incomingPanel=await panelBySummary('Incoming transfer requests');
+    await waitFor(()=>incomingPanel.textContent.includes('9007199254740993 bytes')&&incomingPanel.textContent.includes('Replace policy permits overwriting')&&incomingPanel.textContent.includes('b'.repeat(64)),'exact incoming metadata review');
+    await clickIn(incomingPanel,'Review and approve');
+    await waitFor(()=>incomingPanel.textContent.includes('Decision cancelled.')&&incomingDecisions.length===1,'incoming approval cancel');
+    incomingDecisionAnswer=true;
+    await clickIn(incomingPanel,'Review and approve');
+    await waitFor(()=>incomingPanel.textContent.includes('Delivery is not yet confirmed.')&&incomingDecisions.length===2,'exact approval receipt');
+    if(JSON.stringify(incomingDecisions[1])!==JSON.stringify([incomingFixture.id,'approve']))throw Error('approval supplied unexpected metadata or decision');
+    await clickIn(incomingPanel,'Reload incoming requests');
+    await waitFor(()=>incomingPanel.textContent.includes('(approved)'),'approved request shown after reload');
+    await clickIn(incomingPanel,'Review and decline');
+    await waitFor(()=>incomingPanel.textContent.includes('Declined this exact request.')&&incomingDecisions.length===3,'exact decline receipt');
+    if(JSON.stringify(incomingDecisions[2])!==JSON.stringify([incomingFixture.id,'decline']))throw Error('decline supplied unexpected metadata or decision');
+
 
     // Diagnostics: daemon status, peer preferred/fallback routes, doctor tools, platform.
     const diagPanel = await panelBySummary('Network diagnostics and device details');
