@@ -24,6 +24,7 @@ type clipboardSourceTicket struct {
 	id         string
 	target     clipboard.AutoTarget
 	generation uint64
+	deliver    bool
 	expires    time.Time
 }
 
@@ -64,7 +65,7 @@ func decodeClipboardSourceRequest(body io.Reader) (clipboardSourceRequest, bool)
 		return q, false
 	}
 	switch q.Action {
-	case "prepare":
+	case "prepare", "prepare-deliver":
 		return q, len(seen) == 3 && seen["peer"] && seen["fingerprint"] && validConfigPeerName(q.Peer) == nil && validClipboardAutoPin(q.Fingerprint)
 	case "offer":
 		return q, len(seen) == 3 && seen["ticket"] && seen["text"] && validClipboardAutoPin(q.Ticket)
@@ -91,13 +92,18 @@ func (d *daemon) controlClipboardSource(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	d.mu.Lock()
-	defer d.mu.Unlock()
+	locked := true
+	defer func() {
+		if locked {
+			d.mu.Unlock()
+		}
+	}()
 	if r.Context().Err() != nil {
 		return
 	}
 	now := time.Now()
 	c := d.data.Config.Clipboard
-	if q.Action == "prepare" {
+	if q.Action == "prepare" || q.Action == "prepare-deliver" {
 		target := clipboard.AutoTarget{Name: q.Peer, Fingerprint: q.Fingerprint}
 		gen := d.autoGenerationLocked()
 		if len(c.ExcludedApps) != 0 || !d.clipboardAutoPolicyAllowsLocked(target, gen, 1) {
@@ -108,7 +114,7 @@ func (d *daemon) controlClipboardSource(w http.ResponseWriter, r *http.Request) 
 			http.Error(w, "an explicit source or clipboard offer is already pending", http.StatusConflict)
 			return
 		}
-		ticket := clipboardSourceTicket{id: random(), target: target, generation: gen, expires: now.Add(clipboardSourceLease)}
+		ticket := clipboardSourceTicket{id: random(), target: target, generation: gen, deliver: q.Action == "prepare-deliver", expires: now.Add(clipboardSourceLease)}
 		d.clipboardSourceTicket = ticket
 		emit(w, struct {
 			State    string    `json:"state"`
@@ -152,11 +158,21 @@ func (d *daemon) controlClipboardSource(w http.ResponseWriter, r *http.Request) 
 	// Same locked policy generation, pin and bounded text already checked.
 	// Never queue, retry, replace a live offer, or auto-write a remote clipboard.
 	o := &clipboardOffer{id: rand.Text(), peer: ticket.target.Name, pin: ticket.target.Fingerprint,
-		text: q.Text, meta: meta, expires: now.Add(clipboardLease), autoGeneration: ticket.generation}
+		text: q.Text, meta: meta, expires: now.Add(clipboardLease), autoGeneration: ticket.generation, deliverSource: ticket.deliver}
 	d.armClipboardOfferLocked(o)
+	d.mu.Unlock()
+	locked = false
+	delivery := ""
+	if ticket.deliver {
+		delivery = "not_confirmed"
+		if d.notifyClipboardSource(r.Context(), o) {
+			delivery = "received"
+		}
+	}
 	emit(w, struct {
-		State   string    `json:"state"`
-		OfferID string    `json:"offer_id"`
-		Expires time.Time `json:"expires"`
-	}{"offered", o.id, o.expires})
+		State        string    `json:"state"`
+		OfferID      string    `json:"offer_id"`
+		Expires      time.Time `json:"expires"`
+		AutoDelivery string    `json:"auto_delivery,omitempty"`
+	}{"offered", o.id, o.expires, delivery})
 }
