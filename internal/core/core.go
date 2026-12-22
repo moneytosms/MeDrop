@@ -150,6 +150,7 @@ type daemon struct {
 	outbound                map[string]*transferProgress // Local progress by exact active job ID.
 
 	incomingApprovalGeneration uint64
+	incomingPolicyRevision     string
 	incomingApprovals          map[string]incomingNotice
 }
 
@@ -574,6 +575,10 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		d.controlPeerBook(w, r)
 		return
 	}
+	if r.URL.Path == "/v1/incoming/policy" {
+		d.controlIncomingPolicy(w, r)
+		return
+	}
 	if r.URL.Path == "/v1/incoming" || r.URL.Path == "/v1/incoming/decision" {
 		d.controlIncoming(w, r)
 		return
@@ -678,8 +683,10 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		oldBook := d.data.PeerBook
 		oldFolder := d.data.Config.PerPeer[p.Name]
 		removedPinnedFolder := false
+		oldIncomingPolicy, hadIncomingPolicy := d.data.Config.IncomingPeerPolicies[p.Name]
 		if r.URL.Path == "/v1/revoke" {
 			delete(d.data.Peers, p.Name)
+			delete(d.data.Config.IncomingPeerPolicies, p.Name)
 			if exists && oldFolder.PeerFingerprint != "" {
 				delete(d.data.Config.PerPeer, p.Name)
 				removedPinnedFolder = true
@@ -715,6 +722,9 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		}
 		if e := d.save(); e != nil {
 			d.data.Config.Clipboard = oldClipboard
+			if hadIncomingPolicy {
+				d.data.Config.IncomingPeerPolicies[p.Name] = oldIncomingPolicy
+			}
 			if removedPinnedFolder {
 				d.data.Config.PerPeer[p.Name] = oldFolder
 			}
