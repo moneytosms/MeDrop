@@ -20,6 +20,8 @@ const actions = [];
 let transfer;
 let extraPeers = false;
 let favoriteNames = [];
+const inboxDismissCalls=[];
+let inboxDismissAnswer=false;
 const inboxItems = [{ kind: 'clipboard', path: 'inbox/item', name: 'Received text' }];
 let sentOffers = 0;
 let clipboardReads = 0;
@@ -147,6 +149,14 @@ window.go = { main: { App: {
   SendClipboard: async (...args) => { actions.push(['clipboard', ...args]); },
   QueueAction: async (...args) => { actions.push(['queue', ...args]); },
   SaveInbox: async (...args) => { actions.push(['save', ...args]); return true; },
+  DismissInboxItem: async(key,digest)=>{
+    inboxDismissCalls.push([key,digest]);
+    if(!inboxDismissAnswer)return false;
+    const i=inboxItems.findIndex(item=>item.transfer_key===key&&item.digest===digest);
+    if(i<0)throw Error('missing record');
+    inboxItems.splice(i,1);
+    return true;
+  },
   InboxText: async () => '<b>literal content</b>',
   CopyText: async (text) => { actions.push(['copy', text]); },
   GetConfig: async () => clone(config),
@@ -903,6 +913,19 @@ addEventListener('load', async () => {
     approveResult({queued:true,transfer_id:'a'.repeat(64)});
     await waitFor(()=>requests.textContent.includes('Queued for sending. Not yet delivered.'),'file queued receipt');
     requests.querySelector('summary').click();
+
+    const dismissalKey='a'.repeat(64)+'-'+'b'.repeat(64)+'-0';
+    const dismissalDigest='d'.repeat(64);
+    inboxItems.push({kind:'file',path:'inbox/dismiss-fixture',name:'Dismiss fixture',transfer_key:dismissalKey,digest:dismissalDigest,sender:'Right'});
+    await click('Inbox');
+    await waitFor(()=>document.body.innerText.includes('Dismiss fixture'),'dismissible exact inbox row');
+    await click('Hide inbox record');
+    await waitFor(()=>document.body.innerText.includes('No inbox record was hidden.')&&inboxDismissCalls.length===1,'dismissal cancelled');
+    if(!document.body.innerText.includes('Dismiss fixture'))throw Error('cancel removed inbox row');
+    inboxDismissAnswer=true;
+    await click('Hide inbox record');
+    await waitFor(()=>!document.body.innerText.includes('Dismiss fixture')&&document.body.innerText.includes('Stored bytes and the completed transfer receipt remain.')&&inboxDismissCalls.length===2,'exact inbox dismissal');
+    if(JSON.stringify(inboxDismissCalls[1])!==JSON.stringify([dismissalKey,dismissalDigest]))throw Error('dismissal passed unexpected path or fields');
 
     // Scoped draft source: no active system clipboard watcher, no synthetic
     // copy events, no retargeting. CDP provides a real trusted key below; the
