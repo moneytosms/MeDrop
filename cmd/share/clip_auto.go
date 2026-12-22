@@ -12,15 +12,18 @@ import (
 	"deviceshare/internal/client"
 )
 
-const clipAutoUsage = "usage: clip auto status|pause|resume|clear | clip auto select PAIRED_PEER FULL_FINGERPRINT | clip auto offer-source PAIRED_PEER FULL_FINGERPRINT -"
+const clipAutoUsage = "usage: clip auto status|pause|resume|clear | clip auto select PAIRED_PEER FULL_FINGERPRINT | clip auto offer-source|deliver-source PAIRED_PEER FULL_FINGERPRINT - | clip auto receive-source [status|enable|pause|read|clear]"
 
 func runClipAuto(ctx context.Context, state string, machine bool, args []string, out io.Writer) error {
 	action := "status"
 	if len(args) > 0 {
 		action = args[0]
 	}
-	if action == "offer-source" {
+	if action == "offer-source" || action == "deliver-source" {
 		return runClipAutoSource(ctx, state, args, os.Stdin, out)
+	}
+	if action == "receive-source" {
+		return runClipSourceReceive(ctx, state, args[1:], out)
 	}
 	payload := map[string]string{"action": action}
 	switch action {
