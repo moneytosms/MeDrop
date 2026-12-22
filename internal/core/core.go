@@ -22,6 +22,8 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"deviceshare/internal/clipboard"
 )
 
 type Permissions struct {
@@ -108,6 +110,8 @@ type daemon struct {
 	clipboardOffer          *clipboardOffer
 	clipboardFileRequest    *clipboardFileRequest
 	clipboardAutoGeneration uint64
+	clipboardSourceTicket   clipboardSourceTicket
+	clipboardSourceGate     clipboard.AutoGate
 	stdinMu                 sync.Mutex
 	outgoingSyncMu          sync.Mutex
 	syncCreateLocalMu       sync.Mutex
@@ -454,6 +458,10 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 	}
 	if r.URL.Path == localClipboardPendingPath || r.URL.Path == localClipboardDeclinePendingPath {
 		d.controlClipboardPending(w, r)
+		return
+	}
+	if r.URL.Path == clipboardSourcePath {
+		d.controlClipboardSource(w, r)
 		return
 	}
 	if r.URL.Path == clipboardAutoPath {
