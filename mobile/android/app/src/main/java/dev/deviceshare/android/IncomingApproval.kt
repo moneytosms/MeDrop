@@ -38,22 +38,6 @@ private fun incomingRows(raw: String): List<IncomingRequest> {
     }.also { rows -> require(rows.map { it.id }.distinct().size == rows.size) }
 }
 
-// Keep directionality/format and control characters inert in the review.
-internal fun incomingLiteral(value: String): String = buildString {
-    append('"')
-    for (c in value) {
-        when {
-            c == '"' || c == '\\' -> { append('\\'); append(c) }
-            c.isISOControl() || Character.getType(c) == Character.FORMAT.toInt() ||
-                Character.getType(c) == Character.LINE_SEPARATOR.toInt() ||
-                Character.getType(c) == Character.PARAGRAPH_SEPARATOR.toInt() ->
-                append("\\u" + c.code.toString(16).padStart(4, '0'))
-            else -> append(c)
-        }
-    }
-    append('"')
-}
-
 private data class IncomingDecision(val request: IncomingRequest, val action: String)
 
 private fun incomingReviewText(d: IncomingDecision): String = with(d.request) {
