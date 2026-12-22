@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Synthetic native output and staging tests; no Wails build or launch."""
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+import plistlib
+import tempfile
+import unittest
+from unittest.mock import patch
+from zipfile import ZipFile
+
+
+def load(name, filename):
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(filename))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+rc = load("desktop_rc", "build-rc-desktop.py")
+fixtures = load("cli_fixture", "test-build-rc-cli.py")
+
+
+def bundle(directory, target):
+    for name in rc.output_files(target):
+        path = directory / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if name.endswith(".plist"):
+            path.write_bytes(plistlib.dumps({"CFBundleExecutable": "device-share-desktop", "CFBundlePackageType": "APPL", "CFBundleIconFile": "iconfile"}))
+        elif name.endswith(".icns"):
+            path.write_bytes(b"icns\0\0\0\x08")
+        else:
+            path.write_bytes(fixtures.binary(target))
+    return directory / rc.output_files(target)[0]
+
+
+class DesktopStageTest(unittest.TestCase):
+    def test_exact_archive_checksum_all_native_layouts(self):
+        for target in rc.cli.TARGETS:
+            with tempfile.TemporaryDirectory() as tmp, self.subTest(target=target):
+                root = Path(tmp)
+                native, stage = root / "bin", root / "stage"
+                native.mkdir()
+                stage.mkdir()
+                exe = bundle(native, target)
+                self.assertEqual(rc.inspect_bundle(native, target), exe)
+                archive = rc.stage_bundle(native, target, stage, "a"*40, "b"*40, {"wails": rc.WAILS})
+                stem = archive.stem
+                self.assertEqual(set(stage.iterdir()), {archive, archive.with_name(archive.name+".sha256"), stage / "SOURCE.json"})
+                digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+                self.assertEqual(archive.with_name(archive.name+".sha256").read_bytes(), f"{digest}  {archive.name}\n".encode("ascii"))
+                record = json.loads((stage / "SOURCE.json").read_text())
+                self.assertEqual((record["commit"], record["tree"], record["sha256"], record["native_launch_tested"]), ("a"*40, "b"*40, digest, False))
+                with ZipFile(archive) as package:
+                    self.assertEqual(set(package.namelist()), {f"{stem}/{name}" for name in (*rc.output_files(target), "LICENSE", "SECURITY.md", "DESKTOP-README.md")})
+                    self.assertEqual(package.read(f"{stem}/{rc.output_files(target)[0]}"), fixtures.binary(target))
+                    self.assertTrue(package.getinfo(f"{stem}/{rc.output_files(target)[0]}").external_attr >> 16 & 0o100)
+
+    def test_extra_cache_or_key_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bundle(root, "darwin-arm64")
+            (root / "Device Share.app/Contents/Resources/private.key").write_text("not a key")
+            with self.assertRaisesRegex(ValueError, "unexpected"):
+                rc.inspect_bundle(root, "darwin-arm64")
+
+    def test_invalid_bundle_info_and_architecture_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            exe = bundle(root, "darwin-arm64")
+            exe.write_bytes(fixtures.binary("darwin-amd64"))
+            with self.assertRaisesRegex(ValueError, "architecture"):
+                rc.inspect_bundle(root, "darwin-arm64")
+            exe.write_bytes(fixtures.binary("darwin-arm64"))
+            (root / "Device Share.app/Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleExecutable": "wrong"}))
+            with self.assertRaisesRegex(ValueError, "metadata"):
+                rc.inspect_bundle(root, "darwin-arm64")
+
+    def test_native_target_required_before_build(self):
+        with patch.object(rc.cli, "source_tree", return_value="b"*40), patch.object(rc.cli, "target_host", return_value="linux-amd64"):
+            with self.assertRaisesRegex(ValueError, "native"):
+                rc.build("a"*40, "windows-amd64", Path("unused"))
+
+    def test_refuses_existing_output_before_tools(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(rc.cli, "source_tree", return_value="b"*40), patch.object(rc.cli, "target_host", return_value="linux-amd64"):
+            with self.assertRaisesRegex(ValueError, "new stage"):
+                rc.build("a"*40, "linux-amd64", Path(tmp))
+
+
+if __name__ == "__main__":
+    unittest.main()

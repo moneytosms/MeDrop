@@ -91,6 +91,8 @@ var sharePage = template.Must(template.New("share").Parse(`<!doctype html>
  <div class="brand">Device Share</div>
  {{if eq .UploadState "received"}}
  <h1>File received</h1><p>The receiving device saved the file. This link cannot accept another one.</p>
+ {{else if eq .UploadState "expired"}}
+ <h1>Upload link expired or stopped</h1><p>Ask the sender for a new upload link.</p>
  {{else if eq .UploadState "used"}}
  <h1>Upload link already used</h1><p>Ask the sender for a new link if you need to send another file.</p>
  {{else if eq .UploadState "busy"}}

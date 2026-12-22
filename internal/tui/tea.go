@@ -277,6 +277,8 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onSourceInbox(x), nil
 	case browserFilePrepared:
 		return m.onBrowserFilePrepared(x), nil
+	case browserUploadPrepared:
+		return m.onBrowserUploadPrepared(x), nil
 	case browserTLSPrepared:
 		return m.onBrowserTLSPrepared(x), nil
 	case browserQRReply:

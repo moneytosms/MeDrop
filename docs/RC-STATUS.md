@@ -119,6 +119,28 @@ acceptance. It extends, but does not make, a complete V1 release.
 This is still an integration candidate. Fifth batch exact combined tests
 and hosted CI must pass before recommending the new paths to device testers.
 
+## Sixth integration additions
+
+- Explicit peer device-info diagnostics in CLI/TUI: select a pinned peer,
+  review its configured private numeric route and full fingerprint, and
+  request bounded self-reported OS/device type/protocol capabilities.
+  No automatic discovery, caching, trust changes or secret metadata.
+- Terminal prepared private HTTPS includes a deliberate upload-folder opt-in.
+  A held canonical local directory, separate upload capability, 64 MiB
+  limit, one successful upload, strict Origin and no-overwrite rules apply.
+  Stop/expiry closes the session and cancels unfinished publication. Actual
+  private-device browser TLS and upload acceptance remain to be checked.
+- Windows guarded create stays disabled. A separate opt-in isolated NTFS
+  research fixture documents why relative held-handle primitives alone do
+  not establish protection against concurrent reparse mutation.
+- Manual unsigned desktop artifact staging workflow/script: native
+  macOS ARM64 and Windows AMD64 runner builds with exact revision,
+  pinned tooling, checksums and no release/sign/install. Local Linux
+  target requirements documented; actual native artifacts are not yet
+  built or verified.
+
+Sixth batch expands implementation; this is not full spec completion.
+
 ## Verification boundary
 
 Combined core and CLI passed Go vet, all Go tests and targeted races;
