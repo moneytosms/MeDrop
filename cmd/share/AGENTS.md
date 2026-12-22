@@ -77,11 +77,15 @@ result. Earlier creations are not rolled back; later files are not sent.
 Result IDs allow read-only historical lookup. An unknown outcome does not
 permit automatic replay, replacement, or a fallback to normal sync.
 
-`share receive accept PEER --copy` is an explicit clipboard write on Linux
-Wayland and requires `wl-copy` and an available local session socket. It
+`share receive accept PEER --copy` is an explicit local clipboard write.
+Linux supports a named local Wayland socket with `wl-copy`, or a local X11
+Unix socket with `xclip` when Wayland is absent. macOS uses a fixed AppKit
+plain-text script through the system osascript; Windows uses CF_UNICODETEXT
+from an active console desktop. SSH, headless and unavailable sessions
+fail closed. It
 pulls one offer from the exact paired fingerprint, validates text, HTML
-source or an HTTP(S) URL, and passes the literal text to a fixed clipboard
-writer on stdin only. It never opens URLs or displays clipboard contents.
+source or an HTTP(S) URL, and passes literal text only as stdin or typed native memory, never as a
+command or payload argument. It never opens URLs or displays clipboard contents.
 Without `--copy`, receiving never writes the system clipboard. A failed
 copy can still have consumed the one-time offer; ask for a new offer rather
 than silently pulling again.
@@ -89,9 +93,12 @@ than silently pulling again.
 For a checked-generation clipboard write, use `share receive accept-pending
 PEER --copy` and explicitly confirm the displayed full fingerprint. In the
 terminal UI, choose the checked offer, then Review Copy text and confirm.
-Both require the same local Wayland writer; unavailable writer preflight
+Both require the same local graphical writer; unavailable writer preflight
 does not accept the offer. They never display the payload or fall back to
 a different offer. An unconfirmed receipt is not proof the offer remains.
+If the platform clears its clipboard before a write fails, previous clipboard
+contents may be lost. Native GUI execution must be tested on the target OS;
+cross-compilation is not clipboard verification.
 
 
 For an explicit offline snapshot, use
