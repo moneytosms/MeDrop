@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"context"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -24,7 +23,7 @@ func validBrowserQRPath(path string) bool {
 }
 func (m screen) browserQRReviewRows() ([]string, bool) {
 	d := m.browserShare
-	if m.width < 42 || m.height < 10 || !validBrowserQRPath(d.qrPath) || !validLoopbackCapability(d.link) || !time.Now().Before(d.expiry) || d.shareCtx == nil || d.shareCtx.Err() != nil {
+	if m.width < 42 || m.height < 10 || !validBrowserQRPath(d.qrPath) || !validReviewedBrowserCapability(d.link, d.secureAddr) || !time.Now().Before(d.expiry) || d.shareCtx == nil || d.shareCtx.Err() != nil {
 		return nil, false
 	}
 	values := []string{
@@ -32,8 +31,12 @@ func (m screen) browserQRReviewRows() ([]string, bool) {
 		"Destination: " + strconv.QuoteToASCII(d.qrPath),
 		"Loopback-only QR: usable only on this device, not by another phone or computer.",
 		"This PNG is a private bearer credential. Do not distribute it.",
+		"QR encodes the preview link only, never the upload capability.",
 		"No overwrite. The QR file remains after share stop/expiry, but its link becomes inactive.",
 		"Current share expires: " + d.expiry.UTC().Format(time.RFC3339),
+	}
+	if !bindIsLoopback(d.secureAddr) {
+		values[2] = "Private HTTPS QR: recipient must reach this exact bind and already trust its certificate."
 	}
 	return browserWrapRows(values, m.width), true
 }
@@ -45,7 +48,7 @@ func (m screen) saveBrowserQR() (screen, tea.Cmd) {
 	m.browserShare.phase, m.browserShare.notice = "qr-saving", ""
 	return m, func() tea.Msg {
 		result := browserQRReply{id: id, notice: "QR not saved. Choose a fresh local PNG path and an active share."}
-		if d.shareCtx == nil || d.shareCtx.Err() != nil || !time.Now().Before(d.expiry) || !validBrowserQRPath(d.qrPath) || !validLoopbackCapability(d.link) {
+		if d.shareCtx == nil || d.shareCtx.Err() != nil || !time.Now().Before(d.expiry) || !validBrowserQRPath(d.qrPath) || !validReviewedBrowserCapability(d.link, d.secureAddr) {
 			return result
 		}
 		image, e := qrcode.Encode(d.link, qrcode.Medium, 384)
@@ -55,7 +58,11 @@ func (m screen) saveBrowserQR() (screen, tea.Cmd) {
 		if e = client.SavePrivateQRPNG(d.qrPath, image); e != nil {
 			return result
 		}
-		result.notice = "QR saved without overwrite. This loopback QR works only on this device."
+		if bindIsLoopback(d.secureAddr) {
+			result.notice = "QR saved without overwrite. This loopback QR works only on this device."
+		} else {
+			result.notice = "Private HTTPS QR saved without overwrite. Recipient must already trust certificate."
+		}
 		return result
 	}
 }
@@ -66,7 +73,4 @@ func (m screen) onBrowserQRReply(r browserQRReply) screen {
 	}
 	d.phase, d.notice, d.qrPath, d.offset = "active", r.notice, "", 0
 	return m
-}
-func browserQRLive(ctx context.Context, link string, expiry time.Time) bool {
-	return ctx != nil && ctx.Err() == nil && validLoopbackCapability(link) && time.Now().Before(expiry)
 }

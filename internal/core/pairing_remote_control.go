@@ -154,7 +154,7 @@ func (d *daemon) controlRemotePairing(w http.ResponseWriter, r *http.Request, se
 			http.Error(w, "Choose a valid private pairing offer and explicitly allow the connection.", 400)
 			return
 		}
-		peer, err := redeemRemotePair(r.Context(), d.cert, q.Card, pairingIdentity(self))
+		peer, err := redeemRemotePairVia(r.Context(), d.cert, q.Card, pairingIdentity(self), d.routePolicy.Dialer(remotePairTimeout))
 		if err != nil {
 			http.Error(w, "Private pairing claim unavailable.", http.StatusConflict)
 			return

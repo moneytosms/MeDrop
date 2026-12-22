@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -460,7 +459,7 @@ func (d *daemon) runSync(r *http.Request, q SyncRequest) (SyncResult, error) {
 			return errors.New("certificate pin mismatch")
 		}
 		return nil
-	}}, DialContext: (&net.Dialer{Timeout: 4 * time.Second}).DialContext, TLSHandshakeTimeout: 6 * time.Second}
+	}}, DialContext: d.routePolicy.Dialer(4 * time.Second), TLSHandshakeTimeout: 6 * time.Second}
 	defer tr.CloseIdleConnections()
 	cl := &http.Client{Transport: tr, Timeout: 46 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	req := func(method, rel string, body io.Reader, size int64, old, revision, current string, deltaSize int64, meta syncMeta) (*http.Response, error) {
