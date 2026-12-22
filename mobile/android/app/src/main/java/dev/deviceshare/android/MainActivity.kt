@@ -1011,6 +1011,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+            PeerBookPanel(session, foreground && privatePairResumed && listening, busy || exporting || pendingExport != null || savingPNG)
             SectionHeading("Send", if (destinationTrusted) "Destination: $destination" else "Select a trusted device to queue a transfer.")
             OutlinedTextField(sharedText,{sharedText=it}, modifier=Modifier.fillMaxWidth(), label={Text("Text or link")})
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
