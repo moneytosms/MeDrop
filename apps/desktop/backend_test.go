@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"unicode/utf8"
 )
@@ -146,21 +147,40 @@ func TestQueueAndPermissions(t *testing.T) {
 	}
 }
 
-func TestClipboardSessionDefaultsAndStop(t *testing.T) {
-	a := &App{}
-	read := func() (string, error) { t.Fatal("read while disabled"); return "", nil }
-	if err := a.forwardClipboard(read); err != nil {
-		t.Fatal(err)
+func TestClipboardDraftSourceDefaultsAndStop(t *testing.T) {
+	pin := strings.Repeat("a", 64)
+	var statusCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/clipboard/auto" {
+			t.Error("unexpected source request")
+			w.WriteHeader(400)
+			return
+		}
+		statusCalls.Add(1)
+		_, _ = io.WriteString(w, `{"auto_sync":true,"paused":false,"target_eligible":true,"explicit_text_source":true,"peer":"fixture","fingerprint":"`+pin+`"}`)
+	}))
+	defer server.Close()
+	a := daemonFixture(t, strings.TrimPrefix(server.URL, "http://"))
+	if a.StartClipboardForwarding("fixture", pin) == nil || a.PollClipboardForwarding() == nil || statusCalls.Load() != 0 {
+		t.Fatal("legacy ambient source not closed")
 	}
-	if err := a.clip.start("fixture", strings.Repeat("a", 64), "current"); err != nil {
-		t.Fatal(err)
+	if _, err := a.OfferCopiedDraft("", "not authorized"); err == nil || statusCalls.Load() != 0 {
+		t.Fatal("received draft without explicit session")
 	}
-	if a.clip.remember("current") || !a.clip.remember("next") || a.clip.remember("next") {
-		t.Fatal("baseline or recent duplicate was not suppressed")
+	if _, err := a.StartDraftClipboardForwarding("fixture", strings.Repeat("b", 64)); err == nil {
+		t.Fatal("stale target selected")
 	}
-	a.StopClipboardForwarding()
-	if err := a.forwardClipboard(read); err != nil {
-		t.Fatal(err)
+	id, err := a.StartDraftClipboardForwarding("fixture", pin)
+	if err != nil || id == "" {
+		t.Fatal("explicit source failed")
+	}
+	a.StopDraftClipboardForwarding("not-current")
+	if a.clip.id != id {
+		t.Fatal("stale stop cleared a different source")
+	}
+	a.StopDraftClipboardForwarding(id)
+	if _, err := a.OfferCopiedDraft(id, "stale draft"); err == nil || a.clip.id != "" || statusCalls.Load() != 2 {
+		t.Fatal("stopped draft source accepted input")
 	}
 }
 

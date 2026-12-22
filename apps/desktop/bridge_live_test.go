@@ -211,25 +211,49 @@ func TestLiveDesktopBridge(t *testing.T) {
 	if err != nil || string(before.Queue) != string(after.Queue) {
 		t.Fatalf("stale sends changed queue: %s -> %s, %v", before.Queue, after.Queue, err)
 	}
-	clipboard := func(text string) func() (string, error) {
-		return func() (string, error) { return text, nil }
+	if _, err := left.StartDraftClipboardForwarding("right", livePin); err == nil {
+		t.Fatal("draft auto source enabled by default")
 	}
-	if err := left.forwardClipboard(func() (string, error) { t.Fatal("disabled automation read clipboard"); return "", nil }); err != nil {
+	if err := left.request(t.Context(), http.MethodPost, "clipboard/auto", map[string]string{"action": "select", "peer": "right", "fingerprint": livePin}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := left.clip.start("right", strings.Repeat("0", 64), "fixture baseline"); err != nil {
+	if err := left.request(t.Context(), http.MethodPost, "config", map[string]any{"clipboard": map[string]bool{"auto_sync": true}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := left.forwardClipboard(clipboard("wrong identity")); err == nil {
-		t.Fatal("accepted stale fingerprint")
-	}
-	if err := left.clip.start("right", status(right).Fingerprint, "fixture baseline"); err != nil {
+	if err := left.request(t.Context(), http.MethodPost, "clipboard/auto", map[string]string{"action": "resume"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	for _, value := range []string{"fixture baseline", "-----BEGIN OPENSSH PRIVATE KEY-----", strings.Repeat("x", 4097), note, note} {
-		if err := left.forwardClipboard(clipboard(value)); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := left.StartDraftClipboardForwarding("right", stalePin); err == nil {
+		t.Fatal("stale draft target accepted")
+	}
+	session, err := left.StartDraftClipboardForwarding("right", livePin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result, err := left.OfferCopiedDraft(session, "token=synthetic"); err != nil || result.State != "skipped" {
+		t.Fatal("source did not filter recognizable secret", err)
+	}
+	if result, err := left.OfferCopiedDraft(session, note); err != nil || result.State != "offered" {
+		t.Fatal("draft source offer failed", err)
+	}
+	if got, err := right.PullClipboardPreview("left", status(left).Fingerprint); err != nil || got.Text != note {
+		t.Fatal("draft source exact bytes not retrieved", err)
+	}
+	if _, err := right.PullClipboardPreview("left", status(left).Fingerprint); err == nil {
+		t.Fatal("draft source offer was replayable")
+	}
+	snapshot, err := left.Snapshot()
+	if err != nil || string(snapshot.Queue) != "[]" {
+		t.Fatal("draft source wrote transfer queue")
+	}
+	left.StopDraftClipboardForwarding(session)
+	if _, err := left.OfferCopiedDraft(session, "after stop"); err == nil {
+		t.Fatal("stopped draft source accepted input")
+	}
+	// Explicit manual sends still use the transfer queue and preserve the
+	// existing inbox export and discard assertions below.
+	if err := left.SendClipboard("right", livePin, note); err != nil {
+		t.Fatal(err)
 	}
 	deadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
