@@ -56,6 +56,8 @@ type screen struct {
 	pairCard           pairCardDraft
 	issuer             issuerDraft
 	peerBook           bookDraft
+	groupSend          groupSendDraft
+	archiveInbox       archiveInboxDraft
 	lan                discoveryDraft
 	discoveryBrowse    func(context.Context) ([]discovery.Candidate, error)
 	fileApproval       fileApproval
@@ -251,6 +253,10 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onSyncPause(x), nil
 	case discoveryReply:
 		return m.onDiscovery(x), nil
+	case archiveInboxReply:
+		return m.onArchiveInbox(x), nil
+	case groupSendReply:
+		return m.onGroupSend(x), nil
 	case bookReply:
 		return m.onBook(x), nil
 	case issuerReply:
@@ -276,6 +282,15 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.WindowSizeMsg:
+		if m.mode == clipboardPendingMode && (m.width != x.Width || m.height != x.Height) {
+			m.clipboardPending.offset = 0
+		}
+		if m.mode == archiveInboxMode && (m.width != x.Width || m.height != x.Height) {
+			m.archiveInbox.offset = 0
+		}
+		if m.mode == groupSendMode && (m.width != x.Width || m.height != x.Height) {
+			m.groupSend.offset = 0
+		}
 		if m.width != x.Width || m.height != x.Height {
 			m.incomingReview.page = 0
 			m.incomingReview.peer.page = 0
@@ -379,6 +394,12 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.KeyMsg:
+		if m.mode == archiveInboxMode {
+			return m.archiveInboxKey(x)
+		}
+		if m.mode == groupSendMode {
+			return m.groupSendKey(x)
+		}
 		if m.mode == incomingReviewMode {
 			return m.incomingReviewKey(x)
 		}
@@ -612,6 +633,14 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if !x.Paste && !x.Alt {
 				return m.openDiscovery()
 			}
+		case "Z":
+			if !x.Paste && !x.Alt {
+				return m.openArchiveInbox()
+			}
+		case "V":
+			if !x.Paste && !x.Alt {
+				return m.openAdHocSend()
+			}
 		case "G":
 			if !x.Paste && !x.Alt {
 				return m.openBook()
@@ -803,6 +832,12 @@ func (m screen) fit(s string) string {
 }
 
 func (m screen) View() string {
+	if m.mode == archiveInboxMode {
+		return m.archiveInboxView()
+	}
+	if m.mode == groupSendMode {
+		return m.groupSendView()
+	}
 	if m.mode == incomingReviewMode {
 		return m.incomingReviewView()
 	}
@@ -1028,10 +1063,10 @@ func (m screen) View() string {
 	line("L Receive a clipboard offer  F File requests")
 	line("U Receive PNG / file reference")
 	line("O Check a pending clipboard offer")
-	line("M Send text / clipboard")
+	line("M Send text / clipboard  V Send to selected devices")
 	line("K Inspect pairing card  B Browse LAN hints")
 	line("Y Create private pairing offer  G Favorites/groups")
-	line("J Recent transfers")
+	line("J Recent transfers  Z Archived inbox")
 	line("N Native incoming requests")
 	line("j/k Scroll  x Quit")
 	return w.String()

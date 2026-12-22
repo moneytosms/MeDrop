@@ -21,7 +21,7 @@ Start the daemon as documented at repository root first. If it uses a nondefault
 - `cd frontend && npm ci && npm run build`: strict type and production bundle check.
 - Manual native check: start the daemon, launch desktop, pair against a separately started daemon, send a file and clipboard text, and inspect the destination. Verify picker cancellation and that exiting the GUI leaves the daemon running.
 
-The desktop includes receiving settings, sync controls, network diagnostics, a compact Quick Share palette and optional user-session startup controls. OS shortcuts and file-manager launchers are user-configured, not automatically registered. Native device behavior still requires the OS-specific test matrix. Browser development mode is not a daemon proxy.
+The desktop includes receiving settings, sync controls, network diagnostics, a compact Quick Share palette and optional user-session startup controls. OS shortcuts and file-manager launchers are user-configured, not automatically registered. The optional Windows/macOS tray can register one explicit, limited Quick Share shortcut for its running session. Native device behavior still requires the OS-specific test matrix. Browser development mode is not a daemon proxy.
 
 For the live bridge test, build the daemon at repository root first:
 
@@ -35,7 +35,7 @@ Use Command+K or Control+K to jump to the device filter while the window is acti
 
 Queue entries expose applicable Cancel, Retry and Prioritize operations. Select a device to configure its incoming files, text and clipboard permissions. The Appearance selector persists System, Light or Dark locally.
 
-Use `--quick-share` to open a compact window focused on device search. An OS launcher may bind this command; the application does not register a global shortcut, start the daemon, or read the clipboard until you choose the clipboard action.
+Use `--quick-share` to open a compact window focused on device search. An OS launcher may bind this command; the desktop application does not automatically register a global shortcut, start the daemon, or read the clipboard until you choose the clipboard action. The optional resident tray supports explicit native shortcut registration on Windows/macOS.
 
 For optional in-app launch, run the desktop executable with `--daemon /absolute/path/to/shared` and the desired `--state`. Only use a trusted executable you installed. This adds a confirmed **Start local daemon** action when disconnected, binding the daemon to loopback only. It does not start automatically, install a service, or open a LAN port. To accept connections from other devices, start the daemon separately with an explicitly chosen private listen address.
 

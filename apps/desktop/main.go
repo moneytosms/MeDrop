@@ -3,8 +3,12 @@ package main
 import (
 	"context"
 	"embed"
+	"encoding/json"
 	"flag"
 	"log"
+	"os"
+	"path/filepath"
+	"time"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -17,14 +21,47 @@ var assets embed.FS
 func main() {
 	state := flag.String("state", defaultState(), "daemon state directory")
 	quick := flag.Bool("quick-share", false, "open a compact window with the device filter focused")
+	openInbox := flag.Bool("open-inbox", false, "open the desktop Inbox view")
+	trayStatus := flag.Bool("tray-status", false, "return a minimal authenticated local tray status as JSON; no GUI")
+	trayPause := flag.Bool("tray-pause", false, "pause the exact explicitly reviewed automatic target; no GUI")
+	trayPin := flag.String("tray-pin", "", "exact target fingerprint from tray status")
+	trayRevision := flag.String("tray-revision", "", "exact reviewed policy revision from tray status")
 	selection := flag.Bool("share-selection", false, "open a local file/folder draft from positional paths after --; never sends automatically")
 	daemon := flag.String("daemon", "", "absolute path to an explicitly trusted standalone daemon; never auto-starts")
 	flag.Parse()
+	if *trayStatus || *trayPause {
+		if *trayStatus && *trayPause || *quick || *selection || *openInbox || *daemon != "" || len(flag.Args()) != 0 || !filepath.IsAbs(*state) {
+			log.Fatal("invalid tray control invocation")
+		}
+		local := &App{state: *state}
+		if *trayStatus {
+			if *trayPin != "" || *trayRevision != "" {
+				log.Fatal("status does not accept a target")
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := json.NewEncoder(os.Stdout).Encode(local.traySnapshot(ctx, time.Now())); err != nil {
+				log.Fatal("could not return tray status")
+			}
+			return
+		}
+		receipt, err := local.pauseTrayTarget(*trayPin, *trayRevision)
+		if err != nil || receipt.State != "paused" {
+			log.Fatal("tray pause not confirmed; refresh and review again")
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(receipt); err != nil {
+			log.Fatal("could not return tray pause receipt")
+		}
+		return
+	}
+	if *trayPin != "" || *trayRevision != "" || *openInbox && (*quick || *selection) {
+		log.Fatal("invalid desktop launch options")
+	}
 	paths, err := parseShareSelection(*selection, flag.Args())
 	if err != nil {
 		log.Fatal(err)
 	}
-	app := &App{state: *state, quick: *quick || *selection, daemon: *daemon, startupPaths: paths}
+	app := &App{state: *state, quick: *quick || *selection, daemon: *daemon, startupPaths: paths, openInbox: *openInbox}
 	width, height := 980, 700
 	if app.quick {
 		width, height = 650, 560

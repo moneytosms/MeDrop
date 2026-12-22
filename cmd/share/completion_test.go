@@ -16,6 +16,10 @@ func TestBashCompletionNestedActions(t *testing.T) {
 		t.Fatal(err)
 	}
 	script.WriteString(`
+COMP_WORDS=(share daemon start "--peer-")
+COMP_CWORD=3
+_device_share_complete
+[[ "${COMPREPLY[*]}" == "--peer-allow-cidrs --peer-block-cidrs" ]]
 COMP_WORDS=(share --state "/tmp/device name" --json pair remote "")
 COMP_CWORD=6
 _device_share_complete
@@ -23,7 +27,11 @@ _device_share_complete
 COMP_WORDS=(share clip auto "")
 COMP_CWORD=3
 _device_share_complete
-[[ "${COMPREPLY[*]}" == "status pause resume clear select offer-source" ]]
+[[ "${COMPREPLY[*]}" == "status pause resume clear select offer-source deliver-source receive-source" ]]
+COMP_WORDS=(share clip auto receive-source "")
+COMP_CWORD=4
+_device_share_complete
+[[ "${COMPREPLY[*]}" == "status enable pause read clear" ]]
 COMP_WORDS=(share clip "re")
 COMP_CWORD=2
 _device_share_complete
@@ -96,7 +104,7 @@ func TestOtherShellsAdvertiseNestedActions(t *testing.T) {
 			if err := writeCompletion(&script, shell); err != nil {
 				t.Fatal(err)
 			}
-			for _, want := range []string{clipboardAutoActions, clipboardActions, clipboardRequestActions, clipboardFormats, privatePairingActions, "allow-private", "upload-dir", "allow-file-ref", "save-png", watchActions, "gitignore", "preserve-permissions"} {
+			for _, want := range []string{clipboardAutoActions, clipboardActions, clipboardRequestActions, clipboardFormats, privatePairingActions, "allow-private", "upload-dir", "allow-file-ref", "save-png", watchActions, "gitignore", "preserve-permissions", "peer-allow-cidrs", "peer-block-cidrs"} {
 				if !strings.Contains(script.String(), want) {
 					t.Fatalf("missing %q", want)
 				}

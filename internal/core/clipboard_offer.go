@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -23,7 +22,9 @@ const clipboardWireLimit = clipboardLimit*6 + 1024
 const clipboardLease = 60 * time.Second
 
 type clipboardOffer struct {
-	autoGeneration      uint64
+	autoGeneration uint64
+	// deliverSource is set only by a one-use explicit prepare-deliver ticket.
+	deliverSource       bool
 	id, peer, pin, text string
 	pendingGeneration   string
 	meta                clipboard.Metadata
@@ -88,7 +89,7 @@ func (d *daemon) clipboardPeerClient(pin string) (*http.Client, *http.Transport)
 				}
 				return nil
 			}},
-		DialContext:         (&net.Dialer{Timeout: 4 * time.Second}).DialContext,
+		DialContext:         d.routePolicy.Dialer(4 * time.Second),
 		TLSHandshakeTimeout: 5 * time.Second,
 		DisableKeepAlives:   true,
 	}

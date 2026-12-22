@@ -312,6 +312,10 @@ func (m screen) bookKey(k tea.KeyMsg) (screen, tea.Cmd) {
 			d.phase, d.index = "favorites", 0
 		case "a":
 			d.phase, d.group = "name", ""
+		case "s":
+			if d.index >= 0 && d.index < len(names) {
+				return m.openGroupSend(names[d.index])
+			}
 		case "enter", "r":
 			if d.index < len(names) {
 				name := names[d.index]
@@ -447,6 +451,7 @@ func (m screen) bookView() string {
 			return fmt.Sprintf("%s (%d members)", strconv.QuoteToASCII(names[i]), len(d.book.Groups[names[i]]))
 		})
 		line("j/k Navigate  a New  Enter Edit  r Review remove  f Favorites")
+		line("s Review send to selected group")
 	case "name":
 		line("New group name (letters/numbers/_/-):")
 		line(strconv.QuoteToASCII(d.group))

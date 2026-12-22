@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"deviceshare/internal/routepolicy"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -37,11 +38,15 @@ func canonicalTempDir(t *testing.T) string {
 }
 
 func startDaemonPair(t *testing.T) (*testDaemon, *testDaemon) {
+	return startDaemonPairWithPolicy(t, routepolicy.Policy{})
+}
+
+func startDaemonPairWithPolicy(t *testing.T, policy routepolicy.Policy) (*testDaemon, *testDaemon) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	dirs := []string{t.TempDir(), t.TempDir()}
 	done := make(chan error, 2)
-	go func() { done <- Run(ctx, dirs[0], "127.0.0.1:0", "A") }()
+	go func() { done <- RunWithNetworkPolicy(ctx, dirs[0], "127.0.0.1:0", "A", "", policy) }()
 	go func() { done <- Run(ctx, dirs[1], "127.0.0.1:0", "B") }()
 	t.Cleanup(func() {
 		cancel()

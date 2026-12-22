@@ -116,3 +116,10 @@ multicast-capable interface, a user can opt in per daemon invocation:
 `share --json discover --managed` reads cached unverified candidate hints and
 does not send packets itself. No automatic trust and no persistent startup
 setting. Non-Linux and IPv6 use existing explicit discovery/manual pairing.
+
+`share networks --probe PEER --fingerprint FULL_PIN` explicitly checks only
+that paired device's configured numeric private/loopback/scoped routes, using
+mutual TLS and a versioned HEAD request. No discovery hints are dialed and no
+trust/route changes. An ordinary networks view reads only the bounded in-memory
+observation cache; last-seen timestamps and endpoint failures are observations,
+not an online guarantee or delivery receipt.

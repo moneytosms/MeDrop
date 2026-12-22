@@ -19,3 +19,7 @@ Android release with the intended key. Validate trusted signatures and clean
 install/uninstall on each supported platform. None of the scripts require or
 read signing credentials; an unsigned portable ZIP is not proof of signing,
 native GUI behavior, or OS service installation.
+
+Use the [release-candidate manifest and signing checklist](RC-MANIFEST.md)
+to inventory a final, flat local asset stage and independently verify its
+checksums and source metadata. It is not a full resolved SBOM or signature.

@@ -147,3 +147,84 @@ The 256-byte pull ranged from 7.0 to 488.2 ms; the 64 KiB pull ranged from
 6.9 to 184.4 ms. Builds ran concurrently on the shared host. These results
 do not establish that larger text has lower tail latency, or that any
 native UI or physical network meets the proposed clipboard response target.
+
+## Mixed bulk and small-message queue fairness
+
+Build the daemon from the revision containing the bounded auxiliary message
+lane and run:
+
+```sh
+go build -buildvcs=false -o /tmp/ds-peer ./cmd/shared
+python3 benchmarks/queue_fairness.py --daemon /tmp/ds-peer \
+  --bulk-mib 4 --text-bytes 256 --repeat 3
+```
+
+The harness starts a sender, bulk receiver, and distinct message receiver
+with fresh private temporary state and actual mutually pinned TLS identities.
+Only the bulk route traverses a raw IPv4 loopback TCP relay, which forwards
+exactly 128 KiB of encrypted upstream bytes then holds the remaining data.
+It never terminates or decrypts TLS. The harness requires the bulk job still
+be sending, a separate small text message arrive at the other receiver, and
+the bulk receiver still lack its receipt. It then releases the gate, awaits
+both final sender receipts, and verifies both complete byte digests at the
+actual receiving files. Retried, failed or prematurely completed bulk work
+fails the sample. This is a controlled scheduling test, not a throughput
+test or simulated physical network loss test.
+
+Each sample records queue acknowledgements and first observed inbox receipts
+with local HTTP control/polling (25 ms interval) included, fixture digests,
+and measured encrypted TCP bytes forwarded by the bulk relay in each
+direction. These counters exclude network packet headers and link
+retransmissions. Bulk time deliberately includes a gate; do not calculate
+network throughput from it. Optional Linux procfs metrics report each
+daemon's CPU time during the outer run and lifetime high-water RSS at the end,
+including startup. No packet capture, actual OS clipboard, independent
+network, background service, or user data is involved. A three-trial median
+and observed range are not sufficient for a p95 or a comparative claim.
+The auxiliary lane only handles native queued text, URL and clipboard
+messages up to 64 KiB; it is separate from the one-time clipboard
+offer/pull microbenchmark above.
+
+## Large directory corpus (explicit opt-in)
+
+A separate bounded workload uses fresh state to avoid mixing the 10,000-file
+receiver limit with earlier receipts. By default it measures only 32
+synthetic 4 KiB files. To exercise the full requested corpus:
+
+```sh
+python3 benchmarks/small_corpus.py --daemon /tmp/ds-peer \
+  --count 10000 --file-bytes 4096 --timeout 1800
+```
+
+The 10,000-file case is opt-in and may take a long time. The harness enqueues
+one directory, observes exact sender completion with 500 ms polling, and
+then independently validates the full receipt set, unique transfer-item
+identifiers and each file's SHA-256. Deterministic fixture generation and
+independent verification are outside the completion timing. JSON includes
+the fixture manifest digest, actual file count/bytes, queue time and logical
+completion goodput (including queue and polling delay), not physical link
+throughput or measured protocol overhead.
+
+### Observed mixed-queue and small-corpus smoke (Dec 22)
+
+The [three mixed-queue samples](benchmarks/queue-fairness-linux-amd64.json)
+used a Linux x86-64 cloud daemon built from base commit `6ee6970` with the
+bounded-queue scheduler patch applied locally (the raw JSON records the full
+base, patch digest and executable hash). Each 4 MiB bulk transfer was held
+at the exact 128 KiB upstream gate until its 256-byte text counterpart
+arrived at a different pinned daemon. All six independent content digest
+checks passed.
+
+- Observed text arrival median **417.64 ms**; range **394.32–477.69 ms**.
+- Bulk receipt after deliberate gate release: **76.43–113.63 ms**.
+- Each bulk relay forwarded **4,202,861 upstream encrypted TCP bytes** and
+  **2,105 downstream encrypted TCP bytes**, in one connection. This is
+  stream payload accounting, not packet-level or network overhead.
+- The separate [16 × 4 KiB corpus smoke](benchmarks/small-corpus-linux-amd64.json)
+  independently verified all 16 files. Its observed sender completion was
+  **33.77 s** during concurrent cloud build activity. It is a functional,
+  timing-recorded smoke, not evidence of competitive small-file performance.
+  The opt-in 10,000-file scenario has not yet been executed.
+
+These are measurements on one shared cloud setup, not promised latency,
+p95 estimates, target-device results or physical link performance.

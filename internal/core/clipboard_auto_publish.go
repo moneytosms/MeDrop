@@ -19,6 +19,7 @@ func (d *daemon) autoGenerationLocked() uint64 {
 }
 func (d *daemon) invalidateClipboardAutoLocked(before ClipboardSettings) {
 	c := d.data.Config.Clipboard
+	d.invalidateClipboardSourceReceiveLocked(before, c)
 	if before.AutoSync == c.AutoSync && before.Paused == c.Paused && before.AutoTargetPeer == c.AutoTargetPeer &&
 		before.AutoTargetFingerprint == c.AutoTargetFingerprint && before.MaxPayloadBytes == c.MaxPayloadBytes &&
 		slices.Equal(before.ExcludedApps, c.ExcludedApps) {

@@ -32,6 +32,29 @@ merged as a single giant PR.
   Arch/Homebrew/Scoop manifest staging. These scripts do not install or publish
   packages, start services, or sign releases.
 
+## Second integration batch
+
+- Explicit pinned reachability diagnostics, optional outbound CIDR restrictions,
+  and reviewed saved-group or ad hoc multi-device terminal sending. The CIDR
+  restrictions are per-daemon launch settings, not an OS firewall or interface
+  binding; they do not change discovery trust.
+- Explicit app-owned clipboard delivery to an opt-in volatile receiver inbox,
+  with manual preview and copy. No OS-wide clipboard sampling or automatic
+  OS clipboard writes.
+- Android typed text/HTML/URL and file-reference handling, history controls,
+  and sender-side file request approval with exact reviewed private snapshot,
+  peer pin, expiry and SHA-256; picker preparation is separate from approval.
+- CLI and terminal archive/restore of receipt metadata without deleting data.
+  Terminal checked-generation PNG and reference reception rejects a stale
+  offer without consuming the replacement or falling back to text.
+- Opt-in desktop tray and native shortcut integration; native shortcut
+  registration and OS session behavior still need installed-device testing.
+- Reviewed selected-file uploads require stable handle identity and digest,
+  including same-size replacement and restored-mtime mutation. These checks
+  address the Windows failure found on main.
+- Queue latency/corpus measurements and deterministic candidate manifest and
+  checksum tooling; no complete SBOM, signed or released artifact is claimed.
+
 ## Verification boundary
 
 Combined core and CLI passed Go vet, all Go tests and targeted races;
@@ -45,8 +68,9 @@ The desktop source passed Go race/vet, production TypeScript/Vite build,
 strict local headless browser QA using real synthetic v1/v3 QR fixtures and
 mock native camera/approval/clipboard, and actual paired-daemon live bridge
 tests against the same integrated core. This does not verify an installed
-native Wails camera or OS clipboard. The Android Go host bindings passed vet
-and tests; the native Kotlin/APK build must pass the hosted Android job.
+native Wails camera or OS clipboard. The Android Go host bindings passed vet and tests. The earlier candidate
+APK build passed hosted Kotlin, four ABI/16 KiB alignment and QR fixture checks;
+the second integration batch must independently pass the hosted Android build.
 The Debian amd64 checker built two byte-identical packages, checked the
 SHA-256 sidecar and exact allowed content, and ran the extracted CLI. It did
 not install a package or enable a system service.
@@ -54,7 +78,7 @@ not install a package or enable a system service.
 ## Important remaining V1 limitations
 
 - A native OS-wide automatic clipboard watcher with reliable original-app
-  provenance is not available. Explicit app-owned text-source and reviewed
+  provenance is not available. Explicit app-owned delivery and reviewed
   manual clipboard operations are supported; do not infer that a sensitive
   filter recognizes every password or secret.
 - Reviewed ordinary-filesystem arbitrary in-place compare-and-replace under
@@ -68,7 +92,7 @@ not install a package or enable a system service.
   explicitly selected private IPv4 interface; physical multicast/VPN
   interoperability and additional platform discovery remain open.
 - Android Dismiss/Forward/Save As/explicit Copy are supported in the source;
-  native APK compilation and real phone execution still need verification.
+  new-batch APK compilation and real phone execution remain separate gates.
   Permanent delete-content, holistic native tray/shortcut parity and certain
   advanced cross-client workflows are not presented as implemented.
 - A complete full-product source/spec audit still includes outstanding
@@ -76,6 +100,15 @@ not install a package or enable a system service.
   strict wave criteria and [hardware validation](V1-HARDWARE.md). Green
   automated tests do not establish physical-device, security-audit,
   independent-network or signed-release readiness.
+
+The second-batch pre-final-terminal tree `c5a9f84dace7a34e40a11e72c8ebcb0d3bc26fc0`
+passed root vet and all tests, full CLI/TUI/client/Android host races, desktop
+vet and portable race tests (including real paired scoped delivery), production
+TypeScript/Vite and strict Chromium with fresh legacy/private QR fixtures.
+Dedicated paired terminal verification of checked rich receive proved byte
+exact PNG/no overwrite and stale reference preserves the replacement; archive
+restore has targeted model and core tests. These are host proofs, not physical
+device certification.
 
 ## Start testing
 

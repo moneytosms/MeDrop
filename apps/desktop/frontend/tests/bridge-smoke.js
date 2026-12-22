@@ -32,6 +32,9 @@ const inboxItems = [{ kind: 'clipboard', path: 'inbox/item', name: 'Received tex
 let sentOffers = 0;
 let clipboardReads = 0;
 const draftSourceActions=[];
+let deliveryAccepted=false,deliveryState="received";
+const sourceInboxActions=[];let sourceInboxStatusCalls=0,sourceInboxEnabled=false,sourceInboxAccept=false,sourceInboxCurrent;
+const sourceInboxView=()=>({enabled:sourceInboxEnabled,peer:sourceInboxEnabled?"Right":undefined,fingerprint:sourceInboxEnabled?"b".repeat(64):undefined,format:sourceInboxEnabled?"text":undefined,runtime:"volatile_application_inbox",current:sourceInboxCurrent});
 const draftPolicyActions=[];
 let draftEnableState="cancelled";
 let historyCalls = 0;
@@ -167,7 +170,14 @@ window.go = { main: { App: {
   PauseDraftClipboardPolicy:async (...args)=>{draftPolicyActions.push(['pause',...args]);return {state:'paused'};},
   StartDraftClipboardForwarding: async (...args) => {draftSourceActions.push(['start',...args]);return 'draft-session-fixture';},
   StopDraftClipboardForwarding: async (...args) => {draftSourceActions.push(['stop',...args]);},
-  OfferCopiedDraft: async (...args) => {draftSourceActions.push(['offer',...args]);return {state:'offered',offer_id:receiptC,expires:new Date(Date.now()+60000).toISOString()};},
+  StartDraftClipboardDelivery:async (...args)=>{draftSourceActions.push(['start-delivery',...args]);return deliveryAccepted?'delivery-session-fixture':'';},
+  OfferCopiedDraft: async (...args) => {draftSourceActions.push(['offer',...args]);return {state:'offered',offer_id:receiptC,expires:new Date(Date.now()+60000).toISOString(),...(args[0]==='delivery-session-fixture'?{auto_delivery:deliveryState}:{})};},
+  SourceInboxStatus:async()=>{sourceInboxStatusCalls++;return clone(sourceInboxView());},
+  EnableSourceInbox:async (...args)=>{sourceInboxActions.push(['enable',...args]);if(sourceInboxAccept)sourceInboxEnabled=true;return {state:sourceInboxAccept?'enabled':'cancelled',status:clone(sourceInboxView())};},
+  PauseSourceInbox:async (...args)=>{sourceInboxActions.push(['pause',...args]);sourceInboxEnabled=false;sourceInboxCurrent=undefined;return {state:'paused',status:clone(sourceInboxView())};},
+  ClearSourceInbox:async (...args)=>{sourceInboxActions.push(['clear',...args]);sourceInboxCurrent=undefined;return {state:'cleared',status:clone(sourceInboxView())};},
+  ReadSourceInbox:async (...args)=>{sourceInboxActions.push(['read',...args]);return {state:'received',...clone(sourceInboxCurrent),text:'<b>app inbox literal</b>'};},
+  CopySourceInbox:async (...args)=>{sourceInboxActions.push(['copy',...args]);},
   SendClipboard: async (...args) => { actions.push(['clipboard', ...args]); },
   QueueAction: async (...args) => { actions.push(['queue', ...args]); },
   SaveInbox: async (...args) => { actions.push(['save', ...args]); return true; },
@@ -1060,6 +1070,70 @@ addEventListener('load', async () => {
     await waitFor(()=>document.body.innerText.includes('Automatic policy paused for Right.')&&!document.body.innerText.includes('Stop draft offers'),'reviewed pause ended source');
     if(JSON.stringify(draftPolicyActions.at(-1))!==JSON.stringify(['pause','Right','b'.repeat(64)]) || JSON.stringify(draftSourceActions.at(-1))!==JSON.stringify(['stop','draft-session-fixture']) || clipboardReads!==sourceReads)throw Error('pause changed wrong target or read clipboard');
 
+
+    // Separate delivery mode requires native opt-in, not the ordinary draft
+    // choice. Actual trusted copy events (default OS write prevented by the
+    // isolated fixture) cover confirmed vs unknown/manual fallback receipts.
+    const deliveryPanel=await panelBySummary('Automatic draft offers');
+    await clickIn(deliveryPanel,'Review and enable policy…');
+    await waitFor(()=>document.body.innerText.includes('Automatic policy enabled for Right.'),'delivery policy ready');
+    await clickIn(deliveryPanel,'Review and start app-inbox delivery…');
+    await waitFor(()=>document.body.innerText.includes('Draft delivery not started.'),'declined delivery session');
+    if(document.body.innerText.includes('Stop draft offers')||JSON.stringify(draftSourceActions.at(-1))!==JSON.stringify(['start-delivery','Right','b'.repeat(64)]))throw Error('declined delivery started or wrong pin');
+    deliveryAccepted=true;
+    await clickIn(deliveryPanel,'Review and start app-inbox delivery…');
+    await waitFor(()=>document.body.innerText.includes('opted-in application inbox'),'separate delivery session');
+    const deliveryDraft=await waitFor(()=>document.querySelector('.text-zone textarea'),'delivery draft');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(deliveryDraft,'before delivered after');
+    deliveryDraft.dispatchEvent(new Event('input',{bubbles:true}));deliveryDraft.focus();deliveryDraft.setSelectionRange(7,16);
+    deliveryDraft.addEventListener('copy',e=>e.preventDefault(),true);
+    document.body.dataset.qa='copy-draft-delivered';
+    await waitFor(()=>document.body.innerText.includes('Draft delivered to Right’s volatile application inbox.'),'confirmed app inbox delivery');
+    if(JSON.stringify(draftSourceActions.at(-1))!==JSON.stringify(['offer','delivery-session-fixture','delivered'])||document.body.innerText.includes('Last clipboard offer: Right')||clipboardReads!==sourceReads)throw Error('confirmed delivery presented a pending or wrong offer');
+    await waitFor(()=>[...document.querySelectorAll('button')].find(b=>b.textContent==='Stop draft offers'&&!b.disabled),'confirmed copy completed');
+    deliveryState='not_confirmed';
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(deliveryDraft,'before uncertain after');
+    deliveryDraft.dispatchEvent(new Event('input',{bubbles:true}));deliveryDraft.focus();deliveryDraft.setSelectionRange(7,16);
+    document.body.dataset.qa='copy-draft-unconfirmed';
+    await waitFor(()=>document.body.innerText.includes('Automatic delivery not confirmed.')&&document.body.innerText.includes('Last clipboard offer: Right'),'unknown delivery remains manual offer');
+    if(JSON.stringify(draftSourceActions.at(-1))!==JSON.stringify(['offer','delivery-session-fixture','uncertain'])||clipboardReads!==sourceReads)throw Error('unconfirmed delivery lost reviewed source');
+    await click('Stop draft offers');
+    await waitFor(()=>!document.body.innerText.includes('Stop draft offers'),'delivery session stopped');
+
+    // Receiver metadata-only view, separate native exact-sender consent,
+    // literal reveal, explicit checked copy, exact clear and pause.
+    if(sourceInboxStatusCalls||sourceInboxActions.length)throw Error('opened app inbox or source text automatically');
+    const inboxSourcePanel=await panelBySummary('Application text inbox');
+    await waitFor(()=>inboxSourcePanel.textContent.includes('Application inbox is off.'),'app inbox default off');
+    await clickIn(inboxSourcePanel,'Review and enable text inbox…');
+    await waitFor(()=>inboxSourcePanel.textContent.includes('Application inbox unchanged.'),'declined receive consent');
+    if(JSON.stringify(sourceInboxActions.at(-1))!==JSON.stringify(['enable','Right','b'.repeat(64)]))throw Error('wrong exact receiving sender');
+    sourceInboxAccept=true;
+    await clickIn(inboxSourcePanel,'Review and enable text inbox…');
+    await waitFor(()=>inboxSourcePanel.textContent.includes('Receiving from Right'),'receiving enabled');
+    const appGen='1'.repeat(64),appDigest='2'.repeat(64),sourceLiteral='<b>app inbox literal</b>';
+    sourceInboxCurrent={generation:appGen,digest:appDigest,format:'text',size:24,received:new Date().toISOString(),expires:new Date(Date.now()+60000).toISOString()};
+    await clickIn(inboxSourcePanel,'Refresh app inbox');
+    await waitFor(()=>inboxSourcePanel.textContent.includes('Latest text'),'latest application inbox metadata');
+    if(inboxSourcePanel.textContent.includes(sourceLiteral)||sourceInboxActions.some(a=>a[0]==='read'||a[0]==='copy'))throw Error('application inbox implicitly read or copied text');
+    await clickIn(inboxSourcePanel,'Reveal app inbox text');
+    const sourcePreview=await waitFor(()=>inboxSourcePanel.querySelector('pre'),'literal app inbox preview');
+    if(sourcePreview.textContent!==sourceLiteral||sourcePreview.querySelector('b,a')||JSON.stringify(sourceInboxActions.at(-1))!==JSON.stringify(['read','Right','b'.repeat(64),appGen]))throw Error('wrong literal exact preview');
+    if(sourceInboxActions.some(a=>a[0]==='copy'))throw Error('review automatically copied');
+    await clickIn(inboxSourcePanel,'Copy reviewed app inbox text');
+    await waitFor(()=>inboxSourcePanel.textContent.includes('Reviewed app inbox text copied'),'explicit checked copy');
+    if(JSON.stringify(sourceInboxActions.at(-1))!==JSON.stringify(['copy','Right','b'.repeat(64),appGen,appDigest]))throw Error('copy lost exact generation/digest');
+    const secondGen='3'.repeat(64);
+    sourceInboxCurrent={...sourceInboxCurrent,generation:secondGen,digest:'4'.repeat(64)};
+    await clickIn(inboxSourcePanel,'Refresh app inbox');
+    await waitFor(()=>!inboxSourcePanel.querySelector('pre'),'replacement clears old revealed text');
+    await clickIn(inboxSourcePanel,'Review and clear app inbox item…');
+    await waitFor(()=>inboxSourcePanel.textContent.includes('Exact volatile item cleared.'),'exact clear');
+    if(JSON.stringify(sourceInboxActions.at(-1))!==JSON.stringify(['clear','Right','b'.repeat(64),secondGen]))throw Error('clear changed a different generation');
+    await clickIn(inboxSourcePanel,'Review and pause app inbox…');
+    await waitFor(()=>inboxSourcePanel.textContent.includes('Application inbox is off.'),'receiver paused');
+    if(JSON.stringify(sourceInboxActions.at(-1))!==JSON.stringify(['pause','Right','b'.repeat(64)])||clipboardReads!==sourceReads)throw Error('pause wrong sender or ambient clipboard read');
+    inboxSourcePanel.querySelector('summary').click();
 
     noOverflow('final');
     if (!document.querySelector('.device-note')?.textContent.includes('Reachability')) throw Error('missing trust/availability distinction');

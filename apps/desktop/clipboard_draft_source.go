@@ -16,12 +16,14 @@ type draftSourceSession struct {
 	mu            sync.Mutex
 	reviewMu      sync.Mutex
 	id, peer, pin string
+	deliver       bool
 }
 
 type DraftClipboardReceipt struct {
-	State   string     `json:"state"`
-	OfferID string     `json:"offer_id,omitempty"`
-	Expires *time.Time `json:"expires,omitempty"`
+	State        string     `json:"state"`
+	OfferID      string     `json:"offer_id,omitempty"`
+	Expires      *time.Time `json:"expires,omitempty"`
+	AutoDelivery string     `json:"auto_delivery,omitempty"`
 }
 
 const draftClipboardRoute = "clipboard/auto/source"
@@ -40,12 +42,13 @@ func (a *App) StopClipboardForwarding() {}
 // already configured automatic policy. It never enables or retargets the
 // persistent policy on behalf of the user.
 func (a *App) StartDraftClipboardForwarding(peer, pin string) (string, error) {
-	if peer == "" || !validBookPin(pin) || strings.ToLower(pin) != pin {
-		return "", errors.New("select a paired device and compare its fingerprint")
+	return a.startDraftClipboardSource(peer, pin, false)
+}
+
+func (a *App) draftSourceReady(peer, pin string, deliver bool) error {
+	if !validDraftPolicyPeer(peer, pin) {
+		return errors.New("select a paired device and compare its fingerprint")
 	}
-	s := &a.clip
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	var status struct {
 		Enabled                bool   `json:"auto_sync"`
 		Paused                 *bool  `json:"paused"`
@@ -56,10 +59,48 @@ func (a *App) StartDraftClipboardForwarding(peer, pin string) (string, error) {
 		Fingerprint            string `json:"fingerprint"`
 	}
 	if err := a.request(context.Background(), http.MethodPost, "clipboard/auto", map[string]string{"action": "status"}, &status); err != nil || !status.Enabled || status.Paused == nil || *status.Paused || !status.Eligible || !status.ExplicitSource || status.ExplicitSourceExcluded || status.Peer != peer || status.Fingerprint != pin {
-		return "", errors.New("review and enable the automatic clipboard policy for this exact device first; app exclusions disable draft sources")
+		return errors.New("review and enable the automatic clipboard policy for this exact device first; app exclusions disable draft sources")
 	}
-	s.id, s.peer, s.pin = rand.Text(), peer, pin
+	if deliver {
+		// Read-only capability check. Older cores never receive a delivery event
+		// and are not silently downgraded to ordinary source offers.
+		if _, err := a.SourceInboxStatus(); err != nil {
+			return errors.New("application inbox delivery is unavailable in this daemon")
+		}
+	}
+	return nil
+}
+
+func (a *App) startDraftClipboardSource(peer, pin string, deliver bool) (string, error) {
+	s := &a.clip
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := a.draftSourceReady(peer, pin, deliver); err != nil {
+		return "", err
+	}
+	s.id, s.peer, s.pin, s.deliver = rand.Text(), peer, pin, deliver
 	return s.id, nil
+}
+
+// Delivery is a distinct, native-reviewed opt-in, never inferred from the
+// manual draft session. Recheck current core policy after the review.
+func (a *App) startReviewedDraftDelivery(peer, pin string, confirm func() (bool, error)) (string, error) {
+	if confirm == nil {
+		return "", errors.New("delivery confirmation unavailable")
+	}
+	a.clip.reviewMu.Lock()
+	defer a.clip.reviewMu.Unlock()
+	if err := a.draftSourceReady(peer, pin, true); err != nil {
+		return "", err
+	}
+	yes, err := confirm()
+	if err != nil {
+		return "", errors.New("delivery confirmation unavailable")
+	}
+	if !yes {
+		return "", nil
+	}
+	return a.startDraftClipboardSource(peer, pin, true)
 }
 
 // Stop only the reviewed UI session. An earlier copy event may already have
@@ -69,7 +110,7 @@ func (a *App) StopDraftClipboardForwarding(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.id == id {
-		s.id, s.peer, s.pin = "", "", ""
+		s.id, s.peer, s.pin, s.deliver = "", "", "", false
 	}
 }
 
@@ -92,7 +133,11 @@ func (a *App) OfferCopiedDraft(id, text string) (DraftClipboardReceipt, error) {
 		MaxBytes int       `json:"max_bytes"`
 		Expires  time.Time `json:"expires"`
 	}
-	if err := a.request(ctx, http.MethodPost, draftClipboardRoute, map[string]string{"action": "prepare", "peer": s.peer, "fingerprint": s.pin}, &prep); err != nil || prep.State != "ready" || !validBookPin(prep.Ticket) || strings.ToLower(prep.Ticket) != prep.Ticket || prep.MaxBytes < 1 || prep.MaxBytes > 64<<10 || !time.Now().Before(prep.Expires) || prep.Expires.After(time.Now().Add(31*time.Second)) {
+	prepare := "prepare"
+	if s.deliver {
+		prepare = "prepare-deliver"
+	}
+	if err := a.request(ctx, http.MethodPost, draftClipboardRoute, map[string]string{"action": prepare, "peer": s.peer, "fingerprint": s.pin}, &prep); err != nil || prep.State != "ready" || !validBookPin(prep.Ticket) || strings.ToLower(prep.Ticket) != prep.Ticket || prep.MaxBytes < 1 || prep.MaxBytes > 64<<10 || !time.Now().Before(prep.Expires) || prep.Expires.After(time.Now().Add(31*time.Second)) {
 		return out, errors.New("draft copy not offered; check the selected target, pause, exclusions and pending offer")
 	}
 	defer func() {
@@ -106,10 +151,11 @@ func (a *App) OfferCopiedDraft(id, text string) (DraftClipboardReceipt, error) {
 	if err := a.request(ctx, http.MethodPost, draftClipboardRoute, map[string]string{"action": "offer", "ticket": prep.Ticket, "text": text}, &out); err != nil {
 		return DraftClipboardReceipt{}, errors.New("draft offer was not confirmed; do not replay")
 	}
-	if out.State == "offered" && validOfferID(out.OfferID) && out.Expires != nil && time.Now().Before(*out.Expires) && !out.Expires.After(time.Now().Add(61*time.Second)) {
+	deliveryOK := (!s.deliver && out.AutoDelivery == "") || (s.deliver && (out.AutoDelivery == "received" || out.AutoDelivery == "not_confirmed"))
+	if out.State == "offered" && deliveryOK && validOfferID(out.OfferID) && out.Expires != nil && time.Now().Before(*out.Expires) && !out.Expires.After(time.Now().Add(61*time.Second)) {
 		return out, nil
 	}
-	if out.State == "skipped" && out.OfferID == "" && out.Expires == nil {
+	if out.State == "skipped" && out.OfferID == "" && out.Expires == nil && out.AutoDelivery == "" {
 		return out, nil
 	}
 	return DraftClipboardReceipt{}, errors.New("draft offer receipt was invalid; do not replay")

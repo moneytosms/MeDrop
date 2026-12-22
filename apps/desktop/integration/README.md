@@ -1,7 +1,9 @@
 # Optional file-manager and keyboard handoff
 
 No system files, default file associations, global hotkeys, or login items are
-changed by Device Share for these integrations. Configure only the mechanisms
+changed automatically by the file-manager integrations. The optional native
+resident tray shortcut is separate and explicitly opt-in; see the [tray
+guide](../tray/README.md). Configure only the mechanisms
 you want in your own graphical user session.
 
 The desktop executable accepts an explicit selection:
@@ -55,7 +57,8 @@ SendTo folder (open `shell:sendto` in Explorer); selection through
 not modify Explorer or the registry.
 
 For a keyboard launcher, create a separate shortcut with `--quick-share`
-and assign a non-conflicting shortcut key in its Properties.
+and assign a non-conflicting shortcut key in its Properties, or use the
+explicit Win32 registered shortcut in the optional resident tray.
 
 ## macOS
 
@@ -70,8 +73,9 @@ exec "/Applications/Device Share.app/Contents/MacOS/device-share" --share-select
 
 For a separate quick-palette keyboard action, use the same fixed executable
 with `--quick-share` and assign your own keyboard shortcut to the action in
-System Settings. Device Share does not register a system-wide shortcut
-itself, modify Finder extensions, or bypass platform permission prompts.
+System Settings. The Finder handoff does not register a system-wide shortcut, modify Finder
+extensions, or bypass platform permission prompts. The optional resident tray
+can register one explicitly chosen Carbon shortcut instead.
 
 ## Uninstall and validation
 

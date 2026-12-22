@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"deviceshare/internal/client"
 	tea "github.com/charmbracelet/bubbletea"
@@ -101,5 +102,38 @@ func formatNetworkReport(report client.NetworkReport) string {
 			}
 		}
 	}
+	line("")
+	line("Cached reachability observations (no probe run by this view)")
+	shown := 0
+	for _, observation := range report.Reachability {
+		current := false
+		for _, peer := range report.Peers {
+			if observation.Peer == peer.Name && observation.Fingerprint == peer.Fingerprint {
+				current = true
+				break
+			}
+		}
+		if !current {
+			continue
+		}
+		shown++
+		line("  %s", strconv.QuoteToASCII(observation.Peer))
+		if observation.Stale {
+			line("    Stale; current reachability unknown")
+		} else {
+			line("    Observed status: %s", strconv.QuoteToASCII(observation.Status))
+		}
+		line("    Observed at: %s", observation.ObservedAt.UTC().Format(time.RFC3339))
+		if observation.LastSeen != nil {
+			line("    Last authenticated seen: %s", observation.LastSeen.UTC().Format(time.RFC3339))
+		}
+		for _, route := range observation.Routes {
+			line("    %s: observed %s", strconv.QuoteToASCII(route.Endpoint), strconv.QuoteToASCII(route.Status))
+		}
+	}
+	if shown == 0 {
+		line("  None for the current paired devices.")
+	}
+	line("  Use share networks --probe PEER --fingerprint FULL_PIN explicitly.")
 	return strings.TrimSuffix(b.String(), "\n")
 }

@@ -1,0 +1,7 @@
+# Reversible inbox record archive
+
+`share inbox dismiss TRANSFER_KEY --digest EXACT --yes` hides an exact completed receipt. `share --json inbox archived` lists archived receipt metadata. `share inbox restore TRANSFER_KEY --digest EXACT --yes` makes that record visible again. No saved file is moved, unlinked, overwritten, read, or verified by these operations. A restored receipt therefore may refer to a file that the user moved, deleted or edited; Save As and Forward retain their independent digest checks.
+
+The replay/deduplication ledger retains its original receipt (including identity and digest) during archive and restore. The archived list is a separate authenticated local view with no path field.
+
+Physical deletion or movement to trash is deliberately not implemented. The ordinary inbox is user-visible and can be concurrently modified by external programs. A held descriptor and validated digest cannot atomically authorize a later pathname unlink or move: another process could replace the name before that mutation. Cross-platform safe physical trash would need a distinct storage/ownership contract or a platform-specific primitive that conditionally removes the exact verified object without touching a replacement. An external configured receiving directory is not daemon-owned storage. For now use the operating system's file manager to review and remove the actual saved file. There is no secure-erasure claim.
