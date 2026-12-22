@@ -117,6 +117,19 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Compile and check opt-in macOS tray shortcut arguments (no registration)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          swiftc apps/desktop/tray/macos.swift -framework Carbon -o "$RUNNER_TEMP/device-share-tray"
+          bash apps/desktop/tray/test_macos_hotkeys.sh "$RUNNER_TEMP/device-share-tray" /usr/bin/true
+      - name: Compile and check opt-in Windows tray shortcut arguments (no registration)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          powershell.exe -NoProfile -File .\apps\desktop\tray\test_windows_hotkeys.ps1 -Desktop "$PSHOME\powershell.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - run: python packaging/build-portable.py ci ${{ matrix.target }} release-check
       - name: Check digest and run extracted executable
         shell: python
