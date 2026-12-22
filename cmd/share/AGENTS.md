@@ -98,3 +98,14 @@ terminal UI, choose the checked offer, then Review Copy text and confirm.
 Both require the same local Wayland writer; unavailable writer preflight
 does not accept the offer. They never display the payload or fall back to
 a different offer. An unconfirmed receipt is not proof the offer remains.
+
+
+For an explicit offline snapshot, use
+`share send --snapshot --fingerprint FULL_PIN PEER FILE`. This is a single
+regular file up to 512 MiB subject to the existing shared spool budget.
+It checks the source digest before staging and verifies the same digest at
+the daemon before durable queue commit. The original path may subsequently
+change or disappear. Snapshot staging duplicates bytes by explicit choice;
+ordinary file-path sends remain the default for large files. An old daemon
+rejects the separate route, and an uncertain receipt is not permission to
+retry blindly. It does not claim destination delivery.

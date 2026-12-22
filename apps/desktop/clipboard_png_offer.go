@@ -7,17 +7,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"image/png"
-	"io"
 	"net/http"
-	"os"
 	"path/filepath"
 	"time"
 )
-
-func validPNGSource(before, after os.FileInfo) bool {
-	return after != nil && after.Mode().IsRegular() && os.SameFile(before, after) &&
-		after.Size() == before.Size() && after.ModTime().Equal(before.ModTime())
-}
 
 func (a *App) offerClipboardPNG(ctx context.Context, peer, pin string, choose func() (string, error), confirm func(string, int64) (bool, error)) (*ClipboardOfferReceipt, error) {
 	if peer == "" || !validBookPin(pin) {
@@ -37,9 +30,18 @@ func (a *App) offerClipboardPNG(ctx context.Context, peer, pin string, choose fu
 	if !filepath.IsAbs(path) {
 		return nil, errors.New("choose a local PNG file")
 	}
-	before, err := os.Lstat(path)
-	if err != nil || !before.Mode().IsRegular() || before.Size() < 1 || before.Size() > desktopClipboardPNGMax {
+	file, before, err := openedSelection(path)
+	if err != nil {
 		return nil, errors.New("choose a regular PNG file up to 8 MiB")
+	}
+	if before.Size() < 1 || before.Size() > desktopClipboardPNGMax {
+		file.Close()
+		return nil, errors.New("choose a regular PNG file up to 8 MiB")
+	}
+	reviewed, err := hashSelection(ctx, file, before, nil)
+	file.Close()
+	if err != nil {
+		return nil, err
 	}
 	ok, err := confirm(path, before.Size())
 	if err != nil {
@@ -48,27 +50,28 @@ func (a *App) offerClipboardPNG(ctx context.Context, peer, pin string, choose fu
 	if !ok {
 		return nil, nil
 	}
-	current, err := os.Lstat(path)
-	if err != nil || !validPNGSource(before, current) || ctx.Err() != nil {
-		return nil, errors.New("the selected file changed; choose it again")
-	}
-	file, err := os.Open(path)
+	file, current, err := openedSelection(path)
 	if err != nil {
-		return nil, errors.New("could not open the selected PNG")
+		return nil, errors.New("the selected file changed; choose it again")
 	}
 	defer file.Close()
-	current, err = file.Stat()
-	if err != nil || !validPNGSource(before, current) {
+	if !sameSelectedFile(before, current) {
 		return nil, errors.New("the selected file changed; choose it again")
 	}
-	data, err := io.ReadAll(io.LimitReader(file, before.Size()+1))
-	if err != nil || int64(len(data)) != before.Size() {
-		return nil, errors.New("could not read the selected PNG")
-	}
-	current, err = file.Stat()
-	if err != nil || !validPNGSource(before, current) || ctx.Err() != nil {
+	var snapshot bytes.Buffer
+	digest, err := hashSelection(ctx, file, current, &snapshot)
+	if err != nil || digest != reviewed {
 		return nil, errors.New("the selected file changed; choose it again")
 	}
+	check, checkInfo, err := openedSelection(path)
+	if err != nil {
+		return nil, errors.New("the selected file changed; choose it again")
+	}
+	check.Close()
+	if !sameSelectedFile(before, checkInfo) {
+		return nil, errors.New("the selected file changed; choose it again")
+	}
+	data := snapshot.Bytes()
 	cfg, err := png.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
 		return nil, errors.New("the selected file is not a valid PNG")

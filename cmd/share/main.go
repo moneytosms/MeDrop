@@ -68,6 +68,9 @@ func run(ctx context.Context, args []string) error {
 		}
 	}
 	if a[0] == "receive" {
+		if len(a) >= 2 && a[1] == "incoming" {
+			return runIncoming(ctx, *state, *machine, term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd()), a[2:], os.Stdin, os.Stdout, confirmIncoming)
+		}
 		if len(a) == 2 && (a[1] == "--help" || a[1] == "-h") {
 			_, err := fmt.Fprintln(os.Stdout, receiveUsage)
 			return err
@@ -163,6 +166,13 @@ func run(ctx context.Context, args []string) error {
 			p = map[string]string{"id": a[2], "action": a[1]}
 		}
 	case "inbox":
+		if len(a) == 2 && (a[1] == "--help" || a[1] == "-h" || a[1] == "help") {
+			_, err := fmt.Fprintln(os.Stdout, inboxUsage)
+			return err
+		}
+		if len(a) >= 2 && a[1] == "dismiss" {
+			return dismissInbox(ctx, *state, a[2:], *machine, os.Stdout)
+		}
 		if len(a) == 3 && a[1] == "read" {
 			return readInboxText(ctx, *state, a[2], *machine, os.Stdout)
 		}
@@ -170,7 +180,7 @@ func run(ctx context.Context, args []string) error {
 			return saveInbox(ctx, *state, a[2], a[3], *machine, os.Stdout)
 		}
 		if len(a) != 1 {
-			return errors.New("usage: inbox [read TRANSFER_KEY | save TRANSFER_KEY DESTINATION]")
+			return errors.New(inboxUsage)
 		}
 	case "devices":
 		if len(a) != 1 {
@@ -395,6 +405,9 @@ func run(ctx context.Context, args []string) error {
 		m = "POST"
 		p = map[string]string{"name": a[1]}
 	case "send":
+		if len(a) > 1 && a[1] == "--snapshot" {
+			return sendSnapshot(ctx, *state, a[2:], os.Stdout)
+		}
 		includeHidden := len(a) > 1 && a[1] == "--include-hidden"
 		if includeHidden {
 			a = a[1:]
@@ -415,7 +428,7 @@ func run(ctx context.Context, args []string) error {
 			return nil
 		}
 		if len(a) < 3 {
-			return errors.New("usage: send [--include-hidden] PEER FILE [FILE...] | send PEER - [DISPLAY_FILENAME]")
+			return errors.New("usage: send [--include-hidden] PEER FILE [FILE...] | send PEER - [DISPLAY_FILENAME] | send --snapshot --fingerprint FULL_PIN PEER FILE")
 		}
 		paths := make([]string, 0, len(a)-2)
 		for _, name := range a[2:] {

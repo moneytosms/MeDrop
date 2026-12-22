@@ -9,12 +9,13 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
 func Run(ctx context.Context, state string, in io.Reader, out io.Writer) error {
 	s := bufio.NewScanner(in)
-	fmt.Fprintln(out, "Device sharing  |  p peers  i inbox  q queue  s status  n networks  H history  F file requests  J transfers  x exit\n       send PEER PATH   text PEER MESSAGE")
+	fmt.Fprintln(out, "Device sharing  |  p peers  i inbox  q queue  s status  n networks  H history  F file requests  J transfers  N incoming  x exit\n       send PEER PATH   text PEER MESSAGE")
 	for {
 		fmt.Fprint(out, "> ")
 		if !s.Scan() {
@@ -56,6 +57,20 @@ func Run(ctx context.Context, state string, in io.Reader, out io.Writer) error {
 			continue
 		case "H":
 			fmt.Fprintln(out, describeClipboardHistory(ctx, state))
+			continue
+		case "N":
+			rows, e := client.ListIncoming(ctx, state)
+			if e != nil {
+				fmt.Fprintln(out, "Incoming requests unavailable.")
+			} else {
+				for _, n := range rows {
+					fmt.Fprintf(out, "%s %s %s %d bytes %s\n", n.ID, n.State, strconv.QuoteToASCII(n.Name), n.Size, strconv.QuoteToASCII(n.Peer))
+				}
+				if len(rows) == 0 {
+					fmt.Fprintln(out, "No incoming requests.")
+				}
+			}
+			fmt.Fprintln(out, "Use an interactive terminal to review a decision.")
 			continue
 		case "F":
 			fmt.Fprintln(out, describeClipboardFileRequests(ctx, state))

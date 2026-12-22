@@ -13,7 +13,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	syncatomic "sync/atomic"
 	"testing"
 	"time"
 )
@@ -329,7 +331,15 @@ func TestQueueSurvivesRealDaemonRestart(t *testing.T) {
 		}
 	}
 	status := func(i *instance) {
-		wait("status", func() bool { return call(i, "GET", "status", "", &i.status) == nil })
+		wait("status", func() bool {
+			select {
+			case err := <-i.done:
+				i.done <- err
+				t.Fatalf("daemon exited before status: %v", err)
+			default:
+			}
+			return call(i, "GET", "status", "", &i.status) == nil
+		})
 	}
 	dirA, dirB := t.TempDir(), t.TempDir()
 	a, b := start(dirA, "A", "127.0.0.1:0"), start(dirB, "B", "127.0.0.1:0")
@@ -340,19 +350,48 @@ func TestQueueSurvivesRealDaemonRestart(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	// Refused preferred endpoint, followed by the pinned identity's real endpoint.
+	// Keep the deliberately failing preferred endpoint reserved throughout
+	// the test: accepting and immediately closing guarantees a failed TLS
+	// connection without hoping that the released port remains unused.
+	var failedRoutes syncatomic.Int32
+	bogusDone := make(chan struct{})
+	go func() {
+		defer close(bogusDone)
+		for {
+			conn, err := bogus.Accept()
+			if err != nil {
+				return
+			}
+			failedRoutes.Add(1)
+			_ = conn.Close()
+		}
+	}()
+	t.Cleanup(func() { _ = bogus.Close(); <-bogusDone })
 	alt := pb
 	alt.Address = bogus.Addr().String()
 	alt.Endpoints = []string{pb.Address}
-	bogus.Close()
-	stop(b)
-	put := func(i *instance, peer Peer) {
-		j, _ := json.Marshal(peer)
+	put := func(i *instance, peer Peer, requireExisting bool) {
+		t.Helper()
+		j, _ := json.Marshal(struct {
+			Peer
+			RequireExisting bool `json:"require_existing"`
+		}{peer, requireExisting})
 		if e := call(i, "POST", "peers", string(j), nil); e != nil {
 			t.Fatal(e)
 		}
 	}
-	put(a, alt)
+	checkPeer := func(i *instance, want Peer) {
+		t.Helper()
+		var peers []Peer
+		if err := call(i, "GET", "peers", "", &peers); err != nil || len(peers) != 1 ||
+			peers[0].Name != want.Name || peers[0].Fingerprint != want.Fingerprint ||
+			peers[0].Address != want.Address || !slices.Equal(peers[0].Endpoints, want.Endpoints) {
+			t.Fatalf("paired record changed or missing: got %+v, want %+v, error %v", peers, want, err)
+		}
+	}
+	put(a, alt, false)
+	put(b, pa, false)
+	stop(b)
 	var job Job
 	if e := call(a, "POST", "send", `{"peer":"B","text":"persisted across daemon restarts","kind":"text"}`, &job); e != nil {
 		t.Fatal(e)
@@ -384,23 +423,35 @@ func TestQueueSurvivesRealDaemonRestart(t *testing.T) {
 		t.Fatalf("pause watch: %v", e)
 	}
 	stop(a)
-	a = start(dirA, "A", pa.Address)
+	// A real restart binds a new ephemeral listener, not a released port.
+	a = start(dirA, "A", "127.0.0.1:0")
 	status(a)
 	if a.status.Fingerprint != pa.Fingerprint {
 		t.Fatal("sender identity changed")
 	}
+	// The old endpoint list is durable before we explicitly update addresses.
+	checkPeer(a, alt)
 	var watches []SyncWatch
-	if e = call(a, "GET", "sync/watches", "", &watches); e != nil || len(watches) != 1 || watches[0].ID != watch.ID || !watches[0].Paused {
+	if e = call(a, "GET", "sync/watches", "", &watches); e != nil || len(watches) != 1 || watches[0].ID != watch.ID || watches[0].Fingerprint != pb.Fingerprint || watches[0].Peer != "B" || watches[0].Grant != "docs" || !watches[0].Paused {
 		t.Fatalf("watch not persisted: %+v %v", watches, e)
 	}
-	b = start(dirB, "B", pb.Address)
+	b = start(dirB, "B", "127.0.0.1:0")
 	status(b)
 	if b.status.Fingerprint != pb.Fingerprint {
 		t.Fatal("receiver identity changed")
 	}
-	put(b, pa)
+	checkPeer(b, pa)
+	// Only after checking both saved records and both identities, make a
+	// pinned existing-peer edit to the new listeners. Retain the deliberately
+	// failing preferred route so the resumed transfer still exercises fallback.
+	reconnected := alt
+	reconnected.Endpoints = []string{b.status.Address}
+	put(a, reconnected, true)
+	put(b, a.status, true)
+	checkPeer(a, reconnected)
+	checkPeer(b, a.status)
 	var paused []Job
-	if e := call(a, "GET", "queue", "", &paused); e != nil || len(paused) != 1 || paused[0].ID != job.ID || paused[0].Status != "paused" {
+	if e := call(a, "GET", "queue", "", &paused); e != nil || len(paused) != 1 || paused[0].ID != job.ID || paused[0].TargetFingerprint != pb.Fingerprint || paused[0].Peer != "B" || paused[0].Attempts == 0 || paused[0].Status != "paused" {
 		t.Fatalf("pause did not survive restart: %+v, %v", paused, e)
 	}
 	// Let the background worker tick while the receiving peer is available.
@@ -409,6 +460,7 @@ func TestQueueSurvivesRealDaemonRestart(t *testing.T) {
 	if e := call(b, "GET", "inbox", "", &beforeResume); e != nil || len(beforeResume) != 0 {
 		t.Fatalf("paused job was sent: %+v, %v", beforeResume, e)
 	}
+	failedBeforeResume := failedRoutes.Load()
 	queueAction("resume")
 	wait("persisted queued transfer", func() bool {
 		var entries []Item
@@ -420,8 +472,13 @@ func TestQueueSurvivesRealDaemonRestart(t *testing.T) {
 	})
 	wait("successful route cache", func() bool {
 		var peers []Peer
-		return call(a, "GET", "peers", "", &peers) == nil && len(peers) == 1 && peers[0].Address == pb.Address
+		return call(a, "GET", "peers", "", &peers) == nil && len(peers) == 1 &&
+			peers[0].Fingerprint == pb.Fingerprint && peers[0].Address == b.status.Address &&
+			slices.Equal(peers[0].Endpoints, []string{bogus.Addr().String()})
 	})
+	if failedRoutes.Load() <= failedBeforeResume {
+		t.Fatal("resumed transfer did not try the failed preferred route")
+	}
 }
 
 func TestRecoverAfterLinkBeforeMetadataCommit(t *testing.T) {
