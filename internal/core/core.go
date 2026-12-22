@@ -113,6 +113,9 @@ type db struct {
 	Config       DaemonConfig `json:"Config,omitempty"`
 }
 type daemon struct {
+	reachabilityMu          sync.Mutex
+	reachabilityGeneration  uint64
+	reachability            map[string]reachabilityCacheEntry
 	scopedDiscovery         *discovery.ScopedDiscovery
 	pairingOffers           pairingOffers
 	remotePairing           remotePairingControl
@@ -327,6 +330,10 @@ func RunWithDiscovery(ctx context.Context, dir, listen, name, discoveryInterface
 		return nil
 	}}
 	peer := &http.Server{BaseContext: func(net.Listener) context.Context { return ctx }, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == peerReachabilityPath {
+			d.receiveReachability(w, r)
+			return
+		}
 		if r.URL.Path == peerClipboardFileRequestPath {
 			d.receiveClipboardFileRequest(w, r)
 			return
@@ -489,6 +496,10 @@ func safeRelative(s string) bool {
 	return true
 }
 func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
+	if r.URL.Path == localReachabilityPath {
+		d.controlReachability(w, r)
+		return
+	}
 	switch r.URL.Path {
 	case "/v1/pair/remote/start", "/v1/pair/remote/redeem", "/v1/pair/remote/status", "/v1/pair/remote/cancel":
 		d.controlRemotePairing(w, r, self)
@@ -757,6 +768,7 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 			return
 		}
 		d.invalidateClipboardAutoLocked(oldClipboard)
+		d.invalidateReachabilityLocked(p.Name)
 		if revoking || !exists || !sameIncomingPermissions(old.Permissions, p.Permissions) {
 			d.invalidateIncomingApprovalsLocked()
 		}
@@ -1169,6 +1181,7 @@ func (d *daemon) workLane(ctx context.Context, smallOnly bool) {
 				current.Address = success
 				current.Endpoints = fallback
 				d.data.Peers[p.Name] = current
+				d.invalidateReachabilityLocked(p.Name)
 			}
 			v.Status = "complete"
 			v.Error = ""
