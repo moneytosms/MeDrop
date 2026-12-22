@@ -8,8 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/skip2/go-qrcode"
 )
 
 // OfferCodeAlphabet is the unambiguous alphabet used for the ten symbols in a
@@ -134,5 +132,5 @@ func OfferPNG(c OfferCard) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return qrcode.Encode(content, qrcode.Medium, 384)
+	return alignedQRPNG(content)
 }
