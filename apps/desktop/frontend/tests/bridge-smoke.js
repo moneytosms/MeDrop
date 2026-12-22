@@ -27,6 +27,8 @@ const inboxItems = [{ kind: 'clipboard', path: 'inbox/item', name: 'Received tex
 let sentOffers = 0;
 let clipboardReads = 0;
 const draftSourceActions=[];
+const draftPolicyActions=[];
+let draftEnableState="cancelled";
 let historyCalls = 0;
 let loadedHistory = {enabled:false,entries:[{peer:'stray-while-off',preview:'stray-off-excerpt'}]};
 let pendingHistory = null;
@@ -146,6 +148,8 @@ window.go = { main: { App: {
   InitialShareSelection: async()=>["/synthetic/handoff note.txt","/synthetic/handoff folder"],
   Send: async(...args)=>{handoffSends.push(args);},
   PasteClipboard: async () => { clipboardReads++; return 'sample clipboard'; },
+  EnableDraftClipboardPolicy:async (...args)=>{draftPolicyActions.push(['enable',...args]);return {state:draftEnableState};},
+  PauseDraftClipboardPolicy:async (...args)=>{draftPolicyActions.push(['pause',...args]);return {state:'paused'};},
   StartDraftClipboardForwarding: async (...args) => {draftSourceActions.push(['start',...args]);return 'draft-session-fixture';},
   StopDraftClipboardForwarding: async (...args) => {draftSourceActions.push(['stop',...args]);},
   OfferCopiedDraft: async (...args) => {draftSourceActions.push(['offer',...args]);return {state:'offered',offer_id:receiptC,expires:new Date(Date.now()+60000).toISOString()};},
@@ -949,6 +953,13 @@ addEventListener('load', async () => {
     rightChoice.querySelector('input[type=radio]').click();
     const sourcePanel=await panelBySummary('Automatic draft offers');
     const sourceReads=clipboardReads;
+    await clickIn(sourcePanel,'Review and enable policy…');
+    await waitFor(()=>document.body.innerText.includes('Automatic policy unchanged.'),'declined native policy confirmation');
+    if(draftSourceActions.length || JSON.stringify(draftPolicyActions)!==JSON.stringify([['enable','Right','b'.repeat(64)]]) || clipboardReads!==sourceReads)throw Error('policy review started draft source or read clipboard');
+    draftEnableState='enabled';
+    await clickIn(sourcePanel,'Review and enable policy…');
+    await waitFor(()=>document.body.innerText.includes('Automatic policy enabled for Right. Start draft copy offers separately.'),'verified policy setup');
+    if(draftSourceActions.length || draftPolicyActions.length!==2 || clipboardReads!==sourceReads)throw Error('policy enable implicitly started draft copy source');
     confirmAnswer=false;
     await clickIn(sourcePanel,'Start draft copy offers');
     if(draftSourceActions.length)throw Error('draft source started without confirmation');
@@ -972,6 +983,13 @@ addEventListener('load', async () => {
     await click('Files');
     await waitFor(()=>draftSourceActions.some(a=>a[0]==='stop')&&!document.body.innerText.includes('Stop draft offers'),'draft source stopped on mode change');
     if(JSON.stringify(draftSourceActions.at(-1))!==JSON.stringify(['stop','draft-session-fixture']) || clipboardReads!==sourceReads)throw Error('draft stop used wrong session or read clipboard');
+    const sourceAgain=await panelBySummary('Automatic draft offers');
+    await clickIn(sourceAgain,'Start draft copy offers');
+    await waitFor(()=>document.body.innerText.includes('Stop draft offers'),'draft source restarted explicitly');
+    await click('Review and pause policy…');
+    await waitFor(()=>document.body.innerText.includes('Automatic policy paused for Right.')&&!document.body.innerText.includes('Stop draft offers'),'reviewed pause ended source');
+    if(JSON.stringify(draftPolicyActions.at(-1))!==JSON.stringify(['pause','Right','b'.repeat(64)]) || JSON.stringify(draftSourceActions.at(-1))!==JSON.stringify(['stop','draft-session-fixture']) || clipboardReads!==sourceReads)throw Error('pause changed wrong target or read clipboard');
+
 
     noOverflow('final');
     if (!document.querySelector('.device-note')?.textContent.includes('Reachability')) throw Error('missing trust/availability distinction');
