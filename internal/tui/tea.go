@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"deviceshare/internal/client"
+	"deviceshare/internal/discovery"
 	tea "github.com/charmbracelet/bubbletea"
 )
 
@@ -50,6 +51,8 @@ type screen struct {
 	clipboardPolicy    clipboardPolicyViewState
 	clipboardFormats   clipboardFormatsDraft
 	archiveInbox       archiveInboxDraft
+	lan                discoveryDraft
+	discoveryBrowse    func(context.Context) ([]discovery.Candidate, error)
 	clipboardPull      clipboardPullState
 	richReceive        richReceiveDraft
 	clipboardPending   clipboardPendingState
@@ -303,6 +306,8 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onRichReceive(x), nil
 	case archiveInboxReply:
 		return m.onArchiveInbox(x), nil
+	case discoveryReply:
+		return m.onDiscovery(x), nil
 	case clipboardPullReply:
 		return m.onClipboardPull(x), nil
 	case clipboardFormatsReply:
@@ -473,6 +478,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.mode == archiveInboxMode {
 			return m.archiveInboxKey(x)
 		}
+		if m.mode == discoveryMode {
+			return m.discoveryKey(x)
+		}
 		if m.mode == clipboardPullMode {
 			return m.clipboardPullKey(x)
 		}
@@ -553,6 +561,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.mode != "" {
 			if m.mode == "devices" {
+				if x.String() == "B" && !m.deviceSearch && !x.Paste && !x.Alt {
+					return m.openDiscovery()
+				}
 				if x.String() == "/" && !m.deviceSearch {
 					m.deviceSearch = true
 					return m, nil
@@ -655,6 +666,10 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		switch x.String() {
+		case "B":
+			if !x.Paste && !x.Alt {
+				return m.openDiscovery()
+			}
 		case "X":
 			if !x.Paste && !x.Alt {
 				return m.openBrowserShare()
@@ -916,6 +931,9 @@ func (m screen) View() string {
 	if m.mode == archiveInboxMode {
 		return m.archiveInboxView()
 	}
+	if m.mode == discoveryMode {
+		return m.discoveryView()
+	}
 	if m.mode == clipboardPullMode {
 		return m.clipboardPullView()
 	}
@@ -1026,7 +1044,7 @@ func (m screen) View() string {
 				line("enter apply  esc clear")
 				return w.String()
 			}
-			line("/ search devices")
+			line("/ search devices  B Browse LAN hints")
 		}
 		switch m.mode {
 		case "queue actions":
@@ -1103,8 +1121,8 @@ func (m screen) View() string {
 	line("U Receive PNG / file reference")
 	line("O Check a pending clipboard offer")
 	line("M Send text / clipboard  V Send to selected devices")
-	line("K Inspect pairing card  Y Create private pairing offer")
-	line("G Favorites/groups")
+	line("K Inspect pairing card  B Browse LAN hints")
+	line("Y Create private pairing offer  G Favorites/groups")
 	line("J Recent transfers  Z Archived inbox  X Browser share")
 	line("N Native incoming requests")
 	line("j/k Scroll  x Quit")
