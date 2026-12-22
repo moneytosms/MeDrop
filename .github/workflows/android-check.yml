@@ -24,6 +24,11 @@ on:
         type: boolean
         default: false
 
+# Cancel only superseded PR attempts; keep every main/manual check.
+concurrency:
+  group: android-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -100,6 +105,15 @@ jobs:
             mobile/android/app/src/main/java/dev/deviceshare/android/ClipboardImageIntegrity.java \
             mobile/android/ClipboardImageIntegrityHostTest.java
           java -cp "$out" dev.deviceshare.android.ClipboardImageIntegrityHostTest
+      # Restore only dependency downloads, never generated APKs, AARs, user
+      # settings, credentials, or build outputs. Main seeds exact-input caches.
+      - name: Restore Gradle dependency downloads
+        id: android-dependencies
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: android-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.GRADLE_REV }}-${{ hashFiles('mobile/android/**/*.gradle.kts', 'mobile/android/gradle.properties', 'mobile/android/gradle/**/*.toml') }}
+
       - name: Build and verify a local debug APK
         shell: bash
         run: |
@@ -115,6 +129,13 @@ jobs:
             -name core-3.5.4.jar -type f -print -quit)
           test -n "$jar"
           ./mobile/android/check-qr-host.sh "$jar"
+
+      - name: Save verified Gradle dependency downloads on main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.android-dependencies.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: ${{ steps.android-dependencies.outputs.cache-primary-key }}
 
       - name: Run optional native Android launch smoke
         if: github.event_name == 'workflow_dispatch' && inputs.native_launch
