@@ -26,3 +26,5 @@ service or administrator action is performed by the archive builder.
 
 For manually dispatched, revision-pinned unsigned CLI test artifacts and
 separate desktop/Android delivery boundaries, see [RC-CLI.md](RC-CLI.md).
+
+For local checksum and dependency-inventory staging, see [RC-MANIFEST.md](RC-MANIFEST.md).
