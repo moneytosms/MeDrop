@@ -1,6 +1,7 @@
 package core
 
 import (
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -105,7 +107,26 @@ func (d *daemon) receiveStdin(w http.ResponseWriter, r *http.Request) {
 	d.receiveStream(w, r, r.URL.Query().Get("peer"), r.URL.Query().Get("name"), nil)
 }
 
+type snapshotExpectation struct {
+	pin, digest string
+	size        int64
+}
+
+func (d *daemon) receiveSnapshot(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	pin, digest := q.Get("fingerprint"), q.Get("sha256")
+	if !spoolID(pin) || !spoolID(digest) || strings.ToLower(pin) != pin || strings.ToLower(digest) != digest || r.ContentLength < 0 || r.ContentLength > streamFileLimit {
+		http.Error(w, "invalid snapshot metadata", http.StatusBadRequest)
+		return
+	}
+	d.receiveStreamChecked(w, r, q.Get("peer"), q.Get("name"), nil, &snapshotExpectation{pin: pin, digest: digest, size: r.ContentLength})
+}
+
 func (d *daemon) receiveStream(w http.ResponseWriter, r *http.Request, peer, name string, approval *streamApproval) {
+	d.receiveStreamChecked(w, r, peer, name, approval, nil)
+}
+
+func (d *daemon) receiveStreamChecked(w http.ResponseWriter, r *http.Request, peer, name string, approval *streamApproval, snapshot *snapshotExpectation) {
 	if !safeName(name) || r.Header.Get("Content-Type") != "application/octet-stream" {
 		http.Error(w, "invalid stream metadata", 400)
 		return
@@ -119,7 +140,7 @@ func (d *daemon) receiveStream(w http.ResponseWriter, r *http.Request, peer, nam
 	p, ok := d.data.Peers[peer]
 	full := len(d.data.Queue) >= 512
 	d.mu.Unlock()
-	if !ok || full || approval != nil && approval.pin != p.Fingerprint {
+	if !ok || full || approval != nil && approval.pin != p.Fingerprint || snapshot != nil && snapshot.pin != p.Fingerprint {
 		http.Error(w, "unknown peer or queue full", 409)
 		return
 	}
@@ -153,7 +174,13 @@ func (d *daemon) receiveStream(w http.ResponseWriter, r *http.Request, peer, nam
 	if approval != nil {
 		limit = min(limit, approval.size)
 	}
-	n, e := io.Copy(f, http.MaxBytesReader(w, r.Body, limit))
+	var sink io.Writer = f
+	hash := sha256.New()
+	if snapshot != nil {
+		limit = min(limit, snapshot.size)
+		sink = io.MultiWriter(f, hash)
+	}
+	n, e := io.Copy(sink, http.MaxBytesReader(w, r.Body, limit))
 	if e == nil {
 		e = f.Sync()
 	}
@@ -164,8 +191,8 @@ func (d *daemon) receiveStream(w http.ResponseWriter, r *http.Request, peer, nam
 		http.Error(w, "stream larger than available spool", 413)
 		return
 	}
-	if e != nil || se != nil || ce != nil || st.Size() != n || approval != nil && approval.size != n || r.Context().Err() != nil {
-		http.Error(w, "incomplete stream", 400)
+	if e != nil || se != nil || ce != nil || st.Size() != n || approval != nil && approval.size != n || snapshot != nil && (snapshot.size != n || hex.EncodeToString(hash.Sum(nil)) != snapshot.digest) || r.Context().Err() != nil {
+		http.Error(w, "incomplete stream or snapshot digest mismatch", 400)
 		return
 	}
 	d.mu.Lock()

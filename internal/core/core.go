@@ -772,6 +772,8 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		emit(w, j)
 	case "POST /v1/send-stream":
 		d.receiveStdin(w, r)
+	case "POST /v1/send-snapshot":
+		d.receiveSnapshot(w, r)
 	case "POST /v1/send":
 		var req struct {
 			Job
