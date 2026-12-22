@@ -1242,3 +1242,113 @@ func TestNativeQRCancelDuringConfirmationAndScan(t *testing.T) {
 		t.Fatal("stale cancellation affected new reservation")
 	}
 }
+
+func TestForwardInboxExactPinnedReviewAndReceipt(t *testing.T) {
+	key := strings.Repeat("a", 64) + "-" + strings.Repeat("b", 64) + "-1"
+	digest := strings.Repeat("d", 64)
+	pin := strings.Repeat("c", 64)
+	transferID := strings.Repeat("f", 64)
+	item := desktopDismissItem{Key: key, Digest: digest, Name: "fixture", Path: "inbox/fixture", Size: 42, Sender: "lab", Kind: "file"}
+	var mu sync.Mutex
+	currentPin := pin
+	posts := 0
+	status := http.StatusAccepted
+	inboxStatus, peersStatus := http.StatusOK, http.StatusOK
+	reply := `{"transfer_id":"` + transferID + `"}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.Header.Get("Authorization") != "Bearer desktop-fixture-token" {
+			t.Error("missing auth")
+		}
+		switch r.Method + " " + r.URL.Path {
+		case "GET /v1/inbox":
+			w.WriteHeader(inboxStatus)
+			_ = json.NewEncoder(w).Encode([]desktopDismissItem{item})
+		case "GET /v1/peers":
+			w.WriteHeader(peersStatus)
+			_ = json.NewEncoder(w).Encode([]map[string]string{{"name": "destination", "fingerprint": currentPin}})
+		case "POST /v1/inbox/forward":
+			posts++
+			var body map[string]string
+			if json.NewDecoder(r.Body).Decode(&body) != nil || len(body) != 4 || body["transfer_key"] != key || body["expected_digest"] != digest || body["peer"] != "destination" || body["target_fingerprint"] != pin {
+				t.Error("forward was not exact or pinned")
+			}
+			w.WriteHeader(status)
+			w.Write([]byte(reply))
+		default:
+			t.Error("unexpected route")
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	a := daemonFixture(t, strings.TrimPrefix(server.URL, "http://"))
+	count := func() int { mu.Lock(); defer mu.Unlock(); return posts }
+	yes := func(n desktopDismissItem) (bool, error) { return n.Key == key && n.Digest == digest, nil }
+	if id, err := a.forwardInboxRecord(t.Context(), key, digest, "destination", pin, func(desktopDismissItem) (bool, error) { return false, nil }); err != nil || id != "" || count() != 0 {
+		t.Fatal("cancelled dialog forwarded item")
+	}
+	if id, err := a.forwardInboxRecord(t.Context(), key, digest, "destination", pin, func(desktopDismissItem) (bool, error) {
+		mu.Lock()
+		currentPin = strings.Repeat("e", 64)
+		mu.Unlock()
+		return true, nil
+	}); err == nil || id != "" || count() != 0 {
+		t.Fatal("changed recipient forwarded")
+	}
+	mu.Lock()
+	currentPin = pin
+	item.Path = "/external/fixture"
+	mu.Unlock()
+	if id, err := a.forwardInboxRecord(t.Context(), key, digest, "destination", pin, func(desktopDismissItem) (bool, error) {
+		t.Fatal("external file reviewed as managed")
+		return false, nil
+	}); err == nil || id != "" || count() != 0 {
+		t.Fatal("external path forwarded")
+	}
+	mu.Lock()
+	item.Path = "inbox/fixture"
+	mu.Unlock()
+	for _, wrong := range []string{"inbox", "peers"} {
+		mu.Lock()
+		if wrong == "inbox" {
+			inboxStatus = http.StatusAccepted
+		} else {
+			peersStatus = http.StatusAccepted
+		}
+		mu.Unlock()
+		if id, err := a.forwardInboxRecord(t.Context(), key, digest, "destination", pin, func(desktopDismissItem) (bool, error) {
+			t.Fatal("wrong status reached native review")
+			return false, nil
+		}); err == nil || id != "" || count() != 0 {
+			t.Fatal("wrong GET status accepted")
+		}
+		mu.Lock()
+		inboxStatus, peersStatus = http.StatusOK, http.StatusOK
+		mu.Unlock()
+	}
+	if id, err := a.forwardInboxRecord(t.Context(), key, digest, "destination", pin, yes); err != nil || id != transferID || count() != 1 {
+		t.Fatal("verified forward failed", err)
+	}
+	mu.Lock()
+	status = http.StatusOK
+	mu.Unlock()
+	if id, err := a.forwardInboxRecord(t.Context(), key, digest, "destination", pin, yes); err == nil || id != "" {
+		t.Fatal("non-202 receipt accepted")
+	}
+	mu.Lock()
+	status = http.StatusAccepted
+	reply = `{"transfer_id":"` + transferID + `","extra":true}`
+	mu.Unlock()
+	if id, err := a.forwardInboxRecord(t.Context(), key, digest, "destination", pin, yes); err == nil || id != "" {
+		t.Fatal("extra receipt fields accepted")
+	}
+	for _, n := range []desktopDismissItem{
+		{Path: "inbox/../x", Kind: "file", Size: 1}, {Path: "inbox/ok", Kind: "file", Size: 512<<20 + 1},
+		{Path: "inbox/ok", Kind: "text", Size: 1<<20 + 1}, {Path: "inbox/ok", Kind: "unknown", Size: 0},
+	} {
+		if forwardManagedItem(n) {
+			t.Fatal("unsupported forward source accepted")
+		}
+	}
+}
