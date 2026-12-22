@@ -1624,6 +1624,20 @@ class MainActivity : ComponentActivity() {
                             notice="Copied"
                         }}) { Text("Copy") }
                 }
+                InboxRecordActions(item, trustedPeers, session,
+                    foreground && privatePairResumed && listening,
+                    busy || exporting || pendingExport != null || savingPNG || awaitingPNG || readyPNG != null,
+                    onDismissed = { key, digest ->
+                        inbox = inbox.filterNot { it.optString("transfer_key") == key && it.optString("digest") == digest }
+                        notice = "Inbox record dismissed. Saved file unchanged."
+                    },
+                    onForwarded = { id ->
+                        notice = "Forward queued. Delivery is not confirmed. Transfer ID: $id"
+                        if (!busy) perform {
+                            try { refresh() } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                            catch (_: Exception) { notice = "Forward queued. Refresh Transfers to inspect delivery. Transfer ID: $id" }
+                        }
+                    })
             }
         }
         }
