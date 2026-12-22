@@ -48,6 +48,7 @@ type screen struct {
 	receiverGrant      receiverGrantDraft
 	revokeGrant        grantRevokeState
 	clipboardPolicy    clipboardPolicyViewState
+	clipboardFormats   clipboardFormatsDraft
 	clipboardPull      clipboardPullState
 	clipboardPending   clipboardPendingState
 	compose            composeState
@@ -283,6 +284,8 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onClipboardPending(x), nil
 	case clipboardPullReply:
 		return m.onClipboardPull(x), nil
+	case clipboardFormatsReply:
+		return m.onClipboardFormats(x), nil
 	case clipboardPolicyReply:
 		if m.mode == clipboardPolicyMode && m.request == x.id {
 			if m.clipboardPolicy.resumeCancel != nil {
@@ -300,6 +303,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.mode == clipboardPendingMode && (m.width != x.Width || m.height != x.Height) {
 			m.clipboardPending.offset = 0
+		}
+		if m.mode == clipboardFormatsMode && (m.width != x.Width || m.height != x.Height) {
+			m.clipboardFormats.offset = 0
 		}
 		if m.width != x.Width || m.height != x.Height {
 			m.incomingReview.page = 0
@@ -392,6 +398,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.mode == pairIssuerMode {
 			return m.issuerKey(x)
+		}
+		if m.mode == clipboardFormatsMode {
+			return m.clipboardFormatKey(x)
 		}
 		if m.mode == pairCardMode {
 			return m.pairCardKey(x)
@@ -796,6 +805,9 @@ func (m screen) View() string {
 	}
 	if m.mode == pairIssuerMode {
 		return m.issuerView()
+	}
+	if m.mode == clipboardFormatsMode {
+		return m.clipboardFormatView()
 	}
 	if m.mode == pairCardMode {
 		return m.pairCardView()
