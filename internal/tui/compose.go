@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -22,11 +23,13 @@ type composeState struct {
 	phase, format, text, notice string
 	peers                       []syncDraftPeer
 	index                       int
+	prepared                    *client.PreparedClipboardPNG
 }
 type composeReply struct {
 	id            int
 	phase, notice string
 	peers         []syncDraftPeer
+	prepared      *client.PreparedClipboardPNG
 }
 
 func composeValidPeer(p syncDraftPeer) bool {
@@ -73,6 +76,15 @@ func (m screen) openCompose() (screen, tea.Cmd) {
 }
 func (m screen) onCompose(r composeReply) screen {
 	if m.mode != composeMode || m.request != r.id || m.compose.phase != r.phase {
+		r.prepared.Release()
+		return m
+	}
+	if r.phase == "preparing" {
+		if r.prepared != nil {
+			m.compose.phase, m.compose.prepared = "review", r.prepared
+		} else {
+			m.compose.phase, m.compose.notice = "edit", r.notice
+		}
 		return m
 	}
 	if r.phase == "loading" && len(r.peers) > 0 {
@@ -82,7 +94,31 @@ func (m screen) onCompose(r composeReply) screen {
 	m.compose.phase, m.compose.notice, m.compose.text = "result", r.notice, ""
 	return m
 }
+func parseComposeFileRef(text string) (client.ClipboardFileRef, error) {
+	name, raw, ok := strings.Cut(text, "\n")
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if !ok || err != nil || n < 0 || strconv.FormatInt(n, 10) != raw {
+		return client.ClipboardFileRef{}, errors.New("Enter a basename, newline, then nonnegative decimal byte size.")
+	}
+	ref := client.ClipboardFileRef{Name: name, SizeBytes: n}
+	_, err = client.DescribeClipboardFileRef(ref)
+	return ref, err
+}
 func composeMeta(d composeState) (clipboard.Metadata, error) {
+	if d.format == "png" {
+		p, ok := d.prepared.Metadata()
+		if !ok {
+			return clipboard.Metadata{}, errors.New("Prepare a valid PNG first.")
+		}
+		return clipboard.Metadata{Format: p.Format, Size: p.Size, Digest: p.Digest}, nil
+	}
+	if d.format == "file-ref" {
+		ref, err := parseComposeFileRef(d.text)
+		if err != nil {
+			return clipboard.Metadata{}, err
+		}
+		return client.DescribeClipboardFileRef(ref)
+	}
 	format := d.format
 	if format == "message" {
 		format = "text"
@@ -103,7 +139,21 @@ func (m screen) composeReviewRows() ([]string, bool) {
 	if d.format == "message" {
 		action = "Queue text message"
 	}
-	values := []string{action, "To: " + strconv.QuoteToASCII(p.Name), "Fingerprint: " + p.Pin, fmt.Sprintf("UTF-8 bytes: %d", meta.Size), "SHA-256: " + meta.Digest}
+	values := []string{action, "To: " + strconv.QuoteToASCII(p.Name), "Fingerprint: " + p.Pin, fmt.Sprintf("Payload bytes: %d", meta.Size), "SHA-256: " + meta.Digest}
+	if d.format == "file-ref" {
+		ref, err := parseComposeFileRef(d.text)
+		if err != nil {
+			return nil, false
+		}
+		values = append(values, "Basename: "+strconv.QuoteToASCII(ref.Name), fmt.Sprintf("Advertised file bytes: %d", ref.SizeBytes), "Metadata only; no file is read or sent.")
+	}
+	if d.format == "png" {
+		p, ok := d.prepared.Metadata()
+		if !ok {
+			return nil, false
+		}
+		values = append(values, "Source: "+strconv.QuoteToASCII(d.text), fmt.Sprintf("PNG: %d x %d pixels", p.Width, p.Height), "Reviewed frozen PNG bytes; no OS clipboard read.")
+	}
 	if d.format != "message" {
 		values = append(values, "Replaces any earlier local clipboard offer.")
 	}
@@ -131,7 +181,7 @@ func (m screen) composeSubmit() (screen, tea.Cmd) {
 	p := d.peers[d.index]
 	m.request++
 	id, ctx, state := m.request, m.ctx, m.state
-	m.compose.phase, m.compose.text = "working", ""
+	m.compose.phase, m.compose.text, m.compose.prepared = "working", "", nil
 	return m, func() tea.Msg {
 		c, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
@@ -148,6 +198,26 @@ func (m screen) composeSubmit() (screen, tea.Cmd) {
 				return fail
 			}
 			return composeReply{id: id, phase: "working", notice: "Text message queued (delivery not confirmed)."}
+		}
+
+		if d.format == "png" {
+			defer d.prepared.Release()
+			if _, e := client.OfferPinnedPreparedClipboardPNG(c, state, p.Name, p.Pin, d.prepared); e != nil {
+				return fail
+			}
+			return composeReply{id: id, phase: "working", notice: "Frozen PNG offer created; recipient can accept it once."}
+		}
+		if d.format == "file-ref" {
+			ref, e := parseComposeFileRef(d.text)
+			if e != nil {
+				return fail
+			}
+			raw, e := client.Call(c, state, http.MethodPost, "clipboard/offer-file-ref", map[string]any{"peer": p.Name, "target_fingerprint": p.Pin, "file_ref": ref})
+			var r client.ClipboardFileRefOffer
+			if e != nil || json.Unmarshal(raw, &r) != nil || r.Metadata != meta || r.OfferID == "" || r.Expires.IsZero() {
+				return fail
+			}
+			return composeReply{id: id, phase: "working", notice: "File reference offer created; no file sent."}
 		}
 		payload["format"] = d.format
 		raw, e := client.Call(c, state, http.MethodPost, "clipboard/offer", payload)
@@ -166,6 +236,7 @@ func (m screen) composeKey(k tea.KeyMsg) (screen, tea.Cmd) {
 	if !k.Paste {
 		switch k.String() {
 		case "ctrl+c":
+			d.prepared.Release()
 			m.compose = composeState{}
 			return m, tea.Quit
 		case "esc":
@@ -173,6 +244,7 @@ func (m screen) composeKey(k tea.KeyMsg) (screen, tea.Cmd) {
 				return m, nil
 			}
 			m.request++
+			d.prepared.Release()
 			m.compose = composeState{}
 			m.target = choice{}
 			m.mode, m.title, m.body, m.page = "", "Overview", "Choose a view.", 0
@@ -208,6 +280,10 @@ func (m screen) composeKey(k tea.KeyMsg) (screen, tea.Cmd) {
 			d.format = "html"
 		case "4":
 			d.format = "url"
+		case "5":
+			d.format = "file-ref"
+		case "6":
+			d.format = "png"
 		default:
 			return m, nil
 		}
@@ -217,6 +293,23 @@ func (m screen) composeKey(k tea.KeyMsg) (screen, tea.Cmd) {
 		if !k.Paste {
 			switch k.String() {
 			case "ctrl+r":
+				if d.format == "png" {
+					if len(d.text) == 0 || len(d.text) > 4096 || strings.ContainsAny(d.text, "\r\n") {
+						d.notice = "Enter one local PNG path."
+						return m, nil
+					}
+					path := d.text
+					m.request++
+					id := m.request
+					d.phase = "preparing"
+					return m, func() tea.Msg {
+						p, e := client.PrepareClipboardPNG(path)
+						if e != nil {
+							return composeReply{id: id, phase: "preparing", notice: "Could not prepare a regular PNG (up to 8 MiB)."}
+						}
+						return composeReply{id: id, phase: "preparing", prepared: p}
+					}
+				}
 				if _, e := composeMeta(*d); e != nil {
 					d.notice = e.Error()
 				} else {
@@ -252,6 +345,8 @@ func (m screen) composeKey(k tea.KeyMsg) (screen, tea.Cmd) {
 		d.text += s
 	case "review":
 		if k.String() == "n" || k.String() == "enter" {
+			d.prepared.Release()
+			d.prepared = nil
 			d.phase = "edit"
 			return m, nil
 		}
@@ -282,8 +377,18 @@ func (m screen) composeView() string {
 		line("2 Clipboard text offer")
 		line("3 Clipboard HTML source offer")
 		line("4 Clipboard URL offer")
+		line("5 Clipboard file reference (metadata only)")
+		line("6 Clipboard PNG from local file")
 	case "edit":
-		line(d.format + ": type or paste literal content")
+		if d.format == "png" {
+			line("Enter the path of a local regular PNG file.")
+			line("Ctrl+R reads a bounded copy for review.")
+		} else if d.format == "file-ref" {
+			line("Basename, then Enter, then advertised size in bytes.")
+			line("Metadata only; do not enter a file path.")
+		} else {
+			line(d.format + ": type or paste literal content")
+		}
 		r := []rune(d.text)
 		if len(r) > 80 {
 			r = r[len(r)-80:]
@@ -302,6 +407,8 @@ func (m screen) composeView() string {
 			}
 			line("y Submit   n/Edit (default No)")
 		}
+	case "preparing":
+		line("Reading and validating selected local PNG…")
 	case "working":
 		line("Submitting once…")
 		line("Please wait.")

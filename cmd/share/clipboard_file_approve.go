@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strconv"
 	"time"
@@ -38,11 +37,11 @@ func clipApproveFileRequest(ctx context.Context, state string, machine, interact
 	if err != nil {
 		return errors.New("choose a matching local file")
 	}
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || filepath.Base(path) != notice.FileRef.Name || info.Size() != notice.FileRef.SizeBytes || info.Size() > 512<<20 {
+	info, err := client.PrepareClipboardRequestFile(ctx, *notice, path)
+	if err != nil {
 		return errors.New("choose a matching regular file no larger than 512 MiB")
 	}
-	if _, err = fmt.Fprintf(out, "Send %s (%d bytes) to %s? [y/N] ", strconv.QuoteToASCII(path), info.Size(), strconv.QuoteToASCII(notice.Peer)); err != nil {
+	if _, err = fmt.Fprintf(out, "Send %s (%d bytes) to %s?\nSHA256: %s\n[y/N] ", strconv.QuoteToASCII(path), info.Size(), strconv.QuoteToASCII(notice.Peer), info.Digest()); err != nil {
 		return err
 	}
 	line, err := bufio.NewReader(io.LimitReader(in, 16)).ReadString('\n')

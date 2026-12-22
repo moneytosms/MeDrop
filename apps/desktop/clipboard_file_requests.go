@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -86,30 +87,62 @@ func (a *App) approvalNotice(ctx context.Context, id string) (DesktopClipboardFi
 	return DesktopClipboardFileNotice{}, errors.New("file request is no longer available")
 }
 
-type selectedFileStream struct {
-	file *os.File
-	info os.FileInfo
-	left int64
-}
-
-func (r *selectedFileStream) Read(p []byte) (int, error) {
-	if r.left == 0 {
-		return 0, io.EOF
-	}
-	n, err := r.file.Read(p[:min(int64(len(p)), r.left)])
-	r.left -= int64(n)
-	if r.left == 0 {
-		v, e := r.file.Stat()
-		if e != nil || !sameSelectedFile(r.info, v) {
-			return 0, errors.New("selected file changed during transfer")
-		}
-	}
-	return n, err
-}
-
+// File identities returned by f.Stat are handle-backed on Windows. Path
+// Lstat information may lazily resolve the current path when SameFile is
+// called, so never use it as the reviewed identity across a native dialog.
 func sameSelectedFile(before, after os.FileInfo) bool {
-	return before != nil && after != nil && after.Mode().IsRegular() &&
+	return before != nil && after != nil && before.Mode().IsRegular() && after.Mode().IsRegular() &&
 		os.SameFile(before, after) && before.Size() == after.Size() && before.ModTime().Equal(after.ModTime())
+}
+
+func openedSelection(path string) (*os.File, os.FileInfo, error) {
+	fail := errors.New("choose an unchanged regular local file")
+	pathInfo, err := os.Lstat(path)
+	if err != nil || !pathInfo.Mode().IsRegular() {
+		return nil, nil, fail
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, nil, fail
+	}
+	actual, err := f.Stat()
+	pathInfo, pathErr := os.Lstat(path)
+	if err != nil || pathErr != nil || !pathInfo.Mode().IsRegular() || !actual.Mode().IsRegular() ||
+		actual.Size() != pathInfo.Size() || !actual.ModTime().Equal(pathInfo.ModTime()) {
+		f.Close()
+		return nil, nil, fail
+	}
+	return f, actual, nil
+}
+
+type selectionReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (r selectionReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.r.Read(p)
+}
+
+// Copy exactly the reviewed length, verify the final descriptor identity,
+// and hash the actual bytes. A snapshot destination is optional; no selected
+// content is written to temporary storage before the user confirms.
+func hashSelection(ctx context.Context, f *os.File, info os.FileInfo, dst io.Writer) ([32]byte, error) {
+	var digest [32]byte
+	hash := sha256.New()
+	if dst == nil {
+		dst = io.Discard
+	}
+	n, err := io.Copy(io.MultiWriter(hash, dst), io.LimitReader(selectionReader{ctx, f}, info.Size()+1))
+	after, statErr := f.Stat()
+	if err != nil || statErr != nil || n != info.Size() || !sameSelectedFile(info, after) || ctx.Err() != nil {
+		return digest, errors.New("selected file changed; choose it again")
+	}
+	copy(digest[:], hash.Sum(nil))
+	return digest, nil
 }
 
 // The native picker, not the WebView or remote peer, supplies the path.
@@ -137,9 +170,20 @@ func (a *App) approveClipboardFileRequest(ctx context.Context, id string, choose
 	if !filepath.IsAbs(path) || filepath.Base(path) != notice.FileRef.Name {
 		return empty, errors.New("choose a matching local file")
 	}
-	before, err := os.Lstat(path)
-	if err != nil || !before.Mode().IsRegular() || before.Size() != notice.FileRef.Size {
+	reqCtx, cancel := context.WithDeadline(ctx, notice.Expires)
+	defer cancel()
+	f, before, err := openedSelection(path)
+	if err != nil {
 		return empty, errors.New("choose a matching regular local file")
+	}
+	if before.Size() != notice.FileRef.Size {
+		f.Close()
+		return empty, errors.New("choose a matching regular local file")
+	}
+	reviewed, err := hashSelection(reqCtx, f, before, nil)
+	f.Close()
+	if err != nil {
+		return empty, err
 	}
 	yes, err := confirm(notice)
 	if err != nil {
@@ -152,25 +196,42 @@ func (a *App) approveClipboardFileRequest(ctx context.Context, id string, choose
 	if err != nil || currentNotice != notice {
 		return empty, errors.New("file request changed; reload before trying again")
 	}
-	current, err := os.Lstat(path)
-	if err != nil || !sameSelectedFile(before, current) {
-		return empty, errors.New("selected file changed; choose it again")
-	}
-	f, err := os.Open(path)
+	f, actual, err := openedSelection(path)
 	if err != nil {
-		return empty, errors.New("could not open the selected file")
+		return empty, errors.New("selected file changed; choose it again")
 	}
 	defer f.Close()
-	actual, err := f.Stat()
-	if err != nil || !sameSelectedFile(before, actual) {
+	if !sameSelectedFile(before, actual) {
 		return empty, errors.New("selected file changed; choose it again")
+	}
+	// Snapshot into a private temporary file after approval. Only verified
+	// bytes go to the daemon, even if the original changes during streaming.
+	// os.CreateTemp uses 0600 on Unix; cleanup on every normal return.
+	snapshot, err := os.CreateTemp("", "device-share-approved-*")
+	if err != nil {
+		return empty, errors.New("could not prepare the approved file")
+	}
+	defer os.Remove(snapshot.Name())
+	defer snapshot.Close()
+	digest, err := hashSelection(reqCtx, f, actual, snapshot)
+	if err != nil || digest != reviewed {
+		return empty, errors.New("selected file changed; choose it again")
+	}
+	current, currentInfo, err := openedSelection(path)
+	if err != nil {
+		return empty, errors.New("selected file changed; choose it again")
+	}
+	current.Close()
+	if !sameSelectedFile(before, currentInfo) {
+		return empty, errors.New("selected file changed; choose it again")
+	}
+	if _, err := snapshot.Seek(0, io.SeekStart); err != nil {
+		return empty, errors.New("could not prepare the approved file")
 	}
 	var body io.Reader = http.NoBody
 	if actual.Size() != 0 {
-		body = &selectedFileStream{f, actual, actual.Size()}
+		body = io.LimitReader(snapshot, actual.Size())
 	}
-	reqCtx, cancel := context.WithDeadline(ctx, currentNotice.Expires)
-	defer cancel()
 	transfer, err := a.uploadApprovedFile(reqCtx, id, body, actual.Size())
 	if err != nil {
 		return empty, err

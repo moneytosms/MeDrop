@@ -49,8 +49,10 @@ type screen struct {
 	clipboardPull      clipboardPullState
 	clipboardPending   clipboardPendingState
 	compose            composeState
+	pairCard           pairCardDraft
 	fileApproval       fileApproval
 	fileDismiss        fileDismissState
+	incomingReview     incomingReviewState
 	historySetting     clipboardHistorySettingState
 	historyDelete      historyDeleteState
 	retention          retentionState
@@ -193,6 +195,8 @@ func (m screen) submit(route string, p any) (screen, tea.Cmd) {
 func (m screen) Init() tea.Cmd { return nil }
 func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch x := msg.(type) {
+	case incomingReviewReply:
+		return m.onIncomingReview(x), nil
 	case fileDismissReply:
 		return m.onFileDismiss(x), nil
 	case fileApprovalReply:
@@ -230,6 +234,8 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case syncPauseReply:
 		return m.onSyncPause(x), nil
+	case pairCardResult:
+		return m.onPairCard(x), nil
 	case composeReply:
 		return m.onCompose(x), nil
 	case clipboardPendingMessage:
@@ -245,11 +251,17 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.WindowSizeMsg:
+		if m.width != x.Width || m.height != x.Height {
+			m.incomingReview.page = 0
+		}
 		if d := m.syncDraft.applyCreate; d != nil && (m.width != x.Width || m.height != x.Height) {
 			m.syncDraft.createPage = 0
 		}
 		if m.width != x.Width || m.height != x.Height {
 			m.syncDraft.batch.page = 0
+			if m.mode == fileApprovalMode {
+				m.fileApproval.page = 0
+			}
 		}
 		m.width, m.height = x.Width, x.Height
 		if m.mode == syncDraftMode && len(m.syncDraft.previewLines) > 0 {
@@ -318,6 +330,12 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.KeyMsg:
+		if m.mode == pairCardMode {
+			return m.pairCardKey(x)
+		}
+		if m.mode == incomingReviewMode {
+			return m.incomingReviewKey(x)
+		}
 		if m.mode == composeMode {
 			return m.composeKey(x)
 		}
@@ -506,8 +524,14 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.target = choice{}
 				return m.openCompose()
 			}
+		case "K":
+			if !x.Paste && !x.Alt {
+				return m.openPairCard()
+			}
 		case "P":
-			return m.beginTrust(trustName)
+			if !x.Paste && !x.Alt {
+				return m.beginTrust(trustName)
+			}
 		case "T":
 			return m.beginTrust(trustList)
 		case "f":
@@ -586,6 +610,10 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.selectFrom("queue")
 		case "s":
 			return m.load("status")
+		case "N":
+			if !x.Paste && !x.Alt {
+				return m.openIncomingReview()
+			}
 		case "n":
 			return m.loadNetworks()
 		case "S":
@@ -673,6 +701,12 @@ func (m screen) fit(s string) string {
 }
 
 func (m screen) View() string {
+	if m.mode == pairCardMode {
+		return m.pairCardView()
+	}
+	if m.mode == incomingReviewMode {
+		return m.incomingReviewView()
+	}
 	if m.mode == composeMode {
 		return m.composeView()
 	}
@@ -872,7 +906,9 @@ func (m screen) View() string {
 	line("L Receive a clipboard offer  F File requests")
 	line("O Check a pending clipboard offer")
 	line("M Send text / clipboard")
+	line("K Inspect pairing card")
 	line("J Recent transfers")
+	line("N Native incoming requests")
 	line("j/k Scroll  x Quit")
 	return w.String()
 }
