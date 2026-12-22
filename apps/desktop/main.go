@@ -69,7 +69,7 @@ func main() {
 	if err := wails.Run(&options.App{
 		Title: "Device Share", Width: width, Height: height, MinWidth: 620, MinHeight: 490,
 		AssetServer: &assetserver.Options{Assets: assets},
-		OnStartup:   app.startup, Bind: []interface{}{app},
+		OnStartup:   app.startup, OnShutdown: func(_ context.Context) { app.stopNativeQR() }, Bind: []interface{}{app},
 		DragAndDrop: &options.DragAndDrop{EnableFileDrop: true, DisableWebViewDrop: true},
 	}); err != nil {
 		log.Fatal(err)

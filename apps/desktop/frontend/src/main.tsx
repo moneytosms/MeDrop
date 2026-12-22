@@ -3,6 +3,7 @@ import {createRoot} from 'react-dom/client';
 import './style.css';
 import {ClipboardPNGReviewPanel,type PNGReviewAPI} from './clipboard-png-review';
 import {PairCamera} from './pair-camera';
+import {NativePairCamera} from './native-pair-camera';
 import {IncomingApprovalPanel,type IncomingAPI} from './incoming-approval';
 import {PairOffer, type PairingOffer} from './pair-offer';
 import {PrivatePair, type PrivatePairAPI} from './private-pair';
@@ -536,6 +537,14 @@ function App(){
  },[]);
  const [camera,setCamera]=useState(false);
  const [privateCamera,setPrivateCamera]=useState(false);
+ const [nativeAvailable,setNativeAvailable]=useState(false);
+ const [nativeCamera,setNativeCamera]=useState(false);
+ const [privateNativeCamera,setPrivateNativeCamera]=useState(false);
+ useEffect(()=>{
+  let active=true;
+  void window.go?.main.App?.NativePairingCameraAvailable?.().then(available=>{if(active)setNativeAvailable(available)}).catch(()=>{});
+  return ()=>{active=false};
+ },[]);
  const [preview,setPreview]=useState<{path:string,text:string}>();
  const [name,setName]=useState('');const [addr,setAddr]=useState('');const [pin,setPin]=useState('');
  const [card,setCard]=useState('');const [verified,setVerified]=useState(false);
@@ -667,7 +676,7 @@ function App(){
     setCard(raw);setName(v.name);setAddr(v.address);setPin(v.fingerprint);setVerified(false);
     setAnnouncement('Card preview loaded. No trust has been granted.');
   });};
- useEffect(()=>{if(connectionError){setCamera(false);setPrivateCamera(false);setVerified(false);}},[connectionError]);
+ useEffect(()=>{if(connectionError||busy){setCamera(false);setPrivateCamera(false);setVerified(false);}},[connectionError,busy]);
  const visiblePeers=peers.filter(p=>p.name.toLowerCase().includes(filter.trim().toLowerCase()));
  const displayed=(panel==='inbox'?data?.inbox:data?.queue)??[];
  const send=()=>act(async()=>{
@@ -685,7 +694,7 @@ function App(){
    <section className="devices" aria-labelledby="devices">
     <div className="section-title"><div><small className="eyebrow">01 · DESTINATION</small><h2 id="devices">Choose a device</h2></div><button onClick={()=>{setShowPair(x=>!x);setCamera(false);setPrivateCamera(false);setVerified(false)}} disabled={busy} aria-expanded={showPair}>{showPair?'Close pairing':'＋ Pair'}</button></div>
     {showPair&&<PairOffer getAPI={bridge} disabled={busy||!!connectionError} />}
-    {showPair&&<PrivatePair getAPI={bridge} disabled={busy||!!connectionError} localPin={data?.status.fingerprint||''} cameraOpen={privateCamera} onCameraChange={open=>{setPrivateCamera(open);if(open){setCamera(false);setVerified(false);}}} onReview={p=>{
+    {showPair&&<PrivatePair getAPI={bridge} disabled={busy||!!connectionError} localPin={data?.status.fingerprint||''} cameraOpen={privateCamera} nativeAvailable={nativeAvailable} nativeCamera={privateNativeCamera} onCameraChange={(open,native=false)=>{setPrivateCamera(open);setPrivateNativeCamera(native);if(open){setCamera(false);setVerified(false);}}} onReview={p=>{
       setName(p.name);setAddr(p.address);setPin(p.fingerprint);setCard('');setCamera(false);setVerified(false);
     }}/>}
     {showPair&&<form onSubmit={e=>{e.preventDefault();if(!verified||camera||privateCamera)return;void act(async()=>{await bridge().Pair(name.trim(),addr.trim(),pin.trim());setShowPair(false);setSelected(name.trim());setSelectedPin(pin.trim().toLowerCase());setName('');setAddr('');setPin('');setCard('');setVerified(false);setAnnouncement('Peer saved. Pair back on the other device.');})}}>
@@ -698,9 +707,10 @@ function App(){
      <button type="button" disabled={!card.trim()||busy||!!connectionError} onClick={()=>previewCard()}>Preview pairing card</button>
 
      <button type="button" disabled={!camera&&(busy||!!connectionError)} onClick={()=>{
-       setCamera(!camera);setPrivateCamera(false);setVerified(false);
+       setCamera(!camera);setNativeCamera(false);setPrivateCamera(false);setVerified(false);
      }}>{camera?'Close camera':'Scan pairing QR with camera'}</button>
-     {camera&&!connectionError&&<PairCamera onCard={raw=>previewCard(undefined,raw)} />}
+     {nativeAvailable&&!camera&&<button type="button" disabled={busy||!!connectionError} onClick={()=>{setCamera(true);setNativeCamera(true);setPrivateCamera(false);setVerified(false)}}>Scan pairing QR with native camera</button>}
+     {camera&&!connectionError&&(nativeCamera?<NativePairCamera getAPI={bridge} onCard={raw=>previewCard(undefined,raw)}/>:<PairCamera onCard={raw=>previewCard(undefined,raw)} />)}
 
      <label>Device name<input value={name} onChange={e=>{setName(e.target.value);setVerified(false)}} required /></label>
      <label>Address and port<input value={addr} placeholder="192.168.1.20:42000" onChange={e=>{setAddr(e.target.value);setVerified(false)}} spellCheck={false} required /></label>
