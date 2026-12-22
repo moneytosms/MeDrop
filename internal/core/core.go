@@ -17,11 +17,14 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
+
+	"deviceshare/internal/clipboard"
 )
 
 type Permissions struct {
@@ -85,6 +88,7 @@ type FileResult struct {
 	StoredAs string `json:"stored_as,omitempty"`
 }
 type Item struct {
+	Dismissed   bool      `json:"dismissed,omitempty"` // Preserve completed-transfer receipts after hiding the inbox row.
 	TransferKey string    `json:"transfer_key"`
 	Digest      string    `json:"digest"`
 	Name        string    `json:"name"`
@@ -109,6 +113,8 @@ type daemon struct {
 	clipboardOffer          *clipboardOffer
 	clipboardFileRequest    *clipboardFileRequest
 	clipboardAutoGeneration uint64
+	clipboardSourceTicket   clipboardSourceTicket
+	clipboardSourceGate     clipboard.AutoGate
 	stdinMu                 sync.Mutex
 	outgoingSyncMu          sync.Mutex
 	syncCreateLocalMu       sync.Mutex
@@ -131,7 +137,10 @@ type daemon struct {
 	root                    *os.Root
 	active                  map[string]struct{}
 	jobCancels              map[string]context.CancelFunc
-	outbound                *transferProgress // One worker; belongs to the current job.
+	outbound                map[string]*transferProgress // Local progress by exact active job ID.
+
+	incomingApprovalGeneration uint64
+	incomingApprovals          map[string]incomingNotice
 }
 
 func fingerprint(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
@@ -223,7 +232,7 @@ func Run(ctx context.Context, dir, listen, name string) error {
 		return fmt.Errorf("state locked: %w", e)
 	}
 	defer unlock()
-	d := &daemon{dir: dir, inbound: make(chan struct{}, 4), active: make(map[string]struct{}), jobCancels: make(map[string]context.CancelFunc)}
+	d := &daemon{dir: dir, inbound: make(chan struct{}, 4), active: make(map[string]struct{}), jobCancels: make(map[string]context.CancelFunc), outbound: make(map[string]*transferProgress)}
 	store, e := openStore(dir)
 	if e != nil {
 		return e
@@ -457,6 +466,10 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		d.controlClipboardPending(w, r)
 		return
 	}
+	if r.URL.Path == clipboardSourcePath {
+		d.controlClipboardSource(w, r)
+		return
+	}
 	if r.URL.Path == clipboardAutoPath {
 		d.controlClipboardAuto(w, r)
 		return
@@ -505,6 +518,10 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		d.controlPeerBook(w, r)
 		return
 	}
+	if r.URL.Path == "/v1/incoming" || r.URL.Path == "/v1/incoming/decision" {
+		d.controlIncoming(w, r)
+		return
+	}
 	if r.URL.Path == "/v1/config" {
 		d.controlConfig(w, r)
 		return
@@ -525,14 +542,27 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 	case "GET /v1/inbox":
 		d.mu.Lock()
 		defer d.mu.Unlock()
-		emit(w, append([]Item{}, d.data.Inbox...))
+		items := []Item{}
+		for _, item := range d.data.Inbox {
+			if !item.Dismissed {
+				items = append(items, item)
+			}
+		}
+		emit(w, items)
+	case "POST /v1/inbox/dismiss":
+		d.controlInboxDismiss(w, r)
 	case "GET /v1/queue":
 		d.mu.Lock()
 		rows := make([]queueEntry, 0, len(d.data.Queue))
 		now := time.Now()
 		for _, job := range d.data.Queue {
+			// Completion mutates the live file outcomes. The response is
+			// encoded after releasing d.mu, so snapshot its mutable slices.
+			job.Files = slices.Clone(job.Files)
+			job.Paths = slices.Clone(job.Paths)
+			job.Results = slices.Clone(job.Results)
 			row := queueEntry{Job: job}
-			if p := d.outbound; job.Status == "sending" && p != nil && p.id == job.ID {
+			if p := d.outbound[job.ID]; job.Status == "sending" && p != nil {
 				snapshot := p.snapshot(now)
 				row.Progress = &snapshot
 			}
@@ -642,6 +672,9 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 			return
 		}
 		d.invalidateClipboardAutoLocked(oldClipboard)
+		if r.URL.Path == "/v1/revoke" || !exists || !sameIncomingPermissions(old.Permissions, p.Permissions) {
+			d.invalidateIncomingApprovalsLocked()
+		}
 		d.clipboardFileRequestLocked(time.Now()) // Never revive a ticket after revocation or permission loss.
 		if r.URL.Path == "/v1/revoke" && exists {
 			if d.clipboardOffer != nil && d.clipboardOffer.pin == old.Fingerprint {
@@ -923,6 +956,18 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 	}
 }
 func (d *daemon) work(ctx context.Context) {
+	// Join the fixed auxiliary worker before Run closes the store or root.
+	var workers sync.WaitGroup
+	workers.Add(1)
+	go func() {
+		defer workers.Done()
+		d.workLane(ctx, true)
+	}()
+	d.workLane(ctx, false)
+	workers.Wait()
+}
+
+func (d *daemon) workLane(ctx context.Context, smallOnly bool) {
 	t := time.NewTicker(500 * time.Millisecond)
 	defer t.Stop()
 	for {
@@ -932,34 +977,28 @@ func (d *daemon) work(ctx context.Context) {
 		case <-t.C:
 		}
 		d.mu.Lock()
+		if ctx.Err() != nil {
+			d.mu.Unlock()
+			return
+		}
 		now := time.Now()
 		d.expireJobsLocked(now)
-		idx := -1
-		var j Job
-		var p Peer
-		var runCtx context.Context
-		var finish context.CancelFunc
-		var progress *transferProgress
-		for i, v := range d.data.Queue {
-			if v.Status == "queued" && !v.elapsed(now) && !now.Before(v.Next) {
-				idx = i
-				j = v
-				p = d.data.Peers[v.Peer]
-				if p.Fingerprint != v.TargetFingerprint {
-					p = Peer{}
-				}
-				d.data.Queue[i].Status = "sending"
-				runCtx, finish = context.WithCancel(ctx)
-				d.jobCancels[v.ID] = finish
-				progress = newTransferProgress(j)
-				d.outbound = progress
-				break
-			}
-		}
-		d.mu.Unlock()
+		idx := d.nextQueueJobLocked(now, smallOnly)
 		if idx < 0 {
+			d.mu.Unlock()
 			continue
 		}
+		j := d.data.Queue[idx]
+		p := d.data.Peers[j.Peer]
+		if p.Fingerprint != j.TargetFingerprint {
+			p = Peer{}
+		}
+		d.data.Queue[idx].Status = "sending"
+		runCtx, finish := context.WithCancel(ctx)
+		d.jobCancels[j.ID] = finish
+		progress := newTransferProgress(j)
+		d.outbound[j.ID] = progress
+		d.mu.Unlock()
 		e := errors.New("peer revoked")
 		success := ""
 		var outcomes []FileResult
@@ -985,7 +1024,7 @@ func (d *daemon) work(ctx context.Context) {
 		finish()
 		d.mu.Lock()
 		delete(d.jobCancels, j.ID)
-		d.outbound = nil
+		delete(d.outbound, j.ID)
 		for idx = 0; idx < len(d.data.Queue) && d.data.Queue[idx].ID != j.ID; idx++ {
 		}
 		if idx >= len(d.data.Queue) {
@@ -993,7 +1032,7 @@ func (d *daemon) work(ctx context.Context) {
 			continue
 		}
 		v := &d.data.Queue[idx]
-		if v.Status == "cancelled" || v.Status == "paused" {
+		if v.Status != "sending" {
 			d.mu.Unlock()
 			continue
 		}
@@ -1158,6 +1197,9 @@ func sendFile(ctx context.Context, c *http.Client, p Peer, j Job, i int, x File,
 		return sendResult{}, e
 	}
 	head.Body.Close()
+	if head.StatusCode == http.StatusTooEarly {
+		return sendResult{}, errors.New("waiting for recipient approval")
+	}
 	if head.StatusCode != 200 {
 		return sendResult{}, fmt.Errorf("receiver status %d", head.StatusCode)
 	}

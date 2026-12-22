@@ -104,6 +104,7 @@ func (d *daemon) controlAcceptClipboardPending(w http.ResponseWriter, r *http.Re
 		emit(w, unknown)
 		return
 	}
+	d.clipboardSourceGate.ObserveRemote(time.Now(), reply.Text)
 	w.Header().Set("Content-Type", "application/json")
 	if _, err := w.Write(response.Bytes()); err == nil {
 		_ = controller.Flush()

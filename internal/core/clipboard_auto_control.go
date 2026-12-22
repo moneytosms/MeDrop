@@ -19,13 +19,14 @@ func validClipboardAutoPin(pin string) bool {
 }
 
 type clipboardAutoStatus struct {
-	Enabled       bool   `json:"auto_sync"`
-	Paused        bool   `json:"paused"`
-	Peer          string `json:"peer,omitempty"`
-	Fingerprint   string `json:"fingerprint,omitempty"`
-	Eligible      bool   `json:"target_eligible"`
-	Runtime       string `json:"runtime"`
-	RuntimeReason string `json:"runtime_reason,omitempty"`
+	Enabled        bool   `json:"auto_sync"`
+	Paused         bool   `json:"paused"`
+	Peer           string `json:"peer,omitempty"`
+	Fingerprint    string `json:"fingerprint,omitempty"`
+	Eligible       bool   `json:"target_eligible"`
+	Runtime        string `json:"runtime"`
+	RuntimeReason  string `json:"runtime_reason,omitempty"`
+	ExplicitSource bool   `json:"explicit_text_source"`
 }
 
 // Caller holds d.mu. Discovery is never an eligibility source.
@@ -99,7 +100,7 @@ func (d *daemon) controlClipboardAuto(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	d.invalidateClipboardAutoLocked(prior)
-	emit(w, clipboardAutoStatus{Enabled: next.AutoSync, Paused: next.Paused, Peer: next.AutoTargetPeer, Fingerprint: next.AutoTargetFingerprint, Eligible: d.clipboardAutoEligible(next.AutoTargetPeer, next.AutoTargetFingerprint), Runtime: "not_implemented", RuntimeReason: "source_provenance_unavailable"})
+	emit(w, clipboardAutoStatus{Enabled: next.AutoSync, Paused: next.Paused, Peer: next.AutoTargetPeer, Fingerprint: next.AutoTargetFingerprint, Eligible: d.clipboardAutoEligible(next.AutoTargetPeer, next.AutoTargetFingerprint), Runtime: "not_implemented", RuntimeReason: "source_provenance_unavailable", ExplicitSource: true})
 }
 
 // Parse one object containing unique action and optional target fields. Duplicate

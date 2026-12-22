@@ -96,4 +96,33 @@ func TestOfferClipboardPNGRequiresNativeApprovalAndVerifiesReceipt(t *testing.T)
 	}); err == nil || called.Load() != 2 {
 		t.Fatal("accepted a source changed during confirmation")
 	}
+	for _, replace := range []bool{false, true} {
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := a.offerClipboardPNG(t.Context(), "lab", pin, choose, func(string, int64) (bool, error) {
+			before, err := os.Stat(path)
+			if err != nil {
+				return false, err
+			}
+			if replace {
+				if err := os.Rename(path, path+".old"); err != nil {
+					return false, err
+				}
+			}
+			// Same valid PNG and mtime for replacement; mutate a same-length
+			// byte for the in-place case.
+			changed := append([]byte(nil), data...)
+			if !replace {
+				changed[len(changed)-1] ^= 1
+			}
+			if err := os.WriteFile(path, changed, 0600); err != nil {
+				return false, err
+			}
+			return true, os.Chtimes(path, before.ModTime(), before.ModTime())
+		}); err == nil || called.Load() != 2 {
+			t.Fatal("same-size restored-mtime source change reached the daemon")
+		}
+	}
+
 }

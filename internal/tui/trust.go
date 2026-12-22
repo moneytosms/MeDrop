@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -84,6 +85,9 @@ func (m screen) trustKey(k tea.KeyMsg) (screen, tea.Cmd) {
 		return m, nil
 	}
 	t := &m.trust
+	if k.Alt || (k.Paste && t.phase != trustName && t.phase != trustAddress && t.phase != trustPin) {
+		return m, nil
+	}
 	switch t.phase {
 	case trustName, trustAddress, trustPin:
 		field := t.phase - trustName
@@ -121,7 +125,7 @@ func (m screen) trustKey(k tea.KeyMsg) (screen, tea.Cmd) {
 			t.phase++
 		}
 	case trustConfirmPair:
-		if k.String() == "y" {
+		if k.String() == "y" && m.trustReviewFits() {
 			return m.submit("peers", map[string]any{"name": t.values[0], "address": t.values[1], "fingerprint": t.values[2], "permissions": receivePermissions{}, "require_new": true})
 		}
 	case trustList:
@@ -158,10 +162,13 @@ func (m screen) trustKey(k tea.KeyMsg) (screen, tea.Cmd) {
 		case "c":
 			t.review.Clipboard = !t.review.Clipboard
 		case "enter":
+			if !m.trustReviewFits() {
+				return m, nil
+			}
 			return m.submit("peers", map[string]any{"name": t.working.Name, "fingerprint": t.working.Fingerprint, "permissions": t.review, "require_existing": true})
 		}
 	case trustConfirmRevoke:
-		if k.String() == "y" {
+		if k.String() == "y" && m.trustReviewFits() {
 			return m.submit("revoke", map[string]any{"name": t.working.Name, "fingerprint": t.working.Fingerprint, "require_existing": true})
 		}
 	}
@@ -177,7 +184,7 @@ func (m screen) trustView() string {
 		i := t.phase - trustName
 		fmt.Fprintf(&w, "%s: %q\n%s\nEnter continues.\n", []string{"Local alias", "Peer address (host:port)", "Independently verified SHA-256 fingerprint"}[i], t.values[i], t.err)
 	case trustConfirmPair:
-		fmt.Fprintf(&w, "Pair %q at %q?\nFingerprint: %s\nCompare the entire fingerprint directly with the other device.\nReceiving starts disabled. Press y only after verification.\n", t.values[0], t.values[1], t.values[2])
+		m.renderTrustReview(&w)
 	case trustList:
 		for i, p := range t.peers {
 			if i < m.page/14*14 || i >= m.page/14*14+14 {
@@ -194,10 +201,55 @@ func (m screen) trustView() string {
 		}
 		w.WriteString("Enter edits receiving permissions · r reviews revocation\n")
 	case trustPermissions:
-		fmt.Fprintf(&w, "Receiving from %q\nFingerprint: %q\n\n[f] Files: %t   [t] Text/URLs: %t   [c] Clipboard: %t\nEnter saves. This does not change the other device's permissions.\n", t.working.Name, t.working.Fingerprint, t.review.Files, t.review.Text, t.review.Clipboard)
+		m.renderTrustReview(&w)
 	case trustConfirmRevoke:
-		fmt.Fprintf(&w, "Revoke %q?\nFingerprint: %q\nPress y to remove trust.\n", t.working.Name, t.working.Fingerprint)
+		m.renderTrustReview(&w)
 	}
 	w.WriteString("Esc cancels/back\n")
 	return w.String()
+}
+
+func (m screen) trustReviewRows() ([]string, bool) {
+	width, height := m.width, m.height
+	if width < 42 || height < 10 {
+		return nil, false
+	}
+	t := m.trust
+	pin := t.working.Fingerprint
+	values := []string{}
+	switch t.phase {
+	case trustConfirmPair:
+		pin = t.values[2]
+		values = []string{"Pair " + strconv.QuoteToASCII(t.values[0]) + " at " + strconv.QuoteToASCII(t.values[1]) + "?", "Fingerprint: " + pin, "Compare the entire fingerprint directly with the other device.", "Receiving starts disabled.", "Press y only after verification."}
+	case trustPermissions:
+		values = []string{"Receiving from " + strconv.QuoteToASCII(t.working.Name), "Fingerprint: " + pin, fmt.Sprintf("[f] Files: %t", t.review.Files), fmt.Sprintf("[t] Text/URLs: %t", t.review.Text), fmt.Sprintf("[c] Clipboard: %t", t.review.Clipboard), "Enter saves. This does not change the other device's permissions."}
+	case trustConfirmRevoke:
+		values = []string{"Revoke " + strconv.QuoteToASCII(t.working.Name) + "?", "Fingerprint: " + pin, "Press y to remove trust."}
+	default:
+		return nil, false
+	}
+	raw, err := hex.DecodeString(pin)
+	if err != nil || len(raw) != 32 {
+		return nil, false
+	}
+	rows := []string{}
+	for _, row := range values {
+		for len(row) > width-2 {
+			rows = append(rows, row[:width-2])
+			row = row[width-2:]
+		}
+		rows = append(rows, row)
+	}
+	return rows, len(rows)+5 <= height
+}
+func (m screen) trustReviewFits() bool { _, ok := m.trustReviewRows(); return ok }
+func (m screen) renderTrustReview(w *strings.Builder) {
+	rows, ok := m.trustReviewRows()
+	if !ok {
+		fmt.Fprintln(w, "Enlarge terminal to review the full identity.")
+		return
+	}
+	for _, row := range rows {
+		fmt.Fprintln(w, row)
+	}
 }

@@ -14,7 +14,7 @@ import (
 )
 
 func TestDesktopFileApprovalNeedsExplicitCurrentLocalSelection(t *testing.T) {
-	for _, scenario := range []string{"approve", "decline", "picker canceled", "wrong name", "change notice", "change file", "wrong response"} {
+	for _, scenario := range []string{"approve", "decline", "picker canceled", "wrong name", "change notice", "change file", "replace same size", "rewrite same size", "replace identical bytes", "wrong response"} {
 		t.Run(scenario, func(t *testing.T) {
 			const id = "DCDEFGHIJKLMNOPQRSTUVWXYZP"
 			const name = "sample.txt"
@@ -73,7 +73,29 @@ func TestDesktopFileApprovalNeedsExplicitCurrentLocalSelection(t *testing.T) {
 				if v.Peer != "paired" || v.FileRef.Name != name || v.FileRef.Size != int64(len(data)) {
 					t.Error("native confirmation did not receive the exact notice")
 				}
-				if scenario == "change file" {
+				switch scenario {
+				case "replace same size", "replace identical bytes", "rewrite same size":
+					before, e := os.Stat(path)
+					if e != nil {
+						t.Fatal(e)
+					}
+					changed := strings.Repeat("X", len(data))
+					if scenario == "replace identical bytes" {
+						changed = data
+					}
+					if scenario != "rewrite same size" {
+						// Preserve old inode/handle to reliably prevent identity reuse.
+						if e := os.Rename(path, path+".old"); e != nil {
+							t.Fatal(e)
+						}
+					}
+					if e := os.WriteFile(path, []byte(changed), 0600); e != nil {
+						t.Fatal(e)
+					}
+					if e := os.Chtimes(path, before.ModTime(), before.ModTime()); e != nil {
+						t.Fatal(e)
+					}
+				case "change file":
 					if e := os.WriteFile(path, []byte("changed"), 0600); e != nil {
 						t.Error(e)
 					}
