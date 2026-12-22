@@ -108,3 +108,95 @@ func TestStrictBatchObjectRejectsNullDuplicateAndUnexpectedFields(t *testing.T) 
 		}
 	}
 }
+
+func TestPreparedBatchDismissAndApplyExcludeEachOther(t *testing.T) {
+	for _, winner := range []string{"dismiss", "apply", "older-daemon"} {
+		t.Run(winner, func(t *testing.T) {
+			token := strings.Repeat("c", 64)
+			payload := []byte("reviewed")
+			digest := sha256.Sum256(payload)
+			items := []ReviewedCreateBatchItem{{Name: "one", Size: int64(len(payload)), Digest: hex.EncodeToString(digest[:])}, {Name: "two", Size: int64(len(payload)), Digest: hex.EncodeToString(digest[:])}}
+			entered, release := make(chan struct{}), make(chan struct{})
+			var mu sync.Mutex
+			var requests []string
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				requests = append(requests, r.Method)
+				count := len(requests)
+				mu.Unlock()
+				if r.Header.Get("Authorization") != "Bearer local" || len(r.Header.Values("X-Sync-Create-Token")) != 1 || r.Header.Get("X-Sync-Create-Token") != token || r.URL.RawQuery != "" {
+					t.Error("invalid authenticated request")
+				}
+				if count == 1 {
+					close(entered)
+					<-release
+				}
+				if r.Method == http.MethodDelete {
+					if r.URL.Path != "/v1/sync/prepare-create-batch" || r.ContentLength != 0 || len(r.TransferEncoding) != 0 || r.Header.Get("Content-Type") != "" || len(r.Header.Values("X-Sync-Create-Index")) != 0 {
+						t.Error("invalid dismissal framing")
+					}
+					if winner == "older-daemon" {
+						w.WriteHeader(http.StatusMethodNotAllowed)
+					} else {
+						w.WriteHeader(http.StatusNoContent)
+					}
+				} else if r.Method == http.MethodPut {
+					if r.URL.Path != "/v1/sync/apply-create-batch" {
+						t.Error("unexpected apply route")
+					}
+					w.WriteHeader(http.StatusCreated)
+					_, _ = io.WriteString(w, `{"created":true}`)
+				} else {
+					t.Error("unexpected request")
+					w.WriteHeader(400)
+				}
+			}))
+			defer s.Close()
+			state := t.TempDir()
+			for name, value := range map[string]string{"control.addr": strings.TrimPrefix(s.URL, "http://"), "control.token": "local"} {
+				if err := os.WriteFile(filepath.Join(state, name), []byte(value), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			p := &PreparedCreateBatch{state: state, token: token, selection: items, expires: time.Now().Add(time.Minute)}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				if winner == "apply" {
+					result, err := p.Apply(t.Context(), [][]byte{payload, payload})
+					if err != nil || result.Confirmed != 2 {
+						t.Error("apply failed")
+					}
+				} else {
+					p.Dismiss(t.Context())
+				}
+			}()
+			select {
+			case <-entered:
+			case <-time.After(5 * time.Second):
+				close(release)
+				t.Fatal("no request")
+			}
+			if winner == "apply" {
+				p.Dismiss(t.Context())
+			} else if _, err := p.Apply(t.Context(), [][]byte{payload, payload}); err == nil {
+				t.Error("dismissed review applied")
+			}
+			close(release)
+			<-done
+			p.Dismiss(t.Context())
+			if _, err := p.Apply(t.Context(), [][]byte{payload, payload}); err == nil {
+				t.Error("repeat apply accepted")
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			want := []string{http.MethodDelete}
+			if winner == "apply" {
+				want = []string{http.MethodPut, http.MethodPut}
+			}
+			if !reflect.DeepEqual(requests, want) {
+				t.Fatalf("requests %v; want %v", requests, want)
+			}
+		})
+	}
+}

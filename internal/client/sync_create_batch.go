@@ -170,6 +170,20 @@ type CreateBatchResult struct {
 	Uncertain bool
 }
 
+// Dismiss forgets an idle prepared review once and asks the local daemon to
+// release the exact reservation best effort. No remote release is promised;
+// older/unreachable peers expire normally. It never interrupts Apply.
+func (p *PreparedCreateBatch) Dismiss(ctx context.Context) {
+	if p == nil || !p.used.CompareAndSwap(false, true) || !time.Now().Before(p.expires) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	headers := make(http.Header)
+	headers.Set("X-Sync-Create-Token", p.token)
+	_, _, _, _ = callWithReplyHeaders(ctx, p.state, http.MethodDelete, "sync/prepare-create-batch", nil, 0, headers)
+}
+
 // Apply consumes a prepared review once. Snapshots must remain immutable until
 // it returns. No failed or unconfirmed request is replayed or followed by any
 // later item.

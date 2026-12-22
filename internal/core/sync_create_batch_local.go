@@ -203,6 +203,17 @@ func (s *localCreateBatches) take(token string, index int, size int64, now time.
 	return p, true
 }
 
+func (s *localCreateBatches) cancelIdle(token string) *localCreateBatchTicket {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.plans[token]
+	if p == nil || p.inFlight {
+		return nil
+	}
+	delete(s.plans, token)
+	return p
+}
+
 func (s *localCreateBatches) abort(token string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -246,8 +257,12 @@ func (d *daemon) controlReviewedCreateBatch(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if r.URL.Path == localPrepareCreateBatch {
+		if r.Method == http.MethodDelete {
+			d.controlCancelCreateBatch(w, r)
+			return
+		}
 		if r.Method != http.MethodPost {
-			w.Header().Set("Allow", http.MethodPost)
+			w.Header().Set("Allow", "POST, DELETE")
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
@@ -260,6 +275,34 @@ func (d *daemon) controlReviewedCreateBatch(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	d.controlApplyCreateBatch(w, r)
+}
+
+// The local receipt acknowledges dismissal of the request, not delivery of
+// a peer cancellation. An unreachable or older peer expires the plan normally.
+func (d *daemon) controlCancelCreateBatch(w http.ResponseWriter, r *http.Request) {
+	token, ok := cancelSyncBatchToken(r)
+	if !ok {
+		http.Error(w, "invalid review dismissal", http.StatusBadRequest)
+		return
+	}
+	p := d.localCreateBatches.cancelIdle(token)
+	if p != nil && time.Now().Before(p.expires) {
+		peer, paired := d.pairedLocalBatch(p.selection)
+		if paired && peer.Address == p.address {
+			ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodDelete, peerURL(p.address, localPeerPrepareBatch), nil)
+			if err == nil {
+				req.Header.Set(syncCreateTokenHeader, p.peerToken)
+				client, transport := d.clipboardPeerClient(p.selection.Pin)
+				defer transport.CloseIdleConnections()
+				if res, err := client.Do(req); err == nil {
+					_ = res.Body.Close()
+				}
+			}
+		}
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (d *daemon) controlPrepareCreateBatch(w http.ResponseWriter, r *http.Request) {

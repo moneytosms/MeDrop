@@ -41,6 +41,15 @@ func (o *PendingClipboardOffer) PeerLabel() string {
 	return strconv.QuoteToASCII(o.attempt.peer)
 }
 
+// PeerFingerprint is the exact verified pin used to make this checked handle.
+// It is intended only for an explicit identity review, never as an offer token.
+func (o *PendingClipboardOffer) PeerFingerprint() string {
+	if o == nil || o.attempt == nil {
+		return ""
+	}
+	return o.attempt.pin
+}
+
 // CheckClipboardPending performs a metadata-only check. A nil result means
 // unknown (including old/unreachable daemons), not proof there is no offer.
 func CheckClipboardPending(ctx context.Context, state, peer string) *PendingClipboardOffer {

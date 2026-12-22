@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,14 +13,26 @@ import (
 	"time"
 
 	"deviceshare/internal/client"
+	tea "github.com/charmbracelet/bubbletea"
 )
 
 type checkedClipboardOffer interface {
 	PeerLabel() string
+	PeerFingerprint() string
 	Decline(context.Context) bool
 	AcceptText(context.Context) (string, bool)
 }
 type checkClipboardOffer func(context.Context, string, string) checkedClipboardOffer
+type confirmCheckedClipboardCopy func(context.Context, io.Reader, io.Writer, string, string) bool
+
+func confirmReviewedClipboardCopy(ctx context.Context, in io.Reader, out io.Writer, label, pin string) bool {
+	// The existing pager renders the complete identity before allowing y,
+	// rejects pasted key events, and treats Enter/Esc/n as cancellation.
+	prompt := fmt.Sprintf("Paired peer: %s\nFingerprint: %s\n\nAccept only the checked text offer.\nReplace the local clipboard with literal text.\nNo content is printed.", strconv.QuoteToASCII(label), pin)
+	final, err := tea.NewProgram(syncCreateConfirmation{prompt: prompt, action: "copy checked text"}, tea.WithContext(ctx), tea.WithInput(in), tea.WithOutput(out)).Run()
+	answer, ok := final.(syncCreateConfirmation)
+	return err == nil && ok && answer.yes && ctx.Err() == nil
+}
 
 func checkReceiveClipboardOffer(ctx context.Context, state, peer string) checkedClipboardOffer {
 	offer := client.CheckClipboardPending(ctx, state, peer)
@@ -29,8 +42,9 @@ func checkReceiveClipboardOffer(ctx context.Context, state, peer string) checked
 	return offer
 }
 
-func runReceivePending(ctx context.Context, state string, machine, interactive bool, args []string, in io.Reader, out io.Writer, check checkClipboardOffer) error {
-	if len(args) != 2 || args[1] == "" || strings.HasPrefix(args[1], "-") {
+func runReceivePending(ctx context.Context, state string, machine, interactive bool, args []string, in io.Reader, out io.Writer, check checkClipboardOffer, preflight func() (receiveClipboardWriter, error), confirmCopy confirmCheckedClipboardCopy) error {
+	copyText := len(args) == 3 && args[0] == "accept-pending" && args[2] == "--copy"
+	if (len(args) != 2 && !copyText) || args[1] == "" || strings.HasPrefix(args[1], "-") {
 		return errors.New(receiveUsage)
 	}
 	action := args[0]
@@ -80,6 +94,32 @@ func runReceivePending(ctx context.Context, state string, machine, interactive b
 	label, err := strconv.Unquote(offer.PeerLabel())
 	if err != nil || label == "" {
 		return errors.New("could not verify the checked peer label")
+	}
+	if copyText {
+		pin := offer.PeerFingerprint()
+		if len(pin) != 64 || strings.ToLower(pin) != pin {
+			return errors.New("could not verify the checked peer fingerprint")
+		}
+		if _, err := hex.DecodeString(pin); err != nil {
+			return errors.New("could not verify the checked peer fingerprint")
+		}
+		if confirmCopy == nil || !confirmCopy(ctx, in, out, label, pin) || ctx.Err() != nil {
+			_, err := fmt.Fprintln(out, "Canceled.", cancelled)
+			return err
+		}
+		switch client.CopyCheckedClipboard(ctx, offer, preflight) {
+		case client.CheckedCopyUnavailable:
+			return errors.New("clipboard writer unavailable; the checked offer was not accepted")
+		case client.CheckedCopyCanceled:
+			return errors.New("copy did not start; the checked offer was not accepted")
+		case client.CheckedCopyWritten:
+			_, err := fmt.Fprintln(out, "Clipboard writer accepted the checked text.")
+			return err
+		case client.CheckedCopyWriteUnconfirmed:
+			return errors.New("clipboard write was not confirmed; the one-time offer was already accepted, so check the clipboard or ask for a new offer")
+		default:
+			return errors.New("could not confirm accept; the checked offer may have been consumed")
+		}
 	}
 	if _, err := fmt.Fprintf(out, prompt, strconv.QuoteToASCII(label)); err != nil {
 		return err

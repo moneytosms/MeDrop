@@ -75,7 +75,7 @@ func run(ctx context.Context, args []string) error {
 		if len(a) >= 2 && (a[1] == "pending" || a[1] == "decline" || a[1] == "accept-pending") {
 			return runReceivePending(ctx, *state, *machine,
 				term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd()), a[1:],
-				os.Stdin, os.Stdout, checkReceiveClipboardOffer)
+				os.Stdin, os.Stdout, checkReceiveClipboardOffer, preflightReceiveClipboardWriter, confirmReviewedClipboardCopy)
 		}
 		if len(a) == 4 && a[1] == "accept" && a[3] == "--copy" {
 			return copyReceivedText(ctx, *state, *machine, a[2], os.Stdout, preflightReceiveClipboardWriter)

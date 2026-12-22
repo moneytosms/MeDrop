@@ -57,7 +57,11 @@ func (m screen) clipboardPolicyResumeFits() bool {
 
 func (m screen) clipboardPolicyResumeView() string {
 	if !m.clipboardPolicyResumeFits() {
-		return m.fit("Enlarge terminal to review the target.") + "\n" + m.fit("n Cancel   Esc Back") + "\n"
+		prompt := m.fit("Enlarge terminal to review the target.") + "\n"
+		if m.height == 1 {
+			return prompt
+		}
+		return prompt + m.fit("n Cancel   Esc Back") + "\n"
 	}
 	return strings.Join(m.clipboardPolicyResumeRows(), "\n") + "\n"
 }

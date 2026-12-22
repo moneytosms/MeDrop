@@ -37,6 +37,7 @@ type clipboardPolicyViewState struct {
 	status       *clipboardPolicyStatus
 	notice       string
 	busy         bool
+	offset       int
 	resume       *clipboardPolicyResumeDraft
 	resumeCancel context.CancelFunc
 }
@@ -185,9 +186,34 @@ func (m screen) clipboardPolicyKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	if key.Paste {
+		return m, nil
+	}
+	switch key.String() {
+	case "j", "down", "k", "up", "pgdown", "pgup":
+		rows := m.clipboardPolicyRows()
+		size := m.clipboardPolicyPageSize(len(rows))
+		last := max(0, len(rows)-size)
+		pos := min(m.clipboardPolicy.offset, last)
+		switch key.String() {
+		case "j", "down":
+			pos++
+		case "k", "up":
+			pos--
+		case "pgdown":
+			pos += size
+		case "pgup":
+			pos -= size
+		}
+		m.clipboardPolicy.offset = max(0, min(last, pos))
+		return m, nil
+	}
+	if !m.clipboardPolicyControlsFit() {
+		return m, nil
+	}
 	switch key.String() {
 	case "u":
-		if !key.Paste && reviewableClipboardResume(m.clipboardPolicy.status) {
+		if reviewableClipboardResume(m.clipboardPolicy.status) {
 			s := m.clipboardPolicy.status
 			m.clipboardPolicy.resume = &clipboardPolicyResumeDraft{s.Peer, s.Fingerprint, s.Runtime}
 		}
@@ -202,13 +228,20 @@ func (m screen) clipboardPolicyKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m screen) clipboardPolicyView() string {
-	if m.clipboardPolicy.resume != nil {
-		return m.clipboardPolicyResumeView()
+func (m screen) clipboardPolicyRows() []string {
+	var rows []string
+	width := m.width
+	if width <= 0 {
+		width = 80
 	}
-	var b strings.Builder
-	line := func(s string) { fmt.Fprintln(&b, m.fit(s)) }
-	line(clipboardPolicyMode)
+	// The only remote data is QuoteToASCII escaped. All rows are ASCII.
+	line := func(s string) {
+		for len(s) > width {
+			rows = append(rows, s[:width])
+			s = s[width:]
+		}
+		rows = append(rows, s)
+	}
 	if m.clipboardPolicy.busy {
 		if m.clipboardPolicy.resumeCancel != nil {
 			line("Saving reviewed clipboard preference...")
@@ -247,11 +280,6 @@ func (m screen) clipboardPolicyView() string {
 		for _, row := range s.config.savedFormats() {
 			line(row)
 		}
-		if *s.Enabled && !*s.Paused {
-			line("p Pause")
-		} else if reviewableClipboardResume(s) {
-			line("u Review saved resume")
-		}
 	}
 	line("Manual offers (with a compatible peer/client):")
 	line("Text or literal HTML: " + clipboardPolicyBytes(clipboard.MaxTextBytes) + " max")
@@ -264,6 +292,63 @@ func (m screen) clipboardPolicyView() string {
 		line("Auto text policy cap: " + clipboardPolicyBytes(min(status.config.payloadLimit, clipboard.MaxTextBytes)) + " (not watcher status)")
 	} else {
 		line("Local size setting unavailable.")
+	}
+	return rows
+}
+
+func (m screen) clipboardPolicyControlsFit() bool {
+	return (m.width <= 0 || m.width >= 24) && (m.height <= 0 || m.height >= 5)
+}
+
+func (m screen) clipboardPolicyAction() string {
+	s := m.clipboardPolicy.status
+	if s != nil && *s.Enabled && !*s.Paused && !m.clipboardPolicy.busy {
+		return "p Pause"
+	}
+	if !m.clipboardPolicy.busy && reviewableClipboardResume(s) {
+		return "u Review saved resume"
+	}
+	return ""
+}
+
+func (m screen) clipboardPolicyPageSize(total int) int {
+	if m.height <= 0 {
+		return total
+	}
+	reserved := 3 // title + scroll hint + refresh/back
+	if m.clipboardPolicyAction() != "" {
+		reserved++
+	}
+	return min(total, max(0, m.height-reserved))
+}
+
+func (m screen) clipboardPolicyView() string {
+	if m.clipboardPolicy.resume != nil {
+		return m.clipboardPolicyResumeView()
+	}
+	var b strings.Builder
+	line := func(s string) { fmt.Fprintln(&b, m.fit(s)) }
+	line(clipboardPolicyMode)
+	if !m.clipboardPolicyControlsFit() {
+		if m.height <= 0 || m.height >= 2 {
+			line("Enlarge terminal")
+		}
+		if m.height <= 0 || m.height >= 3 {
+			line("esc Back")
+		}
+		return b.String()
+	}
+	rows := m.clipboardPolicyRows()
+	size := m.clipboardPolicyPageSize(len(rows))
+	start := min(m.clipboardPolicy.offset, max(0, len(rows)-size))
+	for _, r := range rows[start : start+size] {
+		line(r)
+	}
+	if action := m.clipboardPolicyAction(); action != "" {
+		line(action)
+	}
+	if size < len(rows) {
+		line("j/k Scroll  PgUp/PgDn")
 	}
 	line("r Refresh  esc Back")
 	return b.String()

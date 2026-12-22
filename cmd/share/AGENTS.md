@@ -85,3 +85,10 @@ writer on stdin only. It never opens URLs or displays clipboard contents.
 Without `--copy`, receiving never writes the system clipboard. A failed
 copy can still have consumed the one-time offer; ask for a new offer rather
 than silently pulling again.
+
+For a checked-generation clipboard write, use `share receive accept-pending
+PEER --copy` and explicitly confirm the displayed full fingerprint. In the
+terminal UI, choose the checked offer, then Review Copy text and confirm.
+Both require the same local Wayland writer; unavailable writer preflight
+does not accept the offer. They never display the payload or fall back to
+a different offer. An unconfirmed receipt is not proof the offer remains.

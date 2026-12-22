@@ -1,7 +1,9 @@
 package tui
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -123,5 +125,93 @@ func TestTerminalClipboardAcceptPendingReviewAndLiteralPreview(t *testing.T) {
 	step(step(key("y", false))())
 	if !strings.Contains(m.View(), "Acceptance was not confirmed") || strings.Contains(m.View(), "p Reveal") {
 		t.Fatal(m.View())
+	}
+
+	for _, tc := range []struct {
+		name                                        string
+		unavailable, stale, writerFail, closeBefore bool
+		accept, write                               int32
+		expected                                    string
+	}{
+		{"copy-success", false, false, false, false, 1, 1, "Clipboard writer accepted checked text."},
+		{"copy-unavailable", true, false, false, false, 0, 0, "No offer was pulled."},
+		{"copy-stale", false, true, false, false, 1, 0, "Acceptance was not confirmed."},
+		{"copy-write-failure", false, false, true, false, 1, 1, "The checked offer was consumed."},
+		{"copy-canceled-before-command", false, false, false, true, 0, 0, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bad.Store(tc.stale)
+			reset()
+			x := m.(screen)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			x.clipboardPending.ctx, x.clipboardPending.cancel = ctx, cancel
+			before := accepts.Load()
+			preflights := 0
+			var writes int32
+			x.clipboardWriterPreflight = func() (client.ClipboardTextWriter, error) {
+				preflights++
+				if accepts.Load() != before {
+					t.Fatal("writer check after acceptance")
+				}
+				if tc.unavailable {
+					return nil, errors.New(payload)
+				}
+				return func(c context.Context, text string) error {
+					writes++
+					if _, ok := c.Deadline(); !ok || text != payload || accepts.Load() != before+1 {
+						t.Fatal("incorrect confirmed copy")
+					}
+					if tc.writerFail {
+						return errors.New(payload)
+					}
+					return nil
+				}, nil
+			}
+			m = x
+			if step(key("c", true)) != nil || m.(screen).clipboardPending.phase != "review" {
+				t.Fatal("pasted c opened approval")
+			}
+			if step(key("c", false)) != nil || m.(screen).clipboardPending.phase != "copy-review" || !strings.Contains(m.View(), "Replaces the local OS clipboard.") || preflights != 0 {
+				t.Fatal("missing explicit copy review")
+			}
+			step(key("n", false))
+			if m.(screen).clipboardPending.phase != "review" {
+				t.Fatal("No did not return to review")
+			}
+			step(key("c", false))
+			step(tea.WindowSizeMsg{Width: 35, Height: 8})
+			if step(key("y", false)) != nil {
+				t.Fatal("tiny copy approval accepted")
+			}
+			step(tea.WindowSizeMsg{Width: 42, Height: 20})
+			rows, fits := m.(screen).clipboardPendingIdentity()
+			if !fits || !strings.Contains(strings.Join(rows, ""), pin) {
+				t.Fatal("incomplete reviewed pin")
+			}
+			if step(key("y", true)) != nil {
+				t.Fatal("pasted y accepted")
+			}
+			cmd := step(key("y", false))
+			if cmd == nil || step(key("y", false)) != nil || preflights != 0 || accepts.Load() != before {
+				t.Fatal("expected exactly one deferred attempt")
+			}
+			if tc.closeBefore {
+				step(tea.KeyMsg{Type: tea.KeyEsc})
+			}
+			step(cmd())
+			if accepts.Load() != before+tc.accept || writes != tc.write {
+				t.Fatal("copy had wrong effect or retried")
+			}
+			if tc.closeBefore {
+				if preflights != 0 || m.(screen).mode == clipboardPendingMode {
+					t.Fatal("canceled command reopened or accessed writer")
+				}
+			} else {
+				if preflights != 1 || !strings.Contains(m.View(), tc.expected) || strings.Contains(m.View(), "<b>") || strings.Contains(m.View(), "p Reveal") || strings.Contains(m.View(), generation) {
+					t.Fatalf("unexpected copy result: %q", m.View())
+				}
+			}
+		})
 	}
 }
