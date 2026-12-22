@@ -29,9 +29,10 @@ async function run() {
       AbortSignal.timeout(3000).addEventListener('abort', () => reject(Error('browser connection timed out')));
     });
     let id = 0;
-    for (; Date.now() < until; await sleep(100)) {
-      const sequence = ++id;
-      const result = await new Promise((resolve, reject) => {
+    let copiedDraft = false;
+    const rpc = (method, params) => {
+      const sequence=++id;
+      return new Promise((resolve,reject)=>{
         const timeout = setTimeout(() => reject(Error('browser test poll timed out')), 3000);
         const onResult = ({data}) => {
           const packet = JSON.parse(data);
@@ -39,13 +40,26 @@ async function run() {
           clearTimeout(timeout);
           ws.removeEventListener('message', onResult);
           if (packet.error) reject(Error(packet.error.message));
-          else resolve(packet.result.result.value);
+          else resolve(packet.result);
         };
         ws.addEventListener('message', onResult);
-        ws.send(JSON.stringify({id: sequence, method: 'Runtime.evaluate',
-          params: {expression: 'document.body?.dataset.qa ?? ""', returnByValue: true}}));
+        ws.send(JSON.stringify({id:sequence,method,params}));
       });
+    };
+    for (; Date.now() < until; await sleep(100)) {
+      const result=(await rpc('Runtime.evaluate',{expression:'document.body?.dataset.qa ?? ""',returnByValue:true})).result.value;
       if (!result) continue;
+      if (result==='copy-draft') {
+        if(!copiedDraft){
+          copiedDraft=true;
+          // Chromium is an isolated test profile, and the page prevents the
+          // default clipboard write. This generates a trusted copy event.
+          const key={modifiers:2,key:'c',code:'KeyC',windowsVirtualKeyCode:67,nativeVirtualKeyCode:67};
+          await rpc('Input.dispatchKeyEvent',{...key,type:'rawKeyDown',commands:['Copy']});
+          await rpc('Input.dispatchKeyEvent',{...key,type:'keyUp'});
+        }
+        continue;
+      }
       console.log('data-qa=' + JSON.stringify(result));
       if (result === 'pass') return;
       throw Error(result);
