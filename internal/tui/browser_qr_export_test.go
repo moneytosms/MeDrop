@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -52,7 +53,7 @@ func TestBrowserQRExportExplicitActiveCapabilityNoOverwriteAndStop(t *testing.T)
 		step(key(path, true))
 		step(enter)
 		v := strings.ReplaceAll(m.View(), "\n", "")
-		if !strings.Contains(v, path) || !strings.Contains(v, "not by another phone or computer") || strings.Contains(v, link) {
+		if !strings.Contains(v, strconv.QuoteToASCII(path)) || !strings.Contains(v, "not by another phone or computer") || strings.Contains(v, link) {
 			t.Fatal("QR review absent or capability displayed", v)
 		}
 		if step(key("y", true)) != nil {
