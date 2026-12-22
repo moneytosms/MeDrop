@@ -109,3 +109,19 @@ Close the scanner when finished; it also stops on a scan, when the pairing
 panel closes, or after one minute. If the WebView cannot access a camera,
 import a PNG or paste the card. Camera permissions and behavior still need
 verification in native Wails builds on macOS, Windows and Linux.
+
+If the embedded WebView cannot decode a PNG, use **Choose pairing QR PNG
+(native picker)** or the corresponding private-pairing button. A native
+chooser selects one local image, Go checks its type, size and dimensions and
+decodes it into bounded pixels, and the existing local QR decoder interprets
+the pixels. This requires no browser image decoder, daemon connection to a
+remote peer, camera access, additional process or network service. Canceling
+the picker never opens a peer connection. A private card remains a draft
+until Connect; both paths still require manual fingerprint trust.
+
+The camera remains optional: WebView support and permissions vary, and the
+pinned Wails Linux frontend does not expose a media-specific permission
+hook. No global camera-permission grant is added by Device Share; when
+camera access fails, use the native PNG picker or paste the printed card
+text. Installed picker and camera behavior must still be checked on each
+target OS.

@@ -48,6 +48,7 @@ type screen struct {
 	clipboardPolicy    clipboardPolicyViewState
 	clipboardPull      clipboardPullState
 	clipboardPending   clipboardPendingState
+	compose            composeState
 	fileApproval       fileApproval
 	fileDismiss        fileDismissState
 	historySetting     clipboardHistorySettingState
@@ -229,6 +230,8 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case syncPauseReply:
 		return m.onSyncPause(x), nil
+	case composeReply:
+		return m.onCompose(x), nil
 	case clipboardPendingMessage:
 		return m.onClipboardPending(x), nil
 	case clipboardPullReply:
@@ -315,6 +318,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.KeyMsg:
+		if m.mode == composeMode {
+			return m.composeKey(x)
+		}
 		if m.mode == fileDismissMode {
 			return m.fileDismissKey(x)
 		}
@@ -373,6 +379,10 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case "esc", "x", "p":
 				m.target = choice{}
 				return m.selectFrom("devices")
+			case "M":
+				if !x.Paste && !x.Alt {
+					return m.openCompose()
+				}
 			case "f":
 				var err error
 				m.dir, err = os.Getwd()
@@ -491,6 +501,11 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		switch x.String() {
+		case "M":
+			if !x.Paste && !x.Alt {
+				m.target = choice{}
+				return m.openCompose()
+			}
 		case "P":
 			return m.beginTrust(trustName)
 		case "T":
@@ -658,6 +673,9 @@ func (m screen) fit(s string) string {
 }
 
 func (m screen) View() string {
+	if m.mode == composeMode {
+		return m.composeView()
+	}
 	if m.mode == fileDismissMode {
 		return m.fileDismissView()
 	}
@@ -718,6 +736,7 @@ func (m screen) View() string {
 		}
 		line("")
 		line("f  Send a file or folder")
+		line("M  Send text / clipboard")
 		line("i  Inbox (all devices)")
 		line("T  Receive permissions")
 		line("esc  Back to devices")
@@ -852,6 +871,7 @@ func (m screen) View() string {
 	line("H Clipboard history  C Clipboard policy")
 	line("L Receive a clipboard offer  F File requests")
 	line("O Check a pending clipboard offer")
+	line("M Send text / clipboard")
 	line("J Recent transfers")
 	line("j/k Scroll  x Quit")
 	return w.String()

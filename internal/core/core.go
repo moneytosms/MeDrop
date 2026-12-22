@@ -72,13 +72,14 @@ type Job struct {
 	Results           []FileResult `json:"results,omitempty"`
 }
 type File struct {
-	Relative string `json:"relative,omitempty"`
-	Path     string `json:"path"`
-	Name     string `json:"name"`
-	Size     int64  `json:"size"`
-	Digest   string `json:"digest"`
-	Outcome  string `json:"outcome,omitempty"`
-	StoredAs string `json:"stored_as,omitempty"`
+	ExpectedSHA256 string `json:"expected_sha256,omitempty"` // Immutable snapshot commitment, not the source mtime.
+	Relative       string `json:"relative,omitempty"`
+	Path           string `json:"path"`
+	Name           string `json:"name"`
+	Size           int64  `json:"size"`
+	Digest         string `json:"digest"`
+	Outcome        string `json:"outcome,omitempty"`
+	StoredAs       string `json:"stored_as,omitempty"`
 }
 type FileResult struct {
 	Name     string `json:"name"`
@@ -780,6 +781,8 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		emit(w, j)
 	case "POST /v1/send-stream":
 		d.receiveStdin(w, r)
+	case "POST /v1/send-snapshot":
+		d.receiveSnapshot(w, r)
 	case "POST /v1/send":
 		var req struct {
 			Job
@@ -1124,10 +1127,17 @@ func sendFile(ctx context.Context, c *http.Client, p Peer, j Job, i int, x File,
 		return sendResult{}, errors.New("source replaced")
 	}
 	h := sha256.New()
-	if _, e = io.Copy(h, contextReader{ctx: ctx, Reader: io.LimitReader(f, x.Size)}); e != nil {
+	n, e := io.Copy(h, contextReader{ctx: ctx, Reader: io.LimitReader(f, x.Size)})
+	if e != nil {
 		return sendResult{}, e
 	}
+	if n != x.Size {
+		return sendResult{}, errors.New("source truncated during verification")
+	}
 	sum := hex.EncodeToString(h.Sum(nil))
+	if x.ExpectedSHA256 != "" && sum != x.ExpectedSHA256 {
+		return sendResult{}, errors.New("snapshotted bytes changed since queueing")
+	}
 	endpoint := peerURL(p.Address, "/peer/v1/"+j.ID+"-"+strconv.Itoa(i))
 	mtimeHeader := strconv.FormatInt(info.ModTime().UnixNano(), 10)
 	modeHeader := strconv.FormatUint(uint64(info.Mode().Perm()), 8)
