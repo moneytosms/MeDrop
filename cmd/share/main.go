@@ -104,6 +104,10 @@ func run(ctx context.Context, args []string) error {
 	case "history":
 		return runClipboardHistory(ctx, *state, *machine, a[1:], os.Stdout)
 	case "config":
+		if len(a) >= 2 && a[1] == "receive-folder" {
+			return runReviewedReceiveFolder(ctx, *state, *machine,
+				term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd()), a[2:], os.Stdin, os.Stdout)
+		}
 		return runConfig(ctx, *state, *machine, a[1:], os.Stdout)
 	case "networks":
 		return networks(ctx, *state, *machine, a[1:])

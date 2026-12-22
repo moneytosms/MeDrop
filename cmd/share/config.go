@@ -15,6 +15,7 @@ import (
 )
 
 const configUsage = `usage: config show | get SECTION[.KEY] | set SECTION.KEY=VALUE... | set --peer NAME receiving_dir=PATH
+  config receive-folder PEER (--set ABSOLUTE_DIR | --clear) reviews the exact paired device before saving.
   Example: config set receiving.conflict_policy=rename receiving.preserve_times=true
   Use an empty value to reset a receiving directory. Paths must be absolute.
   clipboard.excluded_apps accepts a JSON array of app labels.
