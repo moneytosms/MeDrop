@@ -28,6 +28,7 @@ type receiveMetadata struct {
 
 type receiveSettings struct {
 	conflictPolicy      string
+	requireApproval     bool
 	preserveTimes       bool
 	preservePermissions bool
 	configuredDir       string
@@ -36,6 +37,10 @@ type receiveSettings struct {
 func (d *daemon) snapshotReceiveSettings(peerName, pin string) receiveSettings {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	return d.receiveSettingsLocked(peerName, pin)
+}
+
+func (d *daemon) receiveSettingsLocked(peerName, pin string) receiveSettings {
 	cfg := d.data.Config
 	policy := cfg.Receiving.ConflictPolicy
 	if policy == "" {
@@ -48,6 +53,7 @@ func (d *daemon) snapshotReceiveSettings(peerName, pin string) receiveSettings {
 	}
 	return receiveSettings{
 		conflictPolicy:      policy,
+		requireApproval:     cfg.Receiving.RequireApproval,
 		preserveTimes:       cfg.Receiving.PreserveTimes,
 		preservePermissions: cfg.Receiving.PreservePermissions,
 		configuredDir:       configured,
@@ -523,6 +529,7 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 	}
 	defer dst.close()
 	transferKey := fp + "-" + id
+	notice := incomingNotice{Peer: p.Name, Fingerprint: fp, TransferKey: transferKey, Name: string(name), Relative: relative, Kind: kind, Digest: hex.EncodeToString(sum), Size: total, Mtime: r.Header.Get("X-Mtime"), Mode: r.Header.Get("X-Mode"), ConflictPolicy: settings.conflictPolicy, ReceivingDirectory: settings.configuredDir, PreserveTimes: settings.preserveTimes, PreservePermissions: settings.preservePermissions}
 	d.mu.Lock()
 	for _, item := range d.data.Inbox {
 		if item.TransferKey == transferKey {
@@ -553,6 +560,11 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 	temp := filepath.Join(".partial", fp+"-"+id)
 	digestPath := temp + ".digest"
 	d.mu.Lock()
+	gate, allowed := d.incomingGateLocked(w, r, notice, settings)
+	if !allowed {
+		d.mu.Unlock()
+		return
+	}
 	if _, exists := d.active[temp]; exists {
 		d.mu.Unlock()
 		http.Error(w, "transfer already active", 409)
@@ -647,7 +659,7 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "staging unavailable", 507)
 		return
 	}
-	got, e := io.Copy(f, io.LimitReader(r.Body, total-size))
+	got, e := io.Copy(f, io.LimitReader(approvedIncomingReader{Reader: r.Body, d: d, gate: gate, notice: notice}, total-size))
 	syncErr := f.Sync()
 	c := f.Close()
 	if e != nil || syncErr != nil || c != nil || got != total-size {
@@ -669,7 +681,10 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	got = total
-
+	if !(approvedIncomingReader{d: d, gate: gate, notice: notice}).allowed() {
+		http.Error(w, "incoming authorization invalidated", 403)
+		return
+	}
 	publishTmpRel := temp
 	if dst.external {
 		if e = ensureDestParent(dst.root, dst.targetRel); e != nil {
@@ -702,7 +717,7 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	current, still := d.data.Peers[p.Name]
-	if !still || current.Fingerprint != fp || !current.allows(kind) {
+	if !still || current.Fingerprint != fp || !current.allows(kind) || !d.incomingGateStillValidLocked(gate, notice) {
 		cleanupExternal()
 		http.Error(w, "revoked", 403)
 		return
@@ -752,6 +767,7 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 			_ = d.root.Remove(temp)
 			_ = d.root.Remove(digestPath)
 		}
+		d.finishIncomingLocked(gate, notice)
 		setReceiveResult(w, outcome.result, "")
 		w.WriteHeader(200)
 		return
@@ -780,6 +796,7 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 		_ = d.root.Remove(temp)
 		_ = d.root.Remove(digestPath)
 	}
+	d.finishIncomingLocked(gate, notice)
 	setReceiveResult(w, outcome.result, outcome.storedName)
 	w.WriteHeader(201)
 }
