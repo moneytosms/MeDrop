@@ -1,0 +1,74 @@
+# Native desktop test-candidate staging (unsigned)
+
+The optional **Unsigned desktop test artifacts** Actions workflow is manually
+triggered only. It checks out the selected exact `github.sha` with read-only
+repository permission, builds a native macOS arm64 `.app` or Windows amd64
+executable, and retains a ZIP, SHA-256 sidecar and `SOURCE.json` for seven days.
+It does not create tags/releases, sign/notarize, install or launch an app, start
+a daemon, register startup or publish to package managers. It uses no keys or
+secrets. The workflow definition is not yet proof of a successful hosted native
+build; run it on an explicitly reviewed candidate revision and check each job.
+
+The exact version pins are Go 1.26.12, Node 24.23.0 (bundled npm 11.21.3), Wails
+v2.10.2 and Python 3.12 on hosted runners. Node's production install is
+`npm ci` against the existing frontend lockfile, then `npm run build` (strict
+TypeScript and Vite). The builder creates the pinned Wails CLI in a temporary
+private directory and performs its native production build with frontend and
+binding generation skipped (the app's existing typed bridge uses the runtime
+API directly). Missing Windows WebView2 reports an error instead of implicitly
+downloading a runtime on application launch. Source SHA, tree and exact native
+toolchain outputs are captured. System toolchain and SDK revisions can still
+vary; these desktop archives are not asserted byte-reproducible across hosts.
+An unsigned developer test bundle can contain compiler-required ad-hoc platform
+metadata; it is not a maintainer signature or notarization.
+
+The native output is strictly constrained to the expected Wails v2.10.2 app
+bundle layout, executable architecture and app icon/Info.plist on macOS; Windows
+and Linux use the single executable. Unexpected sibling output, cached data,
+links/reparse points and unrelated bundle members fail. The final archive
+preserves executable modes and contains only app output, desktop usage notes,
+license and security docs. It does not include the daemon/CLI or an installation
+script. Use the identical source commit for the separate [CLI packages](RC-CLI.md).
+Keep each stage's `SOURCE.json` with that stage; when constructing a combined
+RC manifest, include the expected archive and sidecar files and preserve these
+per-artifact records separately (their filenames repeat across stages).
+
+## Native local staging
+
+Use a clean, disposable worktree at the exact reviewed commit and the pinned
+Go/Node/npm versions. Select the native architecture of your machine; no desktop
+cross-build is represented as a native build. Existing `build/bin`, frontend
+`node_modules`, `dist` or `wailsjs` causes the helper to refuse rather than
+remove/overwrite it. Output must be a new directory outside the checkout.
+
+```sh
+commit=$(git rev-parse HEAD)
+python3 -B packaging/build-rc-desktop.py "$commit" linux-amd64 /tmp/rc-desktop-new
+```
+
+The helper supports native `linux-amd64`, `linux-arm64`, `darwin-amd64`,
+`darwin-arm64`, `windows-amd64` and `windows-arm64` layout contracts. Native
+macOS requires Xcode/command line tooling (the helper records `xcodebuild
+-version`); Linux requires GCC/GTK3 and WebKitGTK 4.1 development dependencies
+(the helper checks pkg-config and uses `webkit2_41`); Windows requires an
+appropriate WebView2 runtime for later execution. Prepare these prerequisites
+explicitly following [Wails v2 installation](https://v2.wails.io/docs/gettingstarted/installation/)
+and the [pinned project guide](../apps/desktop/README.md). The helper does not
+install OS prerequisites. The reviewed Wails v2 flags are documented in
+[CLI reference](https://v2.wails.io/docs/reference/cli/); the exact Node/npm
+pin is listed in [Node v24.23.0 release notes](https://nodejs.org/en/blog/release/v24.23.0).
+Hosted Linux dependency provisioning is intentionally not guessed or added
+in this workflow; local native build support still requires real proof. Other
+macOS/Windows architectures also require native machines or an explicitly
+qualified hosted runner; workflow currently targets only two combinations.
+
+A failed build can leave partial files in the private stage or generated files
+in the disposable checkout. Do not distribute failure output. Never reuse a
+production state directory for tests. After successful job completion verify
+its sidecar, extract separately, launch the matching daemon explicitly with a
+fresh test state and manually test the GUI on the intended OS. macOS extraction
+must preserve binary executable permissions, e.g. `unzip`. Actual native GUI
+launch, camera/clipboard/tray/shortcuts, installed WebView, signing, notarization,
+DMG/MSI/AppImage or appropriate clean installer and distribution acceptance
+remain separate code/evidence gates. Android APK build and validation remain
+in the existing Android workflow, not this one.
