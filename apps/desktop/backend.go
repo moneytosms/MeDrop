@@ -50,6 +50,7 @@ type App struct {
 	daemon          string
 	startMu         sync.Mutex
 	approvalMu      sync.Mutex
+	fanoutMu        sync.Mutex
 	pngReviewMu     sync.Mutex
 	pngReview       *stagedPNGReview
 	pngSaveMu       sync.Mutex
@@ -1794,9 +1795,6 @@ func (a *App) dismissInboxRecord(ctx context.Context, key, digest string, confir
 	return true, nil
 }
 
-// A reserved scan is local, short-lived, one-use and bound to the exact token.
-// Only the native-confirmed run can start the scanner; cancellation never
-// acts on a subsequent reservation.
 type nativeQRLease struct {
 	token   string
 	ctx     context.Context

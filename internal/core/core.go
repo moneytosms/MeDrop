@@ -25,6 +25,7 @@ import (
 	"unicode"
 
 	"deviceshare/internal/clipboard"
+	"deviceshare/internal/discovery"
 )
 
 type Permissions struct {
@@ -111,6 +112,7 @@ type db struct {
 	Config   DaemonConfig `json:"Config,omitempty"`
 }
 type daemon struct {
+	scopedDiscovery         *discovery.ScopedDiscovery
 	pairingOffers           pairingOffers
 	remotePairing           remotePairingControl
 	clipboardOffer          *clipboardOffer
@@ -145,6 +147,7 @@ type daemon struct {
 	outbound                map[string]*transferProgress // Local progress by exact active job ID.
 
 	incomingApprovalGeneration uint64
+	incomingPolicyRevision     string
 	incomingApprovals          map[string]incomingNotice
 }
 
@@ -221,6 +224,17 @@ func validCert(raw [][]byte) error {
 	return nil
 }
 func Run(ctx context.Context, dir, listen, name string) error {
+	return RunWithDiscovery(ctx, dir, listen, name, "")
+}
+
+// RunWithDiscovery enables a bounded explicit scoped LAN adapter for this
+// daemon invocation only. Existing API callers use Run, which never advertises.
+func RunWithDiscovery(ctx context.Context, dir, listen, name, discoveryInterface string) error {
+	if discoveryInterface != "" {
+		if err := discovery.ValidateScopedDiscovery(listen, discoveryInterface); err != nil {
+			return err
+		}
+	}
 	if dir == "" || name == "" {
 		return errors.New("state and name required")
 	}
@@ -295,6 +309,13 @@ func Run(ctx context.Context, dir, listen, name string) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	d.remotePairing.ctx = ctx
+	if discoveryInterface != "" {
+		d.scopedDiscovery, e = discovery.StartScopedDiscovery(ctx, name, pl.Addr().String(), discoveryInterface)
+		if e != nil {
+			return e
+		}
+		defer d.scopedDiscovery.Stop()
+	}
 	ts := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{d.cert}, ClientAuth: tls.RequireAnyClientCert, VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
 		if e := validCert(raw); e != nil {
 			return e
@@ -543,6 +564,10 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		d.controlPeerBook(w, r)
 		return
 	}
+	if r.URL.Path == "/v1/incoming/policy" {
+		d.controlIncomingPolicy(w, r)
+		return
+	}
 	if r.URL.Path == "/v1/incoming" || r.URL.Path == "/v1/incoming/decision" {
 		d.controlIncoming(w, r)
 		return
@@ -556,6 +581,9 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		previewPairCard(w, r)
 	case "GET /v1/status":
 		emit(w, self)
+	case "GET /v1/discovery":
+		w.Header().Set("Cache-Control", "no-store")
+		emit(w, d.scopedDiscovery.Status())
 	case "GET /v1/peers":
 		d.mu.Lock()
 		defer d.mu.Unlock()
@@ -644,8 +672,10 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		oldBook := d.data.PeerBook
 		oldFolder := d.data.Config.PerPeer[p.Name]
 		removedPinnedFolder := false
+		oldIncomingPolicy, hadIncomingPolicy := d.data.Config.IncomingPeerPolicies[p.Name]
 		if r.URL.Path == "/v1/revoke" {
 			delete(d.data.Peers, p.Name)
+			delete(d.data.Config.IncomingPeerPolicies, p.Name)
 			if exists && oldFolder.PeerFingerprint != "" {
 				delete(d.data.Config.PerPeer, p.Name)
 				removedPinnedFolder = true
@@ -681,6 +711,9 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		}
 		if e := d.save(); e != nil {
 			d.data.Config.Clipboard = oldClipboard
+			if hadIncomingPolicy {
+				d.data.Config.IncomingPeerPolicies[p.Name] = oldIncomingPolicy
+			}
 			if removedPinnedFolder {
 				d.data.Config.PerPeer[p.Name] = oldFolder
 			}

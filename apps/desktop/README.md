@@ -74,7 +74,22 @@ Permission changes preserve the saved routes, and stale actions cannot act on
 a replacement fingerprint. This workflow requires the matching daemon build.
 
 The device list prioritizes favorites and displays existing CLI-created groups
-without sending to them. Favorite edits bind to the selected fingerprint. In
+without sending to them. Favorite edits bind to the selected fingerprint.
+
+**Share one file or folder with multiple devices** independently selects two
+to eight paired identities. It opens a new native picker, then a default-No
+review of the chosen path and every selected device's full fingerprint. A
+changed identity blocks the exact set; each job uses the reviewed recipient
+guard at the daemon. Queuing is not delivery and the sequence is not atomic.
+The source remains a live local path, not an immutable snapshot. Keep it in
+place until the jobs finish. The panel exposes each confirmed job ID, an
+unconfirmed attempt and any untouched recipients; it never auto-retries a
+partial batch. This desktop panel does not send saved groups or larger sets.
+Use the matching daemon and check the transfer queue before another attempt.
+Native dialogs and multi-device transfers still require target-platform
+validation.
+
+In
 **One-time clipboard sharing**, the offer action confirms and sends only the
 current Clipboard composer text and replaces any previous offer from this device.
 Cancel targets the latest receipt created in this window, even after selecting a
@@ -126,14 +141,6 @@ camera access fails, use the native PNG picker or paste the printed card
 text. Installed picker and camera behavior must still be checked on each
 target OS.
 
-The optional `--share-selection -- /absolute/file /absolute/folder` launch
-opens a compact Quick Share draft from explicitly supplied local paths.
-It never sends on launch, does not start the daemon, and uses the normal
-fingerprint-pinned Send action after review. See [file-manager and keyboard
-handoff](integration/README.md) for user-configured Linux, Finder and Explorer
-launchers and uninstall steps. Native menu and shortcut behavior should be
-verified on each target system.
-
 On Linux, an optional **Scan pairing QR with native camera** action is
 available when a compatible distro-installed ZBar scanner exists at
 `/usr/bin/zbarcam` and a local X11/XWayland display is available. It is
@@ -154,6 +161,14 @@ A compatible local camera, scanner package and native-window behavior
 still need physical Linux verification. No scanner is necessary for
 PNG/text pairing, and the existing WebView camera path remains available
 where supported.
+
+The optional `--share-selection -- /absolute/file /absolute/folder` launch
+opens a compact Quick Share draft from explicitly supplied local paths.
+It never sends on launch, does not start the daemon, and uses the normal
+fingerprint-pinned Send action after review. See [file-manager and keyboard
+handoff](integration/README.md) for user-configured Linux, Finder and Explorer
+launchers and uninstall steps. Native menu and shortcut behavior should be
+verified on each target system.
 
 With a matching daemon, **Receiving and conflict settings** exposes the
 optional incoming approval mode. Enabling it holds permitted trusted
