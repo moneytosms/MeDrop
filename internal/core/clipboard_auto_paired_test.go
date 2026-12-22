@@ -69,7 +69,7 @@ func TestClipboardAutoSessionWithPairedPull(t *testing.T) {
 		d.invalidateClipboardAutoLocked(before)
 	}
 	const payload = "synthetic known-origin clipboard text"
-	run := func(g *clipboard.AutoGate, count int, sample func(int) string, change func(), wantReads, wantPublished int) {
+	run := func(g *clipboard.AutoGate, count int, sample func(int) string, change func(), wantProbes, wantReads, wantPublished int) {
 		t.Helper()
 		ticks := make(chan time.Time, count)
 		now := time.Now()
@@ -77,18 +77,22 @@ func TestClipboardAutoSessionWithPairedPull(t *testing.T) {
 			ticks <- now.Add(time.Duration(i) * time.Second)
 		}
 		close(ticks)
-		reads, published := 0, 0
+		probes, reads, published := 0, 0, 0
 		session := clipboard.AutoSession{Snapshot: d.clipboardAutoSnapshot, Gate: g,
-			Source: func(_ context.Context, maxBytes int) (clipboard.AutoObservation, error) {
+			Probe: func(context.Context) (clipboard.AutoObservation, error) {
+				probes++
+				return clipboard.AutoObservation{Revision: uint64(probes), OriginKnown: true, SourceApp: "test fixture"}, nil
+			},
+			Read: func(_ context.Context, observation clipboard.AutoObservation, maxBytes int) (string, error) {
 				reads++
 				if maxBytes != 1024 {
 					t.Fatalf("unexpected synthetic source cap %d", maxBytes)
 				}
-				text := sample(reads)
-				if reads == 2 && change != nil {
+				text := sample(int(observation.Revision))
+				if observation.Revision == 2 && change != nil {
 					change()
 				}
-				return clipboard.AutoObservation{Sample: clipboard.AutoSample{Text: text, SourceApp: "test fixture"}, Revision: uint64(reads), OriginKnown: true}, nil
+				return text, nil
 			},
 			Publish: func(ctx context.Context, target clipboard.AutoTarget, gen uint64, text string) error {
 				err := d.publishClipboardAuto(ctx, target, gen, text)
@@ -98,8 +102,8 @@ func TestClipboardAutoSessionWithPairedPull(t *testing.T) {
 				return err
 			},
 		}
-		if err := session.Run(t.Context(), ticks); err != nil || reads != wantReads || published != wantPublished {
-			t.Fatalf("composed session: reads=%d publications=%d err=%v", reads, published, err)
+		if err := session.Run(t.Context(), ticks); err != nil || probes != wantProbes || reads != wantReads || published != wantPublished {
+			t.Fatalf("composed session: probes=%d reads=%d publications=%d err=%v", probes, reads, published, err)
 		}
 	}
 	baseline := func(i int) string {
@@ -114,13 +118,13 @@ func TestClipboardAutoSessionWithPairedPull(t *testing.T) {
 			t.Fatalf("unexpected offer status %d", code)
 		}
 	}
-	run(&clipboard.AutoGate{}, 2, baseline, nil, 0, 0)
+	run(&clipboard.AutoGate{}, 2, baseline, nil, 0, 0, 0)
 	update(func(c *ClipboardSettings) { c.AutoSync = true })
-	run(&clipboard.AutoGate{}, 2, baseline, func() { update(func(c *ClipboardSettings) { c.Paused = true }) }, 2, 0)
+	run(&clipboard.AutoGate{}, 2, baseline, func() { update(func(c *ClipboardSettings) { c.Paused = true }) }, 2, 1, 0)
 	absent(selected)
-	run(&clipboard.AutoGate{}, 2, baseline, nil, 0, 0)
+	run(&clipboard.AutoGate{}, 2, baseline, nil, 0, 0, 0)
 	update(func(c *ClipboardSettings) { c.Paused = false })
-	run(&clipboard.AutoGate{}, 2, baseline, func() { update(func(c *ClipboardSettings) { c.AutoTargetFingerprint = strings.Repeat("a", 64) }) }, 2, 0)
+	run(&clipboard.AutoGate{}, 2, baseline, func() { update(func(c *ClipboardSettings) { c.AutoTargetFingerprint = strings.Repeat("a", 64) }) }, 2, 1, 0)
 	absent(selected)
 	update(func(c *ClipboardSettings) { c.AutoTargetFingerprint = selected.status.Fingerprint })
 	run(&clipboard.AutoGate{}, 2, baseline, func() {
@@ -135,7 +139,7 @@ func TestClipboardAutoSessionWithPairedPull(t *testing.T) {
 		d.data.Config.Clipboard.AutoTargetFingerprint = ""
 		d.data.Config.Clipboard.Paused = true
 		d.invalidateClipboardAutoLocked(before)
-	}, 2, 0)
+	}, 2, 1, 0)
 	if code, _ := pull(selected); code != http.StatusBadGateway {
 		t.Fatalf("revoked receiver unexpectedly reached peer: %d", code)
 	}
@@ -147,7 +151,7 @@ func TestClipboardAutoSessionWithPairedPull(t *testing.T) {
 		c.AutoTargetFingerprint = selected.status.Fingerprint
 		c.Paused = false
 	})
-	run(&clipboard.AutoGate{}, 3, baseline, nil, 3, 1)
+	run(&clipboard.AutoGate{}, 3, baseline, nil, 3, 2, 1)
 	absent(other)
 	code, body := pull(selected)
 	var got clipboardReply
@@ -159,7 +163,7 @@ func TestClipboardAutoSessionWithPairedPull(t *testing.T) {
 	// the test's remote observation. No system clipboard apply or capture.
 	echo := &clipboard.AutoGate{}
 	echo.ObserveRemote(time.Now(), got.Text)
-	run(echo, 2, baseline, nil, 2, 0)
+	run(echo, 2, baseline, nil, 2, 1, 0)
 	absent(selected)
 	d.mu.Lock()
 	defer d.mu.Unlock()
