@@ -2,8 +2,11 @@ package tui
 
 import (
 	"context"
+	"deviceshare/internal/clipboard"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -20,6 +23,9 @@ const clipboardPendingUnknown = "No pending offer could be confirmed."
 type clipboardPendingState struct {
 	phase, message string
 	preview        string
+	rich           clipboard.RichPendingMeta
+	destination    string
+	offset         int
 	revealed       bool
 	peers          []syncDraftPeer
 	index          int
@@ -37,6 +43,8 @@ type clipboardPendingMessage struct {
 	preview    string
 	accepted   bool
 	copyNotice string
+	rich       clipboard.RichPendingMeta
+	richOK     bool
 }
 
 func (m screen) openClipboardPending() (screen, tea.Cmd) {
@@ -87,6 +95,18 @@ func (m screen) onClipboardPending(msg clipboardPendingMessage) screen {
 		} else {
 			d.phase, d.message = "result", clipboardPendingUnknown
 		}
+	case "rich-inspecting":
+		if msg.richOK {
+			d.rich = msg.rich
+			d.destination = ""
+			d.phase = "rich-meta"
+			d.offset = 0
+		} else {
+			d.phase = "review"
+			d.message = "Exact rich metadata unavailable. No content consumed."
+		}
+	case "rich-accepting":
+		d.phase, d.message = "result", msg.copyNotice
 	case "accepting":
 		if msg.accepted {
 			d.phase, d.preview, d.revealed = "accepted", msg.preview, false
@@ -130,26 +150,35 @@ func (m screen) clipboardPendingIdentity() ([]string, bool) {
 		}
 		out = append(out, value)
 	}
-	return out, len(out)+8 <= m.height
+	extra := 8
+	if d.phase == "review" {
+		extra = 10
+		if d.message != "" {
+			extra++
+		}
+	}
+	return out, len(out)+extra <= m.height
 }
 
 func (m screen) clipboardPendingKey(k tea.KeyMsg) (screen, tea.Cmd) {
 	d := &m.clipboardPending
-	if k.Paste {
+	if k.Alt || k.Paste && d.phase != "rich-path" {
 		return m, nil
 	}
-	switch k.String() {
-	case "esc", "ctrl+c":
-		if d.cancel != nil {
-			d.cancel()
+	if !k.Paste {
+		switch k.String() {
+		case "esc", "ctrl+c":
+			if d.cancel != nil {
+				d.cancel()
+			}
+			m.request++
+			m.clipboardPending = clipboardPendingState{}
+			m.mode, m.title, m.body, m.page = "", "Overview", "Choose a view.", 0
+			if k.String() == "ctrl+c" {
+				return m, tea.Quit
+			}
+			return m, nil
 		}
-		m.request++
-		m.clipboardPending = clipboardPendingState{}
-		m.mode, m.title, m.body, m.page = "", "Overview", "Choose a view.", 0
-		if k.String() == "ctrl+c" {
-			return m, tea.Quit
-		}
-		return m, nil
 	}
 	switch d.phase {
 	case "choose":
@@ -183,6 +212,83 @@ func (m screen) clipboardPendingKey(k tea.KeyMsg) (screen, tea.Cmd) {
 				c, stop := context.WithTimeout(ctx, 8*time.Second)
 				defer stop()
 				return clipboardPendingMessage{id: id, phase: "checking", offer: client.CheckClipboardPendingPinned(c, state, p.Name, p.Pin)}
+			}
+		}
+	case "rich-meta", "rich-review":
+		rows, ok := m.pendingRichRows()
+		if !ok {
+			return m, nil
+		}
+		last := max(0, len(rows)-m.pendingRichHeight())
+		switch k.String() {
+		case "j", "down":
+			d.offset = min(last, d.offset+1)
+		case "k", "up":
+			d.offset = max(0, d.offset-1)
+		case "pgdown":
+			d.offset = min(last, d.offset+m.pendingRichHeight())
+		case "pgup":
+			d.offset = max(0, d.offset-m.pendingRichHeight())
+		case "n":
+			d.phase, d.offset = "review", 0
+		case "enter":
+			if d.phase == "rich-meta" && d.offset == last {
+				d.offset = 0
+				if d.rich.Format == "png" {
+					d.phase = "rich-path"
+				} else {
+					d.phase = "rich-review"
+				}
+			}
+		case "y":
+			if d.phase != "rich-review" || d.offset != last || d.offer == nil || k.Type != tea.KeyRunes || len(k.Runes) != 1 {
+				return m, nil
+			}
+			offer, meta, path := d.offer, d.rich, d.destination
+			d.offer, d.phase = nil, "rich-accepting"
+			m.request++
+			id, ctx := m.request, d.ctx
+			return m, func() tea.Msg {
+				c, stop := context.WithTimeout(ctx, 12*time.Second)
+				defer stop()
+				notice := "Acceptance unconfirmed. Offer may have been consumed; do not retry blindly."
+				if meta.Format == "png" {
+					e := offer.SaveRichPNG(c, meta, path)
+					if e == nil {
+						notice = "Exact checked PNG saved without overwrite."
+					} else if errors.Is(e, client.ErrCheckedRichPNGPreflight) {
+						notice = "Destination unavailable. No offer requested."
+					}
+				} else if offer.AcceptRichReference(c, meta) {
+					notice = "Exact checked reference accepted. No file transferred."
+				}
+				return clipboardPendingMessage{id: id, phase: "rich-accepting", copyNotice: notice}
+			}
+		}
+	case "rich-path":
+		switch k.Type {
+		case tea.KeyEnter:
+			if !k.Paste && d.destination != "" {
+				d.phase, d.offset = "rich-review", 0
+			}
+		case tea.KeyCtrlU:
+			if !k.Paste {
+				d.destination = ""
+			}
+		case tea.KeyBackspace:
+			if len(d.destination) > 0 && !k.Paste {
+				_, n := utf8.DecodeLastRuneInString(d.destination)
+				d.destination = d.destination[:len(d.destination)-n]
+			}
+		case tea.KeyRunes, tea.KeySpace:
+			value := string(k.Runes)
+			if k.Type == tea.KeySpace {
+				value = " "
+			}
+			if len(d.destination)+len(value) <= 4096 && utf8.ValidString(value) && !strings.ContainsAny(value, "\x00\r\n") {
+				d.destination += value
+			} else {
+				d.destination = ""
 			}
 		}
 	case "accepted":
@@ -235,6 +341,20 @@ func (m screen) clipboardPendingKey(k tea.KeyMsg) (screen, tea.Cmd) {
 			}
 		}
 	case "review":
+		if k.String() == "r" && d.offer != nil {
+			if _, fits := m.clipboardPendingIdentity(); !fits {
+				return m, nil
+			}
+			d.phase, d.message = "rich-inspecting", ""
+			m.request++
+			id, ctx, offer := m.request, d.ctx, d.offer
+			return m, func() tea.Msg {
+				c, stop := context.WithTimeout(ctx, 8*time.Second)
+				defer stop()
+				meta, ok := offer.InspectRich(c)
+				return clipboardPendingMessage{id: id, phase: "rich-inspecting", rich: meta, richOK: ok}
+			}
+		}
 		if k.Type == tea.KeyRunes && len(k.Runes) == 1 && k.Runes[0] == 'c' {
 			if _, fits := m.clipboardPendingIdentity(); fits && d.offer != nil {
 				d.phase = "copy-review"
@@ -270,11 +390,63 @@ func (m screen) clipboardPendingKey(k tea.KeyMsg) (screen, tea.Cmd) {
 	return m, nil
 }
 
+func (m screen) pendingRichRows() ([]string, bool) {
+	d := m.clipboardPending
+	if d.offer == nil || m.width < 42 || m.height < 10 {
+		return nil, false
+	}
+	values := []string{"Paired device: " + d.offer.PeerLabel(), "Fingerprint: " + d.offer.PeerFingerprint(), "Format: " + d.rich.Format, fmt.Sprintf("Encoded bytes: %d", d.rich.Size), "Digest: " + d.rich.Digest}
+	if d.rich.Format == "png" {
+		values = append(values, fmt.Sprintf("Dimensions: %d x %d", d.rich.Width, d.rich.Height))
+		if d.phase == "rich-review" {
+			values = append(values, "Save to new file: "+strconv.QuoteToASCII(d.destination), "Existing files are never replaced.")
+		}
+	} else {
+		values = append(values, "Reference: "+strconv.QuoteToASCII(d.rich.Name), fmt.Sprintf("Advertised file size: %d bytes", d.rich.SizeBytes), "Metadata only; digest is not the file-content digest. No file requested.")
+	}
+	values = append(values, "Exact checked generation only. No text fallback or OS clipboard.")
+	return pendingRichWrapRows(values, m.width), true
+}
+
 func (m screen) clipboardPendingView() string {
 	d := m.clipboardPending
 	var b strings.Builder
 	b.WriteString(m.fit(clipboardPendingMode) + "\n\n")
 	switch d.phase {
+	case "rich-inspecting":
+		b.WriteString("Checking exact rich metadata only...\n")
+	case "rich-accepting":
+		b.WriteString("Waiting for checked rich acceptance...\n")
+	case "rich-path":
+		b.WriteString(m.fit("Absolute path for a new PNG file:") + "\n" + m.fit(strconv.QuoteToASCII(d.destination)) + "\nEnter Review  Ctrl+U Clear\n")
+	case "rich-meta", "rich-review":
+		rows, ok := m.pendingRichRows()
+		if !ok {
+			b.WriteString("Enlarge terminal to review exact metadata.\n")
+			break
+		}
+		height := m.pendingRichHeight()
+		start := min(d.offset, max(0, len(rows)-height))
+		end := min(len(rows), start+height)
+		for _, r := range rows[start:end] {
+			b.WriteString(m.fit(r) + "\n")
+		}
+		if end == len(rows) {
+			if d.phase == "rich-meta" {
+				if d.rich.Format == "png" {
+					b.WriteString(m.fit("Enter Review PNG save  n Back") + "\n")
+				} else {
+					b.WriteString(m.fit("Enter Review file reference  n Back") + "\n")
+				}
+			} else {
+				b.WriteString(m.fit("y Accept exact checked offer  n Back (default No)") + "\n")
+			}
+		} else {
+			b.WriteString("Scroll through exact metadata\n")
+		}
+		if len(rows) > height {
+			b.WriteString("j/k Scroll  PgUp/PgDn Page\n")
+		}
 	case "loading":
 		b.WriteString("Reading paired devices...\n")
 	case "checking":
@@ -322,7 +494,10 @@ func (m screen) clipboardPendingView() string {
 			case "check":
 				b.WriteString("\nNo content will be read.\nEnter Check now  n Back\n")
 			case "review":
-				b.WriteString("\nPending offer confirmed for this peer.\na Review Accept text\nc Review Copy text\ny Decline only this offer  n Cancel\n")
+				if d.message != "" {
+					b.WriteString(m.fit(d.message) + "\n")
+				}
+				b.WriteString("\nPending offer confirmed for this peer.\na Review Accept text\nc Review Copy text\nr Inspect checked PNG / file reference\ny Decline only this offer  n Cancel\n")
 			case "copy-review":
 				b.WriteString("\nConsumes only the checked offer.\nReplaces the local OS clipboard.\ny Copy text   n Back\n")
 			case "accept-review":
@@ -350,3 +525,19 @@ func clipboardCopyNotice(result client.CheckedClipboardCopyResult) string {
 		return "Acceptance was not confirmed.\nThe offer may have been consumed."
 	}
 }
+
+// Rich metadata and path review use escaped ASCII, bounded rows and exact
+// digest/pin strings. No dependency on recipient fanout UI.
+func pendingRichWrapRows(values []string, width int) []string {
+	width = max(1, width-2)
+	var rows []string
+	for _, value := range values {
+		for len(value) > width {
+			rows = append(rows, value[:width])
+			value = value[width:]
+		}
+		rows = append(rows, value)
+	}
+	return rows
+}
+func (m screen) pendingRichHeight() int { return max(1, m.height-6) }
