@@ -2,6 +2,7 @@ package core
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -137,24 +138,31 @@ func TestFileNoticeRevocationDiscardsPartiallyStagedApproval(t *testing.T) {
 	in, out := io.Pipe()
 	defer in.Close()
 	defer out.Close()
-	req, err := http.NewRequest(http.MethodPost, "http://"+sender.addr+clipboardFileRequestApprovePath+"?id="+rows[0].ID, in)
+	// The body intentionally remains open across two real SQLite writes.
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+sender.addr+clipboardFileRequestApprovePath+"?id="+rows[0].ID, in)
 	if err != nil {
 		t.Fatal(err)
 	}
 	req.ContentLength = 2
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(sender.token))
 	req.Header.Set("Content-Type", "application/octet-stream")
-	done := make(chan int, 1)
+	type approvalResult struct {
+		status int
+		err    error
+	}
+	done := make(chan approvalResult, 1)
 	go func() {
-		client := http.Client{Timeout: 6 * time.Second}
+		client := http.Client{}
 		res, err := client.Do(req)
 		if err != nil {
 			_ = in.CloseWithError(err)
-			done <- 0
+			done <- approvalResult{err: err}
 			return
 		}
 		_ = res.Body.Close()
-		done <- res.StatusCode
+		done <- approvalResult{status: res.StatusCode}
 	}()
 	if _, err = out.Write([]byte("a")); err != nil {
 		t.Fatal(err)
@@ -178,10 +186,13 @@ func TestFileNoticeRevocationDiscardsPartiallyStagedApproval(t *testing.T) {
 	_ = out.Close()
 	select {
 	case got := <-done:
-		if got != 409 {
-			t.Fatalf("revoked approval committed: HTTP %d", got)
+		if got.err != nil {
+			t.Fatalf("approval request failed: %v", got.err)
 		}
-	case <-time.After(7 * time.Second):
+		if got.status != http.StatusConflict {
+			t.Fatalf("revoked approval status = %d, want %d", got.status, http.StatusConflict)
+		}
+	case <-ctx.Done():
 		t.Fatal("approval did not finish")
 	}
 	waitForSpool(0)
