@@ -17,7 +17,7 @@ import (
 )
 
 func TestClipboardFileApprovalRequiresFreshLocalSelectionAndConfirmation(t *testing.T) {
-	for _, mode := range []string{"accepted", "notice changed", "file replaced", "invalid receipt"} {
+	for _, mode := range []string{"accepted", "notice changed", "file replaced", "same size and mtime", "invalid receipt"} {
 		t.Run(mode, func(t *testing.T) {
 			const noticeID = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
 			var changed atomic.Bool
@@ -85,8 +85,18 @@ func TestClipboardFileApprovalRequiresFreshLocalSelectionAndConfirmation(t *test
 			}
 			next, _ = next.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(path), Paste: true})
 			next, cmd = next.Update(tea.KeyMsg{Type: tea.KeyEnter})
-			if cmd != nil || next.(screen).fileApproval.phase != "confirm" {
-				t.Fatal("selection must stage, but not send, a matching local file")
+			if cmd == nil || next.(screen).fileApproval.phase != "preparing" {
+				t.Fatal("selection must asynchronously stage but not send")
+			}
+			prepared := cmd()
+			cancelled, _ := next.Update(tea.KeyMsg{Type: tea.KeyEsc})
+			cancelled, _ = cancelled.Update(prepared)
+			if cancelled.(screen).mode == fileApprovalMode {
+				t.Fatal("canceled preparation reopened review")
+			}
+			next, _ = next.Update(prepared)
+			if next.(screen).fileApproval.phase != "confirm" || !strings.Contains(next.View(), "SHA256:") {
+				t.Fatal("review lacks exact file digest")
 			}
 
 			for _, k := range []tea.KeyMsg{{Type: tea.KeyEnter}, {Type: tea.KeyRunes, Runes: []rune{'y'}, Paste: true}, key('n')} {
@@ -95,7 +105,7 @@ func TestClipboardFileApprovalRequiresFreshLocalSelectionAndConfirmation(t *test
 					t.Fatal("a non-confirmation key could send")
 				}
 			}
-			cancelled, _ := next.Update(tea.KeyMsg{Type: tea.KeyEsc})
+			cancelled, _ = next.Update(tea.KeyMsg{Type: tea.KeyEsc})
 			if cancelled.(screen).mode == fileApprovalMode {
 				t.Fatal("Esc did not close the review")
 			}
@@ -113,6 +123,18 @@ func TestClipboardFileApprovalRequiresFreshLocalSelectionAndConfirmation(t *test
 				t.Fatal("queued before explicit confirmation")
 			}
 			changed.Store(true)
+			if mode == "same size and mtime" {
+				info, e := os.Stat(path)
+				if e != nil {
+					t.Fatal(e)
+				}
+				if e = os.WriteFile(path, []byte("other"), 0600); e != nil {
+					t.Fatal(e)
+				}
+				if e = os.Chtimes(path, info.ModTime(), info.ModTime()); e != nil {
+					t.Fatal(e)
+				}
+			}
 			if mode == "file replaced" {
 				if err := os.Rename(path, path+".old"); err != nil {
 					t.Fatal(err)
@@ -151,5 +173,13 @@ func TestClipboardFileApprovalRequiresFreshLocalSelectionAndConfirmation(t *test
 				t.Fatal("stale completion reopened approval")
 			}
 		})
+	}
+}
+
+func TestFileApprovalReviewResizeRestartsPage(t *testing.T) {
+	m := screen{mode: fileApprovalMode, width: 80, height: 24, fileApproval: fileApproval{phase: "confirm", page: 7}}
+	next, cmd := m.Update(tea.WindowSizeMsg{Width: 42, Height: 10})
+	if cmd != nil || next.(screen).fileApproval.page != 0 {
+		t.Fatal("resize retained unseen review page")
 	}
 }

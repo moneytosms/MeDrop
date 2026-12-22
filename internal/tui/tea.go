@@ -49,6 +49,7 @@ type screen struct {
 	clipboardPull      clipboardPullState
 	clipboardPending   clipboardPendingState
 	compose            composeState
+	pairCard           pairCardDraft
 	fileApproval       fileApproval
 	fileDismiss        fileDismissState
 	incomingReview     incomingReviewState
@@ -233,6 +234,8 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case syncPauseReply:
 		return m.onSyncPause(x), nil
+	case pairCardResult:
+		return m.onPairCard(x), nil
 	case composeReply:
 		return m.onCompose(x), nil
 	case clipboardPendingMessage:
@@ -256,6 +259,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.width != x.Width || m.height != x.Height {
 			m.syncDraft.batch.page = 0
+			if m.mode == fileApprovalMode {
+				m.fileApproval.page = 0
+			}
 		}
 		m.width, m.height = x.Width, x.Height
 		if m.mode == syncDraftMode && len(m.syncDraft.previewLines) > 0 {
@@ -324,6 +330,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.KeyMsg:
+		if m.mode == pairCardMode {
+			return m.pairCardKey(x)
+		}
 		if m.mode == incomingReviewMode {
 			return m.incomingReviewKey(x)
 		}
@@ -515,8 +524,14 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.target = choice{}
 				return m.openCompose()
 			}
+		case "K":
+			if !x.Paste && !x.Alt {
+				return m.openPairCard()
+			}
 		case "P":
-			return m.beginTrust(trustName)
+			if !x.Paste && !x.Alt {
+				return m.beginTrust(trustName)
+			}
 		case "T":
 			return m.beginTrust(trustList)
 		case "f":
@@ -686,6 +701,9 @@ func (m screen) fit(s string) string {
 }
 
 func (m screen) View() string {
+	if m.mode == pairCardMode {
+		return m.pairCardView()
+	}
 	if m.mode == incomingReviewMode {
 		return m.incomingReviewView()
 	}
@@ -888,6 +906,7 @@ func (m screen) View() string {
 	line("L Receive a clipboard offer  F File requests")
 	line("O Check a pending clipboard offer")
 	line("M Send text / clipboard")
+	line("K Inspect pairing card")
 	line("J Recent transfers")
 	line("N Native incoming requests")
 	line("j/k Scroll  x Quit")
