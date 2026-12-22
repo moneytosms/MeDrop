@@ -1,5 +1,6 @@
 import {useEffect, useRef, useState} from 'react';
 import {PairCamera} from './pair-camera';
+import type {PairingPixels} from './qr-image';
 
 export type PrivatePeer={name:string,address:string,fingerprint:string};
 type Offer={id:string,code:string,offer_card:string,expires_at:string,qr_png?:string};
@@ -10,6 +11,7 @@ export type PrivatePairAPI={
  PrivatePairingStatus(id:string):Promise<Status>;
  CancelPrivatePairing(id:string):Promise<void>;
  CopyText(text:string):Promise<void>;
+ ChoosePairingPNG():Promise<PairingPixels|null>;
 };
 type LiveOffer={id:string,api:PrivatePairAPI};
 
@@ -65,15 +67,23 @@ export function PrivatePair({getAPI,disabled,localPin,onReview,cameraOpen,onCame
   }catch{if(g===generation.current)setNotice('Could not start the temporary listener. Check the daemon’s private address.');}
   finally{if(g===generation.current)setBusy(false);}
  };
- const importPNG=async(file:File)=>{
-  const g=++generation.current;setBusy(true);setCard('');setNotice('');
+ const importPNG=async(file?:File)=>{
+  const g=++generation.current;setBusy(true);if(file)setCard('');setNotice('');
   try{
-   const {readPairingPNG}=await import('./qr-image');
-   const raw=(await readPairingPNG(file)).trim();
+   const {readPairingPNG,readPairingPixels}=await import('./qr-image');
+   let value:string;
+   if(file)value=await readPairingPNG(file);
+   else {
+    const pixels=await getAPI().ChoosePairingPNG();
+    if(g!==generation.current||!pixels)return;
+    setCard('');
+    value=readPairingPixels(pixels);
+   }
+   const raw=value.trim();
    if(g!==generation.current)return;
    if(!isPrivateDraft(raw)){setNotice('Choose a PNG containing a private v3 pairing card.');return;}
    setCard(raw);setNotice('Private card loaded. Review it and choose Connect.');
-  }catch{if(g===generation.current)setNotice('Could not read a private pairing card. Paste the text instead.');}
+  }catch{if(g===generation.current){setCard('');setNotice('Could not read a private pairing card. Paste the text instead.');}}
   finally{if(g===generation.current)setBusy(false);}
  };
  const connect=async()=>{
@@ -99,6 +109,7 @@ export function PrivatePair({getAPI,disabled,localPin,onReview,cameraOpen,onCame
    <label>Load private QR PNG<input type="file" accept="image/png" disabled={busy||disabled||cameraOpen} onChange={e=>{
     const file=e.currentTarget.files?.[0];e.currentTarget.value='';if(file)void importPNG(file);
    }}/></label>
+   <button type="button" disabled={disabled||busy||cameraOpen} onClick={()=>void importPNG()}>Choose private QR PNG (native picker)</button>
    <button type="button" disabled={!cameraOpen&&(disabled||busy)} onClick={()=>{onCameraChange(!cameraOpen);setNotice('');}}>{cameraOpen?'Close private camera':'Scan private QR with camera'}</button>
    {cameraOpen&&!disabled&&<PairCamera onCard={raw=>{
     onCameraChange(false);
