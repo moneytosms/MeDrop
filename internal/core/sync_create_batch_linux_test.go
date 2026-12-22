@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSyncCreateBatchStopsAfterCollisionOnPairedLinux(t *testing.T) {
@@ -137,5 +139,36 @@ func TestSyncCreateBatchStrictBounds(t *testing.T) {
 	n = syncCreateMaxBytes/2 + 1
 	if _, ok := parseSyncCreateBatch(strings.NewReader(encode())); ok {
 		t.Fatal("aggregate size accepted")
+	}
+}
+
+func TestCreateBatchPeerDismissRequiresOwnerAndIdle(t *testing.T) {
+	dir, err := os.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	token, owner, stranger := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+	p := &syncCreateBatch{offer: syncCreateBatchOffer{Token: token, Expiry: time.Now().Add(time.Minute), syncCreateBatchSelection: syncCreateBatchSelection{Items: make([]syncCreateBatchItem, 2)}}, pin: owner, dir: dir}
+	var plans syncCreateBatches
+	defer plans.close()
+	if !plans.add(p) {
+		t.Fatal("add failed")
+	}
+	plans.cancelIdle(token, stranger)
+	if got := plans.claim(token, owner, 0); got != p {
+		t.Fatal("wrong pin dismissed ticket")
+	}
+	plans.cancelIdle(token, owner)
+	if _, err := dir.Stat(); err != nil {
+		t.Fatal("active descriptor closed", err)
+	}
+	plans.finish(p, true)
+	plans.cancelIdle(token, owner)
+	if _, err := dir.Stat(); !errors.Is(err, os.ErrClosed) {
+		t.Fatal("idle descriptor not closed", err)
+	}
+	if got := plans.claim(token, owner, 1); got != nil {
+		t.Fatal("dismissed suffix claim succeeded")
 	}
 }
