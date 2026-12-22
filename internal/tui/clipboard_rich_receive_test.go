@@ -18,7 +18,17 @@ import (
 )
 
 func TestRichReceiveExactPinMetadataPNGAndTextAlternative(t *testing.T) {
-	state := t.TempDir()
+	// Darwin often returns /var/folders/... via the /var symlink.
+	// Real receiving paths deliberately reject symlinked parent components.
+	// Use the actual fixture directory instead of relaxing production checks.
+	state, fixtureErr := filepath.EvalSymlinks(t.TempDir())
+	if fixtureErr != nil {
+		t.Fatal(fixtureErr)
+	}
+	state, fixtureErr = filepath.Abs(state)
+	if fixtureErr != nil {
+		t.Fatal(fixtureErr)
+	}
 	pin := strings.Repeat("c", 64)
 	ref := client.ClipboardFileRef{Name: "present.txt", SizeBytes: 42}
 	refMeta, err := client.DescribeClipboardFileRef(ref)
