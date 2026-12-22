@@ -230,3 +230,51 @@ func TestLocalCreateBatchBrokerPinnedForwardingAndAmbiguousStop(t *testing.T) {
 		t.Fatalf("expected exactly three outbound uploads, got %d", got)
 	}
 }
+
+func TestLocalCreateBatchDismissDoesNotInterruptClaimedItem(t *testing.T) {
+	now := time.Now()
+	p := &localCreateBatchTicket{selection: makeLocalBatchTestRequest(), expires: now.Add(time.Minute)}
+	var s localCreateBatches
+	if !s.reserve(now) || !s.finishPrepare("fixture", p) {
+		t.Fatal("did not prepare")
+	}
+	claimed, ok := s.take("fixture", 0, 0, now)
+	if !ok || claimed != p {
+		t.Fatal("did not claim")
+	}
+	if s.cancelIdle("fixture") != nil || p.aborted || !p.inFlight {
+		t.Fatal("dismissal changed active plan")
+	}
+	s.finishItem("fixture", p, true, now)
+	if s.cancelIdle("fixture") != p || s.cancelIdle("fixture") != nil {
+		t.Fatal("idle dismissal did not release exact ticket")
+	}
+	if _, ok := s.take("fixture", 1, 2, now); ok {
+		t.Fatal("dismissed suffix was replayed")
+	}
+}
+
+func TestCancelSyncBatchTokenStrict(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		edit  func(*http.Request)
+		valid bool
+	}{
+		{"valid", func(*http.Request) {}, true},
+		{"missing", func(r *http.Request) { r.Header.Del(syncCreateTokenHeader) }, false},
+		{"duplicate", func(r *http.Request) { r.Header.Add(syncCreateTokenHeader, strings.Repeat("a", 64)) }, false},
+		{"item-index", func(r *http.Request) { r.Header.Set(syncCreateBatchIndexHeader, "0") }, false},
+		{"body", func(r *http.Request) { r.ContentLength = 1 }, false},
+		{"chunked", func(r *http.Request) { r.TransferEncoding = []string{"chunked"} }, false},
+		{"malformed", func(r *http.Request) { r.Header.Set(syncCreateTokenHeader, "not-a-token") }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodDelete, "https://localhost"+peerSyncPrepareBatchPath, nil)
+			r.Header.Set(syncCreateTokenHeader, strings.Repeat("a", 64))
+			tc.edit(r)
+			if _, ok := cancelSyncBatchToken(r); ok != tc.valid {
+				t.Fatal("wrong dismissal validation")
+			}
+		})
+	}
+}
