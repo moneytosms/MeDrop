@@ -1584,6 +1584,7 @@ class MainActivity : ComponentActivity() {
                 if(stage == "paused")
                     TextButton(enabled=!busy && listening,onClick={perform{ queueAction(job,"resume"); refresh() }}) { Text("Resume") }
             }
+            ClipboardSourceInboxPanel(session, foreground && privatePairResumed && listening, busy || exporting || pendingExport != null || savingPNG)
             ClipboardHistoryPanel(session, foreground && privatePairResumed && listening, busy || exporting || pendingExport != null || savingPNG)
             Text("Inbox",style=MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
             IncomingApprovalPanel(session, foreground && privatePairResumed && listening, busy)
