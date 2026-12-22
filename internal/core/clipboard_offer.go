@@ -23,7 +23,9 @@ const clipboardWireLimit = clipboardLimit*6 + 1024
 const clipboardLease = 60 * time.Second
 
 type clipboardOffer struct {
-	autoGeneration      uint64
+	autoGeneration uint64
+	// deliverSource is set only by a one-use explicit prepare-deliver ticket.
+	deliverSource       bool
 	id, peer, pin, text string
 	pendingGeneration   string
 	meta                clipboard.Metadata
