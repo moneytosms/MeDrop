@@ -4,7 +4,7 @@ Run `python3 packaging/build-portable.py VERSION TARGET OUTPUT` for the
 unsigned CLI/daemon ZIP (`darwin-amd64`, `darwin-arm64`, `windows-amd64`,
 `windows-arm64`). These are portable archives, not installers. Use Python
 3.11+ and the Go version in the root module. Linux has its own
-[reproducible builder](linux/README.md). These commands do not install,
+[reproducible tar and Debian builders](linux/README.md). These commands do not install,
 start, or publish anything.
 
 Build with one pinned source revision and toolchain, verify the SHA-256
@@ -19,3 +19,7 @@ Android release with the intended key. Validate trusted signatures and clean
 install/uninstall on each supported platform. None of the scripts require or
 read signing credentials; an unsigned portable ZIP is not proof of signing,
 native GUI behavior, or OS service installation.
+
+Windows portable archives include an [explicit current-user startup helper](windows/README.md).
+Startup remains disabled until the user installs its managed shortcut; no
+service or administrator action is performed by the archive builder.
