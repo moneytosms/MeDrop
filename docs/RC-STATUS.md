@@ -55,6 +55,29 @@ merged as a single giant PR.
 - Queue latency/corpus measurements and deterministic candidate manifest and
   checksum tooling; no complete SBOM, signed or released artifact is claimed.
 
+## Third integration batch
+
+- Desktop and Android reviewed multi-device file send. Exact paired device
+  identities, distinct targets and per-recipient queue receipts are displayed;
+  ambiguous results never trigger automatic replay. Desktop uses normal
+  selected local file/folder semantics; Android stages one bounded private
+  source for the selected recipients.
+- Terminal application-source inbox controls (E) for explicit opt-in,
+  pinned sender, exact generation read/clear and pause, with no OS writes.
+- Terminal reviewed browser share (X): loopback-only literal text and URLs
+  or a bounded 16 MiB reviewed private file snapshot. Explicit stop and expiry
+  dispose of the temporary copy in normal operation. Larger files, QR,
+  upload and explicitly configured private HTTPS remain CLI controls.
+- Network-change retry hints accelerate only eligible pinned queued jobs
+  after stable local address additions and concrete TCP connection failures;
+  attempts, deadlines and paused/revoked state remain enforced.
+- Opt-in current-user Windows startup shortcut helper, with no service,
+  no elevation, no auto-start during package generation, exact managed
+  ownership receipt and refusal to overwrite or remove unknown shortcuts.
+
+Third-batch code requires fresh exact combined checks and native platform
+acceptance. It extends, but does not make, a complete V1 release.
+
 ## Verification boundary
 
 Combined core and CLI passed Go vet, all Go tests and targeted races;

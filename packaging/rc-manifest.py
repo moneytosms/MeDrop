@@ -125,6 +125,8 @@ def cli_expected(name, fmt):
         files |= {f"{stem}/device-share.service", f"{stem}/user-service.py"}
     if "-darwin-" in stem:
         files.add(f"{stem}/dev.deviceshare.daemon.plist")
+    if "-windows-" in stem:
+        files |= {f"{stem}/user-startup.py", f"{stem}/WINDOWS-STARTUP.md"}
     return files, {stem, stem + "/bin"}, stem
 
 

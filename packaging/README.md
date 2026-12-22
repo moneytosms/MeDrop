@@ -23,3 +23,7 @@ native GUI behavior, or OS service installation.
 Use the [release-candidate manifest and signing checklist](RC-MANIFEST.md)
 to inventory a final, flat local asset stage and independently verify its
 checksums and source metadata. It is not a full resolved SBOM or signature.
+
+Windows portable archives include an [explicit current-user startup helper](windows/README.md).
+Startup remains disabled until the user installs its managed shortcut; no
+service or administrator action is performed by the archive builder.

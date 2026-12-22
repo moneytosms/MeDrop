@@ -52,6 +52,8 @@ type screen struct {
 	clipboardPull      clipboardPullState
 	richReceive        richReceiveDraft
 	clipboardPending   clipboardPendingState
+	sourceInbox        sourceInboxDraft
+	browserShare       browserShareDraft
 	compose            composeState
 	pairCard           pairCardDraft
 	issuer             issuerDraft
@@ -267,6 +269,14 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onPairCard(x), nil
 	case composeReply:
 		return m.onCompose(x), nil
+	case sourceInboxReply:
+		return m.onSourceInbox(x), nil
+	case browserFilePrepared:
+		return m.onBrowserFilePrepared(x), nil
+	case browserShareStarted:
+		return m.onBrowserShareStarted(x)
+	case browserShareEnded:
+		return m.onBrowserShareEnded(x), nil
 	case clipboardPendingMessage:
 		return m.onClipboardPending(x), nil
 	case richReceiveResult:
@@ -282,6 +292,12 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.WindowSizeMsg:
+		if m.mode == sourceInboxMode && (m.width != x.Width || m.height != x.Height) {
+			m.sourceInbox.offset = 0
+		}
+		if m.mode == browserShareMode && (m.width != x.Width || m.height != x.Height) {
+			m.browserShare.offset = 0
+		}
 		if m.mode == clipboardPendingMode && (m.width != x.Width || m.height != x.Height) {
 			m.clipboardPending.offset = 0
 		}
@@ -394,6 +410,12 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.KeyMsg:
+		if m.mode == sourceInboxMode {
+			return m.sourceInboxKey(x)
+		}
+		if m.mode == browserShareMode {
+			return m.browserShareKey(x)
+		}
 		if m.mode == archiveInboxMode {
 			return m.archiveInboxKey(x)
 		}
@@ -633,6 +655,14 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if !x.Paste && !x.Alt {
 				return m.openDiscovery()
 			}
+		case "E":
+			if !x.Paste && !x.Alt {
+				return m.openSourceInbox()
+			}
+		case "X":
+			if !x.Paste && !x.Alt {
+				return m.openBrowserShare()
+			}
 		case "Z":
 			if !x.Paste && !x.Alt {
 				return m.openArchiveInbox()
@@ -832,6 +862,12 @@ func (m screen) fit(s string) string {
 }
 
 func (m screen) View() string {
+	if m.mode == sourceInboxMode {
+		return m.sourceInboxView()
+	}
+	if m.mode == browserShareMode {
+		return m.browserShareView()
+	}
 	if m.mode == archiveInboxMode {
 		return m.archiveInboxView()
 	}
@@ -1059,14 +1095,14 @@ func (m screen) View() string {
 	line("p Devices  f Send  i Inbox  q Queue")
 	line("P Pair  T Trust  Q Queue actions  I Inbox details")
 	line("n Networks  S Settings  g Sync overview  s Status")
-	line("H Clipboard history  C Clipboard policy")
+	line("H Clipboard history  C Clipboard policy  E App inbox")
 	line("L Receive a clipboard offer  F File requests")
 	line("U Receive PNG / file reference")
 	line("O Check a pending clipboard offer")
 	line("M Send text / clipboard  V Send to selected devices")
 	line("K Inspect pairing card  B Browse LAN hints")
 	line("Y Create private pairing offer  G Favorites/groups")
-	line("J Recent transfers  Z Archived inbox")
+	line("J Recent transfers  Z Archived inbox  X Browser share")
 	line("N Native incoming requests")
 	line("j/k Scroll  x Quit")
 	return w.String()

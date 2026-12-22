@@ -33,7 +33,7 @@ def fixture_stage(path):
     binary = path / f"{name}.zip"
     entries = [(f"{name}/bin/{cmd}.exe", b"synthetic executable", 0o100755) for cmd in rc.COMMANDS]
     entries += [(f"{name}/{doc}", b"synthetic metadata", 0o100644)
-                for doc in ("LICENSE", "README.md", "SECURITY.md", "GO-MODULES.txt", "GO-TOOLCHAIN.txt")]
+                for doc in ("LICENSE", "README.md", "SECURITY.md", "GO-MODULES.txt", "GO-TOOLCHAIN.txt", "user-startup.py", "WINDOWS-STARTUP.md")]
     zip_fixture(binary, entries)
     binary.with_suffix(".zip.sha256").write_bytes(
         f"{hashlib.sha256(binary.read_bytes()).hexdigest()}  {binary.name}\n".encode("ascii"))

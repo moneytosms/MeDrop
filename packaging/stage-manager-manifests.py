@@ -70,6 +70,8 @@ def validate_archive(directory, version, target):
     docs = {f"{stem}/{name}" for name in ("LICENSE", "README.md", "SECURITY.md", "GO-MODULES.txt", "GO-TOOLCHAIN.txt")}
     if target.startswith("darwin-"):
         docs.add(f"{stem}/dev.deviceshare.daemon.plist")
+    if target.startswith("windows-"):
+        docs |= {f"{stem}/user-startup.py", f"{stem}/WINDOWS-STARTUP.md"}
     expected = binaries | docs
     with path.open("rb") as stream:
         before = os.fstat(stream.fileno())

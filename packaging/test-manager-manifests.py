@@ -44,6 +44,9 @@ def fixture(directory, target, binary_target=None, extra=None):
             add(doc, b"test")
         if target.startswith("darwin-"):
             add("dev.deviceshare.daemon.plist", b"test")
+        if target.startswith("windows-"):
+            add("user-startup.py", b"test")
+            add("WINDOWS-STARTUP.md", b"test")
         if extra:
             add(extra, b"unexpected")
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()

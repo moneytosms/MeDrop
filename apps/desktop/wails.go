@@ -38,6 +38,19 @@ func (a *App) ChooseFiles() ([]string, error) {
 func (a *App) ChooseFolder() (string, error) {
 	return runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{Title: "Choose a folder to share"})
 }
+
+// ShareOneToMany uses a new native picker and a native exact-recipient review.
+func (a *App) ShareOneToMany(kind string, peers []FanoutPeer) (FanoutResult, error) {
+	return a.queueReviewedFanout(a.ctx, kind, peers, func() (string, error) {
+		if kind == "folder" {
+			return runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{Title: "Choose one folder to share with selected devices"})
+		}
+		return runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{Title: "Choose one file to share with selected devices"})
+	}, func(path string, recipients []FanoutPeer) (bool, error) {
+		answer, err := runtime.MessageDialog(a.ctx, runtime.MessageDialogOptions{Type: runtime.QuestionDialog, Title: "Review exact multi-device share", Message: fanoutReviewMessage(path, recipients), Buttons: []string{"No", "Yes"}, DefaultButton: "No", CancelButton: "No"})
+		return answer == "Yes", err
+	})
+}
 func (a *App) PasteClipboard() (string, error) { return runtime.ClipboardGetText(a.ctx) }
 func (a *App) CopyText(text string) error      { return runtime.ClipboardSetText(a.ctx, text) }
 
