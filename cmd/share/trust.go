@@ -2,10 +2,12 @@ package main
 
 import "errors"
 
-const trustActions = "list groups revoke favorite unfavorite set-group remove-group"
+const trustActions = "list groups revoke favorite unfavorite set-group remove-group blocked block unblock"
 
 const trustUsage = `usage: share trust list | groups | revoke NAME | favorite NAME | unfavorite NAME |
        share trust set-group GROUP PEER... | remove-group GROUP
+       share trust blocked | block NAME FULL_PIN | unblock FULL_PIN REVISION
+Block and unblock require exact interactive review; unblock does not trust or resume work.
 List shows paired devices, not whether they are online. Groups shows saved groups and favorites.
 To pair a new device, verify its full fingerprint out of band, then run:
   share pair NAME HOST:PORT VERIFIED_FINGERPRINT

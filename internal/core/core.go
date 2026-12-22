@@ -103,13 +103,14 @@ type Item struct {
 	Received    time.Time `json:"received"`
 }
 type db struct {
-	Watches  map[string]SyncWatch
-	Grants   map[string]SyncGrant
-	Peers    map[string]Peer
-	PeerBook peerBook
-	Queue    []Job
-	Inbox    []Item
-	Config   DaemonConfig `json:"Config,omitempty"`
+	Watches      map[string]SyncWatch
+	Grants       map[string]SyncGrant
+	Peers        map[string]Peer
+	BlockedPeers map[string]BlockedPeer `json:"BlockedPeers,omitempty"`
+	PeerBook     peerBook
+	Queue        []Job
+	Inbox        []Item
+	Config       DaemonConfig `json:"Config,omitempty"`
 }
 type daemon struct {
 	scopedDiscovery         *discovery.ScopedDiscovery
@@ -577,6 +578,8 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		return
 	}
 	switch r.Method + " " + r.URL.Path {
+	case "GET /v1/peers/blocked", "POST /v1/peers/unblock":
+		d.controlBlockedPeers(w, r)
 	case "POST /v1/pair-card/preview":
 		previewPairCard(w, r)
 	case "GET /v1/status":
@@ -623,7 +626,9 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		}
 		d.mu.Unlock()
 		emit(w, rows)
-	case "POST /v1/peers", "POST /v1/revoke":
+	case "POST /v1/peers", "POST /v1/revoke", "POST /v1/peers/block":
+		blocking := r.URL.Path == "/v1/peers/block"
+		revoking := r.URL.Path == "/v1/revoke" || blocking
 		var request struct {
 			Peer
 			RequireExisting bool `json:"require_existing,omitempty"`
@@ -634,11 +639,11 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		}
 		p := request.Peer
 		p.Fingerprint = strings.ToLower(p.Fingerprint)
-		if request.RequireExisting && request.RequireNew || request.RequireNew && r.URL.Path == "/v1/revoke" {
+		if request.RequireExisting && request.RequireNew || request.RequireNew && revoking {
 			http.Error(w, "invalid peer preconditions", 400)
 			return
 		}
-		if p.Name == "" || len(p.Name) > 100 {
+		if p.Name == "" || len(p.Name) > 100 || blocking && (!validSyncDigest(p.Fingerprint) || p.Address != "" || len(p.Endpoints) != 0 || p.Permissions != nil || request.RequireExisting || request.RequireNew) {
 			http.Error(w, "invalid peer name", 400)
 			return
 		}
@@ -646,7 +651,7 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		old, exists := d.data.Peers[p.Name]
-		comparePin := request.RequireExisting || (r.URL.Path == "/v1/revoke" && p.Fingerprint != "")
+		comparePin := blocking || request.RequireExisting || (revoking && p.Fingerprint != "")
 		if request.RequireNew && exists || comparePin && (!exists || old.Fingerprint != p.Fingerprint) {
 			http.Error(w, "peer changed; reload before editing", 409)
 			return
@@ -655,6 +660,10 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 			p.Address, p.Endpoints = old.Address, old.Endpoints
 		}
 		if r.URL.Path == "/v1/peers" {
+			if _, denied := d.data.BlockedPeers[p.Fingerprint]; denied {
+				http.Error(w, "identity blocked; unblock separately before pairing", 409)
+				return
+			}
 			b, e := hex.DecodeString(p.Fingerprint)
 			if e != nil || len(b) != 32 || p.Fingerprint == self.Fingerprint || !validEndpoint(p.Address) || len(p.Endpoints) > 7 {
 				http.Error(w, "invalid peer parameters", 400)
@@ -673,7 +682,16 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		oldFolder := d.data.Config.PerPeer[p.Name]
 		removedPinnedFolder := false
 		oldIncomingPolicy, hadIncomingPolicy := d.data.Config.IncomingPeerPolicies[p.Name]
-		if r.URL.Path == "/v1/revoke" {
+		var blocked BlockedPeer
+		var paused blockPausedState
+		if blocking {
+			if len(d.data.BlockedPeers) >= maxBlockedPeers {
+				http.Error(w, "blocked identity limit reached", 409)
+				return
+			}
+			blocked, paused = d.blockPeerLocked(old)
+		}
+		if revoking {
 			delete(d.data.Peers, p.Name)
 			delete(d.data.Config.IncomingPeerPolicies, p.Name)
 			if exists && oldFolder.PeerFingerprint != "" {
@@ -714,6 +732,9 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 			if hadIncomingPolicy {
 				d.data.Config.IncomingPeerPolicies[p.Name] = oldIncomingPolicy
 			}
+			if blocking {
+				d.rollbackBlockLocked(blocked, paused)
+			}
 			if removedPinnedFolder {
 				d.data.Config.PerPeer[p.Name] = oldFolder
 			}
@@ -730,11 +751,11 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 			return
 		}
 		d.invalidateClipboardAutoLocked(oldClipboard)
-		if r.URL.Path == "/v1/revoke" || !exists || !sameIncomingPermissions(old.Permissions, p.Permissions) {
+		if revoking || !exists || !sameIncomingPermissions(old.Permissions, p.Permissions) {
 			d.invalidateIncomingApprovalsLocked()
 		}
 		d.clipboardFileRequestLocked(time.Now()) // Never revive a ticket after revocation or permission loss.
-		if r.URL.Path == "/v1/revoke" && exists {
+		if revoking && exists {
 			if d.clipboardOffer != nil && d.clipboardOffer.pin == old.Fingerprint {
 				d.clearClipboardOffer()
 			}
@@ -745,6 +766,13 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 					}
 				}
 			}
+		}
+		if blocking {
+			if _, active := paused.watches[d.watchID]; active && d.watchCancel != nil {
+				d.watchCancel()
+			}
+			emit(w, blocked)
+			return
 		}
 		emit(w, map[string]bool{"ok": true})
 	case "POST /v1/queue":
@@ -773,6 +801,10 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		}
 		old := append([]Job(nil), d.data.Queue...)
 		j := &d.data.Queue[index]
+		if _, blocked := d.data.BlockedPeers[j.TargetFingerprint]; blocked && (req.Action == "resume" || req.Action == "retry") {
+			http.Error(w, "identity blocked", 409)
+			return
+		}
 		cancel := false
 		switch req.Action {
 		case "expire":
