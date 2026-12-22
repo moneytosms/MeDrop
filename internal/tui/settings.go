@@ -63,12 +63,27 @@ func (m screen) settingsCommand(method string, patch map[string]any) (screen, te
 			return settingsReply{id: id, err: err}
 		}
 		var reply struct {
-			Receiving *receivingOptions `json:"receiving"`
+			Receiving json.RawMessage `json:"receiving"`
 		}
-		if json.Unmarshal(raw, &reply) != nil || reply.Receiving == nil || !slices.Contains(receivingPolicies, reply.Receiving.ConflictPolicy) {
+		var cfg receivingOptions
+		if json.Unmarshal(raw, &reply) != nil || json.Unmarshal(reply.Receiving, &cfg) != nil || !slices.Contains(receivingPolicies, cfg.ConflictPolicy) {
 			return settingsReply{id: id, err: errors.New("daemon returned invalid receiving settings")}
 		}
-		return settingsReply{id: id, cfg: *reply.Receiving}
+		// A successful HTTP status does not prove the requested patch was saved.
+		// Confirm only changed fields, preserving unrelated settings in the receipt.
+		if patch != nil {
+			var actual map[string]any
+			if json.Unmarshal(reply.Receiving, &actual) != nil {
+				return settingsReply{id: id, err: errors.New("daemon returned invalid receiving settings")}
+			}
+			for key, want := range patch {
+				got, present := actual[key]
+				if !present || got != want {
+					return settingsReply{id: id, err: errors.New("daemon did not confirm the requested receiving settings")}
+				}
+			}
+		}
+		return settingsReply{id: id, cfg: cfg}
 	}
 }
 func (m screen) applySettingsReply(r settingsReply) screen {
