@@ -33,6 +33,7 @@ type DraftPolicyReceipt struct {
 
 type draftPolicyReview struct {
 	Action                               string
+	Revision                             string
 	CurrentPeer, CurrentPin, CurrentMode string
 	RequestedPeer, RequestedPin          string
 }
@@ -95,7 +96,7 @@ func (a *App) reviewDraftClipboardPolicy(action, peer, pin string, confirm func(
 	if action == "pause-target" && (before.Peer != peer || before.Fingerprint != pin) {
 		return zero, errors.New("select the saved automatic target before pausing it")
 	}
-	ok, err := confirm(draftPolicyReview{Action: action, CurrentPeer: before.Peer, CurrentPin: before.Fingerprint, CurrentMode: before.mode(), RequestedPeer: peer, RequestedPin: pin})
+	ok, err := confirm(draftPolicyReview{Action: action, Revision: before.Revision, CurrentPeer: before.Peer, CurrentPin: before.Fingerprint, CurrentMode: before.mode(), RequestedPeer: peer, RequestedPin: pin})
 	if err != nil {
 		return zero, errors.New("draft policy confirmation unavailable")
 	}
