@@ -116,3 +116,9 @@ change or disappear. Snapshot staging duplicates bytes by explicit choice;
 ordinary file-path sends remain the default for large files. An old daemon
 rejects the separate route, and an uncertain receipt is not permission to
 retry blindly. It does not claim destination delivery.
+On Linux with an explicitly selected RFC1918 IPv4 endpoint assigned to a
+multicast-capable interface, a user can opt in per daemon invocation:
+`share daemon start --listen 192.168.1.10:47101 --name Device --discovery-interface eth0`.
+`share --json discover --managed` reads cached unverified candidate hints and
+does not send packets itself. No automatic trust and no persistent startup
+setting. Non-Linux and IPv6 use existing explicit discovery/manual pairing.

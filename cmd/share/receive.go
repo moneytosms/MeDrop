@@ -6,6 +6,7 @@ const receiveUsage = `usage: receive [inbox] | receive read TRANSFER_KEY | recei
        receive accept PEER [--save-png DESTINATION | --copy]
        receive pending PEER | receive decline PEER | receive accept-pending PEER [--copy]
        receive incoming [list | approve ID | decline ID]
+       receive incoming policy [list | set PEER inherit|manual|automatic]
 Native incoming requests are metadata-only until an exact item is approved. Decisions are interactive.
 Pending checks only; decline and accept-pending require interactive confirmation.
 Accept-pending shows escaped literal text unless --copy is chosen and confirmed.
