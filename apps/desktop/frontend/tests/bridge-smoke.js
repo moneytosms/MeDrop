@@ -1,5 +1,6 @@
 const pairingOfferCalls = [];
 const privatePairCalls = [];
+let pairPreviewCalls = 0;
 let pendingPrivateStart;
 const privateFixture = () => ({id:'ABCDEFGHIJKLMNOPQRSTUVWX',code:'23456-ABCDE',offer_card:'deviceshare://pair?v=3&fixture=mock',expires_at:new Date(Date.now()+60000).toISOString()});
 
@@ -110,6 +111,7 @@ window.go = { main: { App: {
     return {status:'verify_fingerprints_on_both_devices',peer:{name:'Private fixture',address:'192.168.1.10:4520',fingerprint:'f'.repeat(64)}};
   },
   PreviewPairCard: async (raw) => {
+    pairPreviewCalls++;
     const u = new URL(raw);
     const f = u.searchParams;
     if (u.protocol !== 'deviceshare:' || u.hostname !== 'pair' || [...f].length !== 4 ||
@@ -257,6 +259,45 @@ addEventListener('load', async () => {
       selector.files = dt.files;
       selector.dispatchEvent(new Event('change',{bubbles:true}));
       await waitFor(() => privateCard.value === expected, 'private QR loaded as draft');
+      const callCounts = () => [privatePairCalls.length, pairingOfferCalls.length, pairPreviewCalls, actions.length].join(',');
+      const checkpoint = callCounts();
+      const frame = document.createElement('canvas');
+      frame.width = frame.height = 460;
+      const ctx = frame.getContext('2d');
+      ctx.imageSmoothingEnabled = false;
+      const qr = await createImageBitmap(bytes);
+      const live = frame.captureStream(10);
+      const track = live.getVideoTracks()[0];
+      let requests = 0, frames;
+      const draw = () => ctx.drawImage(qr, 0, 0, frame.width, frame.height);
+      const connect = () => [...privateSection.querySelectorAll('button')].find(x => x.textContent === 'Connect using private card');
+      Object.defineProperty(navigator, 'mediaDevices', {configurable:true,value:{
+        getUserMedia: async options => {
+          requests++;
+          if (options.audio !== false || !options.video) throw Error('unexpected private camera constraints');
+          return live;
+        },
+      }});
+      try {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(privateCard, '');
+        privateCard.dispatchEvent(new Event('input', {bubbles:true}));
+        await waitFor(() => privateCard.value === '' && connect()?.disabled, 'empty private draft');
+        if (requests || privateSection.querySelector('video')) throw Error('private camera opened before click');
+        await click('Scan private QR with camera');
+        frames = setInterval(draw, 50);
+        await waitFor(() => requests === 1 && privateCard.value === expected &&
+          !privateSection.querySelector('video') && track.readyState === 'ended', 'live private QR draft with camera stopped');
+        const save = [...document.querySelectorAll('form button')].find(x => x.textContent === 'Save trusted device');
+        if (callCounts() !== checkpoint || !save?.disabled ||
+            [...privateSection.querySelectorAll('button')].some(x => x.textContent === 'Review in manual trust form')) {
+          throw Error('private camera went beyond the draft');
+        }
+      } finally {
+        clearInterval(frames);
+        live.getTracks().forEach(t => t.stop());
+        qr.close();
+        delete navigator.mediaDevices;
+      }
     } else {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(privateCard,privateFixture().offer_card);
       privateCard.dispatchEvent(new Event('input',{bubbles:true}));
