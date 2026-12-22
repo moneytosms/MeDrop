@@ -266,6 +266,95 @@ func TestLiveDesktopBridge(t *testing.T) {
 	if err != nil || string(snapshot.Queue) != "[]" {
 		t.Fatal("draft source wrote transfer queue")
 	}
+	t.Run("scoped application inbox delivery through native bridges", func(t *testing.T) {
+		senderPin := status(left).Fingerprint
+		if v, err := right.SourceInboxStatus(); err != nil || *v.Enabled || v.Current != nil {
+			t.Fatal("receiver default not off", err)
+		}
+		if result, err := right.reviewSourceInbox("enable", "left", senderPin, "", func(review sourceInboxReview) (bool, error) {
+			if review.Peer != "left" || review.Pin != senderPin {
+				t.Fatal("wrong receiver review")
+			}
+			return false, nil
+		}); err != nil || result.State != "cancelled" || *result.Status.Enabled {
+			t.Fatal("declined inbox consent changed receiver", err)
+		}
+		left.StopDraftClipboardForwarding(session)
+		if id, err := left.startReviewedDraftDelivery("right", livePin, func() (bool, error) { return false, nil }); err != nil || id != "" {
+			t.Fatal("declined delivery started source", err)
+		}
+		if result, err := right.reviewSourceInbox("enable", "left", senderPin, "", func(review sourceInboxReview) (bool, error) {
+			return review.Pin == senderPin && review.Action == "enable", nil
+		}); err != nil || result.State != "enabled" || !*result.Status.Enabled {
+			t.Fatal("exact receive consent not enabled", err)
+		}
+		delivery, err := left.startReviewedDraftDelivery("right", livePin, func() (bool, error) { return true, nil })
+		if err != nil || delivery == "" {
+			t.Fatal("explicit delivery not started", err)
+		}
+		time.Sleep(550 * time.Millisecond)
+		const literal = "<b>app source literal</b>\nsecond line"
+		if result, err := left.OfferCopiedDraft(delivery, literal); err != nil || result.State != "offered" || result.AutoDelivery != "received" {
+			t.Fatal("app inbox delivery not confirmed", err)
+		}
+		v, err := right.SourceInboxStatus()
+		if err != nil || v.Current == nil {
+			t.Fatal("missing source metadata", err)
+		}
+		current := v.Current
+		preview, err := right.ReadSourceInbox("left", senderPin, current.Generation)
+		if err != nil || preview.Text != literal || preview.Digest != current.Digest {
+			t.Fatal("wrong literal preview", err)
+		}
+		writes := 0
+		fakeWriter := func(value string) error {
+			writes++
+			if value != literal {
+				t.Fatal("wrong verified clipboard bytes")
+			}
+			return nil
+		}
+		if err := right.copySourceInboxReviewed("left", senderPin, current.Generation, strings.Repeat("a", 64), fakeWriter); err == nil || writes != 0 {
+			t.Fatal("wrong digest reached clipboard writer")
+		}
+		if err := right.copySourceInboxReviewed("left", senderPin, current.Generation, current.Digest, fakeWriter); err != nil || writes != 1 {
+			t.Fatal("explicit exact copy failed", err)
+		}
+		if result, err := right.reviewSourceInbox("clear", "left", senderPin, current.Generation, func(review sourceInboxReview) (bool, error) { return false, nil }); err != nil || result.State != "cancelled" || result.Status.Current == nil {
+			t.Fatal("declined clear changed volatile item", err)
+		}
+		time.Sleep(550 * time.Millisecond)
+		if result, err := left.OfferCopiedDraft(delivery, "new source fixture"); err != nil || result.AutoDelivery != "received" {
+			t.Fatal("new source receipt unavailable", err)
+		}
+		if _, err := right.ReadSourceInbox("left", senderPin, current.Generation); err == nil {
+			t.Fatal("stale preview returned replacement")
+		}
+		if err := right.copySourceInboxReviewed("left", senderPin, current.Generation, current.Digest, fakeWriter); err == nil || writes != 1 {
+			t.Fatal("stale reviewed copy wrote replacement")
+		}
+		v, err = right.SourceInboxStatus()
+		if err != nil || v.Current == nil || v.Current.Generation == current.Generation {
+			t.Fatal("latest source item not advanced", err)
+		}
+		if result, err := right.reviewSourceInbox("clear", "left", senderPin, v.Current.Generation, func(review sourceInboxReview) (bool, error) { return review.Generation == v.Current.Generation, nil }); err != nil || result.State != "cleared" || result.Status.Current != nil {
+			t.Fatal("exact source clear failed", err)
+		}
+		if result, err := right.reviewSourceInbox("pause", "left", senderPin, "", func(review sourceInboxReview) (bool, error) { return true, nil }); err != nil || result.State != "paused" || *result.Status.Enabled {
+			t.Fatal("source pause failed", err)
+		}
+		time.Sleep(550 * time.Millisecond)
+		if result, err := left.OfferCopiedDraft(delivery, "manual fallback fixture"); err != nil || result.AutoDelivery != "not_confirmed" {
+			t.Fatal("paused recipient incorrectly confirmed delivery", err)
+		}
+		if got, err := right.PullClipboardPreview("left", senderPin); err != nil || got.Text != "manual fallback fixture" {
+			t.Fatal("manual fallback unavailable", err)
+		}
+		left.StopDraftClipboardForwarding(delivery)
+		if _, err := left.OfferCopiedDraft(delivery, "stopped delivery"); err == nil {
+			t.Fatal("stale session delivered after stop")
+		}
+	})
 	if result, err := left.reviewDraftClipboardPolicy("pause-target", "right", livePin, func(review draftPolicyReview) (bool, error) {
 		return review.CurrentPeer == "right" && review.CurrentPin == livePin && strings.Contains(review.CurrentMode, "enabled"), nil
 	}); err != nil || result.State != "paused" {
