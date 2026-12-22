@@ -62,6 +62,9 @@ func run(ctx context.Context, args []string) error {
 			_, err := fmt.Fprintln(os.Stdout, trustUsage)
 			return err
 		}
+		if a[1] == "blocked" || a[1] == "block" || a[1] == "unblock" {
+			return runBlockedTrust(ctx, *state, *machine, term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd()), a[1:], os.Stdin, os.Stdout, confirmBlockedTrust)
+		}
 		a, e = trustCommand(a[1:])
 		if e != nil {
 			return e
