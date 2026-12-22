@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 	"unicode"
@@ -41,7 +42,7 @@ type contentPreview struct {
 // caller's deadline, whichever comes first. The optional file uses
 // ?download=1; visiting the preview never consumes a file attempt.
 func ServeContent(ctx context.Context, content ShareContent, opts ShareOptions, publish func(preview, upload string) error) error {
-	return serveContent(ctx, content, opts, nil, publish)
+	return serveContent(ctx, content, opts, nil, nil, publish)
 }
 
 // ServeContentWithIdentity uses only a previously parsed identity; it cannot
@@ -50,9 +51,25 @@ func ServeContentWithIdentity(ctx context.Context, content ShareContent, identit
 	if !identity.validNow() {
 		return errors.New("prepared private HTTPS identity unavailable")
 	}
-	return serveContent(ctx, content, ShareOptions{}, identity, publish)
+	return serveContent(ctx, content, ShareOptions{}, identity, nil, publish)
 }
-func serveContent(ctx context.Context, content ShareContent, opts ShareOptions, identity *TLSIdentity, publish func(preview, upload string) error) error {
+
+// ServeContentWithIdentityAndUpload accepts exactly one held reviewed root.
+// It always consumes/closes the selection, even when setup fails. Uploads
+// remain opt-in, one-use and HTTPS-only.
+func ServeContentWithIdentityAndUpload(ctx context.Context, content ShareContent, identity *TLSIdentity, directory *UploadDirectory, publish func(preview, upload string) error) error {
+	defer directory.Close()
+	if !identity.validNow() {
+		return errors.New("prepared private HTTPS identity unavailable")
+	}
+	root, e := directory.take(ctx)
+	if e != nil {
+		return e
+	}
+	defer root.Close()
+	return serveContent(ctx, content, ShareOptions{}, identity, root, publish)
+}
+func serveContent(ctx context.Context, content ShareContent, opts ShareOptions, identity *TLSIdentity, uploadRoot *os.Root, publish func(preview, upload string) error) error {
 	if publish == nil || (content.File == "" && content.Text == "" && content.URL == "") {
 		return errors.New("choose text, a URL, or a file to share")
 	}
@@ -64,6 +81,9 @@ func serveContent(ctx context.Context, content ShareContent, opts ShareOptions, 
 	}
 	if opts.DownloadLimit != 0 && content.File == "" {
 		return errors.New("a download limit requires a shared file")
+	}
+	if uploadRoot != nil && identity == nil {
+		return errors.New("a reviewed upload directory requires HTTPS")
 	}
 	if identity != nil {
 		if !identity.validNow() {
@@ -87,7 +107,7 @@ func serveContent(ctx context.Context, content ShareContent, opts ShareOptions, 
 	}
 	deadline, _ := ctx.Deadline()
 	preview := &contentPreview{Text: content.Text, URL: content.URL, Expires: deadline}
-	return serve(ctx, content.File, opts.Listen, opts.Cert, opts.Key, opts.UploadDir, opts.DownloadLimit, preview, identity, publish)
+	return serve(ctx, content.File, opts.Listen, opts.Cert, opts.Key, opts.UploadDir, opts.DownloadLimit, preview, identity, uploadRoot, publish)
 }
 
 func validateShareURL(raw string) error {
