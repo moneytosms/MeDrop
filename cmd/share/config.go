@@ -19,8 +19,9 @@ const configUsage = `usage: config show | get SECTION[.KEY] | set SECTION.KEY=VA
   Example: config set receiving.conflict_policy=rename receiving.preserve_times=true
   Use an empty value to reset a receiving directory. Paths must be absolute.
   clipboard.excluded_apps accepts a JSON array of app labels.
-  receiving.require_approval=true requires review for each native incoming item.
-  Turning it off restores automatic acceptance for permitted trusted senders.
+  receiving.require_approval=true requires review by default for each native incoming item.
+  Per-device overrides can change the effective policy (receive incoming policy).
+  Turning the default off restores automatic acceptance for inheriting trusted senders.
   Clipboard settings configure local policy; they do not start a watcher.`
 
 func runConfig(ctx context.Context, state string, machine bool, args []string, out io.Writer) error {

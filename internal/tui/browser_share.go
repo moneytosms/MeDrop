@@ -21,23 +21,29 @@ const browserShareMode = "Temporary browser share"
 const browserShareLifetime = 10 * time.Minute
 
 type browserShareDraft struct {
-	qrPath                           string
-	shareCtx                         context.Context
-	snapshot                         *browserFileSnapshot
-	phase, kind, value, notice, link string
-	offset                           int
-	expiry                           time.Time
-	cancel                           context.CancelFunc
+	uploadDirectory                         *browser.UploadDirectory
+	uploadPath, uploadLink                  string
+	uploadEnabled                           bool
+	identity                                *browser.TLSIdentity
+	tlsAddr, tlsInput, certPath, secureAddr string
+	qrPath                                  string
+	shareCtx                                context.Context
+	snapshot                                *browserFileSnapshot
+	phase, kind, value, notice, link        string
+	offset                                  int
+	expiry                                  time.Time
+	cancel                                  context.CancelFunc
 }
 type browserFilePrepared struct {
 	id       int
 	snapshot *browserFileSnapshot
 }
 type browserShareStarted struct {
-	id   int
-	link string
-	done <-chan error
-	err  bool
+	uploadLink string
+	id         int
+	link       string
+	done       <-chan error
+	err        bool
 }
 type browserShareEnded struct {
 	id     int
@@ -45,6 +51,7 @@ type browserShareEnded struct {
 }
 
 func (m screen) openBrowserShare() (screen, tea.Cmd) {
+	m.browserShare.clearUpload()
 	m.request++
 	m.mode, m.title, m.choices = browserShareMode, browserShareMode, nil
 	m.browserShare = browserShareDraft{phase: "choose"}
@@ -87,16 +94,31 @@ func (m screen) browserReviewRows() ([]string, bool) {
 	if m.width < 42 || m.height < 10 || (d.kind == "file" && d.snapshot == nil || d.kind != "file" && !validBrowserDraft(d.kind, d.value)) {
 		return nil, false
 	}
-	values := []string{"Unencrypted loopback-only capability; no LAN or public listener.", "Only this device can access it. Anyone with this private link on this device can read the content.", "Expires after at most 10 minutes, or immediately when stopped.", "No file upload, OS clipboard access, URL fetch or browser launch.", fmt.Sprintf("Share %s (%d UTF-8 bytes):", d.kind, len(d.value)), strconv.QuoteToASCII(d.value)}
+	values := []string{"Unencrypted loopback-only capability; no LAN or public listener.", "Only this device can access it. Anyone with this private link on this device can read the content.", "Expires after at most 10 minutes, or immediately when stopped."}
+	if d.identity != nil {
+		values = []string{"Explicit HTTPS bind: " + d.identity.Address(), "Certificate verified for IP SAN: " + d.identity.SAN(), "Certificate SHA256: " + d.identity.Fingerprint(), "Certificate valid until: " + d.identity.Expires().UTC().Format(time.RFC3339), "Recipient must already trust this certificate; no certificate trust is added.", "Anyone who can reach this exact address and has the private link can read this content.", "Expires after at most 10 minutes (or earlier certificate expiry/stop)."}
+		if bindIsLoopback(d.identity.Address()) {
+			values = append(values, "HTTPS loopback is accessible only on this device.")
+		}
+	}
 	if d.kind == "file" {
-		values = values[:3]
-		values = append(values, "Frozen private snapshot (16 MiB max); original will not be reopened or changed.", "Selected original: "+strconv.QuoteToASCII(d.snapshot.path), "Snapshot name: "+strconv.QuoteToASCII(d.snapshot.name), fmt.Sprintf("Snapshot bytes: %d", len(d.snapshot.data)), "SHA256: "+d.snapshot.digest, "Private temporary copy created only after approval, cleaned on normal stop/expiry. No uploads.")
+		values = append(values, "Frozen private snapshot (16 MiB max); original will not be reopened or changed.", "Selected original: "+strconv.QuoteToASCII(d.snapshot.path), "Snapshot name: "+strconv.QuoteToASCII(d.snapshot.name), fmt.Sprintf("Snapshot bytes: %d", len(d.snapshot.data)), "SHA256: "+d.snapshot.digest, "Private temporary copy created only after approval, cleaned on normal stop/expiry. ")
+	} else {
+		values = append(values, "No OS clipboard access, URL fetch or browser launch.", fmt.Sprintf("Share %s (%d UTF-8 bytes):", d.kind, len(d.value)), strconv.QuoteToASCII(d.value))
+	}
+	if d.uploadDirectory != nil {
+		if d.identity == nil {
+			return nil, false
+		}
+		values = append(values, "Receive upload: enabled only for this HTTPS share.", "Exact held destination: "+strconv.QuoteToASCII(d.uploadDirectory.Path()), "Separate private upload link accepts one successful file up to 64 MiB; expires with share.", "No overwrite; randomized inert filename, never executed. QR encodes preview link only.", "Directory identity rechecked before bind; uploads use the original held directory object even if renamed after start.")
+	} else {
+		values = append(values, "Receive uploads: disabled.")
 	}
 	return browserWrapRows(values, m.width), true
 }
 func (m screen) startBrowserShare() (screen, tea.Cmd) {
 	d := m.browserShare
-	if d.kind == "file" && d.snapshot == nil || d.kind != "file" && !validBrowserDraft(d.kind, d.value) {
+	if d.uploadDirectory != nil && d.identity == nil || d.kind == "file" && d.snapshot == nil || d.kind != "file" && !validBrowserDraft(d.kind, d.value) {
 		return m, nil
 	}
 	content := browser.ShareContent{}
@@ -105,45 +127,59 @@ func (m screen) startBrowserShare() (screen, tea.Cmd) {
 	} else if d.kind == "url" {
 		content.URL = d.value
 	}
-	ctx, cancel := context.WithTimeout(m.ctx, browserShareLifetime)
-	expiry, _ := ctx.Deadline()
+	expiry := time.Now().Add(browserShareLifetime)
+	secureAddr := ""
+	if d.identity != nil {
+		secureAddr = d.identity.Address()
+		if d.identity.Expires().Before(expiry) {
+			expiry = d.identity.Expires()
+		}
+	}
+	ctx, cancel := context.WithDeadline(m.ctx, expiry)
+	expiry, _ = ctx.Deadline()
 	m.request++
 	id := m.request
-	m.browserShare = browserShareDraft{phase: "starting", expiry: expiry, cancel: cancel, shareCtx: ctx}
+	m.browserShare = browserShareDraft{phase: "starting", expiry: expiry, cancel: cancel, shareCtx: ctx, secureAddr: secureAddr, uploadEnabled: d.uploadDirectory != nil}
 	return m, func() tea.Msg {
-		announced := make(chan string, 1)
+		announced := make(chan [2]string, 1)
 		done := make(chan error, 1)
 		go func() {
 			defer cancel()
+			if d.uploadDirectory != nil {
+				defer d.uploadDirectory.Close()
+			}
+			publish := func(preview, upload string) error {
+				if !validBrowserShareLinks(preview, upload, secureAddr, d.uploadDirectory != nil) || ctx.Err() != nil {
+					return errors.New("unexpected browser capability")
+				}
+				announced <- [2]string{preview, upload}
+				return nil
+			}
+			cleanup := func() {}
 			if d.kind == "file" {
-				staged, cleanup, e := stageBrowserFile(ctx, d.snapshot)
+				staged, stop, e := stageBrowserFile(ctx, d.snapshot)
 				if e != nil {
 					done <- e
 					return
 				}
 				content.File = staged
-				err := browser.ServeContent(ctx, content, browser.ShareOptions{}, func(preview, upload string) error {
-					if upload != "" || !validLoopbackCapability(preview) || ctx.Err() != nil {
-						return errors.New("unexpected browser capability")
-					}
-					announced <- preview
-					return nil
-				})
-				cleanup()
-				done <- err
-				return
+				cleanup = stop
 			}
-			done <- browser.ServeContent(ctx, content, browser.ShareOptions{}, func(preview, upload string) error {
-				if upload != "" || !validLoopbackCapability(preview) || ctx.Err() != nil {
-					return errors.New("unexpected browser capability")
-				}
-				announced <- preview
-				return nil
-			})
+			var err error
+			if d.identity != nil && d.uploadDirectory != nil {
+				err = browser.ServeContentWithIdentityAndUpload(ctx, content, d.identity, d.uploadDirectory, publish)
+			} else if d.identity != nil {
+				err = browser.ServeContentWithIdentity(ctx, content, d.identity, publish)
+			} else {
+				err = browser.ServeContent(ctx, content, browser.ShareOptions{}, publish)
+			}
+			cleanup()
+			done <- err
 		}()
+
 		select {
 		case link := <-announced:
-			return browserShareStarted{id: id, link: link, done: done}
+			return browserShareStarted{id: id, link: link[0], uploadLink: link[1], done: done}
 		case <-done:
 			return browserShareStarted{id: id, err: true}
 		}
@@ -167,12 +203,15 @@ func (m screen) onBrowserShareStarted(r browserShareStarted) (screen, tea.Cmd) {
 		return m, nil
 	}
 	d := &m.browserShare
-	if r.err || r.done == nil || !validLoopbackCapability(r.link) {
-		d.phase, d.link, d.notice = "result", "", "Could not start loopback share."
+	if r.err || r.done == nil || !validBrowserShareLinks(r.link, r.uploadLink, d.secureAddr, d.uploadEnabled) {
+		if d.cancel != nil {
+			d.cancel()
+		}
+		d.phase, d.link, d.uploadLink, d.notice = "result", "", "", "Could not start the reviewed browser share."
 		return m, nil
 	}
 	if d.phase == "starting" {
-		d.phase, d.link = "active", r.link
+		d.phase, d.link, d.uploadLink = "active", r.link, r.uploadLink
 	}
 	return m, func() tea.Msg { e := <-r.done; return browserShareEnded{id: r.id, failed: e != nil} }
 }
@@ -188,12 +227,22 @@ func (m screen) onBrowserShareEnded(r browserShareEnded) screen {
 }
 func (m screen) browserShareKey(k tea.KeyMsg) (screen, tea.Cmd) {
 	d := &m.browserShare
-	if k.Alt || k.Paste && d.phase != "edit" && d.phase != "qr-path" {
+	if k.Alt || k.Paste && d.phase != "edit" && d.phase != "qr-path" && d.phase != "tls-address" && d.phase != "tls-cert" && d.phase != "tls-key" && d.phase != "upload-path" {
 		return m, nil
 	}
 	if !k.Paste {
 		switch k.String() {
 		case "esc", "ctrl+c":
+			if k.String() == "esc" && (d.phase == "upload-path" || d.phase == "upload-preparing") {
+				if d.cancel != nil {
+					d.cancel()
+					d.cancel = nil
+				}
+				m.request++
+				d.clearUpload()
+				d.phase, d.offset, d.notice = "review", 0, ""
+				return m, nil
+			}
 			if k.String() == "esc" && (d.phase == "qr-path" || d.phase == "qr-review") {
 				d.phase, d.qrPath, d.notice, d.offset = "active", "", "", 0
 				return m, nil
@@ -202,13 +251,14 @@ func (m screen) browserShareKey(k tea.KeyMsg) (screen, tea.Cmd) {
 				if d.cancel != nil {
 					d.cancel()
 				}
-				d.phase, d.link = "stopping", ""
+				d.phase, d.link, d.uploadLink = "stopping", "", ""
 				/* While stopping, wait for listener closure and private snapshot cleanup. */
 				return m, nil
 			}
 			if d.cancel != nil {
 				d.cancel()
 			}
+			d.clearUpload()
 			m.request++
 			m.browserShare = browserShareDraft{}
 			m.mode, m.title, m.body, m.page = "", "Overview", "Choose a view.", 0
@@ -278,12 +328,19 @@ func (m screen) browserShareKey(k tea.KeyMsg) (screen, tea.Cmd) {
 				d.notice = "Invalid or oversized input cleared."
 			}
 		}
+	case "tls-address", "tls-cert", "tls-key":
+		return m.browserTLSKey(k)
+	case "upload-path":
+		return m.browserUploadKey(k)
 	case "review":
 		rows, ok := m.browserReviewRows()
 		if !ok {
 			return m, nil
 		}
 		h := m.browserPanelHeight()
+		if d.identity != nil {
+			h = max(1, h-1)
+		}
 		last := max(0, len(rows)-h)
 		switch k.String() {
 		case "j", "down":
@@ -294,8 +351,22 @@ func (m screen) browserShareKey(k tea.KeyMsg) (screen, tea.Cmd) {
 			d.offset = min(last, d.offset+h)
 		case "pgup":
 			d.offset = max(0, d.offset-h)
+		case "u":
+			if d.identity != nil {
+				d.clearUpload()
+				d.phase, d.notice = "upload-path", ""
+			}
+		case "d":
+			if d.uploadDirectory != nil {
+				d.clearUpload()
+				d.offset = 0
+			}
+		case "h":
+			d.clearUpload()
+			d.phase, d.tlsInput, d.tlsAddr, d.certPath, d.notice, d.identity = "tls-address", "", "", "", "", nil
 		case "n", "enter":
-			d.phase, d.offset, d.snapshot = "edit", 0, nil
+			d.clearUpload()
+			d.phase, d.offset, d.snapshot, d.identity = "edit", 0, nil, nil
 		case "y":
 			if d.offset == last && k.Type == tea.KeyRunes && len(k.Runes) == 1 {
 				return m.startBrowserShare()
@@ -313,7 +384,7 @@ func (m screen) browserShareKey(k tea.KeyMsg) (screen, tea.Cmd) {
 				d.qrPath = d.qrPath[:len(d.qrPath)-n]
 			}
 		case tea.KeyEnter:
-			if !k.Paste && validBrowserQRPath(d.qrPath) && browserQRLive(d.shareCtx, d.link, d.expiry) {
+			if !k.Paste && validBrowserQRPath(d.qrPath) && d.capabilityLive() {
 				d.phase, d.notice, d.offset = "qr-review", "", 0
 			} else if !k.Paste {
 				d.notice = "Choose a clean absolute local .png path and an active share."
@@ -354,7 +425,7 @@ func (m screen) browserShareKey(k tea.KeyMsg) (screen, tea.Cmd) {
 			}
 		}
 	case "active":
-		if k.String() == "q" && browserQRLive(d.shareCtx, d.link, d.expiry) && m.width >= 42 && m.height >= 10 {
+		if k.String() == "q" && d.capabilityLive() && m.width >= 42 && m.height >= 10 {
 			d.phase, d.qrPath, d.notice, d.offset = "qr-path", "", "", 0
 			return m, nil
 		}
@@ -362,7 +433,7 @@ func (m screen) browserShareKey(k tea.KeyMsg) (screen, tea.Cmd) {
 			if d.cancel != nil {
 				d.cancel()
 			}
-			d.phase, d.link = "stopping", ""
+			d.phase, d.link, d.uploadLink = "stopping", "", ""
 		}
 	case "result":
 		if k.String() == "r" {
@@ -379,8 +450,8 @@ func (m screen) browserShareView() string {
 	switch d.phase {
 	case "choose":
 		line("t Text  u HTTP(S) URL  f File snapshot (16 MiB max)")
-		line("Loopback-only preview, no public sharing.")
-		line("Use CLI share for larger files, private HTTPS and upload.")
+		line("Loopback default; explicit private HTTPS available in review.")
+		line("Use CLI share for larger files.")
 	case "edit":
 		if d.kind == "file" {
 			line("Enter absolute local file path (16 MiB max).")
@@ -394,6 +465,40 @@ func (m screen) browserShareView() string {
 		line(shown)
 		line(d.notice)
 		line("Enter Review  Ctrl+U Clear")
+	case "tls-address":
+		line("Explicit private HTTPS address (assigned local IP:port):")
+		line(strconv.QuoteToASCII(d.tlsInput))
+		line("Port 0 selects an ephemeral port.")
+		line("Enter Stage address")
+		line(d.notice)
+	case "tls-cert":
+		line("Enter absolute local certificate PEM path (hidden).")
+		if d.tlsInput != "" {
+			line("Selection entered.")
+		}
+		line("Enter Stage certificate")
+		line(d.notice)
+	case "tls-key":
+		line("Enter absolute local private key PEM path (hidden).")
+		if d.tlsInput != "" {
+			line("Selection entered.")
+		}
+		line("Enter Prepare TLS identity")
+		line(d.notice)
+	case "tls-preparing":
+		line("Preparing in-memory TLS identity and verifying selected IP SAN...")
+	case "upload-path":
+		line("Optional one-use upload receive folder (HTTPS only)")
+		line("Existing canonical absolute directory:")
+		shown := strconv.QuoteToASCII(d.uploadPath)
+		if len(shown) > max(1, m.width-2) {
+			shown = "..." + shown[len(shown)-max(1, m.width-5):]
+		}
+		line(shown)
+		line(d.notice)
+		line("Enter Stage directory  Ctrl+U Clear")
+	case "upload-preparing":
+		line("Holding the selected local directory identity...")
 	case "review":
 		rows, ok := m.browserReviewRows()
 		if !ok {
@@ -401,23 +506,42 @@ func (m screen) browserShareView() string {
 			break
 		}
 		h := m.browserPanelHeight()
+		if d.identity != nil {
+			h = max(1, h-1)
+		}
 		start := min(d.offset, max(0, len(rows)-h))
 		end := min(len(rows), start+h)
 		for _, r := range rows[start:end] {
 			line(r)
 		}
 		if end == len(rows) {
-			line("y Start loopback share  n Edit (default No)")
+			if d.identity != nil {
+				line("y Start reviewed HTTPS share  n Edit (default No)")
+			} else {
+				line("y Start loopback share  n Edit (default No)")
+			}
 		} else {
 			line("Scroll through the complete content")
 		}
 		if len(rows) > h {
 			line("j/k Scroll  PgUp/PgDn Page")
 		}
+		line("h Configure explicit private HTTPS")
+		if d.identity != nil {
+			if d.uploadDirectory == nil {
+				line("u Choose upload-receive directory")
+			} else {
+				line("u Change directory  d Disable planned upload")
+			}
+		}
 	case "preparing":
 		line("Freezing selected file bytes and computing SHA256...")
 	case "starting":
-		line("Starting loopback-only listener...")
+		if d.secureAddr != "" {
+			line("Starting reviewed HTTPS listener...")
+		} else {
+			line("Starting loopback-only listener...")
+		}
 	case "qr-path":
 		line("Export current browser link as local QR PNG")
 		line("Absolute new .png destination:")
@@ -453,18 +577,34 @@ func (m screen) browserShareView() string {
 		line("Esc Stop share")
 		return b.String()
 	case "active":
-		line("Private link (plain HTTP, this device only):")
-		if m.width >= len(d.link) && m.height >= 8 && browserQRLive(d.shareCtx, d.link, d.expiry) {
+		if d.secureAddr != "" {
+			line("Private HTTPS preview link (recipient must trust certificate):")
+		} else {
+			line("Private link (plain HTTP, this device only):")
+		}
+		if m.width >= len(d.link) && m.height >= 8 && d.capabilityLive() {
 			line(d.link)
 		} else {
 			line("Enlarge terminal to display the full private link.")
+		}
+		if d.uploadEnabled {
+			line("Separate private upload link (one successful file, up to 64 MiB):")
+			if d.capabilityLive() && validBrowserShareLinks(d.link, d.uploadLink, d.secureAddr, true) && m.width >= len(d.uploadLink) && m.height >= 12 {
+				line(d.uploadLink)
+			} else {
+				line("Enlarge terminal to display the full upload link.")
+			}
 		}
 		line("Expires: " + d.expiry.UTC().Format(time.RFC3339))
 		if d.notice != "" {
 			line(d.notice)
 		}
-		if browserQRLive(d.shareCtx, d.link, d.expiry) && m.width >= 42 && m.height >= 10 {
-			line("q Review save QR PNG (this device only)")
+		if d.capabilityLive() && m.width >= 42 && m.height >= 10 {
+			if bindIsLoopback(d.secureAddr) {
+				line("q Review save QR PNG (this device only)")
+			} else {
+				line("q Review save private HTTPS QR PNG")
+			}
 		}
 		line("s Stop share (also Esc)")
 	case "stopping":

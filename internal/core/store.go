@@ -28,19 +28,20 @@ const (
 	metadataDBName           = "metadata.db"
 	metadataLegacyName       = "metadata.json"
 	metadataLegacyBackupName = "metadata.json.pre-sqlite.bak"
-	storeSchemaVersion       = 1
+	storeSchemaVersion       = 2
 )
 
 type storeCache struct {
-	peers     map[string][]byte
-	jobs      map[string]jobRow
-	inbox     map[string]inboxRow
-	grants    map[string][]byte
-	watches   map[string][]byte
-	peerBook  []byte
-	hasBook   bool
-	config    []byte
-	hasConfig bool
+	peers        map[string][]byte
+	blockedPeers map[string][]byte
+	jobs         map[string]jobRow
+	inbox        map[string]inboxRow
+	grants       map[string][]byte
+	watches      map[string][]byte
+	peerBook     []byte
+	hasBook      bool
+	config       []byte
+	hasConfig    bool
 }
 
 type jobRow struct {
@@ -57,11 +58,12 @@ type inboxRow struct {
 
 func newStoreCache() *storeCache {
 	return &storeCache{
-		peers:   map[string][]byte{},
-		jobs:    map[string]jobRow{},
-		inbox:   map[string]inboxRow{},
-		grants:  map[string][]byte{},
-		watches: map[string][]byte{},
+		peers:        map[string][]byte{},
+		blockedPeers: map[string][]byte{},
+		jobs:         map[string]jobRow{},
+		inbox:        map[string]inboxRow{},
+		grants:       map[string][]byte{},
+		watches:      map[string][]byte{},
 	}
 }
 
@@ -162,6 +164,7 @@ func (s *sqliteStore) ensureSchema() error {
 	statements := []string{
 		`CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS peers (name TEXT PRIMARY KEY, payload BLOB NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS blocked_peers (fingerprint TEXT PRIMARY KEY, payload BLOB NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, position INTEGER NOT NULL, status TEXT NOT NULL, payload BLOB NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS inbox (transfer_key TEXT PRIMARY KEY, position INTEGER NOT NULL, path TEXT NOT NULL, payload BLOB NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS grants (name TEXT PRIMARY KEY, payload BLOB NOT NULL)`,
@@ -219,6 +222,9 @@ func (s *sqliteStore) migrateLegacy(dir string) error {
 		return fmt.Errorf("legacy metadata.json is invalid: %w", err)
 	}
 	normalizeLoadedDB(&legacy)
+	if err = validateBlockedPeers(legacy); err != nil {
+		return fmt.Errorf("invalid legacy blocked identities: %w", err)
+	}
 	if err = validateStoredConfig(legacy.Config); err != nil {
 		return fmt.Errorf("legacy metadata.json configuration is invalid: %w", err)
 	}
@@ -241,6 +247,9 @@ func (s *sqliteStore) migrateLegacy(dir string) error {
 }
 
 func normalizeLoadedDB(data *db) {
+	if data.BlockedPeers == nil {
+		data.BlockedPeers = map[string]BlockedPeer{}
+	}
 	if data.Peers == nil {
 		data.Peers = map[string]Peer{}
 	}
@@ -257,6 +266,11 @@ func normalizeLoadedDB(data *db) {
 		data.PeerBook.Groups = map[string]map[string]string{}
 	}
 	normalizeConfig(&data.Config)
+	for name, policy := range data.Config.IncomingPeerPolicies {
+		if p, ok := data.Peers[name]; !ok || p.Fingerprint != policy.Fingerprint {
+			delete(data.Config.IncomingPeerPolicies, name)
+		}
+	}
 }
 
 func (s *sqliteStore) importLocked(data db, meta map[string]string) error {
@@ -321,6 +335,12 @@ func (s *sqliteStore) load() (db, error) {
 		return out, fmt.Errorf("read peers: %w", err)
 	}
 	rows.Close()
+	if out.BlockedPeers, cache.blockedPeers, err = loadSimpleMap[BlockedPeer](s.db, "blocked_peers", "fingerprint"); err != nil {
+		return out, err
+	}
+	if err = validateBlockedPeers(out); err != nil {
+		return out, err
+	}
 
 	if err = loadJobRows(s.db, &out, cache); err != nil {
 		return out, err
@@ -448,6 +468,10 @@ func loadSimpleWatchMap(sqlDB *sql.DB) (map[string]SyncWatch, map[string][]byte,
 
 func buildStoreCache(data db) *storeCache {
 	c := newStoreCache()
+	for pin, blocked := range data.BlockedPeers {
+		payload, _ := json.Marshal(blocked)
+		c.blockedPeers[pin] = payload
+	}
 	for name, peer := range data.Peers {
 		payload, _ := json.Marshal(peer)
 		c.peers[name] = payload
@@ -539,6 +563,9 @@ func (s *sqliteStore) saveLocked(data db) error {
 }
 
 func syncAllTables(tx *sql.Tx, old, next *storeCache) error {
+	if err := syncSimpleTable(tx, "blocked_peers", "fingerprint", old.blockedPeers, next.blockedPeers); err != nil {
+		return err
+	}
 	if err := syncSimpleTable(tx, "peers", "name", old.peers, next.peers); err != nil {
 		return err
 	}
