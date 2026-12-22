@@ -10,6 +10,7 @@ import {PrivatePair, type PrivatePairAPI} from './private-pair';
 import {ClipboardHistoryPanel, type ClipboardHistoryView, type ClipboardHistoryClear, type ClipboardHistoryRemoval} from './clipboard-history';
 import {FileRequestsPanel, type FileRequestAPI} from './clipboard-file-requests';
 import {SourceInboxPanel,type SourceInboxAPI} from './clipboard-source-inbox';
+import {InboxArchivePanel,type ArchiveAPI} from './inbox-archive';
 import {FanoutPanel,type FanoutAPI} from './fanout';
 
 type Permissions = {files:boolean,text:boolean,clipboard:boolean};
@@ -38,7 +39,7 @@ type Diagnostics = {
  os:string,arch:string,status:DaemonStatus,peers:DiagnosticPeer[],optional_tools:Record<string,boolean>;
 };
 type AutostartStatus = {supported:boolean,installed:boolean,path:string,platform:string,message:string};
-type Backend = PrivatePairAPI & FileRequestAPI & PNGReviewAPI & IncomingAPI & SourceInboxAPI & FanoutAPI & {
+type Backend = PrivatePairAPI & FileRequestAPI & PNGReviewAPI & IncomingAPI & SourceInboxAPI & FanoutAPI & ArchiveAPI & {
  ClipboardHistory():Promise<ClipboardHistoryView>;
  ClearClipboardHistory():Promise<ClipboardHistoryClear>;
  RemoveClipboardHistoryEntry(key:string):Promise<ClipboardHistoryRemoval>;
@@ -575,7 +576,7 @@ function App(){
   return()=>{active=false};
  },[add]);
  const refreshId=useRef(0);const fastQueue=useRef(false);
- const inboxKey=(item:Entry)=>item.path||item.transfer_key||[item.sender,item.received,item.name,item.filename,item.kind,item.status].filter(Boolean).join('|');
+ const inboxKey=(item:Entry)=>item.transfer_key||item.path||[item.sender,item.received,item.name,item.filename,item.kind,item.status].filter(Boolean).join('|');
  const update=useCallback(async()=>{
    const id=++refreshId.current;
    try{const snapshot=await bridge().Snapshot();
@@ -838,6 +839,7 @@ function App(){
         else setAnnouncement('No forward queued.');
        })}>Forward to {peer.name}</button>}
       {panel==="inbox"&&preview?.path===e.path&&preview&&<pre className="inbox-preview">{preview.text}</pre>}</li>)}</ul>:<p className="muted">{panel==='queue'?'No queued transfers.':'Nothing received yet.'}</p>}
+    <InboxArchivePanel api={bridge} offline={!!connectionError} onRestored={key=>{seenInbox.current?.add(key);setPanel('inbox');void update()}}/>
     </section>
     <section className="settings" aria-labelledby="settings">
      <div className="section-title"><div><small className="eyebrow">04 · SETTINGS &amp; TOOLS</small><h2 id="settings">Sync, receiving and diagnostics</h2></div></div>

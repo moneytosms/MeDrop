@@ -189,6 +189,16 @@ it. It never deletes the bytes or completed-transfer receipt and never
 uses a filesystem deletion fallback. If the daemon cannot confirm the
 dismissal, reload the inbox before retrying.
 
+Open **Archived inbox receipts** to load the separate metadata-only archive.
+Review the exact transfer key, full digest, name, sender and byte count.
+**Review and restore receipt** shows a default-No native confirmation,
+rechecks the same archived metadata and requires the matching daemon's exact
+restoration receipt. It returns only the visibility of the record; no saved
+file is moved, deleted, read, verified, recreated or overwritten. A restored
+receipt may refer to bytes changed or removed elsewhere; Save As and Forward
+retain their existing independent checks. Reload before retrying an
+unconfirmed restoration. This is not filesystem trash or secure erasure.
+
 With an eligible managed-inbox item selected, choose a trusted destination
 and use **Forward to …**. The native review binds the exact record digest and
 complete destination fingerprint, then queues a verified copy without

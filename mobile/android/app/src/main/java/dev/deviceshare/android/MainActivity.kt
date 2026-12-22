@@ -1011,6 +1011,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+            PeerBookPanel(session, foreground && privatePairResumed && listening, busy || exporting || pendingExport != null || savingPNG)
             MultiSendPanel(session, foreground && privatePairResumed && listening, busy || exporting || pendingExport != null || savingPNG)
             SectionHeading("Send", if (destinationTrusted) "Destination: $destination" else "Select a trusted device to queue a transfer.")
             OutlinedTextField(sharedText,{sharedText=it}, modifier=Modifier.fillMaxWidth(), label={Text("Text or link")})
@@ -1587,9 +1588,19 @@ class MainActivity : ComponentActivity() {
             ClipboardRequestSenderPanel(session, foreground && privatePairResumed && listening, busy || exporting || pendingExport != null || savingPNG)
             ClipboardReferencePanel(session, foreground && privatePairResumed && listening, busy || exporting || pendingExport != null || savingPNG,
                 if (destinationTrusted) destination else "", if (destinationTrusted) destinationPin else "")
+            ClipboardSourceInboxPanel(session, foreground && privatePairResumed && listening, busy || exporting || pendingExport != null || savingPNG)
             ClipboardHistoryPanel(session, foreground && privatePairResumed && listening, busy || exporting || pendingExport != null || savingPNG)
             Text("Inbox",style=MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
             IncomingApprovalPanel(session, foreground && privatePairResumed && listening, busy)
+            InboxArchivePanel(session, foreground && privatePairResumed && listening,
+                busy || exporting || pendingExport != null || savingPNG || awaitingPNG || readyPNG != null,
+                onRestored = {
+                    notice = "Inbox receipt restored. Saved bytes unchanged."
+                    if (!busy) perform {
+                        try { refresh() } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (_: Exception) { notice = "Receipt restored. Refresh Inbox to see it." }
+                    }
+                })
             for (item in inbox.take(30)) {
                 Text(item.optString("name") + " · " + item.optLong("size") + " bytes")
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -1627,7 +1638,7 @@ class MainActivity : ComponentActivity() {
                     busy || exporting || pendingExport != null || savingPNG || awaitingPNG || readyPNG != null,
                     onDismissed = { key, digest ->
                         inbox = inbox.filterNot { it.optString("transfer_key") == key && it.optString("digest") == digest }
-                        notice = "Inbox record dismissed. Saved file unchanged."
+                        notice = "Inbox record archived. Saved file unchanged."
                     },
                     onForwarded = { id ->
                         notice = "Forward queued. Delivery is not confirmed. Transfer ID: $id"

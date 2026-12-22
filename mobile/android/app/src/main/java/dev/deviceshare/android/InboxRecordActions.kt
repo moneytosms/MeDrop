@@ -57,7 +57,7 @@ private fun inboxReviewText(r: InboxRecordReview): String {
     val details = "Name: ${incomingLiteral(n.name)}\nSender: ${incomingLiteral(n.sender)}\nKind: ${incomingLiteral(n.kind)}\n" +
         "Bytes: ${n.bytes}\nTransfer key: ${n.key}\nSHA-256: ${n.digest}\n"
     return if (r.target == null) details +
-        "Hides only this inbox record. Saved content and the original completed-transfer receipt remain. No file is deleted."
+        "Archives only this inbox record; it can be restored to Inbox. Saved content and the original completed-transfer receipt remain. No file is deleted."
     else details + "Forward to: ${incomingLiteral(r.target.name)}\nDestination fingerprint: ${r.target.pin}\n" +
         "Creates a new verified snapshot from this exact managed inbox record. Queues a new transfer; delivery is not confirmed. " +
         "No files are opened, executed, or deleted."
@@ -126,7 +126,7 @@ internal fun InboxRecordActions(
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(enabled = active && engine != null && !blocked && !busy, onClick = {
             if (live()) review = InboxRecordReview(record, null)
-        }) { Text("Dismiss record") }
+        }) { Text("Archive record") }
         TextButton(enabled = active && engine != null && !blocked && !busy && record.canForward && targets.isNotEmpty(), onClick = {
             if (live()) { query = ""; chooser = targets }
         }) { Text("Forward…") }
@@ -156,12 +156,12 @@ internal fun InboxRecordActions(
         val scroll = rememberScrollState()
         val reviewed = scroll.maxValue != Int.MAX_VALUE && scroll.value >= scroll.maxValue
         AlertDialog(onDismissRequest = { review = null },
-            title = { Text(if (r.target == null) "Review exact dismissal" else "Review exact forward") },
+            title = { Text(if (r.target == null) "Review exact archive" else "Review exact forward") },
             text = { Column(Modifier.heightIn(max = 420.dp).verticalScroll(scroll)) { Text(inboxReviewText(r)) } },
             confirmButton = {
                 TextButton(enabled = reviewed && active && !blocked && !busy && (r.target == null || r.target in currentTargets),
                     onClick = { submit(r) }) {
-                    Text(if (r.target == null) "Dismiss exact record" else "Queue verified forward")
+                    Text(if (r.target == null) "Archive exact record" else "Queue verified forward")
                 }
             }, dismissButton = { TextButton(onClick = { review = null }) { Text("Cancel") } })
     }

@@ -320,3 +320,31 @@ receipt. A changed or unavailable source must not be written. A document
 provider may leave the empty document it created through the picker, or a
 partial document on write failure; the app does not silently delete it or the
 original transfer.
+
+### Local favorites and groups
+
+Open **Manage favorites and groups** and explicitly load the trusted device
+book. Only paired identities are shown. Favorite changes review the full
+fingerprint; group edits review both previous and proposed membership and all
+pins before confirmation. These operations alter local shortcuts only, not
+trust, permissions or transfers. A change to the stored group or a new member's
+paired identity rejects a stale reviewed group mutation. Favorites are
+idempotent pinned add/remove operations. Reload before repeating an uncertain
+operation. Host binding tests cover exact pins, stale group creation/removal,
+membership replacement and unchanged trust/queue. Native Android interaction
+still requires real-device validation.
+
+### Scoped application-source inbox
+
+Open **Application-source inbox** and load status; review and enable one
+explicitly paired sender if desired. The engine can receive explicitly
+designated application text into a single, memory-only slot while the engine is
+running. New items replace old ones, expire within 60 seconds, and consent is
+off again after engine restart. Closing the panel does not pause consent:
+explicitly review Pause to stop it and clear the current item. Status never
+retrieves text. Read reveals a bounded escaped excerpt of one exact verified
+generation and digest; clear acts on that generation only. No Android ambient
+clipboard reads, OS clipboard writes, history, persistence, or automatic
+polling are added. This is scoped application-source reception, not Android
+background clipboard synchronization. Native interaction still needs device
+testing.

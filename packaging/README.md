@@ -27,3 +27,5 @@ checksums and source metadata. It is not a full resolved SBOM or signature.
 Windows portable archives include an [explicit current-user startup helper](windows/README.md).
 Startup remains disabled until the user installs its managed shortcut; no
 service or administrator action is performed by the archive builder.
+For manually dispatched, revision-pinned unsigned CLI test artifacts and
+separate desktop/Android delivery boundaries, see [RC-CLI.md](RC-CLI.md).

@@ -36,12 +36,16 @@ type trustReply struct {
 }
 
 type trustEditor struct {
-	phase   int
-	values  [3]string
-	peers   []trustPeer
-	working trustPeer
-	review  receivePermissions
-	err     string
+	phase         int
+	values        [3]string
+	peers         []trustPeer
+	working       trustPeer
+	review        receivePermissions
+	err           string
+	blocked       []client.BlockedPeer
+	blockedTarget client.BlockedPeer
+	blockPage     int
+	blockReturn   int
 }
 
 const (
@@ -52,6 +56,12 @@ const (
 	trustConfirmPair
 	trustPermissions
 	trustConfirmRevoke
+	trustConfirmBlock
+	trustBlockedLoading
+	trustBlockedList
+	trustConfirmUnblock
+	trustBlockWorking
+	trustBlockResult
 )
 
 func (m screen) beginTrust(phase int) (screen, tea.Cmd) {
@@ -75,6 +85,9 @@ func (m screen) beginTrust(phase int) (screen, tea.Cmd) {
 }
 
 func (m screen) trustKey(k tea.KeyMsg) (screen, tea.Cmd) {
+	if m.trust.phase >= trustConfirmBlock {
+		return m.blockedTrustKey(k)
+	}
 	if k.Type == tea.KeyCtrlC {
 		return m, tea.Quit
 	}
@@ -138,6 +151,15 @@ func (m screen) trustKey(k tea.KeyMsg) (screen, tea.Cmd) {
 			if m.page > 0 {
 				m.page--
 			}
+		case "B":
+			return m.openBlockedTrust()
+		case "b":
+			if m.page >= len(t.peers) {
+				return m, nil
+			}
+			t.working = t.peers[m.page]
+			t.phase = trustConfirmBlock
+			t.blockPage = 0
 		case "enter", "r":
 			if m.page >= len(t.peers) {
 				return m, nil
@@ -176,6 +198,9 @@ func (m screen) trustKey(k tea.KeyMsg) (screen, tea.Cmd) {
 }
 
 func (m screen) trustView() string {
+	if m.trust.phase >= trustConfirmBlock {
+		return m.blockedTrustView()
+	}
 	t := m.trust
 	var w strings.Builder
 	w.WriteString("Device sharing · Trusted peers\n\n")
@@ -199,7 +224,7 @@ func (m screen) trustView() string {
 		if len(t.peers) == 0 {
 			fmt.Fprintf(&w, "%q\n", t.err)
 		}
-		w.WriteString("Enter edits receiving permissions · r reviews revocation\n")
+		w.WriteString("Enter edits receiving permissions · r reviews revocation\nb reviews blocking · B opens blocked identities\n")
 	case trustPermissions:
 		m.renderTrustReview(&w)
 	case trustConfirmRevoke:

@@ -90,6 +90,35 @@ acceptance. It extends, but does not make, a complete V1 release.
   source scope and concrete outstanding implementation/release tasks.
   Fourth additions extend that snapshot; the map is not a completion claim.
 
+## Fifth integration additions
+
+- Persisted exact-pin blocked identity state and reviewed CLI/TUI block and
+  unblock. Existing receipts/files are retained, matching queued work/watches
+  paused, trust removed and re-pairing remains explicit. In-flight work may
+  have transferred authorized bytes before block; no retroactive erasure.
+  SQLite schema v2 is fail-closed for older binaries; do not downgrade by
+  replacing the metadata database.
+- Android and desktop explicit receipt archive/restore, Android pinned group
+  and favorite management, and opt-in application-source volatile inbox.
+  No unreviewed filesystem action, no background OS capture/write, and no
+  automatic trust.
+- Terminal active browser QR export and reviewed in-memory prepared private
+  HTTPS identity. Loopback remains default; private binds require exact
+  assigned private IP, certificate validation and explicit review. No public
+  or wildcard listener. Private HTTPS acceptance on independent devices is
+  pending; uploads and files larger than the bounded TUI snapshot use CLI.
+- Experimental Darwin APFS-only no-overwrite guarded create, using held
+  directories and exact verified unlinked source descriptor. Both CPU
+  architectures cross-compile; actual native APFS tests and hosted macOS
+  acceptance are required. Unsupported filesystems fail closed; no Windows
+  support, existing-file compare-and-swap or unsafe fallback is implied.
+- Manual exact-source unsigned CLI artifact staging workflow (no signing,
+  tag, release, install or automatic dispatch). Native GUI packaging remains
+  separate.
+
+This is still an integration candidate. Fifth batch exact combined tests
+and hosted CI must pass before recommending the new paths to device testers.
+
 ## Verification boundary
 
 Combined core and CLI passed Go vet, all Go tests and targeted races;
