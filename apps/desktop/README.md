@@ -125,3 +125,15 @@ hook. No global camera-permission grant is added by Device Share; when
 camera access fails, use the native PNG picker or paste the printed card
 text. Installed picker and camera behavior must still be checked on each
 target OS.
+
+With a matching daemon, **Receiving and conflict settings** exposes the
+optional incoming approval mode. Enabling it holds permitted trusted
+requests before item acceptance. **Incoming transfer requests** loads exact
+metadata, including the complete sender fingerprint, content hash, decimal
+byte count, receiving folder, conflict policy and preservation choices. A
+separate native confirmation reviews the exact ID before approving or
+declining it; changed/expired requests fail closed. Approval permits this
+item, not trust or confirmed delivery. Replace policy is explicitly flagged.
+Turning off approval mode is confirmed because pending trusted permitted
+transfers may then continue automatically. The feature does not open,
+execute or read incoming payloads.
