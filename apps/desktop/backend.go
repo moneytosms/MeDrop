@@ -56,6 +56,8 @@ type App struct {
 	pngSaveMu       sync.Mutex
 	pngOfferMu      sync.Mutex
 	pairImageMu     sync.Mutex
+	nativeQRMu      sync.Mutex
+	nativeQR        *nativeQRLease
 	historyMu       sync.Mutex
 	historySequence uint64
 	historyEntryIDs map[string]string
@@ -1791,4 +1793,96 @@ func (a *App) dismissInboxRecord(ctx context.Context, key, digest string, confir
 		return false, errors.New("inbox dismissal unconfirmed; reload before retrying")
 	}
 	return true, nil
+}
+
+type nativeQRLease struct {
+	token   string
+	ctx     context.Context
+	cancel  context.CancelFunc
+	started bool
+}
+
+func (a *App) reserveNativeQR(parent context.Context) (string, error) {
+	a.nativeQRMu.Lock()
+	defer a.nativeQRMu.Unlock()
+	if old := a.nativeQR; old != nil {
+		if old.started || old.ctx.Err() == nil {
+			return "", errors.New("a native pairing scan is already open")
+		}
+		old.cancel()
+	}
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", errors.New("could not reserve native camera")
+	}
+	ctx, cancel := context.WithTimeout(parent, 60*time.Second)
+	if ctx.Err() != nil {
+		cancel()
+		return "", errors.New("native camera cancelled")
+	}
+	token := hex.EncodeToString(b[:])
+	a.nativeQR = &nativeQRLease{token: token, ctx: ctx, cancel: cancel}
+	return token, nil
+}
+func (a *App) cancelNativeQR(token string) {
+	a.nativeQRMu.Lock()
+	defer a.nativeQRMu.Unlock()
+	if current := a.nativeQR; current != nil && current.token == token {
+		current.cancel()
+		if !current.started {
+			a.nativeQR = nil
+		}
+	}
+}
+func (a *App) stopNativeQR() {
+	a.nativeQRMu.Lock()
+	defer a.nativeQRMu.Unlock()
+	if current := a.nativeQR; current != nil {
+		current.cancel()
+		if !current.started {
+			a.nativeQR = nil
+		}
+	}
+}
+func (a *App) runNativeQR(token string, confirm func() (bool, error), scan func(context.Context) (string, error)) (string, error) {
+	a.nativeQRMu.Lock()
+	current := a.nativeQR
+	if current == nil || current.token != token || current.started || current.ctx.Err() != nil {
+		a.nativeQRMu.Unlock()
+		return "", errors.New("native camera reservation expired or closed")
+	}
+	current.started = true
+	a.nativeQRMu.Unlock()
+	defer func() {
+		current.cancel()
+		a.nativeQRMu.Lock()
+		if a.nativeQR == current {
+			a.nativeQR = nil
+		}
+		a.nativeQRMu.Unlock()
+	}()
+	ok, err := confirm()
+	if err != nil {
+		return "", errors.New("could not request native camera permission")
+	}
+	if !ok {
+		return "", nil
+	}
+	if current.ctx.Err() != nil {
+		return "", errors.New("native camera cancelled")
+	}
+	raw, err := scan(current.ctx)
+	if current.ctx.Err() != nil {
+		return "", errors.New("native camera cancelled or timed out")
+	}
+	if err != nil {
+		return "", errors.New("native camera unavailable or scan failed; use a PNG or text")
+	}
+	if !validNativeQR(raw) {
+		return "", errors.New("no supported pairing card scanned; use a PNG or text")
+	}
+	return raw, nil
+}
+func validNativeQR(raw string) bool {
+	return len(raw) <= 1024 && strings.HasPrefix(raw, "deviceshare://pair?") && utf8.ValidString(raw) && strings.IndexFunc(raw, func(r rune) bool { return unicode.IsControl(r) }) == -1
 }
