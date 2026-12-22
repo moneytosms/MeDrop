@@ -119,3 +119,73 @@ func TestSyncCreateReviewFlagsCompleteAcrossShells(t *testing.T) {
 		}
 	}
 }
+
+func TestSyncCreateAsExplicitAndEchoed(t *testing.T) {
+	pin, rev := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	src := t.TempDir()
+	var calls, mode atomic.Int32
+	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		var body map[string]string
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/sync/review-create" ||
+			r.Header.Get("Authorization") != "Bearer fixture" ||
+			json.NewDecoder(r.Body).Decode(&body) != nil || len(body) != 6 ||
+			body["relative_path"] != "safe-copy.txt" || body["source_name"] != "original.txt" ||
+			body["source"] != src || body["peer"] != "B" || body["grant"] != "docs" || body["target_fingerprint"] != pin {
+			t.Error("unexpected alternate-name request")
+			w.WriteHeader(400)
+			return
+		}
+		out := map[string]any{"peer": "B", "target_fingerprint": pin, "grant": "docs", "grant_revision": rev,
+			"relative_path": "safe-copy.txt", "source_name": "original.txt", "size_bytes": 11,
+			"destination_state": "absent", "source_content_verified": false, "observed_at": "2026-12-21T12:00:00Z"}
+		switch mode.Load() {
+		case 1:
+			delete(out, "source_name")
+		case 2:
+			out["source_name"] = "different.txt"
+		case 3:
+			out["relative_path"] = "original.txt"
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	}))
+	defer h.Close()
+	state := t.TempDir()
+	for name, value := range map[string]string{"control.addr": strings.TrimPrefix(h.URL, "http://"), "control.token": "fixture"} {
+		if err := os.WriteFile(filepath.Join(state, name), []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	args := []string{"--state", state, "sync", "--peer", "B", "--grant", "docs", "--fingerprint", pin}
+	for _, flags := range [][]string{
+		{"--create-as", "safe-copy.txt"}, // not a review
+		{"--review-create", "original.txt", "--create-as", ""},
+		{"--review-create", "original.txt", "--create-as", "original.txt"},
+		{"--review-create", "../original.txt", "--create-as", "safe-copy.txt"},
+		{"--review-create", "original.txt", "--create-as", "nested/safe-copy.txt"},
+		{"--review-create", "original.txt", "--create-as", "safe-copy.txt", "--delete"},
+		{"--review-create", "original.txt", "--create-as", "safe-copy.txt", "--apply-create", "original.txt"},
+		{"--apply-create-batch", "--create-file", "one", "--create-file", "two", "--create-as", "safe-copy.txt"},
+	} {
+		entry := append(append(append([]string{}, args...), flags...), src)
+		if err := run(t.Context(), entry); err == nil || calls.Load() != 0 {
+			t.Fatalf("mixed/invalid alternate-name flags passed: %v, calls=%d", err, calls.Load())
+		}
+	}
+	valid := append(append([]string{}, args...), "--review-create", "original.txt", "--create-as", "safe-copy.txt", src)
+	if err := run(t.Context(), valid); err != nil || calls.Load() != 1 {
+		t.Fatalf("valid alias observation failed: %v", err)
+	}
+	for n := int32(1); n <= 3; n++ {
+		mode.Store(n)
+		if err := run(t.Context(), valid); err == nil || calls.Load() != 1+n {
+			t.Fatalf("bad alternate-name echo accepted: %v, calls=%d", err, calls.Load())
+		}
+	}
+	for _, shell := range []string{"bash", "zsh", "fish"} {
+		var out bytes.Buffer
+		if err := writeCompletion(&out, shell); err != nil || !strings.Contains(out.String(), "create-as") {
+			t.Fatalf("missing %s alternate-name flag: %v", shell, err)
+		}
+	}
+}
