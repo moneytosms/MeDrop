@@ -8,7 +8,13 @@ cleanup() {
   for pid in "${browser_pid:-}" "${server:-}"; do
     if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
   done
-  rm -rf "$qa"
+  # Chrome child processes may finish flushing the isolated profile after
+  # the parent exits. Retry only this private temporary directory, bounded.
+  for _ in {1..20}; do
+    if rm -rf -- "$qa" 2>/dev/null; then return; fi
+    sleep .1
+  done
+  rm -rf -- "$qa"
 }
 trap cleanup EXIT
 cp -r dist/. "$qa"

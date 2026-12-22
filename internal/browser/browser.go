@@ -259,10 +259,7 @@ func registerUpload(mux *http.ServeMux, dir *os.Root, route, host string, deadli
 	var finished atomic.Bool
 	mux.HandleFunc(route, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		// no-referrer can serialize Origin as null for browser form POSTs.
-		// Preserve same-origin submission while suppressing all cross-origin
-		// referrers; form-action below separately restricts the destination.
-		w.Header().Set("Referrer-Policy", "same-origin")
+		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 		if r.Host != host {
@@ -275,6 +272,9 @@ func registerUpload(mux *http.ServeMux, dir *os.Root, route, host string, deadli
 				renderUploadResult(w, deadline, http.StatusGone, "used")
 				return
 			}
+			// no-referrer can serialize Origin as null for native browser POSTs.
+			// Keep the same-origin exception only on the live form.
+			w.Header().Set("Referrer-Policy", "same-origin")
 			renderPage(w, true, "", 0, deadline)
 		case "POST":
 			if val := r.Header.Get("Origin"); val != "" {
