@@ -196,3 +196,24 @@ func (a *App) DismissInboxItem(key, digest string) (bool, error) {
 		return answer == "Yes", err
 	})
 }
+
+// Linux native camera is optional and never runs as a consequence of
+// discovery, a file import or a failed WebView camera request.
+func (a *App) NativePairingCameraAvailable() bool { return nativeQRAvailable() }
+func (a *App) ReserveNativePairingCamera() (string, error) {
+	if !nativeQRAvailable() {
+		return "", fmt.Errorf("native camera unavailable")
+	}
+	return a.reserveNativeQR(a.ctx)
+}
+func (a *App) CancelNativePairingCamera(token string) { a.cancelNativeQR(token) }
+func (a *App) ScanNativePairingCamera(token string) (string, error) {
+	return a.runNativeQR(token, func() (bool, error) {
+		answer, err := runtime.MessageDialog(a.ctx, runtime.MessageDialogOptions{
+			Type: runtime.QuestionDialog, Title: "Open local QR camera?",
+			Message: "Open the optional system QR scanner for up to one minute? It shows a local camera preview and reads the first QR code. Nothing is connected or trusted automatically.",
+			Buttons: []string{"No", "Yes"}, DefaultButton: "No", CancelButton: "No",
+		})
+		return answer == "Yes", err
+	}, runNativeCamera)
+}
