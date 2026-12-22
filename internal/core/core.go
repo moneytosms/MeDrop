@@ -555,6 +555,10 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 			}
 		}
 		emit(w, items)
+	case "GET /v1/inbox/archived":
+		d.controlInboxArchived(w, r)
+	case "POST /v1/inbox/restore":
+		d.controlInboxRestore(w, r)
 	case "POST /v1/inbox/dismiss":
 		d.controlInboxDismiss(w, r)
 	case "GET /v1/queue":
