@@ -29,7 +29,7 @@ async function run() {
       AbortSignal.timeout(3000).addEventListener('abort', () => reject(Error('browser connection timed out')));
     });
     let id = 0;
-    let copiedDraft = false;
+    const copiedDrafts = new Set();
     const rpc = (method, params) => {
       const sequence=++id;
       return new Promise((resolve,reject)=>{
@@ -49,9 +49,9 @@ async function run() {
     for (; Date.now() < until; await sleep(100)) {
       const result=(await rpc('Runtime.evaluate',{expression:'document.body?.dataset.qa ?? ""',returnByValue:true})).result.value;
       if (!result) continue;
-      if (result==='copy-draft') {
-        if(!copiedDraft){
-          copiedDraft=true;
+      if (['copy-draft','copy-draft-delivered','copy-draft-unconfirmed'].includes(result)) {
+        if(!copiedDrafts.has(result)){
+          copiedDrafts.add(result);
           // Chromium is an isolated test profile, and the page prevents the
           // default clipboard write. This generates a trusted copy event.
           const key={modifiers:2,key:'c',code:'KeyC',windowsVirtualKeyCode:67,nativeVirtualKeyCode:67};

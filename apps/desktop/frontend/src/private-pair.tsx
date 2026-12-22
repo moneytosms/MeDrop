@@ -1,11 +1,12 @@
 import {useEffect, useRef, useState} from 'react';
 import {PairCamera} from './pair-camera';
+import {NativePairCamera,type NativePairingCameraAPI} from './native-pair-camera';
 import type {PairingPixels} from './qr-image';
 
 export type PrivatePeer={name:string,address:string,fingerprint:string};
 type Offer={id:string,code:string,offer_card:string,expires_at:string,qr_png?:string};
 type Status={status:string,peer?:PrivatePeer,expires_at?:string};
-export type PrivatePairAPI={
+export type PrivatePairAPI=NativePairingCameraAPI & {
  StartPrivatePairing(allow:boolean):Promise<Offer>;
  RedeemPrivatePairing(raw:string,allow:boolean):Promise<Status>;
  PrivatePairingStatus(id:string):Promise<Status>;
@@ -28,7 +29,7 @@ function cancelQuietly(lease?:LiveOffer){
  if(lease)void lease.api.CancelPrivatePairing(lease.id).catch(()=>{});
 }
 
-export function PrivatePair({getAPI,disabled,localPin,onReview,cameraOpen,onCameraChange}:{getAPI:()=>PrivatePairAPI,disabled:boolean,localPin:string,onReview:(p:PrivatePeer)=>void,cameraOpen:boolean,onCameraChange:(open:boolean)=>void}){
+export function PrivatePair({getAPI,disabled,localPin,onReview,cameraOpen,nativeAvailable,nativeCamera,onCameraChange}:{getAPI:()=>PrivatePairAPI,disabled:boolean,localPin:string,onReview:(p:PrivatePeer)=>void,cameraOpen:boolean,nativeAvailable:boolean,nativeCamera:boolean,onCameraChange:(open:boolean,native?:boolean)=>void}){
  const [offer,setOffer]=useState<Offer>(),[peer,setPeer]=useState<PrivatePeer>(),[card,setCard]=useState(''),[busy,setBusy]=useState(false),[notice,setNotice]=useState('');
  const generation=useRef(0), live=useRef<LiveOffer|undefined>(undefined);
  useEffect(()=>()=>{generation.current++;const lease=live.current;live.current=undefined;cancelQuietly(lease);},[]);
@@ -86,6 +87,11 @@ export function PrivatePair({getAPI,disabled,localPin,onReview,cameraOpen,onCame
   }catch{if(g===generation.current){setCard('');setNotice('Could not read a private pairing card. Paste the text instead.');}}
   finally{if(g===generation.current)setBusy(false);}
  };
+ const scanned=(raw:string)=>{
+  onCameraChange(false);
+  if(!isPrivateDraft(raw)){setCard('');setNotice('This is not a private v3 pairing card. Use a private PNG or paste its text.');return;}
+  setCard(raw);setNotice('Private card loaded. Review it and choose Connect.');
+ };
  const connect=async()=>{
   const g=++generation.current,raw=card.trim();setCard('');setBusy(true);setNotice('');
   try{
@@ -111,11 +117,8 @@ export function PrivatePair({getAPI,disabled,localPin,onReview,cameraOpen,onCame
    }}/></label>
    <button type="button" disabled={disabled||busy||cameraOpen} onClick={()=>void importPNG()}>Choose private QR PNG (native picker)</button>
    <button type="button" disabled={!cameraOpen&&(disabled||busy)} onClick={()=>{onCameraChange(!cameraOpen);setNotice('');}}>{cameraOpen?'Close private camera':'Scan private QR with camera'}</button>
-   {cameraOpen&&!disabled&&<PairCamera onCard={raw=>{
-    onCameraChange(false);
-    if(!isPrivateDraft(raw)){setCard('');setNotice('This is not a private v3 pairing card. Use a private PNG or paste its text.');return;}
-    setCard(raw);setNotice('Private card loaded. Review it and choose Connect.');
-   }}/>}
+   {nativeAvailable&&!cameraOpen&&<button type="button" disabled={disabled||busy} onClick={()=>{onCameraChange(true,true);setNotice('');}}>Scan private QR with native camera</button>}
+   {cameraOpen&&!disabled&&(nativeCamera?<NativePairCamera getAPI={getAPI} onCard={scanned}/>:<PairCamera onCard={scanned}/>)}
    <button type="button" disabled={disabled||busy||cameraOpen||!card.trim()} onClick={()=>void connect()}>Connect using private card</button></>}
   {offer?.code&&<><p>Expires at <time dateTime={offer.expires_at}>{new Date(offer.expires_at).toLocaleTimeString()}</time></p><code>{offer.code}</code>
    {offer.qr_png&&/^[A-Za-z0-9+/=]{8,32768}$/.test(offer.qr_png)&&<img alt="Temporary private pairing QR" width={192} height={192} src={`data:image/png;base64,${offer.qr_png}`}/>}

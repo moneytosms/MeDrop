@@ -32,9 +32,10 @@ type PeerReceiving struct {
 
 // DaemonConfig is returned by GET /v1/config and persisted in the store.
 type DaemonConfig struct {
-	Clipboard ClipboardSettings        `json:"clipboard"`
-	Receiving ReceivingSettings        `json:"receiving"`
-	PerPeer   map[string]PeerReceiving `json:"per_peer"`
+	Clipboard            ClipboardSettings             `json:"clipboard"`
+	Receiving            ReceivingSettings             `json:"receiving"`
+	PerPeer              map[string]PeerReceiving      `json:"per_peer"`
+	IncomingPeerPolicies map[string]IncomingPeerPolicy `json:"incoming_peer_policies,omitempty"`
 }
 
 func defaultDaemonConfig() DaemonConfig {
@@ -56,6 +57,7 @@ func normalizeConfig(c *DaemonConfig) {
 func cloneConfig(c DaemonConfig) DaemonConfig {
 	out := c
 	out.PerPeer = make(map[string]PeerReceiving, len(c.PerPeer))
+	out.IncomingPeerPolicies = maps.Clone(c.IncomingPeerPolicies)
 	out.Clipboard.ExcludedApps = slices.Clone(c.Clipboard.ExcludedApps)
 	for name, value := range c.PerPeer {
 		out.PerPeer[name] = value
@@ -127,6 +129,14 @@ func validateStoredConfig(c DaemonConfig) error {
 			if err := validStoredDirValue(entry.ReceivingDir); err != nil {
 				return err
 			}
+		}
+	}
+	if len(c.IncomingPeerPolicies) > incomingPeerPolicyLimit {
+		return errors.New("too many incoming peer policies")
+	}
+	for name, policy := range c.IncomingPeerPolicies {
+		if validConfigPeerName(name) != nil || !validReceivingFingerprint(policy.Fingerprint) || (policy.Mode != "manual" && policy.Mode != "automatic") {
+			return errors.New("invalid stored incoming peer policy")
 		}
 	}
 	return validateClipboardConfig(c.Clipboard)
