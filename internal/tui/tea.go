@@ -327,6 +327,7 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.width != x.Width || m.height != x.Height {
 			m.incomingReview.page = 0
 			m.incomingReview.peer.page = 0
+			m.trust.blockPage = 0
 		}
 		if d := m.syncDraft.applyCreate; d != nil && (m.width != x.Width || m.height != x.Height) {
 			m.syncDraft.createPage = 0
@@ -347,6 +348,8 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case settingsReply:
 		return m.applySettingsReply(x), nil
+	case trustBlockedReply:
+		return m.onBlockedTrustReply(x), nil
 	case trustReply:
 		if x.id == m.request && m.mode == "trust" {
 			m.trust.peers = x.peers
