@@ -33,6 +33,11 @@ type ClipboardFileRefPull struct {
 	clipboard.Metadata
 }
 
+// DescribeClipboardFileRef validates inert metadata without accessing a source path or filesystem.
+func DescribeClipboardFileRef(ref ClipboardFileRef) (clipboard.Metadata, error) {
+	return fileRefMetadata(ref)
+}
+
 func fileRefMetadata(ref ClipboardFileRef) (clipboard.Metadata, error) {
 	if ref.Name == "" || ref.Name == "." || ref.Name == ".." || !utf8.ValidString(ref.Name) ||
 		len(ref.Name) > 240 || strings.TrimRight(ref.Name, " .") != ref.Name || strings.ContainsAny(ref.Name, "/\\:<>\"|?*") ||
