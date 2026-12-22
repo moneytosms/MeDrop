@@ -67,9 +67,12 @@ import java.util.UUID
 
 class MainActivity : ComponentActivity() {
     private data class Recipient(val name: String, val pin: String)
-    private data class ClipboardDraft(val recipient: Recipient, val text: String, val revision: Long)
+    private data class ClipboardDraft(
+        val engine: bindings.Session, val recipient: Recipient, val text: String,
+        val format: String, val size: Int, val digest: String,
+        val selection: Long, val revision: Long, val epoch: Long,
+    )
     private data class ClipboardReceipt(val id: String, val recipient: Recipient, val expires: Instant)
-    private data class ClipboardPreview(val recipient: Recipient, val text: String)
     private data class PrivateImageRequest(val engine: bindings.Session, val revision: Int)
     private data class PrivateImageSelection(val request: PrivateImageRequest, val uri: Uri)
     private data class PNGOfferRequest(
@@ -89,7 +92,6 @@ class MainActivity : ComponentActivity() {
         val height: Int,
     )
     private var dropPNGOfferReview: (() -> Unit)? = null
-    private var foregroundGeneration = 0L
     private var selectedRecipient by mutableStateOf<Recipient?>(null)
     private var selectionEpoch by mutableLongStateOf(0)
     private var clipboardUiEpoch by mutableLongStateOf(0)
@@ -161,7 +163,6 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        foregroundGeneration++
         foreground = false
         lan.stop()
         super.onStop()
@@ -550,7 +551,7 @@ class MainActivity : ComponentActivity() {
         var clipboardOpen by remember { mutableStateOf(false) }
         var clipboardConsent by remember { mutableStateOf<ClipboardDraft?>(null) }
         var clipboardReceipt by remember(session) { mutableStateOf<ClipboardReceipt?>(null) }
-        var clipboardPreview by remember(recipient, session) { mutableStateOf<ClipboardPreview?>(null) }
+        var clipboardFormat by remember(recipient, session) { mutableStateOf("text") }
         var awaitingOfferPNG by rememberSaveable { mutableStateOf(false) }
         var pendingOfferPNG by remember { mutableStateOf<PNGOfferRequest?>(null) }
         var readyOfferPNG by remember { mutableStateOf<PNGOfferSelection?>(null) }
@@ -618,11 +619,17 @@ class MainActivity : ComponentActivity() {
                 readingOfferPNG = false
             }
         }
-        LaunchedEffect(foreground, clipboardOpen, destinationTrusted) {
-            if (!foreground || !clipboardOpen || !destinationTrusted) {
-                clipboardPreview = null
-                clipboardConsent = null
-            }
+        fun textOfferStillSelected(draft: ClipboardDraft): Boolean =
+            privatePairResumed && foreground && clipboardOpen && destinationTrusted &&
+                draft.recipient == recipient && draft.selection == selectionEpoch &&
+                draft.revision == shareRevision && draft.epoch == clipboardUiEpoch &&
+                draft.text == sharedText && draft.format == clipboardFormat &&
+                TransferService.sessions.value === draft.engine &&
+                trustedPeers.any { it.optString("name") == draft.recipient.name &&
+                    it.optString("fingerprint") == draft.recipient.pin }
+        LaunchedEffect(foreground, privatePairResumed, clipboardOpen, destinationTrusted,
+            session, selectionEpoch, shareRevision, clipboardUiEpoch, clipboardFormat) {
+            clipboardConsent?.let { if (!textOfferStillSelected(it)) clipboardConsent = null }
         }
         LaunchedEffect(clipboardReceipt) {
             val active = clipboardReceipt ?: return@LaunchedEffect
@@ -1004,6 +1011,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+            PeerBookPanel(session, foreground && privatePairResumed && listening, busy || exporting || pendingExport != null || savingPNG)
             SectionHeading("Send", if (destinationTrusted) "Destination: $destination" else "Select a trusted device to queue a transfer.")
             OutlinedTextField(sharedText,{sharedText=it}, modifier=Modifier.fillMaxWidth(), label={Text("Text or link")})
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -1054,7 +1062,6 @@ class MainActivity : ComponentActivity() {
                 TextButton(onClick = {
                     clipboardOpen = !clipboardOpen
                     if (!clipboardOpen) {
-                        clipboardPreview = null
                         richPreview = null
                         pendingPNG = null
                         readyPNG = null
@@ -1064,7 +1071,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }, enabled = !busy) { Text(if (clipboardOpen) "Hide one-time clipboard sharing" else "One-time clipboard sharing") }
                 if (clipboardOpen) {
-                    Text("Offer composer text or a selected PNG for $destination to retrieve once within a minute. Pulling an offer shows a preview without changing your clipboard.",
+                    Text("Offer composer text, HTML source, HTTP(S) URL, or selected PNG once. Pulling shows an inert preview without changing your clipboard.",
                         style = MaterialTheme.typography.bodySmall)
                     TextButton(enabled = !busy && privatePairResumed && !awaitingOfferPNG &&
                         readyOfferPNG == null && !readingOfferPNG && offerPNGDraft == null &&
@@ -1086,30 +1093,31 @@ class MainActivity : ComponentActivity() {
                             notice = "No system document picker is available. No offer was created."
                         }
                     }) { Text("Choose a PNG to offer…") }
-                    TextButton(enabled = !busy && foreground && sharedText.isNotBlank() &&
-                        !awaitingOfferPNG && readyOfferPNG == null && !readingOfferPNG && offerPNGDraft == null, onClick = {
-                        if (awaitingOfferPNG || readyOfferPNG != null || readingOfferPNG || offerPNGDraft != null) return@TextButton
-                        val chosen = recipient ?: return@TextButton
-                        val text = sharedText
-                        if (text.toByteArray(Charsets.UTF_8).size > 65_536) notice = "One-time offers are limited to 64 KiB of text."
-                        else clipboardConsent = ClipboardDraft(chosen, text, shareRevision)
-                    }) { Text("Offer composer text") }
-                    TextButton(enabled = !busy && foreground, onClick = {
-                        val chosen = recipient ?: return@TextButton
-                        val engine = session ?: return@TextButton
-                        val generation = foregroundGeneration
-                        val revision = shareRevision
-                        clipboardPreview = null
-                        richPreview = null
-                        perform {
-                            val text = withContext(Dispatchers.IO) { engine.pullClipboard(chosen.name, chosen.pin) }
-                            if (foreground && foregroundGeneration == generation && clipboardOpen &&
-                                recipient == chosen && shareRevision == revision && TransferService.sessions.value === engine) {
-                                clipboardPreview = ClipboardPreview(chosen, text)
-                                notice = "Offer received. Nothing was copied."
-                            }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for ((format, title) in listOf("text" to "Text", "html" to "HTML", "url" to "URL")) {
+                            FilterChip(selected = clipboardFormat == format, enabled = !busy && clipboardConsent == null,
+                                onClick = { clipboardFormat = format }, label = { Text(title) })
                         }
-                    }) { Text("Pull offered text") }
+                    }
+                    Text("HTML is literal source. URLs are never opened automatically.", style = MaterialTheme.typography.bodySmall)
+                    TextButton(enabled = !busy && foreground && privatePairResumed && sharedText.isNotEmpty() &&
+                        clipboardConsent == null && !awaitingOfferPNG && readyOfferPNG == null &&
+                        !readingOfferPNG && offerPNGDraft == null && !awaitingPNG && !savingPNG && !exporting, onClick = {
+                        if (busy || !privatePairResumed || !clipboardOpen || clipboardConsent != null ||
+                            awaitingOfferPNG || readyOfferPNG != null || readingOfferPNG || offerPNGDraft != null ||
+                            awaitingPNG || savingPNG || exporting) return@TextButton
+                        val chosen = recipient ?: return@TextButton
+                        val engine = TransferService.sessions.value ?: return@TextButton
+                        val text = sharedText
+                        try {
+                            val metadata = JSONObject(Bindings.inspectClipboardText(clipboardFormat, text))
+                            val draft = ClipboardDraft(engine, chosen, text, metadata.getString("format"),
+                                metadata.getInt("size"), metadata.getString("digest"), selectionEpoch, shareRevision, clipboardUiEpoch)
+                            if (textOfferStillSelected(draft)) clipboardConsent = draft
+                        } catch (_: Exception) {
+                            notice = "Use valid composer text (up to 64 KiB) or an absolute HTTP(S) URL without credentials (up to 2 KiB)."
+                        }
+                    }) { Text("Offer composer text") }
                     TextButton(enabled = !busy && privatePairResumed && !awaitingPNG &&
                         readyPNG == null && !savingPNG && pendingExport == null && !exporting, onClick = {
                         if (busy || !privatePairResumed || !clipboardOpen || awaitingPNG ||
@@ -1120,7 +1128,6 @@ class MainActivity : ComponentActivity() {
                         val revision = shareRevision
                         val shownAt = clipboardUiEpoch
                         richPreview = null
-                        clipboardPreview = null
                         perform {
                             val payload = withContext(Dispatchers.IO) { engine.pullClipboardPreview(chosen.name, chosen.pin) }
                             val next = RichClipboardPreview(engine, chosen, selected, revision, shownAt,
@@ -1134,7 +1141,7 @@ class MainActivity : ComponentActivity() {
                     richPreview?.takeIf { privatePairResumed && it.uiEpoch == clipboardUiEpoch && stillSelected(it) }?.let { preview ->
                         Card(Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(12.dp)) {
-                                Text("From ${preview.recipient.name}", style = MaterialTheme.typography.titleSmall)
+                                Text("From ${incomingLiteral(preview.recipient.name)}", style = MaterialTheme.typography.titleSmall)
                                 if (preview.payload.format() == "png") {
                                     Text("Verified PNG · ${preview.payload.width()} × ${preview.payload.height()} · ${preview.payload.size()} bytes")
                                     TextButton(enabled = !busy && !awaitingPNG && readyPNG == null && !savingPNG &&
@@ -1155,9 +1162,28 @@ class MainActivity : ComponentActivity() {
                                     }) { Text("Save PNG…") }
                                 } else {
                                     val text = preview.payload.text()
-                                    Text(text.take(2_048), maxLines = 8, overflow = TextOverflow.Ellipsis)
-                                    if (text.length > 2_048)
-                                        Text("Preview shortened.", style = MaterialTheme.typography.bodySmall)
+                                    val formatLabel = when (preview.payload.format()) {
+                                        "html" -> "HTML source (literal)"
+                                        "url" -> "HTTP(S) URL (literal)"
+                                        else -> "Plain text"
+                                    }
+                                    Text("$formatLabel · ${preview.payload.size()} bytes")
+                                    if (preview.payload.digest().isNotBlank())
+                                        Text("Verified SHA-256: ${preview.payload.digest()}", style = MaterialTheme.typography.bodySmall)
+                                    else Text("Legacy text offer (no declared digest).", style = MaterialTheme.typography.bodySmall)
+                                    Text(incomingLiteral(text.take(2_048)), maxLines = 8, overflow = TextOverflow.Ellipsis)
+                                    Text("Preview may be shortened. Copy includes the exact full text.", style = MaterialTheme.typography.bodySmall)
+                                    TextButton(enabled = !busy && privatePairResumed, onClick = {
+                                        if (busy || richPreview !== preview || !privatePairResumed ||
+                                            preview.uiEpoch != clipboardUiEpoch || !stillSelected(preview)) return@TextButton
+                                        val clip = ClipData.newPlainText("One-time clipboard text", text)
+                                        clip.description.extras = android.os.PersistableBundle().apply {
+                                            putBoolean("android.content.extra.IS_SENSITIVE", true)
+                                        }
+                                        clipboard.setPrimaryClip(clip)
+                                        richPreview = null
+                                        notice = "Copied full literal text. No link was opened."
+                                    }) { Text("Copy full text") }
                                 }
                                 TextButton(onClick = { if (richPreview === preview) richPreview = null }) {
                                     Text("Dismiss received preview")
@@ -1165,28 +1191,7 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
-                    clipboardPreview?.takeIf { foreground && it.recipient == recipient }?.let { preview ->
-                        Card(Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(12.dp)) {
-                                Text("From ${preview.recipient.name}", style = MaterialTheme.typography.titleSmall)
-                                Text(preview.text.take(2_048), maxLines = 8, overflow = TextOverflow.Ellipsis)
-                                if (preview.text.length > 2_048) Text("Preview shortened. Copy includes the full text.", style = MaterialTheme.typography.bodySmall)
-                                TextButton(onClick = {
-                                    if (foreground && recipient == preview.recipient) {
-                                        val clip = ClipData.newPlainText("One-time clipboard text", preview.text)
-                                        // Avoid exposing received text in Android's clipboard overlay.
-                                        clip.description.extras = android.os.PersistableBundle().apply {
-                                            putBoolean("android.content.extra.IS_SENSITIVE", true)
-                                        }
-                                        clipboard.setPrimaryClip(clip)
-                                        clipboardPreview = null
-                                        notice = "Copied offered text."
-                                    }
-                                }) { Text("Copy full text") }
-                                TextButton(onClick = { clipboardPreview = null }) { Text("Dismiss preview") }
-                            }
-                        }
-                    }
+
                 }
             }
             offerPNGDraft?.takeIf { privatePairResumed && it.epoch == clipboardUiEpoch &&
@@ -1243,21 +1248,47 @@ class MainActivity : ComponentActivity() {
                     }) { Text("Create PNG offer") } },
                     dismissButton = { TextButton(onClick = { dropPNGDraft() }) { Text("Cancel") } })
             }
-            clipboardConsent?.let { draft ->
+            clipboardConsent?.takeIf { textOfferStillSelected(it) }?.let { draft ->
+                val reviewScroll = remember(draft) { androidx.compose.foundation.ScrollState(0) }
+                val reviewed = reviewScroll.maxValue != Int.MAX_VALUE && reviewScroll.value >= reviewScroll.maxValue
                 AlertDialog(onDismissRequest = { clipboardConsent = null },
-                    title = { Text("Offer text to ${draft.recipient.name}?") },
-                    text = { Text("Only this trusted device can retrieve the text. This replaces any current offer; it does not send your files or copy text to the other device automatically.") },
-                    confirmButton = { TextButton(enabled = !busy && foreground && destinationTrusted &&
-                        draft.recipient == recipient && draft.revision == shareRevision && draft.text == sharedText, onClick = {
-                        val engine = session ?: return@TextButton
+                    title = { Text("Review one-time clipboard offer") },
+                    text = { Column(Modifier.heightIn(max = 420.dp).verticalScroll(reviewScroll)) {
+                        Text("Trusted device: ${incomingLiteral(draft.recipient.name)}")
+                        Text(draft.recipient.pin)
+                        Text("Format: ${draft.format} · ${draft.size} bytes")
+                        Text("SHA-256: ${draft.digest}")
+                        Text(incomingLiteral(draft.text.take(512)))
+                        if (draft.text.length > 512) Text("Review shortened; the exact full composer text is offered.")
+                        Text("Replaces any current offer. Only this trusted device may retrieve it once. HTML remains literal; URLs are never automatically opened or copied.")
+                    } },
+                    confirmButton = { TextButton(enabled = reviewed && !busy && textOfferStillSelected(draft), onClick = {
+                        if (!reviewed || busy || clipboardConsent !== draft || !textOfferStillSelected(draft)) return@TextButton
                         clipboardConsent = null
-                        perform {
-                            val json = withContext(Dispatchers.IO) { JSONObject(engine.offerClipboard(draft.recipient.name, draft.recipient.pin, draft.text)) }
-                            val receipt = ClipboardReceipt(json.getString("offer_id"), draft.recipient, Instant.parse(json.getString("expires")))
-                            if (TransferService.sessions.value === engine) {
-                                clipboardReceipt = receipt
-                                notice = "One-time offer created for ${draft.recipient.name}."
-                            }
+                        busy = true
+                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                            try {
+                                val receipt = withContext(Dispatchers.IO) {
+                                    withContext(Dispatchers.Main.immediate) { require(textOfferStillSelected(draft)) }
+                                    currentCoroutineContext().ensureActive()
+                                    require(TransferService.sessions.value === draft.engine)
+                                    val result = JSONObject(draft.engine.offerClipboardText(draft.recipient.name,
+                                        draft.recipient.pin, draft.format, draft.text))
+                                    require(result.getString("format") == draft.format && result.getString("digest") == draft.digest &&
+                                        result.getInt("size") == draft.size)
+                                    val id = result.getString("offer_id")
+                                    require(id.length in 26..128 && id.all { it in 'A'..'Z' || it in '2'..'7' })
+                                    ClipboardReceipt(id, draft.recipient, Instant.parse(result.getString("expires")))
+                                }
+                                if (TransferService.sessions.value === draft.engine) {
+                                    clipboardReceipt = receipt
+                                    notice = "One-time clipboard offer created. It has not been sent."
+                                }
+                            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                            catch (_: Exception) {
+                                if (TransferService.sessions.value === draft.engine)
+                                    notice = "Could not confirm the clipboard offer. Check offers before trying again."
+                            } finally { busy = false }
                         }
                     }) { Text("Create offer") } },
                     dismissButton = { TextButton(onClick = { clipboardConsent = null }) { Text("Back") } })

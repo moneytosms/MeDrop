@@ -62,6 +62,8 @@ type App struct {
 	historyEntryIDs map[string]string
 	clip            draftSourceSession
 	quick           bool
+	startupPaths    []string
+	openInbox       bool
 	state           string
 	home            string
 	ctx             context.Context
@@ -454,7 +456,52 @@ func (a *App) QueueAction(id, action string) error {
 	return a.request(context.Background(), http.MethodPost, "queue", map[string]string{"id": id, "action": action}, nil)
 }
 
-func (a *App) QuickShare() bool { return a.quick }
+func (a *App) QuickShare() bool        { return a.quick }
+func (a *App) OpenInboxOnLaunch() bool { return a.openInbox }
+
+// InitialShareSelection contains paths explicitly handed to this instance by
+// the OS launcher. Exposing them to the draft does not inspect file contents,
+// start a daemon, select a recipient, or enqueue anything.
+func (a *App) InitialShareSelection() []string { return append([]string{}, a.startupPaths...) }
+
+func parseShareSelection(enabled bool, args []string) ([]string, error) {
+	if !enabled {
+		if len(args) > 0 {
+			return nil, errors.New("unexpected paths; use --share-selection -- followed by local paths")
+		}
+		return nil, nil
+	}
+	if len(args) < 1 || len(args) > 256 {
+		return nil, errors.New("choose between 1 and 256 local files or folders")
+	}
+	var total int
+	paths := make([]string, 0, len(args))
+	seen := map[string]bool{}
+	for _, raw := range args {
+		total += len(raw)
+		if len(raw) > 4096 || total > 65536 || !utf8.ValidString(raw) || strings.IndexFunc(raw, unicode.IsControl) >= 0 ||
+			!filepath.IsAbs(raw) || strings.HasPrefix(raw, "//") || strings.HasPrefix(raw, `\`) {
+			return nil, errors.New("choose bounded absolute local paths, not network or device paths")
+		}
+		path := filepath.Clean(raw)
+		if filepath.Dir(path) == path {
+			return nil, errors.New("choose a file or folder rather than a volume root")
+		}
+		if runtime.GOOS == "windows" && strings.Contains(strings.TrimPrefix(path, filepath.VolumeName(path)), ":") {
+			return nil, errors.New("choose ordinary files or folders, not alternate streams")
+		}
+		if seen[path] {
+			continue
+		}
+		info, err := os.Lstat(path)
+		if err != nil || (!info.Mode().IsRegular() && !info.IsDir()) || info.Mode()&os.ModeSymlink != 0 {
+			return nil, errors.New("the selected item is missing or is not a regular file or folder")
+		}
+		seen[path] = true
+		paths = append(paths, path)
+	}
+	return paths, nil
+}
 
 func (a *App) CanStartDaemon() bool { return a.state != "" && filepath.IsAbs(a.daemon) }
 func (a *App) StartLocalDaemon() error {

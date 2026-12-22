@@ -41,6 +41,44 @@ func (a *App) ChooseFolder() (string, error) {
 func (a *App) PasteClipboard() (string, error) { return runtime.ClipboardGetText(a.ctx) }
 func (a *App) CopyText(text string) error      { return runtime.ClipboardSetText(a.ctx, text) }
 
+func (a *App) confirmDraftClipboardPolicy(review draftPolicyReview) (bool, error) {
+	answer, err := runtime.MessageDialog(a.ctx, runtime.MessageDialogOptions{
+		Type: runtime.QuestionDialog, Title: "Review automatic clipboard policy", Message: review.message(),
+		Buttons: []string{"No", "Yes"}, DefaultButton: "No", CancelButton: "No",
+	})
+	return answer == "Yes", err
+}
+func (a *App) EnableDraftClipboardPolicy(peer, pin string) (DraftPolicyReceipt, error) {
+	return a.reviewDraftClipboardPolicy("enable-target", peer, pin, a.confirmDraftClipboardPolicy)
+}
+func (a *App) PauseDraftClipboardPolicy(peer, pin string) (DraftPolicyReceipt, error) {
+	return a.reviewDraftClipboardPolicy("pause-target", peer, pin, a.confirmDraftClipboardPolicy)
+}
+
+// Native UI confirmation of the distinct application-inbox delivery mode.
+func (a *App) StartDraftClipboardDelivery(peer, pin string) (string, error) {
+	return a.startReviewedDraftDelivery(peer, pin, func() (bool, error) {
+		answer, err := runtime.MessageDialog(a.ctx, runtime.MessageDialogOptions{Type: runtime.QuestionDialog, Title: "Start app-inbox delivery?", Message: fmt.Sprintf("Each selected copy from the Clipboard draft may deliver literal text to %s if that exact device has opted in.\nFingerprint: %s\nNo OS clipboard monitoring or automatic system clipboard writing. If delivery is not confirmed, a manual offer may remain available. Do not replay automatically.", strconv.QuoteToASCII(peer), pin), Buttons: []string{"No", "Yes"}, DefaultButton: "No", CancelButton: "No"})
+		return answer == "Yes", err
+	})
+}
+func (a *App) confirmSourceInbox(review sourceInboxReview) (bool, error) {
+	answer, err := runtime.MessageDialog(a.ctx, runtime.MessageDialogOptions{Type: runtime.QuestionDialog, Title: "Review application inbox", Message: review.message(), Buttons: []string{"No", "Yes"}, DefaultButton: "No", CancelButton: "No"})
+	return answer == "Yes", err
+}
+func (a *App) EnableSourceInbox(peer, pin string) (SourceInboxReceipt, error) {
+	return a.reviewSourceInbox("enable", peer, pin, "", a.confirmSourceInbox)
+}
+func (a *App) PauseSourceInbox(peer, pin string) (SourceInboxReceipt, error) {
+	return a.reviewSourceInbox("pause", peer, pin, "", a.confirmSourceInbox)
+}
+func (a *App) ClearSourceInbox(peer, pin, generation string) (SourceInboxReceipt, error) {
+	return a.reviewSourceInbox("clear", peer, pin, generation, a.confirmSourceInbox)
+}
+func (a *App) CopySourceInbox(peer, pin, generation, digest string) error {
+	return a.copySourceInboxReviewed(peer, pin, generation, digest, a.CopyText)
+}
+
 // SaveReviewedClipboardPNG opens a native chooser for the already verified PNG staged in memory for export.
 func (a *App) SaveReviewedClipboardPNG(key string) (bool, error) {
 	return a.saveReviewedClipboardPNG(a.ctx, key, func() (string, error) {

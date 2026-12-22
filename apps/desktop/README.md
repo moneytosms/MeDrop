@@ -21,7 +21,7 @@ Start the daemon as documented at repository root first. If it uses a nondefault
 - `cd frontend && npm ci && npm run build`: strict type and production bundle check.
 - Manual native check: start the daemon, launch desktop, pair against a separately started daemon, send a file and clipboard text, and inspect the destination. Verify picker cancellation and that exiting the GUI leaves the daemon running.
 
-This surface does not register autostart or include a global shortcut palette, platform file-manager hooks, automatic clipboard propagation, network diagnostics, synchronization controls, or an OS-native test matrix. It does not turn browser development mode into a daemon proxy.
+The desktop includes receiving settings, sync controls, network diagnostics, an explicit file-manager selection handoff, a compact Quick Share palette and optional user-session startup controls. OS shortcuts and file-manager launchers are user-configured, not automatically registered. The optional Windows/macOS tray can register one explicit, limited Quick Share shortcut for its running session. Native device behavior requires the OS-specific test matrix. Browser development mode is not a daemon proxy.
 
 For the live bridge test, build the daemon at repository root first:
 
@@ -31,17 +31,17 @@ cd apps/desktop
 DEVICE_SHARE_TEST_DAEMON=/tmp/device-share-fixture go test -race -v backend.go backend_test.go bridge_live_test.go
 ```
 
-Use Command+K or Control+K to jump to the device filter while the window is active. There is no system-wide hotkey.
+Use Command+K or Control+K to jump to the device filter while the window is active. The desktop itself does not register a system-wide hotkey; the opt-in resident tray can register a session shortcut on Windows/macOS.
 
 Queue entries expose applicable Cancel, Retry and Prioritize operations. Select a device to configure its incoming files, text and clipboard permissions. The Appearance selector persists System, Light or Dark locally.
 
-Use `--quick-share` to open a compact window focused on device search. An OS launcher may bind this command; the application does not register a global shortcut, start the daemon, or read the clipboard until you choose the clipboard action.
+Use `--quick-share` to open a compact window focused on device search. An OS launcher may bind this command; the desktop application does not automatically register a global shortcut, start the daemon, or read the clipboard until you choose the clipboard action. The optional resident tray supports explicit native shortcut registration on Windows/macOS.
 
 For optional in-app launch, run the desktop executable with `--daemon /absolute/path/to/shared` and the desired `--state`. Only use a trusted executable you installed. This adds a confirmed **Start local daemon** action when disconnected, binding the daemon to loopback only. It does not start automatically, install a service, or open a LAN port. To accept connections from other devices, start the daemon separately with an explicitly chosen private listen address.
 
 ### Optional tray launchers
 
-Explicitly launch a [tray helper](tray/README.md) in your desktop session: AppKit on macOS, WinForms on Windows, or GTK/AppIndicator on Linux. Each helper opens a regular or compact window without starting the daemon or registering autostart. Native tray behavior is not yet verified on target platforms.
+Explicitly launch a [tray helper](tray/README.md) in your desktop session: AppKit on macOS, WinForms on Windows, or GTK/AppIndicator on Linux. Each helper can show bounded authenticated local status, open regular, Inbox or compact views, and review a pause of the exact automatic clipboard target. It never starts the daemon or registers autostart. Optional Windows/macOS shortcut registration is explicitly enabled only while the helper runs. Physical native tray behavior is not yet verified on target platforms.
 
 The **Clipboard** composer sends clipboard text with the recipient's clipboard
 permission, separately from the **Text** composer. **Use clipboard text** reads
@@ -125,6 +125,14 @@ hook. No global camera-permission grant is added by Device Share; when
 camera access fails, use the native PNG picker or paste the printed card
 text. Installed picker and camera behavior must still be checked on each
 target OS.
+
+The optional `--share-selection -- /absolute/file /absolute/folder` launch
+opens a compact Quick Share draft from explicitly supplied local paths.
+It never sends on launch, does not start the daemon, and uses the normal
+fingerprint-pinned Send action after review. See [file-manager and keyboard
+handoff](integration/README.md) for user-configured Linux, Finder and Explorer
+launchers and uninstall steps. Native menu and shortcut behavior should be
+verified on each target system.
 
 On Linux, an optional **Scan pairing QR with native camera** action is
 available when a compatible distro-installed ZBar scanner exists at
