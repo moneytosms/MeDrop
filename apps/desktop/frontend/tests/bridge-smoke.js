@@ -30,6 +30,7 @@ let favoriteNames = [];
 const inboxDismissCalls=[];
 let inboxDismissAnswer=false;
 const inboxItems = [{ kind: 'clipboard', path: 'inbox/item', name: 'Received text' }];
+const archivedItems=[];let archiveReads=0,restoreAnswer=false;const restoreCalls=[];
 let sentOffers = 0;
 let clipboardReads = 0;
 const draftSourceActions=[];
@@ -192,7 +193,18 @@ window.go = { main: { App: {
     if(!inboxDismissAnswer)return false;
     const i=inboxItems.findIndex(item=>item.transfer_key===key&&item.digest===digest);
     if(i<0)throw Error('missing record');
-    inboxItems.splice(i,1);
+    const [item]=inboxItems.splice(i,1);
+    archivedItems.push({transfer_key:key,digest,name:JSON.stringify(item.name),sender:JSON.stringify(item.sender),kind:'"file"',size_bytes:'9007199254740993',received:new Date().toISOString()});
+    return true;
+  },
+  ArchivedInboxReceipts:async()=>{archiveReads++;return clone(archivedItems);},
+  RestoreInboxReceipt:async(key,digest)=>{
+    restoreCalls.push([key,digest]);
+    if(!restoreAnswer)return false;
+    const i=archivedItems.findIndex(item=>item.transfer_key===key&&item.digest===digest);
+    if(i<0)throw Error('stale archived receipt');
+    const [item]=archivedItems.splice(i,1);
+    inboxItems.push({transfer_key:key,digest,name:JSON.parse(item.name),sender:JSON.parse(item.sender),kind:'file',path:'inbox/dismiss-fixture'});
     return true;
   },
   InboxText: async () => '<b>literal content</b>',
@@ -1017,6 +1029,19 @@ addEventListener('load', async () => {
     await click('Hide inbox record');
     await waitFor(()=>!document.body.innerText.includes('Dismiss fixture')&&document.body.innerText.includes('Stored bytes and the completed transfer receipt remain.')&&inboxDismissCalls.length===2,'exact inbox dismissal');
     if(JSON.stringify(inboxDismissCalls[1])!==JSON.stringify([dismissalKey,dismissalDigest]))throw Error('dismissal passed unexpected path or fields');
+    if(archiveReads||restoreCalls.length)throw Error('archive loaded or restored without opening');
+    const archivePanel=await panelBySummary('Archived inbox receipts');
+    await waitFor(()=>archivePanel.textContent.includes('Dismiss fixture')&&archivePanel.textContent.includes('9007199254740993 bytes'),'archive metadata list');
+    if(archivePanel.textContent.includes('inbox/dismiss-fixture')||archivePanel.textContent.includes('Reveal in folder')||archivePanel.textContent.includes('Save as'))throw Error('archive exposed filesystem operations');
+    await clickIn(archivePanel,'Review and restore receipt');
+    await waitFor(()=>archivePanel.textContent.includes('Restoration cancelled.')&&restoreCalls.length===1,'restore native cancellation');
+    restoreAnswer=true;
+    await clickIn(archivePanel,'Review and restore receipt');
+    await waitFor(()=>archivePanel.textContent.includes('Receipt visibility restored.')&&archivePanel.textContent.includes('No archived receipts.')&&restoreCalls.length===2,'exact receipt restored');
+    if(JSON.stringify(restoreCalls[1])!==JSON.stringify([dismissalKey,dismissalDigest]))throw Error('restore passed unexpected path or fields');
+    await waitFor(()=>[...document.querySelectorAll('.activity .transfer > li')].some(el=>el.textContent.includes('Dismiss fixture')),'restored inbox receipt visible');
+    archivePanel.querySelector('summary').click();
+
 
     const forwardKey='a'.repeat(64)+'-'+'b'.repeat(64)+'-1';
     const forwardDigest='e'.repeat(64);
