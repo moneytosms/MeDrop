@@ -34,6 +34,8 @@ type syncDraft struct {
 	oneCreate                    bool
 	applyCreate                  *applyCreateDraft
 	createName                   string
+	createAs                     string
+	copyAs                       bool
 	createPage                   int
 	previewLines                 []string
 	previewPage                  int
@@ -151,7 +153,7 @@ func (m screen) syncDraftKey(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		switch d.phase {
 		case "apply-review", "preparing", "applying":
 			return m.applyCreateKey(key)
-		case "source", "basename", "confirm", "result":
+		case "source", "basename", "destination", "confirm", "result":
 			return m.oneCreateKey(key)
 		}
 	}
