@@ -246,3 +246,11 @@ func (a *App) ForwardInboxItem(key, digest, peer, pin string) (string, error) {
 		return answer == "Yes", err
 	})
 }
+
+// RestoreInboxReceipt changes the visibility of only an exact archived record.
+func (a *App) RestoreInboxReceipt(key, digest string) (bool, error) {
+	return a.restoreDesktopArchived(a.ctx, key, digest, func(item desktopArchivedReceipt) (bool, error) {
+		answer, err := runtime.MessageDialog(a.ctx, runtime.MessageDialogOptions{Type: runtime.QuestionDialog, Title: "Restore this inbox receipt?", Message: item.confirmation(), Buttons: []string{"No", "Yes"}, DefaultButton: "No", CancelButton: "No"})
+		return answer == "Yes", err
+	})
+}
