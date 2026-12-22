@@ -137,3 +137,10 @@ item, not trust or confirmed delivery. Replace policy is explicitly flagged.
 Turning off approval mode is confirmed because pending trusted permitted
 transfers may then continue automatically. The feature does not open,
 execute or read incoming payloads.
+
+**Hide inbox record** is available for exact completed-transfer IDs with
+verified content digests. It uses a native confirmation showing the item,
+sender, size, path and digest, and rechecks the exact record before hiding
+it. It never deletes the bytes or completed-transfer receipt and never
+uses a filesystem deletion fallback. If the daemon cannot confirm the
+dismissal, reload the inbox before retrying.
