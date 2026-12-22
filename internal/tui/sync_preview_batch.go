@@ -96,10 +96,19 @@ func (m screen) previewBatchKey(k tea.KeyMsg) (screen, tea.Cmd) {
 	if k.Paste {
 		return m, nil
 	}
-	if k.Type == tea.KeyEsc && d.phase != "batch-applying" {
+	if (k.Type == tea.KeyEsc && d.phase != "batch-applying") ||
+		(d.phase == "batch-review" && k.Type == tea.KeyRunes && string(k.Runes) == "n") {
+		var ticket *client.PreparedCreateBatch
+		if d.phase == "batch-review" && d.batch.prepared != nil {
+			ticket = d.batch.prepared.ticket
+		}
 		m.endPreviewBatch()
 		m.request++
 		d.phase, d.batch = "result", previewBatch{}
+		if ticket != nil {
+			ctx := m.ctx
+			return m, func() tea.Msg { ticket.Dismiss(ctx); return nil }
+		}
 		return m, nil
 	}
 	b := &d.batch
@@ -393,6 +402,10 @@ func (m screen) previewBatchView() string {
 		}
 		line("j/k Scroll  PgUp/PgDn")
 	}
-	line("esc Back")
+	if d.phase == "batch-review" {
+		line("n Dismiss review  esc Back")
+	} else {
+		line("esc Back")
+	}
 	return out.String()
 }

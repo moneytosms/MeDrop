@@ -99,6 +99,7 @@ func maybeSyncCreateBatch(ctx context.Context, state string, machine bool, opts 
 	final, err := p.Run()
 	answer, accepted := final.(syncCreateConfirmation)
 	if err != nil || !accepted || !answer.yes || approval.Err() != nil {
+		prepared.Dismiss(context.WithoutCancel(ctx))
 		_, err = fmt.Fprintln(out, "Canceled or expired. No file was sent.")
 		return true, err
 	}
