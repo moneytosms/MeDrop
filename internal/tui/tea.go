@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"deviceshare/internal/client"
 	tea "github.com/charmbracelet/bubbletea"
@@ -26,6 +27,7 @@ type choice struct {
 	Pin          string
 	Progress     *queueProgress
 	Receipt      *client.InboxReceipt
+	QueueStatus  string
 }
 type selection struct {
 	id      int
@@ -154,6 +156,7 @@ func (m screen) selectionCommand(mode string, id int) tea.Cmd {
 				Name, ID, Peer, Status, Fingerprint, Address string
 				Endpoints                                    []string
 				Progress                                     *queueProgress
+				Expires                                      *time.Time
 			}
 			if e = json.Unmarshal(raw, &data); e != nil {
 				return selection{id, mode, nil, e}
@@ -166,7 +169,11 @@ func (m screen) selectionCommand(mode string, id int) tea.Cmd {
 					if v.Status == "sending" {
 						progress = v.Progress
 					}
-					rows = append(rows, choice{Label: v.Status + " · " + v.Peer + " · " + v.ID, Value: v.ID, Progress: progress})
+					label := v.Status + " · " + v.Peer + " · " + v.ID
+					if v.Expires != nil {
+						label += " · expiry " + v.Expires.UTC().Format(time.RFC3339)
+					}
+					rows = append(rows, choice{Label: label, Value: v.ID, Progress: progress, QueueStatus: v.Status})
 				}
 			}
 		}
@@ -196,6 +203,8 @@ func (m screen) submit(route string, p any) (screen, tea.Cmd) {
 func (m screen) Init() tea.Cmd { return nil }
 func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch x := msg.(type) {
+	case queueExpiryReply:
+		return m.onQueueExpiry(x), nil
 	case browserQRReply:
 		return m.onBrowserQRReply(x), nil
 	case browserFilePrepared:
@@ -491,6 +500,12 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if len(choices) > m.page {
 				selected := choices[m.page]
 				if m.mode == "queue actions" {
+					if x.String() == "e" && !x.Paste && !x.Alt && (selected.QueueStatus == "queued" || selected.QueueStatus == "paused") {
+						return m.confirmQueue("expire", selected), nil
+					}
+					if x.Paste || x.Alt {
+						return m, nil
+					}
 					actions := map[string]string{"c": "cancel", "r": "retry", "a": "prioritize", "p": "pause", "u": "resume", "d": "discard"}
 					if act := actions[x.String()]; act != "" {
 						if act == "cancel" || act == "discard" {
@@ -860,6 +875,7 @@ func (m screen) View() string {
 		case "queue actions":
 			line("c cancel  p pause  u resume")
 			line("r retry  a prioritize  d discard")
+			line("e Set waiting transfer expiry")
 		case "files":
 			line("enter open / send  s send folder")
 		case "devices":
