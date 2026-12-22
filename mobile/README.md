@@ -320,3 +320,13 @@ receipt. A changed or unavailable source must not be written. A document
 provider may leave the empty document it created through the picker, or a
 partial document on write failure; the app does not silently delete it or the
 original transfer.
+
+### Local favorites and groups
+
+Open **Manage favorites and groups** and explicitly load the trusted device
+book. Only paired identities are shown. Favorite changes review the full
+fingerprint; group edits review previous and proposed membership and all pins
+before confirmation. These are local shortcuts, not changes to trust,
+permissions or transfers. Stale reviewed group membership is rejected;
+favorite changes are idempotent pinned add/remove operations. Reload before
+repeating an uncertain change. Native Android interaction still needs device testing.
