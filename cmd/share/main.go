@@ -394,6 +394,9 @@ func run(ctx context.Context, args []string) error {
 		m = "POST"
 		p = map[string]string{"name": a[1]}
 	case "send":
+		if len(a) > 1 && a[1] == "--snapshot" {
+			return sendSnapshot(ctx, *state, a[2:], os.Stdout)
+		}
 		includeHidden := len(a) > 1 && a[1] == "--include-hidden"
 		if includeHidden {
 			a = a[1:]
@@ -414,7 +417,7 @@ func run(ctx context.Context, args []string) error {
 			return nil
 		}
 		if len(a) < 3 {
-			return errors.New("usage: send [--include-hidden] PEER FILE [FILE...] | send PEER - [DISPLAY_FILENAME]")
+			return errors.New("usage: send [--include-hidden] PEER FILE [FILE...] | send PEER - [DISPLAY_FILENAME] | send --snapshot --fingerprint FULL_PIN PEER FILE")
 		}
 		paths := make([]string, 0, len(a)-2)
 		for _, name := range a[2:] {

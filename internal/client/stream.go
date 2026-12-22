@@ -16,6 +16,20 @@ import (
 )
 
 func SendStream(ctx context.Context, state, peer, name string, src io.Reader) (json.RawMessage, error) {
+	return sendStream(ctx, state, "send-stream", url.Values{"peer": {peer}, "name": {name}}, src, -1)
+}
+
+// SendSnapshot queues an explicitly selected bounded file against an exact
+// peer fingerprint. Older daemons must reject the distinct route rather than
+// silently falling back to an unpinned stream.
+func SendSnapshot(ctx context.Context, state, peer, name, pin, digest string, size int64, src io.Reader) (json.RawMessage, error) {
+	if size < 0 {
+		return nil, errors.New("invalid snapshot size")
+	}
+	return sendStream(ctx, state, "send-snapshot", url.Values{"peer": {peer}, "name": {name}, "fingerprint": {pin}, "sha256": {digest}}, src, size)
+}
+
+func sendStream(ctx context.Context, state, route string, v url.Values, src io.Reader, size int64) (json.RawMessage, error) {
 	addr, e := os.ReadFile(filepath.Join(state, "control.addr"))
 	if e != nil {
 		return nil, e
@@ -32,10 +46,16 @@ func SendStream(ctx context.Context, state, peer, name string, src io.Reader) (j
 	}
 	// Pipe readers can block. net/http may close the request body on cancellation;
 	// do not close caller-owned stdin or any source supplied by a caller here.
-	v := url.Values{"peer": {peer}, "name": {name}}
-	req, e := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+endpoint+"/v1/send-stream?"+v.Encode(), io.NopCloser(src))
+	var body io.ReadCloser = io.NopCloser(src)
+	if size == 0 {
+		body = http.NoBody
+	}
+	req, e := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+endpoint+"/v1/"+route+"?"+v.Encode(), body)
 	if e != nil {
 		return nil, e
+	}
+	if size >= 0 {
+		req.ContentLength = size
 	}
 	req.Header.Set("Content-Type", "application/octet-stream")
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
