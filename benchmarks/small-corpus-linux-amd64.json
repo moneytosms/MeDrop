@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "environment": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "python": "3.12.16",
+  "daemon_sha256": "072e574d4f023a5f6e43f0c44aac844d674813d76941082dcaa69886ccfe921a",
+  "transport": "two isolated authenticated IPv4 loopback daemons",
+  "files": 16,
+  "bytes_per_file": 4096,
+  "logical_bytes": 65536,
+  "fixture_manifest_sha256": "74a63764ef409f6f7813da5c69d5fcf22e70507c8a8c1a043b7d09f2ec1d07b6",
+  "enqueue_ms": 783.94459,
+  "observed_sender_completion_ms": 33774.674508,
+  "logical_completion_mib_per_second": 0.0018504989584783714,
+  "all_receipts_independently_verified": true,
+  "method": "One native directory queue operation from local control POST to observed sender completion, including queue scheduling and 500 ms polling. Fixture generation, receipt enumeration and independent disk hashes excluded. No wire, physical throughput, or peak memory claim.",
+  "source_base_commit": "6ee6970d9bc9312ea03e15360bfb99201b1135e3",
+  "additional_scheduler_patch_sha256": "19473093ea4d137b686ed90fc313e44aa7ff472a41832285441206f722a8ec9c",
+  "invocation": "python3 benchmarks/small_corpus.py --daemon BUILT_SHARED --count 16 --file-bytes 4096 --timeout 45",
+  "run_context": "Shared cloud host with concurrent build activity; not a physical network or comparative run."
+}

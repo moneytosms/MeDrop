@@ -8,3 +8,15 @@ For authenticated text-offer microbenchmarks, compile the daemon and run
 `python3 benchmarks/clipboard.py --daemon /path/to/shared`. It checks exact
 fixture bytes and times local offer and peer pull separately without reading
 the actual OS clipboard.
+
+For mixed native queue fairness, run `python3 benchmarks/queue_fairness.py
+--daemon /path/to/shared` with a daemon containing the fixed auxiliary
+message lane. Three disposable loopback daemons and a raw, bounded TCP
+relay intentionally hold the bulk transfer open without intercepting TLS.
+Exact recipient receipt and byte verification, not enqueue acknowledgement,
+establish that small work bypassed bulk to a distinct pinned device.
+Relay counters are encrypted TCP payload bytes, not packet/wire overhead.
+For a separate larger directory workload, use
+`python3 benchmarks/small_corpus.py --daemon /path/to/shared --count 10000
+--timeout 1800`; it creates its own synthetic fixtures and checks every
+received digest, but does not claim LAN or device throughput.
