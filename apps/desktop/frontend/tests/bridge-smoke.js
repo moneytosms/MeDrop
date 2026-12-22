@@ -1,5 +1,6 @@
 let nativePairingPixels=null;
 const handoffSends=[];
+const fanoutCalls=[];
 async function fixturePixels(blob) {
   const bitmap=await createImageBitmap(blob);
   const canvas=document.createElement('canvas');canvas.width=bitmap.width;canvas.height=bitmap.height;
@@ -150,6 +151,10 @@ window.go = { main: { App: {
   QuickShare: async () => true,
   InitialShareSelection: async()=>["/synthetic/handoff note.txt","/synthetic/handoff folder"],
   Send: async(...args)=>{handoffSends.push(args);},
+  ShareOneToMany: async(kind,peers)=>{
+    fanoutCalls.push([kind,clone(peers)]);
+    return {state:'partial',receipts:[{peer:'Right',state:'queued',id:'f'.repeat(64)},{peer:'Left',state:'unconfirmed'}]};
+  },
   PasteClipboard: async () => { clipboardReads++; return 'sample clipboard'; },
   EnableDraftClipboardPolicy:async (...args)=>{draftPolicyActions.push(['enable',...args]);return {state:draftEnableState};},
   PauseDraftClipboardPolicy:async (...args)=>{draftPolicyActions.push(['pause',...args]);return {state:'paused'};},
@@ -1065,6 +1070,29 @@ addEventListener('load', async () => {
     if(JSON.stringify(sourceInboxActions.at(-1))!==JSON.stringify(['pause','Right','b'.repeat(64)])||clipboardReads!==sourceReads)throw Error('pause wrong sender or ambient clipboard read');
     inboxSourcePanel.querySelector('summary').click();
 
+    // Multi-device draft starts with no recipients; exact selections and
+    // separate partial receipt rows are preserved without retrying.
+    extraPeers=true;
+    const fanoutPanel=await panelBySummary('Share one file or folder with multiple devices');
+    const fanoutBtn=()=>[...fanoutPanel.querySelectorAll('button')].find(b=>b.textContent==='Choose one file for selected devices…');
+    await waitFor(()=>fanoutPanel.querySelectorAll('input[type=checkbox]').length===3,'three exact fanout choices');
+    if(!fanoutBtn().disabled||fanoutCalls.length||[...fanoutPanel.querySelectorAll('input[type=checkbox]')].some(x=>x.checked))throw Error('implicit fanout recipient');
+    const selectRecipient=(name)=>{
+      const option=[...fanoutPanel.querySelectorAll('label')].find(l=>l.textContent.startsWith(name));
+      if(!option)throw Error('missing fanout recipient '+name);
+      option.querySelector('input').click();
+    };
+    selectRecipient('Right');
+    if(!fanoutBtn().disabled)throw Error('one peer enabled fanout');
+    selectRecipient('Left');
+    await waitFor(()=>!fanoutBtn().disabled,'explicit two-peer selection');
+    if(fanoutCalls.length)throw Error('selection triggered queue');
+    await clickIn(fanoutPanel,'Choose one file for selected devices…');
+    await waitFor(()=>fanoutPanel.textContent.includes('Unconfirmed; check queue'),'partial receipt visible');
+    if(JSON.stringify(fanoutCalls)!==JSON.stringify([['file',[{name:'Right',fingerprint:'b'.repeat(64)},{name:'Left',fingerprint:'c'.repeat(64)}]]])||!fanoutPanel.textContent.includes('Queued (not delivered)')||!fanoutBtn().disabled)throw Error('wrong exact fanout request or uncertain batch retried');
+    await clickIn(fanoutPanel,'Dismiss batch result');
+    if(!fanoutBtn().disabled||fanoutCalls.length!==1)throw Error('dismiss triggered retry');
+    fanoutPanel.querySelector('summary').click();
     noOverflow('final');
     if (!document.querySelector('.device-note')?.textContent.includes('Reachability')) throw Error('missing trust/availability distinction');
     document.body.dataset.qa = 'pass';
