@@ -33,3 +33,36 @@ OS clipboard watcher; that would need a separately reviewed source.
 Headless/editor integrations can provide their own deliberately authored text
 on stdin using `share clip auto offer-source PAIRED_PEER FULL_FINGERPRINT -`.
 Do not use this command to pipe a global clipboard watcher into the application.
+
+## Optional application-inbox delivery
+
+**Review and start app-inbox delivery…** is a separate choice from **Start
+draft copy offers**. The native confirmation displays the chosen device's
+full fingerprint. Only selected text explicitly copied from the draft in this
+mode is marked for a delivery attempt. The receiving device must have opted
+in separately. A confirmed delivery is a historical receipt for the volatile
+application inbox, not a persistent transfer. If delivery is not confirmed,
+a manual one-time offer may still exist or may have been consumed. Check the
+receiver and do not automatically retry. The default draft copy mode remains
+manual offers.
+
+Open **Application text inbox** and select the trusted sender. **Review and
+enable text inbox…** displays that exact sender and full fingerprint in a
+native confirmation. This enables a single in-memory latest-text slot for
+that sender only, not global clipboard synchronization. The panel refreshes
+local metadata while it is open and enabled; opening the panel, polling, and
+receiving text never read or write an OS clipboard. Reveal is a separate
+explicit action; text is displayed literally, and **Copy reviewed app inbox
+text** rechecks the same generation and digest before writing it to the
+local clipboard. **Review and clear app inbox item…** clears exactly the
+reviewed volatile generation, and **Review and pause app inbox…** stops
+receipt from the pinned sender and clears the current item. A newer received
+item replaces the previous volatile slot. It expires after at most 60 seconds
+and is cleared on restart. No disk inbox, queue or history entry is created.
+
+The receiving daemon may refuse a source when its consent or payload policy
+changes. An unconfirmed delivery is not evidence that nothing arrived. This
+is application-owned text synchronization only; native global capture and
+automatic OS clipboard replacement are not enabled. See
+[explicit application-source delivery](../../docs/clipboard-source-delivery.md)
+for CLI equivalents and protocol boundaries.

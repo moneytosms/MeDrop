@@ -124,7 +124,7 @@ func (a *App) reviewDraftClipboardPolicy(action, peer, pin string, confirm func(
 	// only affects future copy events; the daemon already invalidated tickets.
 	s.mu.Lock()
 	if action == "pause-target" || s.peer != peer || s.pin != pin {
-		s.id, s.peer, s.pin = "", "", ""
+		s.id, s.peer, s.pin, s.deliver = "", "", "", false
 	}
 	s.mu.Unlock()
 	if action == "pause-target" {
