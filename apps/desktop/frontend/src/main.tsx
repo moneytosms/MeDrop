@@ -13,7 +13,7 @@ type Permissions = {files:boolean,text:boolean,clipboard:boolean};
 type Peer = {name:string,address:string,fingerprint:string,endpoints?:string[],permissions?:Permissions};
 type QueueAction = "cancel"|"retry"|"prioritize"|"discard"|"pause"|"resume";
 type Theme = "system"|"light"|"dark";
-type Entry = {progress?:unknown,id?:string,peer?:string,name?:string,path?:string,paths?:string[],sender?:string,filename?:string,kind?:string,text?:string,status?:string,state?:string,error?:string,transfer_key?:string,received?:string};
+type Entry = {progress?:unknown,id?:string,peer?:string,name?:string,path?:string,paths?:string[],sender?:string,filename?:string,kind?:string,text?:string,status?:string,state?:string,error?:string,transfer_key?:string,received?:string,digest?:string};
 type Snapshot = {status:Peer,peers:Peer[]|null,inbox:Entry[]|null,queue:Entry[]|null};
 type PeerBook = {favorites:string[], groups:Record<string,string[]>};
 type OfferReceipt = {offer_id:string,expires:string};
@@ -50,12 +50,14 @@ type Backend = PrivatePairAPI & FileRequestAPI & PNGReviewAPI & IncomingAPI & {
  StartDraftClipboardForwarding(peer:string,pin:string):Promise<string>; StopDraftClipboardForwarding(id:string):Promise<void>;
  OfferCopiedDraft(id:string,text:string):Promise<{state:"offered"|"skipped",offer_id?:string,expires?:string}>;
  ChooseFiles():Promise<string[]>; ChooseFolder():Promise<string>; PasteClipboard():Promise<string>;
+ DismissInboxItem(key:string,digest:string):Promise<boolean>;
  SaveInbox(path:string):Promise<boolean>; InboxText(path:string):Promise<string>; CopyText(text:string):Promise<void>; Pair(name:string,address:string,fingerprint:string):Promise<void>;
  StartPairingOffer():Promise<PairingOffer>; CancelPairingOffer(id:string):Promise<void>;
  PreviewPairCard(raw:string):Promise<{name:string,address:string,fingerprint:string}>;
  Revoke(name:string,fingerprint:string):Promise<void>;
  QueueAction(id:string,action:QueueAction):Promise<void>;
  QuickShare():Promise<boolean>;
+ InitialShareSelection():Promise<string[]>;
  CanStartDaemon():Promise<boolean>;
  StartLocalDaemon():Promise<void>;
  SetPeerPermissions(name:string,fingerprint:string,p:Permissions):Promise<void>;
@@ -136,8 +138,8 @@ function QueueProgress({entry}:{entry:Entry}) {
  </div>;
 }
 
-function QuickPalette({peers,favorites,recents,onSelect,onClose}:{
- peers:Peer[],favorites:string[],recents:string[],onSelect:(p:Peer)=>void,onClose:()=>void;
+function QuickPalette({peers,favorites,recents,drafts,onSelect,onClose}:{
+ peers:Peer[],favorites:string[],recents:string[],drafts:number,onSelect:(p:Peer)=>void,onClose:()=>void;
 }) {
  const [query,setQuery]=useState('');
  const [active,setActive]=useState(0);
@@ -166,6 +168,7 @@ function QuickPalette({peers,favorites,recents,onSelect,onClose}:{
     <span className="palette-hint">↑ ↓ move · Enter select · Esc close</span>
     <button type="button" className="palette-close" aria-label="Close quick palette" onClick={onClose}>×</button>
    </div>
+   {drafts>0&&<p role="status">{drafts} selected {drafts===1?"item":"items"} ready. Choose a trusted device, then review and Send.</p>}
    <label className="sr" htmlFor="palette-search">Find a device</label>
    <input id="palette-search" ref={input} className="palette-input" value={query} onChange={e=>setQuery(e.target.value)}
     placeholder="Filter trusted devices" role="combobox" aria-expanded="true" aria-controls={listId}
@@ -541,6 +544,17 @@ function App(){
  useEffect(()=>{document.documentElement.dataset.theme=theme;try{localStorage.setItem('device-share-theme',theme)}catch{/* unavailable in this WebView */}},[theme]);
  useEffect(()=>{let mounted=true;const b=window.go?.main.App;if(b?.QuickShare)void b.QuickShare().then(quick=>{if(quick&&mounted)setPaletteOpen(true)}).catch(()=>{});return()=>{mounted=false}},[]);
  const add=useCallback((next:string[])=>{setPaths(current=>[...new Set([...current,...next])]);setCompose('files')},[]);
+ useEffect(()=>{
+  let active=true;
+  const api=window.go?.main.App;
+  if(api?.InitialShareSelection)void api.InitialShareSelection().then(selected=>{
+   if(active&&Array.isArray(selected)&&selected.length>0&&selected.length<=256&&selected.every(p=>typeof p==='string'&&p.length>0)){
+    add(selected);
+    setAnnouncement('File manager selection loaded. Review the items and choose a trusted device before sending.');
+   }
+  }).catch(()=>{if(active)setActionError('Could not load the startup file selection. Choose files again.');});
+  return()=>{active=false};
+ },[add]);
  const refreshId=useRef(0);const fastQueue=useRef(false);
  const inboxKey=(item:Entry)=>item.path||item.transfer_key||[item.sender,item.received,item.name,item.filename,item.kind,item.status].filter(Boolean).join('|');
  const update=useCallback(async()=>{
@@ -774,7 +788,15 @@ function App(){
         <button disabled={busy} onClick={()=>void act(async()=>{if(await bridge().SaveInbox(e.path!))setAnnouncement("File saved.")})}>Save as</button>
         <button disabled={busy} onClick={()=>void act(async()=>{await bridge().RevealInbox(e.path!);setAnnouncement("Revealed received item in the file manager.")})}>Reveal in folder</button>
         {["text","clipboard","url"].includes(e.kind||"")&&<><button disabled={busy} aria-expanded={preview?.path===e.path} onClick={()=>{if(preview?.path===e.path)setPreview(undefined);else void act(async()=>{setPreview({path:e.path!,text:await bridge().InboxText(e.path!)})})}}>{preview?.path===e.path?'Hide text':'Preview text'}</button><button disabled={busy} onClick={()=>void act(async()=>{await bridge().CopyText(await bridge().InboxText(e.path!));setAnnouncement('Text copied.')})}>Copy</button></>}
-      </div>}{panel==="inbox"&&preview?.path===e.path&&preview&&<pre className="inbox-preview">{preview.text}</pre>}</li>)}</ul>:<p className="muted">{panel==='queue'?'No queued transfers.':'Nothing received yet.'}</p>}
+      </div>}
+      {panel==='inbox'&&/^[a-f0-9]{64}-[a-f0-9]{64}-(0|[1-9][0-9]{0,3})$/.test(e.transfer_key||'')&&/^[a-f0-9]{64}$/.test(e.digest||'')&&
+       <button type="button" disabled={busy||!!connectionError} onClick={()=>void act(async()=>{
+        if(await bridge().DismissInboxItem(e.transfer_key!,e.digest!)){
+         if(preview?.path===e.path)setPreview(undefined);
+         setAnnouncement('Inbox record hidden. Stored bytes and the completed transfer receipt remain.');
+        }else setAnnouncement('No inbox record was hidden.');
+       })}>Hide inbox record</button>}
+      {panel==="inbox"&&preview?.path===e.path&&preview&&<pre className="inbox-preview">{preview.text}</pre>}</li>)}</ul>:<p className="muted">{panel==='queue'?'No queued transfers.':'Nothing received yet.'}</p>}
     </section>
     <section className="settings" aria-labelledby="settings">
      <div className="section-title"><div><small className="eyebrow">04 · SETTINGS &amp; TOOLS</small><h2 id="settings">Sync, receiving and diagnostics</h2></div></div>
@@ -786,7 +808,7 @@ function App(){
     </section>
    </div>
   </main>
-  {paletteOpen&&<QuickPalette peers={peers} favorites={favorites} recents={recents}
+  {paletteOpen&&<QuickPalette peers={peers} favorites={favorites} recents={recents} drafts={paths.length}
    onSelect={p=>{choosePeer(p);setPaletteOpen(false);setAnnouncement('Destination set to '+p.name+'.');}}
    onClose={()=>setPaletteOpen(false)}/>}
  </div>;

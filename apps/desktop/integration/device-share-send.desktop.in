@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Send with Device Share
+Comment=Review local selected files before sharing with a trusted device
+Exec="@ABSOLUTE_EXECUTABLE@" --share-selection -- %F
+Terminal=false
+NoDisplay=true
+MimeType=application/octet-stream;inode/directory;
