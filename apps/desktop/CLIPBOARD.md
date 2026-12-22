@@ -1,17 +1,35 @@
-# Automatic text forwarding
+# Automatic draft offers
 
-Off by default and after every restart. Select a paired peer, open **Automatic
-clipboard forwarding**, and explicitly start it. The focused, visible window
-checks for new UTF-8 clipboard text, up to 4 KiB, and queues it to that peer's
-ordinary inbox, where normal transfer retention rules apply. The recipient's
-clipboard permission still applies. An identity change cannot silently retarget
-the send. Stop forwarding from the persistent indicator; previously queued
-items can still be cancelled from the queue. The initial clipboard value,
-recent duplicates, and text copied through this app are not forwarded.
+Off by default and after each restart. The desktop never monitors the shared
+OS clipboard. It cannot reliably identify an original source app or whether
+another clipboard provider marked content sensitive. Global clipboard capture
+stays unavailable rather than guessing provenance.
 
-This is one-way, plain-text forwarding, not silent remote clipboard replacement
-or clipboard pull. The desktop watcher keeps no payload history and pauses
-reading when the window loses focus. Wails only supplies text here; the watcher
-cannot see source-app metadata or OS sensitivity flags. Recognizable PEM
-private-key headers are excluded, but this is not secret detection. Turn
-forwarding off before copying any sensitive text. Android is unchanged.
+For an explicitly selected, trusted target, first configure the daemon's
+clipboard policy (through CLI or TUI). For example:
+
+```sh
+share clip auto select PAIRED_PEER FULL_FINGERPRINT
+share config set clipboard.auto_sync=true
+share clip auto resume
+```
+
+In the desktop, select that same peer and open **Automatic draft offers**.
+Choose **Start draft copy offers** and compare the full fingerprint in the
+confirmation. When you select text in the **Clipboard** composer and copy it,
+an offer may be created automatically. Other apps and other desktop fields
+are never watched. The recipient explicitly retrieves the resulting one-time
+offer. No transfer queue or automatic OS clipboard write is created.
+
+The daemon rechecks the exact pin and current policy for every copied selection.
+The source is unattributed, so any configured app exclusions disable it;
+recognizable secrets, duplicates, rapid changes, recently received text and
+existing offers are not forwarded. This is not DLP; never copy secrets into an
+active draft. A stop, target or mode change stops new copies; an already
+published offer expires normally or can be cancelled by its receipt. Pausing the
+daemon's auto policy invalidates automatic offers. Manual clipboard operations
+remain separate. No privileged clipboard adapter is used.
+
+Headless/editor integrations can provide their own deliberately authored text
+on stdin using `share clip auto offer-source PAIRED_PEER FULL_FINGERPRINT -`.
+Do not use this command to pipe a global clipboard watcher into the application.
