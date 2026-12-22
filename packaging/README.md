@@ -19,3 +19,7 @@ Android release with the intended key. Validate trusted signatures and clean
 install/uninstall on each supported platform. None of the scripts require or
 read signing credentials; an unsigned portable ZIP is not proof of signing,
 native GUI behavior, or OS service installation.
+
+Windows portable archives include an [explicit current-user startup helper](windows/README.md).
+Startup remains disabled until the user installs its managed shortcut; no
+service or administrator action is performed by the archive builder.
