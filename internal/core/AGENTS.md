@@ -39,3 +39,9 @@ Run `go test -race -timeout 45s ./internal/core`. Tests run paired daemons on lo
 
 - Sample only local interface/address membership every 30 seconds; no network probes, trust changes, listening changes, payload sends or discovery from the observer. Two identical observations establish startup baseline or confirm a change; only newly present non-loopback unicast membership can generate a wake. Incomplete/oversized reads fail closed.
 - At most one wake per two minutes and up to eight already-queued, still-paired, nonexpired transfers per wake. Only a volatile classification of the preceding attempt as concrete OS TCP dial failures on every attempted route is eligible. Leave attempts, errors, permissions and destinations unchanged, saving only earlier retry time. Never accelerate TLS, policy, source, HTTP, paused, terminal or exhausted states. Restart retains ordinary persistent backoff; classify again on the next dispatch. Real VPN and platform interface transitions require separate validation.
+
+## Reviewed group and selected-peer dispatch
+
+- Optional `group_review` on the existing native file send requires all exact reviewed peer pins and, for named groups, exact stored group membership. Ad hoc selection requires at least two distinct pins and creates no group. Recheck under the daemon lock before any queue mutation, after walking reviewed sources. Legacy callers remain compatible.
+- Group edits may use exact `expected_group` and `expected_members` preconditions. An alias rebound to another identity or changed group fails closed; review never grants trust.
+- The shared client checks every exact selection and stops fanout on the first unconfirmed enqueue; each recipient has an independent durable queue receipt. This is not atomic batch delivery or immutable source snapshot. No unchecked fallback or automatic retry of an ambiguous response.
