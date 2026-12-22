@@ -55,6 +55,31 @@ jobs:
       - name: Cross-compile desktop (build only)
         run: GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -tags production .
         working-directory: apps/desktop
+      - name: Exercise both desktop pairing QR paths in Chromium
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          BROWSER=$(command -v google-chrome)
+          export BROWSER
+          d=$(mktemp -d)
+          pid=
+          cleanup() {
+            if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
+            rm -rf "$d"
+          }
+          trap cleanup EXIT
+          go build -o "$d/shared" ./cmd/shared
+          go build -o "$d/share-pair" ./cmd/share-pair
+          "$d/shared" --state "$d/state" --listen 127.0.0.1:0 --name "QR fixture" >"$d/daemon.log" 2>&1 &
+          pid=$!
+          for attempt in {1..20}; do
+            if "$d/share-pair" export --state "$d/state" --png "$d/card.png" >"$d/card.txt" 2>"$d/export.log"; then break; fi
+            kill -0 "$pid" 2>/dev/null || break
+            sleep .25
+          done
+          test -s "$d/card.png" && test -s "$d/card.txt" || { cat "$d/daemon.log" "$d/export.log" >&2; exit 1; }
+          go run ./mobile/android/testdata/privateqr "$d"
+          REQUIRE_PAIRING_FIXTURES=1 PAIR_CARD_PNG="$d/card.png" PAIR_CARD_TEXT="$d/card.txt" PRIVATE_PAIR_PNG="$d/private.png" PRIVATE_PAIR_TEXT="$d/private.txt" bash apps/desktop/frontend/tests/run-browser-smoke.sh
   portable-native:
     strategy:
       fail-fast: false
