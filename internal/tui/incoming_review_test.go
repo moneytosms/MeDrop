@@ -119,7 +119,7 @@ func TestIncomingReviewPanelExactAndPolicy(t *testing.T) {
 	c = step(key('r'))
 	step(c())
 	step(key('t'))
-	if !strings.Contains(m.View(), "Turning approval off") {
+	if !strings.Contains(m.View(), "Turning default approval off") {
 		t.Fatal("missing policy warning")
 	}
 	for i := 0; i < 100 && !strings.Contains(m.View(), "Confirm exact decision"); i++ {

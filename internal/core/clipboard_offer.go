@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -90,7 +89,7 @@ func (d *daemon) clipboardPeerClient(pin string) (*http.Client, *http.Transport)
 				}
 				return nil
 			}},
-		DialContext:         (&net.Dialer{Timeout: 4 * time.Second}).DialContext,
+		DialContext:         d.routePolicy.Dialer(4 * time.Second),
 		TLSHandshakeTimeout: 5 * time.Second,
 		DisableKeepAlives:   true,
 	}

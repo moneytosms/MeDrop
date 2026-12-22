@@ -109,6 +109,7 @@ func (d *daemon) receiveStdin(w http.ResponseWriter, r *http.Request) {
 
 type snapshotExpectation struct {
 	pin, digest string
+	kind        string // internal forwarding preserves the reviewed native content kind
 	size        int64
 }
 
@@ -207,6 +208,9 @@ func (d *daemon) receiveStreamChecked(w http.ResponseWriter, r *http.Request, pe
 		Files: []File{{Path: filepath.Join(d.dir, rel), Name: name, Size: n, Digest: strconv.FormatInt(st.ModTime().UnixNano(), 10)}}}
 	if snapshot != nil {
 		j.Files[0].ExpectedSHA256 = snapshot.digest
+		if snapshot.kind != "" {
+			j.Kind = snapshot.kind
+		}
 	}
 	d.data.Queue = append(d.data.Queue, j)
 	if e = d.save(); e != nil {
