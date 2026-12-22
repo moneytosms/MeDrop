@@ -49,6 +49,7 @@ type screen struct {
 	clipboardPull      clipboardPullState
 	clipboardPending   clipboardPendingState
 	compose            composeState
+	browserShare       browserShareDraft
 	pairCard           pairCardDraft
 	fileApproval       fileApproval
 	fileDismiss        fileDismissState
@@ -195,6 +196,14 @@ func (m screen) submit(route string, p any) (screen, tea.Cmd) {
 func (m screen) Init() tea.Cmd { return nil }
 func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch x := msg.(type) {
+	case browserQRReply:
+		return m.onBrowserQRReply(x), nil
+	case browserFilePrepared:
+		return m.onBrowserFilePrepared(x), nil
+	case browserShareStarted:
+		return m.onBrowserShareStarted(x)
+	case browserShareEnded:
+		return m.onBrowserShareEnded(x), nil
 	case incomingReviewReply:
 		return m.onIncomingReview(x), nil
 	case fileDismissReply:
@@ -251,6 +260,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.WindowSizeMsg:
+		if m.mode == browserShareMode && (m.width != x.Width || m.height != x.Height) {
+			m.browserShare.offset = 0
+		}
 		if m.width != x.Width || m.height != x.Height {
 			m.incomingReview.page = 0
 		}
@@ -330,6 +342,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.KeyMsg:
+		if m.mode == browserShareMode {
+			return m.browserShareKey(x)
+		}
 		if m.mode == pairCardMode {
 			return m.pairCardKey(x)
 		}
@@ -519,6 +534,10 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		switch x.String() {
+		case "X":
+			if !x.Paste && !x.Alt {
+				return m.openBrowserShare()
+			}
 		case "M":
 			if !x.Paste && !x.Alt {
 				m.target = choice{}
@@ -701,6 +720,9 @@ func (m screen) fit(s string) string {
 }
 
 func (m screen) View() string {
+	if m.mode == browserShareMode {
+		return m.browserShareView()
+	}
 	if m.mode == pairCardMode {
 		return m.pairCardView()
 	}
@@ -907,7 +929,7 @@ func (m screen) View() string {
 	line("O Check a pending clipboard offer")
 	line("M Send text / clipboard")
 	line("K Inspect pairing card")
-	line("J Recent transfers")
+	line("J Recent transfers  X Browser share")
 	line("N Native incoming requests")
 	line("j/k Scroll  x Quit")
 	return w.String()
