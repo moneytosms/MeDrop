@@ -66,3 +66,34 @@ func TestSyncCreateReviewAbsentIsMetadataOnly(t *testing.T) {
 		t.Fatal("review changed existing file")
 	}
 }
+
+func TestSyncCreateReviewAlternateNamePreservesOriginal(t *testing.T) {
+	a, b := startDaemonPair(t)
+	src, dst := canonicalTempDir(t), canonicalTempDir(t)
+	mustWriteFile(t, filepath.Join(src, "original.txt"), "local bytes")
+	mustWriteFile(t, filepath.Join(src, "copy.txt"), "decoy")
+	mustWriteFile(t, filepath.Join(dst, "original.txt"), "remote bytes")
+	g := addGrant(t, b, SyncGrant{Name: "review", Peer: "A", Root: dst})
+	q := syncCreateReviewRequest{Peer: "B", Pin: b.status.Fingerprint, Grant: g.Name, Source: src, Name: "copy.txt", SourceName: "original.txt"}
+	body := post(t, a, syncCreateReviewPath, q, 200)
+	var got syncCreateReview
+	if json.Unmarshal(body, &got) != nil || got.Name != q.Name || got.SourceName != q.SourceName ||
+		got.Size != int64(len("local bytes")) || got.Revision != g.Revision || got.Destination != "absent" || got.SourceContentVerified {
+		t.Fatalf("unexpected alternate-name observation: %s", body)
+	}
+	if _, err := os.Lstat(filepath.Join(dst, q.Name)); !os.IsNotExist(err) {
+		t.Fatalf("review created a destination file: %v", err)
+	}
+	for _, badSource := range []string{"../original.txt", "nested/original.txt", ".hidden", "missing.txt", "copy.txt"} {
+		bad := q
+		bad.SourceName = badSource
+		post(t, a, syncCreateReviewPath, bad, 400)
+	}
+	mustWriteFile(t, filepath.Join(dst, q.Name), "concurrent file")
+	post(t, a, syncCreateReviewPath, q, 409)
+	for name, want := range map[string]string{"original.txt": "remote bytes", "copy.txt": "concurrent file"} {
+		if got, err := os.ReadFile(filepath.Join(dst, name)); err != nil || string(got) != want {
+			t.Fatalf("review changed existing destination %s: %q %v", name, got, err)
+		}
+	}
+}

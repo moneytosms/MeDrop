@@ -1,7 +1,15 @@
 name: Core checks
 on:
   push:
+    # Focused branches are checked on their pull request merge refs.
+    # Keep post-merge main and independent candidate verification.
+    branches: [main, v1-validation]
   pull_request:
+concurrency:
+  # Unique per main push: GitHub can replace pending same-group runs even
+  # when cancel-in-progress is false. PR and validation refs still deduplicate.
+  group: core-${{ github.event_name }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 permissions:
   contents: read
 jobs:
