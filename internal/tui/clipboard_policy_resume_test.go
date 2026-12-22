@@ -79,7 +79,14 @@ func TestClipboardPolicyReviewedResumeExactAndExplicit(t *testing.T) {
 	if step(key("y", false)) != nil {
 		t.Fatal("tiny review accepted")
 	}
+	step(tea.WindowSizeMsg{Width: 42, Height: 1})
+	if strings.Count(strings.TrimSuffix(m.View(), "\n"), "\n") != 0 || step(key("y", false)) != nil {
+		t.Fatal("one-line resume viewport overflow or blind confirmation")
+	}
 	step(tea.WindowSizeMsg{Width: 42, Height: 20})
+	if m.(screen).clipboardPolicy.resume == nil || m.(screen).clipboardPolicy.resume.fingerprint != pin {
+		t.Fatal("resize lost reviewed target")
+	}
 	if step(key("y", true)) != nil {
 		t.Fatal("pasted y accepted")
 	}
