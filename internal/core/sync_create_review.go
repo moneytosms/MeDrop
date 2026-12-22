@@ -16,11 +16,12 @@ const peerSyncCreateReviewPath = "/peer/v1/sync/review-create"
 const syncCreateReviewStateHeader = "X-Sync-Create-Review"
 
 type syncCreateReviewRequest struct {
-	Peer   string `json:"peer"`
-	Pin    string `json:"target_fingerprint"`
-	Grant  string `json:"grant"`
-	Source string `json:"source"`
-	Name   string `json:"relative_path"`
+	Peer       string `json:"peer"`
+	Pin        string `json:"target_fingerprint"`
+	Grant      string `json:"grant"`
+	Source     string `json:"source"`
+	Name       string `json:"relative_path"`
+	SourceName string `json:"source_name,omitempty"`
 }
 
 // An observation only. No file contents are read and no write is authorized.
@@ -30,6 +31,7 @@ type syncCreateReview struct {
 	Grant                 string    `json:"grant"`
 	Revision              string    `json:"grant_revision"`
 	Name                  string    `json:"relative_path"`
+	SourceName            string    `json:"source_name,omitempty"`
 	Size                  int64     `json:"size_bytes"`
 	Destination           string    `json:"destination_state"`
 	SourceContentVerified bool      `json:"source_content_verified"`
@@ -63,6 +65,7 @@ func (d *daemon) controlSyncCreateReview(w http.ResponseWriter, r *http.Request)
 	}
 	if validConfigPeerName(q.Peer) != nil || !validReceivingFingerprint(q.Pin) ||
 		!grantName.MatchString(q.Grant) || !reviewCreateBasename(q.Name) ||
+		(q.SourceName != "" && (!reviewCreateBasename(q.SourceName) || q.SourceName == q.Name)) ||
 		!filepath.IsAbs(q.Source) || len(q.Source) > 4096 || filepath.Clean(q.Source) != q.Source {
 		http.Error(w, "invalid create review selection", http.StatusBadRequest)
 		return
@@ -91,7 +94,12 @@ func (d *daemon) controlSyncCreateReview(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	defer root.Close()
-	st, err := root.Lstat(q.Name)
+	sourceName := q.Name
+	if q.SourceName != "" {
+		sourceName = q.SourceName
+	}
+	// Source selection is local-only; the peer sees only the destination name.
+	st, err := root.Lstat(sourceName)
 	if err != nil || !st.Mode().IsRegular() || st.Size() < 0 || st.Size() > maxSyncSize {
 		http.Error(w, "select a supported regular source file", http.StatusBadRequest)
 		return
@@ -120,7 +128,7 @@ func (d *daemon) controlSyncCreateReview(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "could not confirm an absent destination under the grant", http.StatusConflict)
 		return
 	}
-	after, err := root.Lstat(q.Name)
+	after, err := root.Lstat(sourceName)
 	d.mu.Lock()
 	cur, paired := d.data.Peers[q.Peer]
 	d.mu.Unlock()
@@ -131,7 +139,7 @@ func (d *daemon) controlSyncCreateReview(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	emit(w, syncCreateReview{
-		Peer: q.Peer, Pin: q.Pin, Grant: q.Grant, Revision: rev, Name: q.Name, Size: st.Size(),
+		Peer: q.Peer, Pin: q.Pin, Grant: q.Grant, Revision: rev, Name: q.Name, SourceName: q.SourceName, Size: st.Size(),
 		Destination: "absent", SourceContentVerified: false, Observed: time.Now().UTC(),
 	})
 }
