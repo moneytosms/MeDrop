@@ -183,7 +183,7 @@ func (m screen) selectionCommand(mode string, id int) tea.Cmd {
 				}
 			}
 		}
-		if mode == "devices" || mode == "choose peer" {
+		if mode == "devices" || mode == "choose peer" || mode == inboxForwardPeerMode {
 			sort.Slice(rows, func(i, j int) bool { return rows[i].Label < rows[j].Label })
 		}
 		return selection{id, mode, rows, nil}
@@ -209,6 +209,15 @@ func (m screen) submit(route string, p any) (screen, tea.Cmd) {
 func (m screen) Init() tea.Cmd { return nil }
 func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch x := msg.(type) {
+	case inboxForwardDone:
+		if m.mode == inboxForwardWorkingMode && m.request == x.id {
+			m.mode, m.title, m.body, m.page = "", "Inbox forward", "Forward queue not confirmed. Inspect transfers before retrying.", 0
+			m.choices = nil
+			if x.transferID != "" {
+				m.body = "Forward queued: " + x.transferID + "\nOriginal retained. Check transfers for delivery."
+			}
+		}
+		return m, nil
 	case inboxDismissDone:
 		if m.mode == inboxDismissWorking && m.request == x.id {
 			m.mode, m.title, m.body, m.page = "", "Inbox dismissal", "Could not confirm dismissal. Refresh inbox before retrying.", 0
@@ -452,6 +461,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.mode == richReceiveMode {
 			return m.richReceiveKey(x)
 		}
+		if m.mode == inboxForwardPeerMode || m.mode == inboxForwardReviewMode || m.mode == inboxForwardWorkingMode {
+			return m.inboxForwardKey(x)
+		}
 		if m.mode == clipboardPullMode {
 			return m.clipboardPullKey(x)
 		}
@@ -576,8 +588,13 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			if len(choices) > m.page {
 				selected := choices[m.page]
-				if m.mode == "inbox" && x.String() == "d" && !x.Paste && !x.Alt && selected.Receipt != nil {
-					return m.beginInboxDismiss(selected)
+				if m.mode == "inbox" && !x.Paste && !x.Alt && selected.Receipt != nil {
+					switch x.String() {
+					case "f":
+						return m.beginInboxForward(selected)
+					case "d":
+						return m.beginInboxDismiss(selected)
+					}
 				}
 				if m.mode == "queue actions" {
 					if x.String() == "e" && !x.Paste && !x.Alt && (selected.QueueStatus == "queued" || selected.QueueStatus == "paused") {
@@ -880,6 +897,9 @@ func (m screen) View() string {
 	if m.mode == richReceiveMode {
 		return m.richReceiveView()
 	}
+	if m.mode == inboxForwardPeerMode || m.mode == inboxForwardReviewMode || m.mode == inboxForwardWorkingMode {
+		return m.inboxForwardView()
+	}
 	if m.mode == clipboardPullMode {
 		return m.clipboardPullView()
 	}
@@ -1003,7 +1023,7 @@ func (m screen) View() string {
 			line("enter open device")
 		case "inbox":
 			line("enter Save a verified copy  I Details")
-			line("d Review dismissal")
+			line("d Review dismissal  f Forward verified item")
 		case "choose peer":
 			line("enter send to selected peer")
 		}
