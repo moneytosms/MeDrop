@@ -12,7 +12,7 @@ Pending checks only; decline and accept-pending require interactive confirmation
 Accept-pending shows escaped literal text unless --copy is chosen and confirmed.
 Confirmed --copy replaces the local clipboard with literal plain text without printing the payload.
 Shows the inbox or explicitly pulls a clipboard offer. Only --copy writes the system clipboard.
-Copy requires Linux Wayland and wl-copy, and writes text, HTML source or URLs as literal plain text.
+Copy requires an active local graphical session (Wayland wl-copy, local X11 xclip, macOS or Windows console). It writes literal plain text only; no SSH or headless fallback.
 Saving uses a new file only. Reading an inbox message prints text to stdout.`
 
 // Delegate to the existing authenticated inbox and clipboard handlers so the
