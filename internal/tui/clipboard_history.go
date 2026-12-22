@@ -74,13 +74,16 @@ func (m screen) clipboardHistoryClearKey(key tea.KeyMsg) (screen, tea.Cmd) {
 	if key.Type == tea.KeyCtrlC {
 		return m, tea.Quit
 	}
-	if m.mode != clipboardHistoryConfirm {
+	if m.mode != clipboardHistoryConfirm || key.Paste {
 		return m, nil
 	}
 	switch key.String() {
 	case "n", "esc":
 		m.mode = ""
 	case "y":
+		if !historyDeleteConfirmed(key) || !m.historyDeleteCanReview() {
+			return m, nil
+		}
 		m.request++
 		m.mode = clipboardHistoryClearing
 		id, ctx, state := m.request, m.ctx, m.state
@@ -105,7 +108,9 @@ func (m screen) clipboardHistoryClearKey(key tea.KeyMsg) (screen, tea.Cmd) {
 
 func (m screen) clipboardHistoryClearView() string {
 	lines := []string{"Clipboard history", "Clearing local history..."}
-	if m.mode == clipboardHistoryConfirm {
+	if m.mode == clipboardHistoryConfirm && !m.historyDeleteCanReview() {
+		lines = []string{"Clipboard history", "Resize to review, or esc to cancel."}
+	} else if m.mode == clipboardHistoryConfirm {
 		lines = []string{"Clipboard history", "Delete stored entries?", "This cannot be undone.", "y Delete all", "n / esc Cancel"}
 	}
 	for i := range lines {

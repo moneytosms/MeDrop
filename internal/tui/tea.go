@@ -50,6 +50,7 @@ type screen struct {
 	clipboardPending   clipboardPendingState
 	fileApproval       fileApproval
 	historySetting     clipboardHistorySettingState
+	historyDelete      historyDeleteState
 	retention          retentionState
 	deviceQuery        string
 	deviceSearch       bool
@@ -212,6 +213,10 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onHistoryRetention(x), nil
 	case clipboardHistorySettingReply:
 		return m.onHistorySetting(x), nil
+	case historyDeleteLoaded:
+		return m.onHistoryDeleteLoaded(x), nil
+	case historyDeleteFinished:
+		return m.onHistoryDeleteFinished(x), nil
 	case clipboardHistoryCleared:
 		if x.id == m.request && m.mode == clipboardHistoryClearing {
 			m.mode, m.body, m.page = "", x.body, 0
@@ -328,6 +333,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.mode == syncDraftMode {
 			return m.syncDraftKey(x)
+		}
+		if m.mode == historyDeleteMode {
+			return m.historyDeleteKey(x)
 		}
 		if m.mode == clipboardHistoryConfirm || m.mode == clipboardHistoryClearing {
 			return m.clipboardHistoryClearKey(x)
@@ -514,6 +522,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m.openApplyCreateDraft()
 			}
 		case "D":
+			if m.title == clipboardHistoryTitle && !x.Paste {
+				return m.openHistoryDelete()
+			}
 			if m.title == syncReviewTitle && !x.Paste {
 				return m.openOneCreateDraft()
 			}
@@ -554,7 +565,7 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "S":
 			return m.openSettings()
 		case "c":
-			if m.title == clipboardHistoryTitle {
+			if m.title == clipboardHistoryTitle && !x.Paste {
 				m.mode = clipboardHistoryConfirm
 				return m, nil
 			}
@@ -659,6 +670,9 @@ func (m screen) View() string {
 	}
 	if m.mode == syncDraftMode {
 		return m.syncDraftView()
+	}
+	if m.mode == historyDeleteMode {
+		return m.historyDeleteView()
 	}
 	if m.mode == clipboardHistoryConfirm || m.mode == clipboardHistoryClearing {
 		return m.clipboardHistoryClearView()
@@ -791,6 +805,7 @@ func (m screen) View() string {
 	if m.title == clipboardHistoryTitle {
 		line("o Change history setting")
 		line("e Edit history retention")
+		line("D Delete one stored entry")
 		line("c Clear stored history")
 		line("H Refresh  j/k Scroll  esc Back")
 		return w.String()
