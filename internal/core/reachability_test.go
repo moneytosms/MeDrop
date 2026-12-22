@@ -156,3 +156,50 @@ func TestReachabilityCacheBoundAndStaleObservation(t *testing.T) {
 		t.Fatal("expired cache retained")
 	}
 }
+
+// An actual committed block must remove its cached observation immediately,
+// not merely disappear from the filtered status projection. Failed or stale
+// block attempts must leave both the observation and generation unchanged.
+func TestReachabilityCacheInvalidatedOnlyOnCommittedBlock(t *testing.T) {
+	dir := t.TempDir()
+	st, err := openStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	a := Peer{Name: "A", Fingerprint: strings.Repeat("a", 64), Address: "127.0.0.1:1"}
+	b := Peer{Name: "B", Fingerprint: strings.Repeat("b", 64), Address: "127.0.0.1:2"}
+	initial := db{Peers: map[string]Peer{a.Name: a, b.Name: b}}
+	normalizeLoadedDB(&initial)
+	if err = st.save(initial); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	entry := func(p Peer) reachabilityCacheEntry {
+		return reachabilityCacheEntry{peer: p, observation: peerObservation{Peer: p.Name, Fingerprint: p.Fingerprint, ObservedAt: now, Status: "reachable", LastSeen: &now}}
+	}
+	d := &daemon{dir: dir, store: st, data: initial, reachabilityGeneration: 7, reachability: map[string]reachabilityCacheEntry{a.Name: entry(a), b.Name: entry(b)}}
+	block := func(name, pin string) int {
+		t.Helper()
+		raw, _ := json.Marshal(map[string]string{"name": name, "fingerprint": pin})
+		w := httptest.NewRecorder()
+		d.control(w, httptest.NewRequest(http.MethodPost, "/v1/peers/block", bytes.NewReader(raw)), Peer{})
+		return w.Code
+	}
+	if code := block(a.Name, b.Fingerprint); code != 409 || len(d.reachability) != 2 || d.reachabilityGeneration != 7 {
+		t.Fatalf("stale block changed observation: %d", code)
+	}
+	if code := block(a.Name, a.Fingerprint); code != 200 {
+		t.Fatalf("block %d", code)
+	}
+	if _, ok := d.reachability[a.Name]; ok || len(d.reachability) != 1 || d.reachabilityGeneration != 8 || !reflect.DeepEqual(d.reachability[b.Name], entry(b)) {
+		t.Fatal("committed block retained cached identity or removed unrelated observation")
+	}
+	// Failure to persist the next block must not invalidate the old review.
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if code := block(b.Name, b.Fingerprint); code != 500 || len(d.reachability) != 1 || d.reachabilityGeneration != 8 || !reflect.DeepEqual(d.reachability[b.Name], entry(b)) || d.data.Peers[b.Name].Fingerprint != b.Fingerprint {
+		t.Fatalf("failed block invalidated observation or trust: %d", code)
+	}
+}
