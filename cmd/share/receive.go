@@ -5,6 +5,8 @@ import "errors"
 const receiveUsage = `usage: receive [inbox] | receive read TRANSFER_KEY | receive save TRANSFER_KEY DESTINATION
        receive accept PEER [--save-png DESTINATION | --copy]
        receive pending PEER | receive decline PEER | receive accept-pending PEER [--copy]
+       receive incoming [list | approve ID | decline ID]
+Native incoming requests are metadata-only until an exact item is approved. Decisions are interactive.
 Pending checks only; decline and accept-pending require interactive confirmation.
 Accept-pending shows escaped literal text unless --copy is chosen and confirmed.
 Confirmed --copy replaces the local clipboard with literal plain text without printing the payload.

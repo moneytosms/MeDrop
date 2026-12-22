@@ -85,6 +85,23 @@ func TestExplicitFileNoticeApprovalUploadsOnlySelectedBytes(t *testing.T) {
 	if err := os.WriteFile(path, payload, 0600); err != nil {
 		t.Fatal(err)
 	}
+	if err := request(&approvalInput{change: func() {
+		info, e := os.Stat(path)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e = os.WriteFile(path, bytes.Repeat([]byte("z"), len(payload)), 0600); e != nil {
+			t.Fatal(e)
+		}
+		if e = os.Chtimes(path, info.ModTime(), info.ModTime()); e != nil {
+			t.Fatal(e)
+		}
+	}}); err == nil || uploads.Load() != 0 {
+		t.Fatal("same-size same-mtime edit was uploaded")
+	}
+	if err := os.WriteFile(path, payload, 0600); err != nil {
+		t.Fatal(err)
+	}
 	if err := request(strings.NewReader("y\n")); err != nil || uploads.Load() != 1 || !strings.Contains(out.String(), "Not yet delivered or saved") {
 		t.Fatalf("incorrect explicit approval: %v %q", err, &out)
 	}
