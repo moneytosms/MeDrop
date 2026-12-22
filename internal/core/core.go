@@ -116,6 +116,7 @@ type daemon struct {
 	clipboardOffer          *clipboardOffer
 	clipboardFileRequest    *clipboardFileRequest
 	clipboardAutoGeneration uint64
+	clipboardReviewRevision string
 	clipboardSourceTicket   clipboardSourceTicket
 	clipboardSourceGate     clipboard.AutoGate
 	stdinMu                 sync.Mutex
@@ -470,6 +471,10 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 	}
 	if r.URL.Path == localClipboardPendingPath || r.URL.Path == localClipboardDeclinePendingPath {
 		d.controlClipboardPending(w, r)
+		return
+	}
+	if r.URL.Path == clipboardAutoReviewedPath {
+		d.controlClipboardAutoReviewed(w, r)
 		return
 	}
 	if r.URL.Path == clipboardSourcePath {
