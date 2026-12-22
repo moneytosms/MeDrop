@@ -118,6 +118,7 @@ type daemon struct {
 	clipboardAutoGeneration uint64
 	clipboardSourceTicket   clipboardSourceTicket
 	clipboardSourceGate     clipboard.AutoGate
+	clipboardSourceReceive  clipboardSourceReceive
 	stdinMu                 sync.Mutex
 	outgoingSyncMu          sync.Mutex
 	syncCreateLocalMu       sync.Mutex
@@ -307,6 +308,14 @@ func Run(ctx context.Context, dir, listen, name string) error {
 			d.receiveClipboardFileRequest(w, r)
 			return
 		}
+		if r.URL.Path == peerClipboardSourceNoticePath {
+			d.receiveClipboardSourceNotice(w, r)
+			return
+		}
+		if r.URL.Path == peerClipboardSourceAcceptPath {
+			d.receiveClipboardSourceAccept(w, r)
+			return
+		}
 		if r.URL.Path == peerClipboardPendingPath || r.URL.Path == peerClipboardDeclinePath || r.URL.Path == peerClipboardAcceptPendingPath {
 			d.receiveClipboardPending(w, r)
 			return
@@ -388,6 +397,7 @@ func Run(ctx context.Context, dir, listen, name string) error {
 	<-createResultsDone
 	d.mu.Lock()
 	d.clearClipboardOffer()
+	d.resetClipboardSourceReceiveLocked()
 	d.mu.Unlock()
 	if errors.Is(e, http.ErrServerClosed) {
 		return nil
@@ -470,6 +480,10 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 	}
 	if r.URL.Path == localClipboardPendingPath || r.URL.Path == localClipboardDeclinePendingPath {
 		d.controlClipboardPending(w, r)
+		return
+	}
+	if r.URL.Path == clipboardSourceReceivePath {
+		d.controlClipboardSourceReceive(w, r)
 		return
 	}
 	if r.URL.Path == clipboardSourcePath {
