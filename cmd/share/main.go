@@ -68,6 +68,9 @@ func run(ctx context.Context, args []string) error {
 		}
 	}
 	if a[0] == "receive" {
+		if len(a) >= 2 && a[1] == "incoming" {
+			return runIncoming(ctx, *state, *machine, term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd()), a[2:], os.Stdin, os.Stdout, confirmIncoming)
+		}
 		if len(a) == 2 && (a[1] == "--help" || a[1] == "-h") {
 			_, err := fmt.Fprintln(os.Stdout, receiveUsage)
 			return err
