@@ -23,6 +23,7 @@ func networks(ctx context.Context, state string, machine bool, args []string) er
 	flags := flag.NewFlagSet("networks", flag.ContinueOnError)
 	browse := flags.Bool("discover", false, "explicitly browse the LAN for unverified device hints")
 	probe := flags.String("probe", "", "probe only this already paired device")
+	deviceInfo := flags.String("device-info", "", "read self-reported protocol metadata for this already paired device")
 	pin := flags.String("fingerprint", "", "exact full fingerprint of the selected paired device")
 	if err := flags.Parse(args); err != nil {
 		if err == flag.ErrHelp {
@@ -30,8 +31,21 @@ func networks(ctx context.Context, state string, machine bool, args []string) er
 		}
 		return err
 	}
-	if flags.NArg() != 0 || (*probe == "") != (*pin == "") || *browse && *probe != "" {
-		return errors.New("usage: networks [--discover] | networks --probe PEER --fingerprint FULL_PIN")
+	selected := *probe != "" || *deviceInfo != ""
+	if flags.NArg() != 0 || selected != (*pin != "") || *browse && selected || *probe != "" && *deviceInfo != "" {
+		return errors.New("usage: networks [--discover] | networks --probe PEER --fingerprint FULL_PIN | networks --device-info PEER --fingerprint FULL_PIN")
+	}
+	if *deviceInfo != "" {
+		info, err := client.ProbePeerDeviceInfo(ctx, state, *deviceInfo, *pin)
+		if err != nil {
+			return err
+		}
+		enc := json.NewEncoder(os.Stdout)
+		if !machine {
+			fmt.Fprintln(os.Stderr, "Self-reported protocol metadata from the exact paired device; not permission or trust.")
+			enc.SetIndent("", "  ")
+		}
+		return enc.Encode(info)
 	}
 	if *probe != "" {
 		observation, err := client.ProbePeerReachability(ctx, state, *probe, *pin)

@@ -338,6 +338,10 @@ func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInter
 		return nil
 	}}
 	peer := &http.Server{BaseContext: func(net.Listener) context.Context { return ctx }, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == peerDeviceInfoPath {
+			d.receiveDeviceInfo(w, r)
+			return
+		}
 		if r.URL.Path == peerReachabilityPath {
 			d.receiveReachability(w, r)
 			return
@@ -508,6 +512,10 @@ func safeRelative(s string) bool {
 	return true
 }
 func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
+	if r.URL.Path == localDeviceInfoPath {
+		d.controlDeviceInfo(w, r)
+		return
+	}
 	if r.URL.Path == localReachabilityPath {
 		d.controlReachability(w, r)
 		return
