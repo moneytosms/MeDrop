@@ -29,13 +29,14 @@ type clipboardPendingState struct {
 }
 
 type clipboardPendingMessage struct {
-	id       int
-	phase    string
-	peers    []syncDraftPeer
-	offer    *client.PendingClipboardOffer
-	declined bool
-	preview  string
-	accepted bool
+	id         int
+	phase      string
+	peers      []syncDraftPeer
+	offer      *client.PendingClipboardOffer
+	declined   bool
+	preview    string
+	accepted   bool
+	copyNotice string
 }
 
 func (m screen) openClipboardPending() (screen, tea.Cmd) {
@@ -92,6 +93,8 @@ func (m screen) onClipboardPending(msg clipboardPendingMessage) screen {
 		} else {
 			d.phase, d.message = "result", "Acceptance was not confirmed. The offer may have been consumed."
 		}
+	case "copying":
+		d.phase, d.message = "copy-result", msg.copyNotice
 	case "declining":
 		d.phase, d.offer = "result", nil
 		if msg.declined {
@@ -186,6 +189,27 @@ func (m screen) clipboardPendingKey(k tea.KeyMsg) (screen, tea.Cmd) {
 		if k.Type == tea.KeyRunes && len(k.Runes) == 1 && k.Runes[0] == 'p' && m.width >= 42 && m.height >= 10 {
 			d.revealed = true
 		}
+	case "copy-review":
+		if k.String() == "n" || k.String() == "enter" {
+			d.phase = "review"
+			return m, nil
+		}
+		if k.Type == tea.KeyRunes && len(k.Runes) == 1 && k.Runes[0] == 'y' {
+			if _, fits := m.clipboardPendingIdentity(); !fits || d.offer == nil {
+				return m, nil
+			}
+			offer := d.offer
+			d.offer, d.phase = nil, "copying"
+			m.request++
+			id, ctx, preflight := m.request, d.ctx, m.clipboardWriterPreflight
+			if preflight == nil {
+				preflight = client.PreflightClipboardTextWriter
+			}
+			return m, func() tea.Msg {
+				result := client.CopyCheckedClipboard(ctx, offer, preflight)
+				return clipboardPendingMessage{id: id, phase: "copying", copyNotice: clipboardCopyNotice(result)}
+			}
+		}
 	case "accept-review":
 		if k.String() == "n" || k.String() == "enter" {
 			d.phase = "review"
@@ -211,6 +235,12 @@ func (m screen) clipboardPendingKey(k tea.KeyMsg) (screen, tea.Cmd) {
 			}
 		}
 	case "review":
+		if k.Type == tea.KeyRunes && len(k.Runes) == 1 && k.Runes[0] == 'c' {
+			if _, fits := m.clipboardPendingIdentity(); fits && d.offer != nil {
+				d.phase = "copy-review"
+			}
+			return m, nil
+		}
 		if k.Type == tea.KeyRunes && len(k.Runes) == 1 && k.Runes[0] == 'a' {
 			if _, fits := m.clipboardPendingIdentity(); fits && d.offer != nil {
 				d.phase = "accept-review"
@@ -251,6 +281,12 @@ func (m screen) clipboardPendingView() string {
 		b.WriteString("Checking only for a pending offer...\n")
 	case "declining":
 		b.WriteString("Waiting for decline confirmation...\n")
+	case "copying":
+		b.WriteString(m.fit("Accepting and copying checked text...") + "\n")
+	case "copy-result":
+		for _, line := range strings.Split(d.message, "\n") {
+			b.WriteString(m.fit(line) + "\n")
+		}
 	case "accepting":
 		b.WriteString("Waiting for exact offer acceptance...\n")
 	case "accepted":
@@ -275,7 +311,7 @@ func (m screen) clipboardPendingView() string {
 		}
 	case "result":
 		b.WriteString(m.fit(d.message) + "\n")
-	case "choose", "check", "review", "accept-review":
+	case "choose", "check", "review", "accept-review", "copy-review":
 		if identity, fits := m.clipboardPendingIdentity(); fits {
 			for _, line := range identity {
 				b.WriteString(line + "\n")
@@ -286,7 +322,9 @@ func (m screen) clipboardPendingView() string {
 			case "check":
 				b.WriteString("\nNo content will be read.\nEnter Check now  n Back\n")
 			case "review":
-				b.WriteString("\nPending offer confirmed for this peer.\na Review Accept text\ny Decline only this offer  n Cancel\n")
+				b.WriteString("\nPending offer confirmed for this peer.\na Review Accept text\nc Review Copy text\ny Decline only this offer  n Cancel\n")
+			case "copy-review":
+				b.WriteString("\nConsumes only the checked offer.\nReplaces the local OS clipboard.\ny Copy text   n Back\n")
 			case "accept-review":
 				b.WriteString("\nConsumes only the checked offer.\nNo OS clipboard. Never opens links.\ny Accept as literal text  n Back\n")
 			}
@@ -296,4 +334,19 @@ func (m screen) clipboardPendingView() string {
 	}
 	b.WriteString(m.fit("Esc Close") + "\n")
 	return b.String()
+}
+
+func clipboardCopyNotice(result client.CheckedClipboardCopyResult) string {
+	switch result {
+	case client.CheckedCopyUnavailable:
+		return "Local clipboard writer unavailable.\nNo offer was pulled."
+	case client.CheckedCopyCanceled:
+		return "Copy did not start.\nNo offer was pulled."
+	case client.CheckedCopyWriteUnconfirmed:
+		return "Clipboard write was not confirmed.\nThe checked offer was consumed."
+	case client.CheckedCopyWritten:
+		return "Clipboard writer accepted checked text."
+	default:
+		return "Acceptance was not confirmed.\nThe offer may have been consumed."
+	}
 }
