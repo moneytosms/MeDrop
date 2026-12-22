@@ -49,6 +49,7 @@ type screen struct {
 	revokeGrant        grantRevokeState
 	clipboardPolicy    clipboardPolicyViewState
 	clipboardFormats   clipboardFormatsDraft
+	archiveInbox       archiveInboxDraft
 	clipboardPull      clipboardPullState
 	richReceive        richReceiveDraft
 	clipboardPending   clipboardPendingState
@@ -300,6 +301,8 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onClipboardPending(x), nil
 	case richReceiveResult:
 		return m.onRichReceive(x), nil
+	case archiveInboxReply:
+		return m.onArchiveInbox(x), nil
 	case clipboardPullReply:
 		return m.onClipboardPull(x), nil
 	case clipboardFormatsReply:
@@ -313,6 +316,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.WindowSizeMsg:
+		if m.mode == archiveInboxMode && (m.width != x.Width || m.height != x.Height) {
+			m.archiveInbox.offset = 0
+		}
 		if m.mode == browserShareMode && (m.width != x.Width || m.height != x.Height) {
 			m.browserShare.offset = 0
 		}
@@ -463,6 +469,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.mode == inboxForwardPeerMode || m.mode == inboxForwardReviewMode || m.mode == inboxForwardWorkingMode {
 			return m.inboxForwardKey(x)
+		}
+		if m.mode == archiveInboxMode {
+			return m.archiveInboxKey(x)
 		}
 		if m.mode == clipboardPullMode {
 			return m.clipboardPullKey(x)
@@ -657,6 +666,10 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "Y":
 			if !x.Paste && !x.Alt {
 				return m.openIssuer()
+			}
+		case "Z":
+			if !x.Paste && !x.Alt {
+				return m.openArchiveInbox()
 			}
 		case "V":
 			if !x.Paste && !x.Alt {
@@ -900,6 +913,9 @@ func (m screen) View() string {
 	if m.mode == inboxForwardPeerMode || m.mode == inboxForwardReviewMode || m.mode == inboxForwardWorkingMode {
 		return m.inboxForwardView()
 	}
+	if m.mode == archiveInboxMode {
+		return m.archiveInboxView()
+	}
 	if m.mode == clipboardPullMode {
 		return m.clipboardPullView()
 	}
@@ -1089,7 +1105,7 @@ func (m screen) View() string {
 	line("M Send text / clipboard  V Send to selected devices")
 	line("K Inspect pairing card  Y Create private pairing offer")
 	line("G Favorites/groups")
-	line("J Recent transfers  X Browser share")
+	line("J Recent transfers  Z Archived inbox  X Browser share")
 	line("N Native incoming requests")
 	line("j/k Scroll  x Quit")
 	return w.String()
