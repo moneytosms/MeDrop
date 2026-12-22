@@ -8,8 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	qrcode "github.com/skip2/go-qrcode"
 )
 
 var meshClaimRange = netip.MustParsePrefix("100.64.0.0/10")
@@ -139,5 +137,5 @@ func RemoteOfferPNG(offer RemoteOfferCard) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return qrcode.Encode(card, qrcode.Medium, 384)
+	return alignedQRPNG(card)
 }
