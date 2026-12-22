@@ -1032,3 +1032,123 @@ func TestChoosePairingImage(t *testing.T) {
 		t.Fatal("cancelled request accepted")
 	}
 }
+
+func TestDismissInboxRecordExactReviewAndReceipt(t *testing.T) {
+	key := strings.Repeat("a", 64) + "-" + strings.Repeat("b", 64) + "-0"
+	digest := strings.Repeat("d", 64)
+	item := desktopDismissItem{Key: key, Digest: digest, Name: "fixture", Path: "inbox/fixture", Size: 42, Sender: "lab", Kind: "file"}
+	var mu sync.Mutex
+	posts := 0
+	reply := `{"dismissed":true}`
+	status := http.StatusOK
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.Header.Get("Authorization") != "Bearer desktop-fixture-token" {
+			t.Error("missing auth")
+		}
+		switch r.Method + " " + r.URL.Path {
+		case "GET /v1/inbox":
+			_ = json.NewEncoder(w).Encode([]desktopDismissItem{item})
+		case "POST /v1/inbox/dismiss":
+			posts++
+			var body map[string]string
+			if json.NewDecoder(r.Body).Decode(&body) != nil || len(body) != 2 || body["transfer_key"] != key || body["expected_digest"] != digest {
+				t.Error("dismiss was not exact")
+			}
+			w.WriteHeader(status)
+			w.Write([]byte(reply))
+		default:
+			t.Error("unexpected route")
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	a := daemonFixture(t, strings.TrimPrefix(server.URL, "http://"))
+	count := func() int { mu.Lock(); defer mu.Unlock(); return posts }
+	yes := func(n desktopDismissItem) (bool, error) { return n.Key == key && n.Digest == digest, nil }
+	if ok, err := a.dismissInboxRecord(t.Context(), "bad", digest, yes); err == nil || ok || count() != 0 {
+		t.Fatal("invalid key accepted")
+	}
+	if ok, err := a.dismissInboxRecord(t.Context(), key, digest, func(desktopDismissItem) (bool, error) { return false, nil }); err != nil || ok || count() != 0 {
+		t.Fatal("cancelled dialog dismissed record")
+	}
+	if ok, err := a.dismissInboxRecord(t.Context(), key, digest, func(desktopDismissItem) (bool, error) {
+		mu.Lock()
+		item.Path = "inbox/changed"
+		mu.Unlock()
+		return true, nil
+	}); err == nil || ok || count() != 0 {
+		t.Fatal("changed record dismissed")
+	}
+	if ok, err := a.dismissInboxRecord(t.Context(), key, digest, yes); err != nil || !ok || count() != 1 {
+		t.Fatal("verified dismissal failed", err)
+	}
+	mu.Lock()
+	status = http.StatusAccepted
+	mu.Unlock()
+	if ok, err := a.dismissInboxRecord(t.Context(), key, digest, yes); err == nil || ok {
+		t.Fatal("wrong HTTP status accepted")
+	}
+	mu.Lock()
+	status = http.StatusOK
+	mu.Unlock()
+	for _, bad := range []string{`{}`, `{"dismissed":false}`, `{"dismissed":false,"dismissed":true}`, `{"dismissed":true,"path":"extra"}`} {
+		mu.Lock()
+		reply = bad
+		mu.Unlock()
+		if ok, err := a.dismissInboxRecord(t.Context(), key, digest, yes); err == nil || ok {
+			t.Fatal("invalid receipt accepted")
+		}
+	}
+}
+
+func TestStartupShareSelectionIsLocalBoundedDraft(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "file with spaces.txt")
+	folder := filepath.Join(root, "folder")
+	if err := os.WriteFile(file, []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if paths, err := parseShareSelection(false, nil); err != nil || len(paths) != 0 {
+		t.Fatal("normal launch failed")
+	}
+	if _, err := parseShareSelection(false, []string{file}); err == nil {
+		t.Fatal("unflagged selection accepted")
+	}
+	paths, err := parseShareSelection(true, []string{file, folder, file})
+	if err != nil || len(paths) != 2 || paths[0] != file || paths[1] != folder {
+		t.Fatalf("selection failed: %v", err)
+	}
+	a := &App{quick: true, startupPaths: paths}
+	first := a.InitialShareSelection()
+	first[0] = "replacement"
+	if !a.QuickShare() || a.InitialShareSelection()[0] != file {
+		t.Fatal("selection draft was mutable")
+	}
+	for _, args := range [][]string{
+		nil, {"relative.txt"}, {"https://example.org/file"}, {"//remote/host/file"}, {`\\remote\host\file`},
+		{filepath.Join(root, "missing")}, {file, filepath.Join(root, "missing")}, {file + "\n"},
+		{strings.Repeat("x", 4097)}, {filepath.VolumeName(root) + string(filepath.Separator)},
+	} {
+		if files, err := parseShareSelection(true, args); err == nil || len(files) != 0 {
+			t.Fatal("invalid selection accepted")
+		}
+	}
+	many := make([]string, 257)
+	for i := range many {
+		many[i] = file
+	}
+	if _, err := parseShareSelection(true, many); err == nil {
+		t.Fatal("oversized selection accepted")
+	}
+	link := filepath.Join(root, "link")
+	if os.Symlink(file, link) == nil {
+		if _, err := parseShareSelection(true, []string{link}); err == nil {
+			t.Fatal("symlink selection accepted")
+		}
+	}
+}

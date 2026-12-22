@@ -126,6 +126,14 @@ camera access fails, use the native PNG picker or paste the printed card
 text. Installed picker and camera behavior must still be checked on each
 target OS.
 
+The optional `--share-selection -- /absolute/file /absolute/folder` launch
+opens a compact Quick Share draft from explicitly supplied local paths.
+It never sends on launch, does not start the daemon, and uses the normal
+fingerprint-pinned Send action after review. See [file-manager and keyboard
+handoff](integration/README.md) for user-configured Linux, Finder and Explorer
+launchers and uninstall steps. Native menu and shortcut behavior should be
+verified on each target system.
+
 With a matching daemon, **Receiving and conflict settings** exposes the
 optional incoming approval mode. Enabling it holds permitted trusted
 requests before item acceptance. **Incoming transfer requests** loads exact
@@ -137,3 +145,10 @@ item, not trust or confirmed delivery. Replace policy is explicitly flagged.
 Turning off approval mode is confirmed because pending trusted permitted
 transfers may then continue automatically. The feature does not open,
 execute or read incoming payloads.
+
+**Hide inbox record** is available for exact completed-transfer IDs with
+verified content digests. It uses a native confirmation showing the item,
+sender, size, path and digest, and rechecks the exact record before hiding
+it. It never deletes the bytes or completed-transfer receipt and never
+uses a filesystem deletion fallback. If the daemon cannot confirm the
+dismissal, reload the inbox before retrying.

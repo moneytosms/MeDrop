@@ -1,4 +1,5 @@
 let nativePairingPixels=null;
+const handoffSends=[];
 async function fixturePixels(blob) {
   const bitmap=await createImageBitmap(blob);
   const canvas=document.createElement('canvas');canvas.width=bitmap.width;canvas.height=bitmap.height;
@@ -20,6 +21,8 @@ const actions = [];
 let transfer;
 let extraPeers = false;
 let favoriteNames = [];
+const inboxDismissCalls=[];
+let inboxDismissAnswer=false;
 const inboxItems = [{ kind: 'clipboard', path: 'inbox/item', name: 'Received text' }];
 let sentOffers = 0;
 let clipboardReads = 0;
@@ -140,6 +143,8 @@ window.go = { main: { App: {
   Pair: async (...args) => { actions.push(['pair', ...args]); },
   CanStartDaemon: async () => false,
   QuickShare: async () => true,
+  InitialShareSelection: async()=>["/synthetic/handoff note.txt","/synthetic/handoff folder"],
+  Send: async(...args)=>{handoffSends.push(args);},
   PasteClipboard: async () => { clipboardReads++; return 'sample clipboard'; },
   StartDraftClipboardForwarding: async (...args) => {draftSourceActions.push(['start',...args]);return 'draft-session-fixture';},
   StopDraftClipboardForwarding: async (...args) => {draftSourceActions.push(['stop',...args]);},
@@ -147,6 +152,14 @@ window.go = { main: { App: {
   SendClipboard: async (...args) => { actions.push(['clipboard', ...args]); },
   QueueAction: async (...args) => { actions.push(['queue', ...args]); },
   SaveInbox: async (...args) => { actions.push(['save', ...args]); return true; },
+  DismissInboxItem: async(key,digest)=>{
+    inboxDismissCalls.push([key,digest]);
+    if(!inboxDismissAnswer)return false;
+    const i=inboxItems.findIndex(item=>item.transfer_key===key&&item.digest===digest);
+    if(i<0)throw Error('missing record');
+    inboxItems.splice(i,1);
+    return true;
+  },
   InboxText: async () => '<b>literal content</b>',
   CopyText: async (text) => { actions.push(['copy', text]); },
   GetConfig: async () => clone(config),
@@ -235,6 +248,16 @@ async function click(name) {
 
 addEventListener('load', async () => {
   try {
+    await waitFor(()=>document.querySelectorAll('.picked li').length===2&&document.body.innerText.includes('2 selected items ready'),'startup selection draft in quick palette');
+    const send=()=>[...document.querySelectorAll('button')].find(el=>el.textContent==='Send');
+    if(!send()?.disabled||handoffSends.length||actions.length)throw Error('startup selection sent without explicit device and Send');
+    const destination=await waitFor(()=>[...document.querySelectorAll('[role=option]')].find(el=>el.textContent.includes('Right')),'trusted quick destination');
+    destination.click();
+    await waitFor(()=>isEnabled(send()),'reviewed selection ready to send');
+    if(handoffSends.length||actions.length)throw Error('selecting quick destination sent files implicitly');
+    await click('Send');
+    await waitFor(()=>handoffSends.length===1&&!document.querySelector('.picked li'),'explicit handoff transfer');
+    if(JSON.stringify(handoffSends[0])!==JSON.stringify(['Right','b'.repeat(64),['/synthetic/handoff note.txt','/synthetic/handoff folder'],'']))throw Error('handoff lost exact selected device or paths');
     (await waitFor(() => document.querySelector('input[type=radio]'), 'trusted peer')).click();
     await click('Resume');
     await waitFor(() => actions.length === 1, 'queue command');
@@ -597,8 +620,10 @@ addEventListener('load', async () => {
       if (document.documentElement.scrollWidth > innerWidth + 1) throw Error('horizontal overflow: ' + label);
     };
 
-    // Quick palette: opens from --quick-share, then keyboard navigation and ordering.
-    const initialPalette = await waitFor(() => document.querySelector('.palette'), 'palette opened by QuickShare flag');
+    // Startup handoff already proved --quick-share opened the palette. Reopen
+    // it explicitly to exercise close, navigation and ordering.
+    await click('Quick palette');
+    const initialPalette = await waitFor(() => document.querySelector('.palette'), 'palette reopened explicitly');
     if (!initialPalette.querySelector('#palette-search')) throw Error('palette search missing');
     initialPalette.querySelector('.palette-close').click();
     await waitFor(() => !document.querySelector('.palette'), 'palette close button');
@@ -903,6 +928,19 @@ addEventListener('load', async () => {
     approveResult({queued:true,transfer_id:'a'.repeat(64)});
     await waitFor(()=>requests.textContent.includes('Queued for sending. Not yet delivered.'),'file queued receipt');
     requests.querySelector('summary').click();
+
+    const dismissalKey='a'.repeat(64)+'-'+'b'.repeat(64)+'-0';
+    const dismissalDigest='d'.repeat(64);
+    inboxItems.push({kind:'file',path:'inbox/dismiss-fixture',name:'Dismiss fixture',transfer_key:dismissalKey,digest:dismissalDigest,sender:'Right'});
+    await click('Inbox');
+    await waitFor(()=>document.body.innerText.includes('Dismiss fixture'),'dismissible exact inbox row');
+    await click('Hide inbox record');
+    await waitFor(()=>document.body.innerText.includes('No inbox record was hidden.')&&inboxDismissCalls.length===1,'dismissal cancelled');
+    if(!document.body.innerText.includes('Dismiss fixture'))throw Error('cancel removed inbox row');
+    inboxDismissAnswer=true;
+    await click('Hide inbox record');
+    await waitFor(()=>!document.body.innerText.includes('Dismiss fixture')&&document.body.innerText.includes('Stored bytes and the completed transfer receipt remain.')&&inboxDismissCalls.length===2,'exact inbox dismissal');
+    if(JSON.stringify(inboxDismissCalls[1])!==JSON.stringify([dismissalKey,dismissalDigest]))throw Error('dismissal passed unexpected path or fields');
 
     // Scoped draft source: no active system clipboard watcher, no synthetic
     // copy events, no retargeting. CDP provides a real trusted key below; the

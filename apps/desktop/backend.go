@@ -60,6 +60,7 @@ type App struct {
 	historyEntryIDs map[string]string
 	clip            draftSourceSession
 	quick           bool
+	startupPaths    []string
 	state           string
 	home            string
 	ctx             context.Context
@@ -453,6 +454,50 @@ func (a *App) QueueAction(id, action string) error {
 }
 
 func (a *App) QuickShare() bool { return a.quick }
+
+// InitialShareSelection contains paths explicitly handed to this instance by
+// the OS launcher. Exposing them to the draft does not inspect file contents,
+// start a daemon, select a recipient, or enqueue anything.
+func (a *App) InitialShareSelection() []string { return append([]string{}, a.startupPaths...) }
+
+func parseShareSelection(enabled bool, args []string) ([]string, error) {
+	if !enabled {
+		if len(args) > 0 {
+			return nil, errors.New("unexpected paths; use --share-selection -- followed by local paths")
+		}
+		return nil, nil
+	}
+	if len(args) < 1 || len(args) > 256 {
+		return nil, errors.New("choose between 1 and 256 local files or folders")
+	}
+	var total int
+	paths := make([]string, 0, len(args))
+	seen := map[string]bool{}
+	for _, raw := range args {
+		total += len(raw)
+		if len(raw) > 4096 || total > 65536 || !utf8.ValidString(raw) || strings.IndexFunc(raw, unicode.IsControl) >= 0 ||
+			!filepath.IsAbs(raw) || strings.HasPrefix(raw, "//") || strings.HasPrefix(raw, `\`) {
+			return nil, errors.New("choose bounded absolute local paths, not network or device paths")
+		}
+		path := filepath.Clean(raw)
+		if filepath.Dir(path) == path {
+			return nil, errors.New("choose a file or folder rather than a volume root")
+		}
+		if runtime.GOOS == "windows" && strings.Contains(strings.TrimPrefix(path, filepath.VolumeName(path)), ":") {
+			return nil, errors.New("choose ordinary files or folders, not alternate streams")
+		}
+		if seen[path] {
+			continue
+		}
+		info, err := os.Lstat(path)
+		if err != nil || (!info.Mode().IsRegular() && !info.IsDir()) || info.Mode()&os.ModeSymlink != 0 {
+			return nil, errors.New("the selected item is missing or is not a regular file or folder")
+		}
+		seen[path] = true
+		paths = append(paths, path)
+	}
+	return paths, nil
+}
 
 func (a *App) CanStartDaemon() bool { return a.state != "" && filepath.IsAbs(a.daemon) }
 func (a *App) StartLocalDaemon() error {
@@ -1676,4 +1721,71 @@ func (a *App) choosePairingImage(ctx context.Context, choose func() (string, err
 	draw.Draw(pixels, pixels.Bounds(), image.White, image.Point{}, draw.Src)
 	draw.Draw(pixels, pixels.Bounds(), decoded, decoded.Bounds().Min, draw.Over)
 	return &PairingImage{Width: cfg.Width, Height: cfg.Height, RGBA: base64.StdEncoding.EncodeToString(pixels.Pix)}, nil
+}
+
+var desktopDismissKey = regexp.MustCompile(`^[a-f0-9]{64}-[a-f0-9]{64}-(0|[1-9][0-9]{0,3})$`)
+var desktopDismissDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)
+
+type desktopDismissItem struct {
+	Key      string `json:"transfer_key"`
+	Digest   string `json:"digest"`
+	Name     string `json:"name"`
+	Path     string `json:"path"`
+	Kind     string `json:"kind"`
+	Size     int64  `json:"size"`
+	Sender   string `json:"sender"`
+	Received string `json:"received"`
+}
+
+func (a *App) dismissInboxRecord(ctx context.Context, key, digest string, confirm func(desktopDismissItem) (bool, error)) (bool, error) {
+	if !desktopDismissKey.MatchString(key) || !desktopDismissDigest.MatchString(digest) {
+		return false, errors.New("select an exact inbox record")
+	}
+	if !a.approvalMu.TryLock() {
+		return false, errors.New("another item is being reviewed")
+	}
+	defer a.approvalMu.Unlock()
+	find := func() (desktopDismissItem, error) {
+		var rows []desktopDismissItem
+		if err := a.call(ctx, http.MethodGet, "inbox", nil, &rows, requestOptions{replyLimit: 2 << 20, expectStatus: http.StatusOK}); err != nil {
+			return desktopDismissItem{}, errors.New("inbox unavailable; reload before reviewing")
+		}
+		var found *desktopDismissItem
+		for _, row := range rows {
+			if row.Key != key {
+				continue
+			}
+			if found != nil || row.Digest != digest || row.Size < 0 || row.Name == "" || len(row.Name) > 4096 || len(row.Path) > 4096 || len(row.Sender) > 256 || len(row.Kind) > 64 || len(row.Received) > 128 {
+				return desktopDismissItem{}, errors.New("inbox record changed or is ambiguous; reload")
+			}
+			v := row
+			found = &v
+		}
+		if found == nil {
+			return desktopDismissItem{}, errors.New("inbox record is no longer available; reload")
+		}
+		return *found, nil
+	}
+	before, err := find()
+	if err != nil {
+		return false, err
+	}
+	ok, err := confirm(before)
+	if err != nil {
+		return false, errors.New("could not confirm inbox dismissal")
+	}
+	if !ok {
+		return false, nil
+	}
+	after, err := find()
+	if err != nil || after != before || ctx.Err() != nil {
+		return false, errors.New("inbox record changed; reload")
+	}
+	var raw json.RawMessage
+	err = a.call(ctx, http.MethodPost, "inbox/dismiss", map[string]string{"transfer_key": key, "expected_digest": digest}, &raw, requestOptions{replyLimit: 4096, expectStatus: http.StatusOK})
+	var compact bytes.Buffer
+	if err != nil || json.Compact(&compact, raw) != nil || compact.String() != `{"dismissed":true}` {
+		return false, errors.New("inbox dismissal unconfirmed; reload before retrying")
+	}
+	return true, nil
 }
