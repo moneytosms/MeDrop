@@ -77,6 +77,9 @@ func (m screen) prepareApplyCreate() (screen, tea.Cmd) {
 	}
 	p := d.peers[d.index]
 	q := client.SyncCreateReviewRequest{Peer: p.Name, Pin: p.Pin, Grant: d.grant, Source: d.source, Name: d.createName}
+	if d.copyAs {
+		q.SourceName, q.Name = d.createName, d.createAs
+	}
 	m.request++
 	id, state, ctx := m.request, m.state, a.ctx
 	m.syncDraft.phase = "preparing"
@@ -87,7 +90,11 @@ func (m screen) prepareApplyCreate() (screen, tea.Cmd) {
 			a.suggestedSize != nil && *observed.Size != *a.suggestedSize {
 			return result
 		}
-		data, err := client.FreezeReviewedCreateFile(q.Source, q.Name, *observed.Size)
+		sourceName := q.Name
+		if q.SourceName != "" {
+			sourceName = q.SourceName
+		}
+		data, err := client.FreezeReviewedCreateFile(q.Source, sourceName, *observed.Size)
 		if err != nil {
 			return result
 		}
@@ -217,14 +224,21 @@ func (m screen) applyCreateDetails() []string {
 			"Expires: " + a.ticket.Expires().UTC().Format(time.RFC3339),
 			"Uses these frozen bytes. Never replaces or deletes an existing file.",
 			"If interrupted, check the destination before trying again."}
+		if d.copyAs {
+			details = append(details, "Original local folder: "+strconv.QuoteToASCII(d.source), "Original source basename: "+strconv.QuoteToASCII(d.createName), "Alternate recipient basename: "+strconv.QuoteToASCII(d.createAs), "Original destination name is not touched.")
+		}
 		if id := a.ticket.ResultID(); id != "" {
 			details = append(details, "Result ID: "+id, "Save this ID to look up an uncertain result without sending again.")
 		}
 		return details
 	}
 	p := d.peers[d.index]
-	return []string{"Recipient: " + strconv.QuoteToASCII(p.Name), "Fingerprint: " + p.Pin,
+	details := []string{"Recipient: " + strconv.QuoteToASCII(p.Name), "Fingerprint: " + p.Pin,
 		"Receiving grant: " + strconv.QuoteToASCII(d.grant), "Local folder: " + strconv.QuoteToASCII(d.source),
-		"One new file: " + strconv.QuoteToASCII(d.createName),
+		"Selected local file: " + strconv.QuoteToASCII(d.createName),
 		"Preparing checks the recipient and freezes local bytes (up to 16 MiB).", "It does not send the file."}
+	if d.copyAs {
+		details = append(details, "Original source basename: "+strconv.QuoteToASCII(d.createName), "Alternate recipient basename: "+strconv.QuoteToASCII(d.createAs), "Only the alternate new name may be created.")
+	}
+	return details
 }
