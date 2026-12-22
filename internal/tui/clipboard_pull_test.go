@@ -95,3 +95,20 @@ func TestTerminalClipboardPullPinsConsentAndExplicitReveal(t *testing.T) {
 		t.Fatal("closed preview retained/repopulated")
 	}
 }
+
+func TestTerminalClipboardPullRejectsPastedOrAltShortcut(t *testing.T) {
+	initial := screen{ctx: context.Background(), title: "Overview", width: 80, height: 25}
+	for _, key := range []tea.KeyMsg{
+		{Type: tea.KeyRunes, Runes: []rune("L"), Paste: true},
+		{Type: tea.KeyRunes, Runes: []rune("L"), Alt: true},
+	} {
+		next, cmd := initial.Update(key)
+		if cmd != nil || next.(screen).mode == clipboardPullMode {
+			t.Fatal("non-explicit shortcut opened clipboard receive")
+		}
+	}
+	next, cmd := initial.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("L")})
+	if cmd == nil || next.(screen).mode != clipboardPullMode {
+		t.Fatal("explicit shortcut did not open clipboard receive")
+	}
+}

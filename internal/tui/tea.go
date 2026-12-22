@@ -830,7 +830,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m.openRichReceive()
 			}
 		case "L":
-			return m.openClipboardPull()
+			if !x.Paste && !x.Alt {
+				return m.openClipboardPull()
+			}
 		case "O":
 			if !x.Paste {
 				return m.openClipboardPending()
