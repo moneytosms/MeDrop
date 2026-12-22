@@ -253,6 +253,9 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.width != x.Width || m.height != x.Height {
 			m.syncDraft.batch.page = 0
+			if m.mode == fileApprovalMode {
+				m.fileApproval.page = 0
+			}
 		}
 		m.width, m.height = x.Width, x.Height
 		if m.mode == syncDraftMode && len(m.syncDraft.previewLines) > 0 {
