@@ -5,10 +5,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 )
 
 var ErrAutoSessionUnavailable = errors.New("clipboard auto-sync session unavailable")
+
+// ErrAutoObservationChanged means an adapter refused to read a stale revision.
+var ErrAutoObservationChanged = errors.New("clipboard observation changed")
 
 const autoSessionTimeout = 2 * time.Second
 
@@ -19,9 +23,9 @@ type AutoSnapshot struct {
 	Generation uint64
 }
 type AutoObservation struct {
-	Sample      AutoSample
-	Revision    uint64
-	OriginKnown bool
+	Revision                         uint64
+	SourceApp                        string
+	OriginKnown, Sensitive, FromPeer bool
 }
 
 // AutoPublish must atomically check the current consent, generation, exact pin
@@ -31,9 +35,18 @@ type AutoPublish func(context.Context, AutoTarget, uint64, string) error
 
 type AutoSession struct {
 	Snapshot func(context.Context) (AutoSnapshot, error)
-	Source   func(context.Context, int) (AutoObservation, error)
-	Publish  AutoPublish
-	Gate     *AutoGate
+	// All callbacks must honor context cancellation before access and throughout work.
+	// Probe must obtain metadata without decoding or materializing clipboard text.
+	Probe func(context.Context) (AutoObservation, error)
+	// Read is a trusted built-in adapter hook, not an external credential or
+	// way for callers to assert provenance. Verify the exact observation before
+	// accessing any bytes, enforce the cap, and keep the read bound to that
+	// observation through completion. Return ErrAutoObservationChanged without
+	// content if the observation changes. An adapter without this guarantee
+	// must not implement Read.
+	Read    func(context.Context, AutoObservation, int) (string, error)
+	Publish AutoPublish
+	Gate    *AutoGate
 }
 
 func (x AutoSnapshot) available() bool {
@@ -49,7 +62,7 @@ func (x AutoSnapshot) available() bool {
 // Adapters must provide a monotonic clipboard revision and mark origin known
 // only when proven. The first revision per consent generation is a baseline.
 func (s AutoSession) Run(ctx context.Context, ticks <-chan time.Time) error {
-	if s.Snapshot == nil || s.Source == nil || s.Publish == nil || s.Gate == nil || ticks == nil {
+	if s.Snapshot == nil || s.Probe == nil || s.Read == nil || s.Publish == nil || s.Gate == nil || ticks == nil {
 		return ErrAutoSessionUnavailable
 	}
 	snapshot := func() (AutoSnapshot, error) {
@@ -90,7 +103,7 @@ func (s AutoSession) Run(ctx context.Context, ticks <-chan time.Time) error {
 				continue
 			}
 			c, cancel := context.WithTimeout(ctx, autoSessionTimeout)
-			item, e := s.Source(c, first.Policy.MaxBytes)
+			item, e := s.Probe(c)
 			if e == nil {
 				e = c.Err()
 			}
@@ -102,8 +115,7 @@ func (s AutoSession) Run(ctx context.Context, ticks <-chan time.Time) error {
 			if e != nil {
 				return fail()
 			}
-			if !fresh.available() || fresh.Generation != first.Generation || fresh.Trusted != first.Trusted ||
-				fresh.Policy.MaxBytes != first.Policy.MaxBytes || !slices.Equal(fresh.Policy.ExcludedApps, first.Policy.ExcludedApps) {
+			if !sameAutoConsent(first, fresh) {
 				generation, revision = 0, 0
 				target = AutoTarget{}
 				continue
@@ -116,11 +128,35 @@ func (s AutoSession) Run(ctx context.Context, ticks <-chan time.Time) error {
 				continue
 			}
 			revision = item.Revision
-			if !item.OriginKnown || ctx.Err() != nil || !s.Gate.Admit(now, fresh.Policy, fresh.Trusted, item.Sample) {
+			if !item.mayRead(fresh.Policy) || ctx.Err() != nil {
 				continue
 			}
 			c, cancel = context.WithTimeout(ctx, autoSessionTimeout)
-			e = s.Publish(c, fresh.Trusted, fresh.Generation, item.Sample.Text)
+			payload, e := s.Read(c, item, fresh.Policy.MaxBytes)
+			if e == nil {
+				e = c.Err()
+			}
+			cancel()
+			if errors.Is(e, ErrAutoObservationChanged) {
+				continue
+			}
+			if e != nil {
+				return fail()
+			}
+			dispatch, e := snapshot()
+			if e != nil {
+				return fail()
+			}
+			if !sameAutoConsent(fresh, dispatch) {
+				generation, revision, target = 0, 0, AutoTarget{}
+				continue
+			}
+			sample := AutoSample{Text: payload, SourceApp: item.SourceApp, Sensitive: item.Sensitive, FromPeer: item.FromPeer}
+			if ctx.Err() != nil || !s.Gate.Admit(now, dispatch.Policy, dispatch.Trusted, sample) {
+				continue
+			}
+			c, cancel = context.WithTimeout(ctx, autoSessionTimeout)
+			e = s.Publish(c, dispatch.Trusted, dispatch.Generation, payload)
 			if e == nil {
 				e = c.Err()
 			}
@@ -130,4 +166,21 @@ func (s AutoSession) Run(ctx context.Context, ticks <-chan time.Time) error {
 			}
 		}
 	}
+}
+
+func sameAutoConsent(first, next AutoSnapshot) bool {
+	return next.available() && next.Generation == first.Generation && next.Trusted == first.Trusted &&
+		next.Policy.MaxBytes == first.Policy.MaxBytes && slices.Equal(next.Policy.ExcludedApps, first.Policy.ExcludedApps)
+}
+func (item AutoObservation) mayRead(policy AutoPolicy) bool {
+	app := strings.TrimSpace(item.SourceApp)
+	if !item.OriginKnown || app == "" || item.Sensitive || item.FromPeer {
+		return false
+	}
+	for _, excluded := range policy.ExcludedApps {
+		if strings.EqualFold(app, strings.TrimSpace(excluded)) {
+			return false
+		}
+	}
+	return true
 }
