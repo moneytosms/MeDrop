@@ -57,6 +57,7 @@ type Backend = PrivatePairAPI & FileRequestAPI & PNGReviewAPI & IncomingAPI & {
  Revoke(name:string,fingerprint:string):Promise<void>;
  QueueAction(id:string,action:QueueAction):Promise<void>;
  QuickShare():Promise<boolean>;
+ InitialShareSelection():Promise<string[]>;
  CanStartDaemon():Promise<boolean>;
  StartLocalDaemon():Promise<void>;
  SetPeerPermissions(name:string,fingerprint:string,p:Permissions):Promise<void>;
@@ -137,8 +138,8 @@ function QueueProgress({entry}:{entry:Entry}) {
  </div>;
 }
 
-function QuickPalette({peers,favorites,recents,onSelect,onClose}:{
- peers:Peer[],favorites:string[],recents:string[],onSelect:(p:Peer)=>void,onClose:()=>void;
+function QuickPalette({peers,favorites,recents,drafts,onSelect,onClose}:{
+ peers:Peer[],favorites:string[],recents:string[],drafts:number,onSelect:(p:Peer)=>void,onClose:()=>void;
 }) {
  const [query,setQuery]=useState('');
  const [active,setActive]=useState(0);
@@ -167,6 +168,7 @@ function QuickPalette({peers,favorites,recents,onSelect,onClose}:{
     <span className="palette-hint">↑ ↓ move · Enter select · Esc close</span>
     <button type="button" className="palette-close" aria-label="Close quick palette" onClick={onClose}>×</button>
    </div>
+   {drafts>0&&<p role="status">{drafts} selected {drafts===1?"item":"items"} ready. Choose a trusted device, then review and Send.</p>}
    <label className="sr" htmlFor="palette-search">Find a device</label>
    <input id="palette-search" ref={input} className="palette-input" value={query} onChange={e=>setQuery(e.target.value)}
     placeholder="Filter trusted devices" role="combobox" aria-expanded="true" aria-controls={listId}
@@ -542,6 +544,17 @@ function App(){
  useEffect(()=>{document.documentElement.dataset.theme=theme;try{localStorage.setItem('device-share-theme',theme)}catch{/* unavailable in this WebView */}},[theme]);
  useEffect(()=>{let mounted=true;const b=window.go?.main.App;if(b?.QuickShare)void b.QuickShare().then(quick=>{if(quick&&mounted)setPaletteOpen(true)}).catch(()=>{});return()=>{mounted=false}},[]);
  const add=useCallback((next:string[])=>{setPaths(current=>[...new Set([...current,...next])]);setCompose('files')},[]);
+ useEffect(()=>{
+  let active=true;
+  const api=window.go?.main.App;
+  if(api?.InitialShareSelection)void api.InitialShareSelection().then(selected=>{
+   if(active&&Array.isArray(selected)&&selected.length>0&&selected.length<=256&&selected.every(p=>typeof p==='string'&&p.length>0)){
+    add(selected);
+    setAnnouncement('File manager selection loaded. Review the items and choose a trusted device before sending.');
+   }
+  }).catch(()=>{if(active)setActionError('Could not load the startup file selection. Choose files again.');});
+  return()=>{active=false};
+ },[add]);
  const refreshId=useRef(0);const fastQueue=useRef(false);
  const inboxKey=(item:Entry)=>item.path||item.transfer_key||[item.sender,item.received,item.name,item.filename,item.kind,item.status].filter(Boolean).join('|');
  const update=useCallback(async()=>{
@@ -795,7 +808,7 @@ function App(){
     </section>
    </div>
   </main>
-  {paletteOpen&&<QuickPalette peers={peers} favorites={favorites} recents={recents}
+  {paletteOpen&&<QuickPalette peers={peers} favorites={favorites} recents={recents} drafts={paths.length}
    onSelect={p=>{choosePeer(p);setPaletteOpen(false);setAnnouncement('Destination set to '+p.name+'.');}}
    onClose={()=>setPaletteOpen(false)}/>}
  </div>;
