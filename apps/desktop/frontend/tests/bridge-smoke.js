@@ -23,6 +23,7 @@ let favoriteNames = [];
 const inboxItems = [{ kind: 'clipboard', path: 'inbox/item', name: 'Received text' }];
 let sentOffers = 0;
 let clipboardReads = 0;
+const draftSourceActions=[];
 let historyCalls = 0;
 let loadedHistory = {enabled:false,entries:[{peer:'stray-while-off',preview:'stray-off-excerpt'}]};
 let pendingHistory = null;
@@ -140,6 +141,9 @@ window.go = { main: { App: {
   CanStartDaemon: async () => false,
   QuickShare: async () => true,
   PasteClipboard: async () => { clipboardReads++; return 'sample clipboard'; },
+  StartDraftClipboardForwarding: async (...args) => {draftSourceActions.push(['start',...args]);return 'draft-session-fixture';},
+  StopDraftClipboardForwarding: async (...args) => {draftSourceActions.push(['stop',...args]);},
+  OfferCopiedDraft: async (...args) => {draftSourceActions.push(['offer',...args]);return {state:'offered',offer_id:receiptC,expires:new Date(Date.now()+60000).toISOString()};},
   SendClipboard: async (...args) => { actions.push(['clipboard', ...args]); },
   QueueAction: async (...args) => { actions.push(['queue', ...args]); },
   SaveInbox: async (...args) => { actions.push(['save', ...args]); return true; },
@@ -899,6 +903,37 @@ addEventListener('load', async () => {
     approveResult({queued:true,transfer_id:'a'.repeat(64)});
     await waitFor(()=>requests.textContent.includes('Queued for sending. Not yet delivered.'),'file queued receipt');
     requests.querySelector('summary').click();
+
+    // Scoped draft source: no active system clipboard watcher, no synthetic
+    // copy events, no retargeting. CDP provides a real trusted key below; the
+    // test prevents Chromium's default clipboard write.
+    const rightChoice=await waitFor(()=>[...document.querySelectorAll('.peer')].find(el=>el.textContent.includes('Right')),'draft target');
+    rightChoice.querySelector('input[type=radio]').click();
+    const sourcePanel=await panelBySummary('Automatic draft offers');
+    const sourceReads=clipboardReads;
+    confirmAnswer=false;
+    await clickIn(sourcePanel,'Start draft copy offers');
+    if(draftSourceActions.length)throw Error('draft source started without confirmation');
+    confirmAnswer=true;
+    await clickIn(sourcePanel,'Start draft copy offers');
+    await waitFor(()=>document.body.innerText.includes('No system clipboard monitoring.'),'draft active indicator');
+    if(JSON.stringify(draftSourceActions)!==JSON.stringify([['start','Right','b'.repeat(64)]]) || !confirms.at(-1).includes('b'.repeat(64)))throw Error('draft source target not exactly reviewed');
+    const draft=await waitFor(()=>document.querySelector('.text-zone textarea'),'owned draft');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(draft,'before literal after');
+    draft.dispatchEvent(new Event('input',{bubbles:true}));
+    await waitFor(()=>draft.value==='before literal after','draft text');
+    draft.focus();draft.setSelectionRange(7,14);
+    draft.addEventListener('copy',e=>e.preventDefault(),true);
+    draft.dispatchEvent(new ClipboardEvent('copy',{bubbles:true,cancelable:true}));
+    await new Promise(resolve=>setTimeout(resolve,100));
+    if(draftSourceActions.length!==1 || clipboardReads!==sourceReads)throw Error('synthetic event, typing, or idle captured text');
+    document.body.dataset.qa='copy-draft';
+    await waitFor(()=>draftSourceActions.some(a=>a[0]==='offer'),'trusted draft copy');
+    if(JSON.stringify(draftSourceActions.at(-1))!==JSON.stringify(['offer','draft-session-fixture','literal']) || clipboardReads!==sourceReads)throw Error('selected literal not isolated from global clipboard');
+    await waitFor(()=>document.body.innerText.includes('Copied draft offered once to Right.'),'draft offer receipt');
+    await click('Files');
+    await waitFor(()=>draftSourceActions.some(a=>a[0]==='stop')&&!document.body.innerText.includes('Stop draft offers'),'draft source stopped on mode change');
+    if(JSON.stringify(draftSourceActions.at(-1))!==JSON.stringify(['stop','draft-session-fixture']) || clipboardReads!==sourceReads)throw Error('draft stop used wrong session or read clipboard');
 
     noOverflow('final');
     if (!document.querySelector('.device-note')?.textContent.includes('Reachability')) throw Error('missing trust/availability distinction');

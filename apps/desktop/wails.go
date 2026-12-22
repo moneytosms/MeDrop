@@ -39,27 +39,7 @@ func (a *App) ChooseFolder() (string, error) {
 	return runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{Title: "Choose a folder to share"})
 }
 func (a *App) PasteClipboard() (string, error) { return runtime.ClipboardGetText(a.ctx) }
-func (a *App) CopyText(text string) error {
-	a.clip.mu.Lock()
-	defer a.clip.mu.Unlock()
-	if err := runtime.ClipboardSetText(a.ctx, text); err != nil {
-		return err
-	}
-	if a.clip.peer != "" {
-		a.clip.remember(text)
-	}
-	return nil
-}
-func (a *App) StartClipboardForwarding(peer, pin string) error {
-	baseline, err := a.PasteClipboard()
-	if err != nil {
-		return err
-	}
-	return a.clip.start(peer, pin, baseline)
-}
-func (a *App) PollClipboardForwarding() error {
-	return a.forwardClipboard(a.PasteClipboard)
-}
+func (a *App) CopyText(text string) error      { return runtime.ClipboardSetText(a.ctx, text) }
 
 // SaveReviewedClipboardPNG opens a native chooser for the already verified PNG staged in memory for export.
 func (a *App) SaveReviewedClipboardPNG(key string) (bool, error) {

@@ -47,7 +47,8 @@ type Backend = PrivatePairAPI & FileRequestAPI & PNGReviewAPI & IncomingAPI & {
  SaveClipboardPNG(peer:string,pin:string):Promise<{saved:boolean,preview?:ClipPreview}>;
  Snapshot():Promise<Snapshot>; Send(peer:string,pin:string, paths:string[], text:string):Promise<void>;
  SendClipboard(peer:string,pin:string,text:string):Promise<void>;
- StartClipboardForwarding(peer:string,pin:string):Promise<void>; StopClipboardForwarding():Promise<void>; PollClipboardForwarding():Promise<void>;
+ StartDraftClipboardForwarding(peer:string,pin:string):Promise<string>; StopDraftClipboardForwarding(id:string):Promise<void>;
+ OfferCopiedDraft(id:string,text:string):Promise<{state:"offered"|"skipped",offer_id?:string,expires?:string}>;
  ChooseFiles():Promise<string[]>; ChooseFolder():Promise<string>; PasteClipboard():Promise<string>;
  SaveInbox(path:string):Promise<boolean>; InboxText(path:string):Promise<string>; CopyText(text:string):Promise<void>; Pair(name:string,address:string,fingerprint:string):Promise<void>;
  StartPairingOffer():Promise<PairingOffer>; CancelPairingOffer(id:string):Promise<void>;
@@ -526,7 +527,7 @@ function App(){
  const [preview,setPreview]=useState<{path:string,text:string}>();
  const [name,setName]=useState('');const [addr,setAddr]=useState('');const [pin,setPin]=useState('');
  const [card,setCard]=useState('');const [verified,setVerified]=useState(false);
- const [forward,setForward]=useState<{name:string,pin:string}>();
+ const [forward,setForward]=useState<{name:string,pin:string,id:string}>();
  const [busy,setBusy]=useState(false);const [canStart,setCanStart]=useState(false);
  const [paletteOpen,setPaletteOpen]=useState(false);
  const [recents,setRecents]=useState<string[]>(loadRecents);
@@ -585,23 +586,25 @@ function App(){
  const peers=orderPeers([...(data?.peers??[])],favorites,recents);
  const peer=peers.find(p=>p.name===selected&&p.fingerprint===selectedPin);
  const permissions=peer?.permissions??{files:true,text:true,clipboard:true};
- const stopForward=async()=>{await bridge().StopClipboardForwarding();setForward(undefined);};
- useEffect(()=>{
-  if(!forward)return;
-  let alive=true;let timer:ReturnType<typeof setTimeout>;
-  const poll=async()=>{
-   try{
-    if(document.visibilityState==='visible'&&document.hasFocus())await bridge().PollClipboardForwarding();
-   }catch(e){
-    if(alive){void bridge().StopClipboardForwarding().catch(()=>{});setForward(undefined);setActionError('Clipboard forwarding stopped: '+errorText(e));}
-   }
-   if(alive)timer=setTimeout(poll,1600);
-  };
-  timer=setTimeout(poll,1600);
-  return()=>{alive=false;clearTimeout(timer);};
- },[forward]);
+ const stopForward=async()=>{const id=forward?.id;setForward(undefined);if(id)await bridge().StopDraftClipboardForwarding(id);};
  const forwardPeer=data?.peers?.find(p=>p.name===forward?.name&&p.fingerprint===forward?.pin);
- useEffect(()=>{if(forward&&data&&!forwardPeer){void bridge().StopClipboardForwarding().catch(()=>{});setForward(undefined);}},[forward,data,forwardPeer]);
+ useEffect(()=>{if(forward&&(compose!=='clipboard'||selected!==forward.name||selectedPin!==forward.pin||!!connectionError||(data&&!forwardPeer))){
+   setForward(undefined);void bridge().StopDraftClipboardForwarding(forward.id).catch(()=>{});
+ }},[forward,data,forwardPeer,compose,selected,selectedPin,connectionError]);
+ const offerCopiedDraft=(e:React.ClipboardEvent<HTMLTextAreaElement>)=>{
+  if(!e.nativeEvent.isTrusted||!forward||!peer||peer.name!==forward.name||peer.fingerprint!==forward.pin||compose!=='clipboard'||busy||connectionError)return;
+  const field=e.currentTarget;const chosen=field.value.slice(field.selectionStart,field.selectionEnd);
+  if(!chosen)return;
+  const source=forward;
+  void act(async()=>{
+   try{
+    const result=await bridge().OfferCopiedDraft(source.id,chosen);
+    if(result.state==='offered'&&result.offer_id&&result.expires){setOutgoingOffer({peer:source.name,offer_id:result.offer_id,expires:result.expires});setAnnouncement('Copied draft offered once to '+source.name+'.');}
+    else if(result.state==='skipped'){setAnnouncement('Draft copy kept local under the automatic source policy.');}
+    else{throw new Error('Draft offer receipt unavailable.');}
+   }catch(e){setForward(undefined);void bridge().StopDraftClipboardForwarding(source.id).catch(()=>{});throw e;}
+  });
+ };
  const choosePeer=(p:Peer)=>{
   setPulled(undefined);setOfferFormat('text');setSelected(p.name);setSelectedPin(p.fingerprint);
   setRecents(prev=>{const next=[p.fingerprint,...prev.filter(fp=>fp!==p.fingerprint)].slice(0,6);try{localStorage.setItem(RECENT_KEY,JSON.stringify(next));}catch{/* unavailable */}return next;});
@@ -642,7 +645,7 @@ function App(){
   <header><span className="glyph" aria-hidden="true">⇄</span><div><h1>Device Share</h1><small>{data?.status.name||'Your local workspace'}</small></div>
    <span className={'status '+(data&&!connectionError?'online':'')}>{connectionError?'Disconnected':data?'Daemon online':'Connecting'}</span><label className="appearance"><span className="sr">Appearance</span><select value={theme} onChange={e=>setTheme(e.target.value as Theme)}><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label></header>
   {connectionError&&<aside role="status" className="connection">{connectionError} <button onClick={()=>void update()}>Retry</button>{canStart&&<button disabled={busy} onClick={()=>{if(window.confirm('Start the configured local daemon? It listens only on this computer and may remain running after you close the window.'))void act(async()=>{await bridge().StartLocalDaemon();setAnnouncement('Local daemon is running.')})}}>Start local daemon</button>}</aside>}
-  {forward&&<aside className="connection" role="status">Clipboard forwarding to {forward.name} while this window is focused. <button disabled={busy} onClick={()=>void act(stopForward)}>Stop forwarding</button></aside>}
+  {forward&&<aside className="connection" role="status">Copying selected text from the Clipboard draft may create a one-time offer to {forward.name}. No system clipboard monitoring. <button disabled={busy} onClick={()=>void act(stopForward)}>Stop draft offers</button></aside>}
   <main>
    <section className="devices" aria-labelledby="devices">
     <div className="section-title"><div><small className="eyebrow">01 · DESTINATION</small><h2 id="devices">Choose a device</h2></div><button onClick={()=>{setShowPair(x=>!x);setCamera(false);setPrivateCamera(false);setVerified(false)}} disabled={busy} aria-expanded={showPair}>{showPair?'Close pairing':'＋ Pair'}</button></div>
@@ -731,7 +734,7 @@ function App(){
       setOutgoingOffer(current=>current?.offer_id===outgoingOffer.offer_id?undefined:current);
       setAnnouncement(cancelled?'Clipboard offer for '+outgoingOffer.peer+' cancelled.':'Clipboard offer for '+outgoingOffer.peer+' is no longer available. It may have expired, been replaced, or already been retrieved.');
     })}>Cancel clipboard offer</button></div>}
-    {peer&&!forward&&<details className="permission-panel"><summary>Automatic clipboard forwarding</summary><p className="muted">Sends new plain text up to 4 KiB to this device’s inbox only while this window is focused. Off on restart. Clipboard apps can put passwords on the clipboard; there is no reliable secret detection.</p><button disabled={busy||!!connectionError} onClick={()=>void act(async()=>{await bridge().StartClipboardForwarding(peer.name,peer.fingerprint);setForward({name:peer.name,pin:peer.fingerprint});})}>Start forwarding new clipboard text</button></details>}
+    {peer&&!forward&&<details className="permission-panel"><summary>Automatic draft offers</summary><p className="muted">Optional: when you explicitly copy selected text from the Clipboard draft here, offer it once to this trusted device. Other apps’ clipboard contents are never monitored. Enable and resume the automatic clipboard policy for this exact peer in the CLI or TUI first. App exclusions disable unattributed sources. Off when you change devices or restart. Do not copy secrets; filtering is only best effort.</p><button disabled={busy||!!connectionError} onClick={()=>{if(!window.confirm('Offer selected text you copy from the Clipboard draft to '+peer.name+'?\nFingerprint: '+peer.fingerprint+'\nNo system clipboard monitoring.'))return;void act(async()=>{const id=await bridge().StartDraftClipboardForwarding(peer.name,peer.fingerprint);setCompose('clipboard');setForward({name:peer.name,pin:peer.fingerprint,id});})}}>Start draft copy offers</button></details>}
     {peer&&<details className="permission-panel"><summary>Receive permissions</summary><p className="muted">Choose what {peer.name} can send to this device. This does not change what you can send to them.</p><fieldset disabled={busy||!!connectionError}><legend className="sr">Allow incoming content</legend>{(['files','text','clipboard'] as const).map(key=><label key={key}><input type="checkbox" checked={permissions[key]} onChange={e=>setPermission(key,e.target.checked)}/>{key==='files'?'Files and folders':key==='text'?'Text and URLs':'Clipboard'}</label>)}</fieldset></details>}
     {peer&&<button className="danger" disabled={busy||!!connectionError} onClick={()=>{if(window.confirm('Remove trust for '+peer.name+'?'))void act(async()=>{await bridge().Revoke(peer.name,peer.fingerprint);setSelected('');setAnnouncement('Device trust removed.')})}}>Remove trust</button>}
     <FileRequestsPanel api={bridge} offline={!!connectionError}/>
@@ -746,7 +749,7 @@ function App(){
         <span aria-hidden="true" className="drop-icon">↓</span><strong>Drop files or folders here</strong><p>Or pick something from your device.</p>
         <div className="actions"><button disabled={busy} onClick={()=>void act(async()=>add(await bridge().ChooseFiles()||[]))}>Choose files</button>
         <button disabled={busy} onClick={()=>void act(async()=>{const p=await bridge().ChooseFolder();if(p)add([p])})}>Choose folder</button></div>
-      </div>:<div className="text-zone"><label>{compose==='clipboard'?'Clipboard text to send':'Text to send'}<textarea value={message} onChange={e=>setMessage(e.target.value)} placeholder="Paste a URL, a snippet, or a note…" /></label>
+      </div>:<div className="text-zone"><label>{compose==='clipboard'?'Clipboard text to send':'Text to send'}<textarea value={message} onChange={e=>setMessage(e.target.value)} onCopy={offerCopiedDraft} placeholder="Paste a URL, a snippet, or a note…" /></label>
       <button disabled={busy} onClick={()=>void act(async()=>{setMessage(await bridge().PasteClipboard())})}>Use clipboard text</button></div>}
       {compose==='files'&&paths.length>0&&<ul className="picked">{paths.map(p=><li key={p}><span title={p}>{displayPath(p)}</span><button aria-label={'Remove '+displayPath(p)} onClick={()=>setPaths(old=>old.filter(x=>x!==p))}>×</button></li>)}</ul>}
       <div className="submit"><span>{peer?'Destination: '+peer.name:'Select a device to continue'}</span>

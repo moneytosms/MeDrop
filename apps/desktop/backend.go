@@ -58,7 +58,7 @@ type App struct {
 	historyMu       sync.Mutex
 	historySequence uint64
 	historyEntryIDs map[string]string
-	clip            clipboardSession
+	clip            draftSourceSession
 	quick           bool
 	state           string
 	home            string
@@ -285,75 +285,6 @@ func (a *App) SendClipboard(peer, pin, message string) error {
 		return errors.New("choose a device and enter clipboard text")
 	}
 	return a.enqueue(peer, pin, nil, message, "clipboard")
-}
-
-// clipboardSession holds only in-memory hashes, never clipboard history.
-type clipboardSession struct {
-	mu        sync.Mutex
-	peer, pin string
-	recent    [16][32]byte
-	next      int
-}
-
-func (c *clipboardSession) remember(text string) bool {
-	hash := sha256.Sum256([]byte(text))
-	for _, old := range c.recent {
-		if old == hash {
-			return false
-		}
-	}
-	c.recent[c.next] = hash
-	c.next = (c.next + 1) % len(c.recent)
-	return true
-}
-
-func (c *clipboardSession) start(peer, pin, baseline string) error {
-	if peer == "" || len(pin) != 64 {
-		return errors.New("select a trusted device")
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.peer, c.pin = peer, pin
-	c.recent = [16][32]byte{}
-	c.next = 0
-	c.remember(baseline)
-	return nil
-}
-
-func (a *App) StopClipboardForwarding() {
-	c := &a.clip
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.peer, c.pin = "", ""
-	c.recent = [16][32]byte{}
-	c.next = 0
-}
-
-func forwardableClipboard(text string) bool {
-	if len(text) == 0 || len(text) > 4096 || !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
-		return false
-	}
-	upper := strings.ToUpper(text)
-	return !(strings.Contains(upper, "-----BEGIN ") && strings.Contains(upper, "PRIVATE KEY-----"))
-}
-
-func (a *App) forwardClipboard(read func() (string, error)) error {
-	c := &a.clip
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.peer == "" {
-		return nil
-	}
-	text, err := read()
-	if err != nil {
-		return err
-	}
-	if !forwardableClipboard(text) || !c.remember(text) {
-		return nil
-	}
-	return a.request(context.Background(), http.MethodPost, "send", map[string]string{
-		"peer": c.peer, "target_fingerprint": c.pin, "kind": "clipboard", "text": text,
-	}, nil)
 }
 
 func (a *App) enqueue(peer, pin string, paths []string, message, kind string) error {
