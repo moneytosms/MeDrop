@@ -40,36 +40,55 @@ func startDaemonPair(t *testing.T) (*testDaemon, *testDaemon) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	dirs := []string{t.TempDir(), t.TempDir()}
-	done := make(chan error, 2)
-	go func() { done <- Run(ctx, dirs[0], "127.0.0.1:0", "A") }()
-	go func() { done <- Run(ctx, dirs[1], "127.0.0.1:0", "B") }()
+	// A cold SQLite startup can be slower on a loaded cross-platform runner.
+	// Use one bounded readiness budget for the pair, and report real early
+	// startup failures before cleanup cancels an otherwise healthy daemon.
+	names := []string{"A", "B"}
+	done := []chan error{make(chan error, 1), make(chan error, 1)}
+	exited := make([]bool, len(dirs))
+	for i := range dirs {
+		go func() { done[i] <- Run(ctx, dirs[i], "127.0.0.1:0", names[i]) }()
+	}
 	t.Cleanup(func() {
 		cancel()
-		for i := 0; i < 2; i++ {
+		for i := range dirs {
+			if exited[i] {
+				continue // attach already reported this exact daemon's exit
+			}
 			select {
-			case err := <-done:
+			case err := <-done[i]:
 				if err != nil {
-					t.Errorf("daemon exit: %v", err)
+					t.Errorf("daemon %s exit: %v", names[i], err)
 				}
 			case <-time.After(8 * time.Second):
-				t.Errorf("timed out stopping daemon")
+				t.Errorf("timed out stopping daemon %s", names[i])
 			}
 		}
 	})
-	attach := func(dir string) *testDaemon {
-		limit := time.Now().Add(6 * time.Second)
-		for time.Now().Before(limit) {
+	deadline := time.NewTimer(20 * time.Second)
+	defer deadline.Stop()
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+	attach := func(i int) *testDaemon {
+		t.Helper()
+		dir := dirs[i]
+		for {
 			a, ae := os.ReadFile(filepath.Join(dir, "control.addr"))
 			tok, te := os.ReadFile(filepath.Join(dir, "control.token"))
 			if ae == nil && te == nil {
 				return &testDaemon{dir: dir, addr: string(a), token: string(tok)}
 			}
-			time.Sleep(20 * time.Millisecond)
+			select {
+			case err := <-done[i]:
+				exited[i] = true
+				t.Fatalf("daemon %s exited before publishing control files: %v", names[i], err)
+			case <-deadline.C:
+				t.Fatalf("daemon %s did not publish control files within the pair startup budget", names[i])
+			case <-ticker.C:
+			}
 		}
-		t.Fatal("daemon did not publish control files")
-		return nil
 	}
-	a, b := attach(dirs[0]), attach(dirs[1])
+	a, b := attach(0), attach(1)
 	a.status = getStatus(t, a)
 	b.status = getStatus(t, b)
 	post(t, a, "/v1/peers", b.status, 200)
