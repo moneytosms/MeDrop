@@ -49,6 +49,8 @@ type screen struct {
 	clipboardPull      clipboardPullState
 	clipboardPending   clipboardPendingState
 	compose            composeState
+	peerBook           bookDraft
+	groupSend          groupSendDraft
 	pairCard           pairCardDraft
 	fileApproval       fileApproval
 	fileDismiss        fileDismissState
@@ -195,6 +197,10 @@ func (m screen) submit(route string, p any) (screen, tea.Cmd) {
 func (m screen) Init() tea.Cmd { return nil }
 func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch x := msg.(type) {
+	case groupSendReply:
+		return m.onGroupSend(x), nil
+	case bookReply:
+		return m.onBook(x), nil
 	case incomingReviewReply:
 		return m.onIncomingReview(x), nil
 	case fileDismissReply:
@@ -251,6 +257,14 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.WindowSizeMsg:
+		if m.width != x.Width || m.height != x.Height {
+			if m.mode == groupSendMode {
+				m.groupSend.offset = 0
+			}
+			if m.mode == bookMode {
+				m.peerBook.offset = 0
+			}
+		}
 		if m.width != x.Width || m.height != x.Height {
 			m.incomingReview.page = 0
 		}
@@ -330,6 +344,12 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case tea.KeyMsg:
+		if m.mode == groupSendMode {
+			return m.groupSendKey(x)
+		}
+		if m.mode == bookMode {
+			return m.bookKey(x)
+		}
 		if m.mode == pairCardMode {
 			return m.pairCardKey(x)
 		}
@@ -519,6 +539,14 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		switch x.String() {
+		case "V":
+			if !x.Paste && !x.Alt {
+				return m.openAdHocSend()
+			}
+		case "G":
+			if !x.Paste && !x.Alt {
+				return m.openBook()
+			}
 		case "M":
 			if !x.Paste && !x.Alt {
 				m.target = choice{}
@@ -701,6 +729,12 @@ func (m screen) fit(s string) string {
 }
 
 func (m screen) View() string {
+	if m.mode == groupSendMode {
+		return m.groupSendView()
+	}
+	if m.mode == bookMode {
+		return m.bookView()
+	}
 	if m.mode == pairCardMode {
 		return m.pairCardView()
 	}
@@ -905,8 +939,8 @@ func (m screen) View() string {
 	line("H Clipboard history  C Clipboard policy")
 	line("L Receive a clipboard offer  F File requests")
 	line("O Check a pending clipboard offer")
-	line("M Send text / clipboard")
-	line("K Inspect pairing card")
+	line("M Send text / clipboard  V Send to selected devices")
+	line("K Inspect pairing card  G Favorites/groups")
 	line("J Recent transfers")
 	line("N Native incoming requests")
 	line("j/k Scroll  x Quit")
