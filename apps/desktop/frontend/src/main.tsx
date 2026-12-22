@@ -16,7 +16,7 @@ type Permissions = {files:boolean,text:boolean,clipboard:boolean};
 type Peer = {name:string,address:string,fingerprint:string,endpoints?:string[],permissions?:Permissions};
 type QueueAction = "cancel"|"retry"|"prioritize"|"discard"|"pause"|"resume";
 type Theme = "system"|"light"|"dark";
-type Entry = {progress?:unknown,id?:string,peer?:string,name?:string,path?:string,paths?:string[],sender?:string,filename?:string,kind?:string,text?:string,status?:string,state?:string,error?:string,transfer_key?:string,received?:string,digest?:string};
+type Entry = {progress?:unknown,id?:string,peer?:string,name?:string,path?:string,paths?:string[],sender?:string,filename?:string,kind?:string,text?:string,status?:string,state?:string,error?:string,transfer_key?:string,received?:string,digest?:string,size?:number};
 type Snapshot = {status:Peer,peers:Peer[]|null,inbox:Entry[]|null,queue:Entry[]|null};
 type PeerBook = {favorites:string[], groups:Record<string,string[]>};
 type OfferReceipt = {offer_id:string,expires:string};
@@ -55,6 +55,7 @@ type Backend = PrivatePairAPI & FileRequestAPI & PNGReviewAPI & IncomingAPI & So
  OfferCopiedDraft(id:string,text:string):Promise<{state:"offered"|"skipped",offer_id?:string,expires?:string,auto_delivery?:"received"|"not_confirmed"}>;
  ChooseFiles():Promise<string[]>; ChooseFolder():Promise<string>; PasteClipboard():Promise<string>;
  DismissInboxItem(key:string,digest:string):Promise<boolean>;
+ ForwardInboxItem(key:string,digest:string,peer:string,pin:string):Promise<string>;
  SaveInbox(path:string):Promise<boolean>; InboxText(path:string):Promise<string>; CopyText(text:string):Promise<void>; Pair(name:string,address:string,fingerprint:string):Promise<void>;
  StartPairingOffer():Promise<PairingOffer>; CancelPairingOffer(id:string):Promise<void>;
  PreviewPairCard(raw:string):Promise<{name:string,address:string,fingerprint:string}>;
@@ -829,6 +830,13 @@ function App(){
          setAnnouncement('Inbox record hidden. Stored bytes and the completed transfer receipt remain.');
         }else setAnnouncement('No inbox record was hidden.');
        })}>Hide inbox record</button>}
+      {panel==='inbox'&&peer&&/^[a-f0-9]{64}-[a-f0-9]{64}-(0|[1-9][0-9]{0,3})$/.test(e.transfer_key||'')&&/^[a-f0-9]{64}$/.test(e.digest||'')&&
+       /^inbox[\\/]/.test(e.path||'')&&['file','text','url','clipboard'].includes(e.kind||'')&&byteCount(e.size)&&e.size<=(e.kind==='file'?512*1024*1024:1024*1024)&&
+       <button type="button" disabled={busy||!!connectionError} onClick={()=>void act(async()=>{
+        const id=await bridge().ForwardInboxItem(e.transfer_key!,e.digest!,peer.name,peer.fingerprint);
+        if(id){setPanel('queue');setAnnouncement('Forward queued. Original remains; delivery is not yet confirmed.');}
+        else setAnnouncement('No forward queued.');
+       })}>Forward to {peer.name}</button>}
       {panel==="inbox"&&preview?.path===e.path&&preview&&<pre className="inbox-preview">{preview.text}</pre>}</li>)}</ul>:<p className="muted">{panel==='queue'?'No queued transfers.':'Nothing received yet.'}</p>}
     </section>
     <section className="settings" aria-labelledby="settings">
