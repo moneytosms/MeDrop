@@ -125,3 +125,24 @@ hook. No global camera-permission grant is added by Device Share; when
 camera access fails, use the native PNG picker or paste the printed card
 text. Installed picker and camera behavior must still be checked on each
 target OS.
+
+On Linux, an optional **Scan pairing QR with native camera** action is
+available when a compatible distro-installed ZBar scanner exists at
+`/usr/bin/zbarcam` and a local X11/XWayland display is available. It is
+not bundled or downloaded by Device Share; use your OS package manager
+to install the scanner if wanted. The action asks for confirmation in a
+native dialog, displays the scanner's local preview on the default
+`/dev/video0`, and reads at most one bounded QR result in memory.
+It uses QR-only raw one-shot mode, suppresses DBus broadcasts, and does
+not capture audio. Cancel, leaving the pairing panel, hiding the
+application or the one-minute timeout cancels the exact scan; shutdown
+also cancels it. The scanner's error output is not forwarded. No shell,
+PATH lookup, privilege elevation or WebView permission override is
+used. The private path only fills a draft; neither path grants trust.
+
+See the [upstream ZBar implementation](https://github.com/mchehab/zbar/blob/master/zbarcam/zbarcam.c)
+for the external tool's options and [LGPL license](https://github.com/mchehab/zbar/blob/master/COPYING).
+A compatible local camera, scanner package and native-window behavior
+still need physical Linux verification. No scanner is necessary for
+PNG/text pairing, and the existing WebView camera path remains available
+where supported.

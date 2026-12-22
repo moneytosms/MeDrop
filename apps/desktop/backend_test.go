@@ -1032,3 +1032,93 @@ func TestChoosePairingImage(t *testing.T) {
 		t.Fatal("cancelled request accepted")
 	}
 }
+
+func TestNativeQRLeaseRequiresExactConfirmedSingleUse(t *testing.T) {
+	a := &App{}
+	token, err := a.reserveNativeQR(t.Context())
+	if err != nil || len(token) != 32 {
+		t.Fatal("reserve failed")
+	}
+	if _, err := a.reserveNativeQR(t.Context()); err == nil {
+		t.Fatal("duplicate reservation")
+	}
+	confirm := func() (bool, error) { return true, nil }
+	raw := "deviceshare://pair?v=1&name=synthetic"
+	scan := func(context.Context) (string, error) { return raw, nil }
+	if _, err := a.runNativeQR("wrong", func() (bool, error) { t.Fatal("wrong reservation asked permission"); return false, nil }, scan); err == nil {
+		t.Fatal("wrong reservation accepted")
+	}
+	a.cancelNativeQR("wrong")
+	value, err := a.runNativeQR(token, confirm, scan)
+	if err != nil || value != raw {
+		t.Fatal("confirmed scan failed")
+	}
+	if _, err := a.runNativeQR(token, confirm, scan); err == nil {
+		t.Fatal("reservation replayed")
+	}
+	token, err = a.reserveNativeQR(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if value, err := a.runNativeQR(token, func() (bool, error) { return false, nil }, func(context.Context) (string, error) { t.Fatal("declined camera started"); return "", nil }); err != nil || value != "" {
+		t.Fatal("decline failed")
+	}
+	token, err = a.reserveNativeQR(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.cancelNativeQR(token)
+	if _, err := a.runNativeQR(token, confirm, scan); err == nil {
+		t.Fatal("cancelled reservation ran")
+	}
+	for _, raw := range []string{"http://example.org", "deviceshare://pair?bad\n", "deviceshare://pair?" + strings.Repeat("a", 1024), "deviceshare://pair?\xff"} {
+		token, err = a.reserveNativeQR(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if value, err := a.runNativeQR(token, confirm, func(context.Context) (string, error) { return raw, nil }); err == nil || value != "" {
+			t.Fatal("malformed QR returned")
+		}
+	}
+}
+
+func TestNativeQRCancelDuringConfirmationAndScan(t *testing.T) {
+	a := &App{}
+	token, err := a.reserveNativeQR(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if value, err := a.runNativeQR(token, func() (bool, error) { a.cancelNativeQR(token); return true, nil }, func(context.Context) (string, error) { t.Fatal("camera ran after cancel"); return "", nil }); err == nil || value != "" {
+		t.Fatal("cancellation not recognized")
+	}
+	token, err = a.reserveNativeQR(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		_, err := a.runNativeQR(token, func() (bool, error) { return true, nil }, func(ctx context.Context) (string, error) {
+			close(started)
+			<-ctx.Done()
+			return "deviceshare://pair?late", nil
+		})
+		done <- err
+	}()
+	<-started
+	if _, err := a.reserveNativeQR(t.Context()); err == nil {
+		t.Fatal("overlapping camera accepted")
+	}
+	a.stopNativeQR()
+	if err := <-done; err == nil {
+		t.Fatal("late cancelled result accepted")
+	}
+	next, err := a.reserveNativeQR(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.cancelNativeQR(token)
+	if _, err := a.runNativeQR(next, func() (bool, error) { return false, nil }, nil); err != nil {
+		t.Fatal("stale cancellation affected new reservation")
+	}
+}

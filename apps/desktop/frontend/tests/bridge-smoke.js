@@ -1,4 +1,7 @@
 let nativePairingPixels=null;
+let nativeCameraCalls=[], delayNativeReserve=false, finishNativeReserve, nativeScanResult='';
+const nativeToken='1234567890abcdef1234567890abcdef';
+
 async function fixturePixels(blob) {
   const bitmap=await createImageBitmap(blob);
   const canvas=document.createElement('canvas');canvas.width=bitmap.width;canvas.height=bitmap.height;
@@ -124,6 +127,13 @@ window.go = { main: { App: {
     return {status:'verify_fingerprints_on_both_devices',peer:{name:'Private fixture',address:'192.168.1.10:4520',fingerprint:'f'.repeat(64)}};
   },
   ChoosePairingPNG: async () => nativePairingPixels,
+  NativePairingCameraAvailable: async()=>true,
+  ReserveNativePairingCamera: async()=>{
+    nativeCameraCalls.push(['reserve']);
+    return delayNativeReserve?new Promise(resolve=>{finishNativeReserve=resolve;}):nativeToken;
+  },
+  CancelNativePairingCamera: async token=>{nativeCameraCalls.push(['cancel',token]);},
+  ScanNativePairingCamera: async token=>{nativeCameraCalls.push(['scan',token]);return nativeScanResult;},
   PreviewPairCard: async (raw) => {
     pairPreviewCalls++;
     const u = new URL(raw);
@@ -294,6 +304,22 @@ addEventListener('load', async () => {
       await click('Choose private QR PNG (native picker)');
       await waitFor(()=>privateCard.value===expected&&!privateCard.disabled,'native picker cancellation preserves draft');
       if(callCounts()!==checkpoint)throw Error('native picker cancellation caused network or trust activity');
+      if(nativeCameraCalls.length)throw Error('native camera started without click');
+      delayNativeReserve=true;
+      await click('Scan private QR with native camera');
+      await waitFor(()=>typeof finishNativeReserve==='function','native camera reservation pending');
+      await click('Close private camera');
+      finishNativeReserve(nativeToken);
+      await waitFor(()=>nativeCameraCalls.some(x=>x[0]==='cancel'),'late native reservation cancelled');
+      if(nativeCameraCalls.some(x=>x[0]==='scan'))throw Error('closed native camera started scan');
+      delayNativeReserve=false;
+      nativeScanResult=expected;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(privateCard,'');
+      privateCard.dispatchEvent(new Event('input',{bubbles:true}));
+      await click('Scan private QR with native camera');
+      await waitFor(()=>privateCard.value===expected&&!privateCard.disabled,'native camera private draft');
+      if(callCounts()!==checkpoint||!nativeCameraCalls.some(x=>x[0]==='scan'&&x[1]===nativeToken))throw Error('native camera went beyond private draft');
+
 
       const frame = document.createElement('canvas');
       frame.width = frame.height = 460;
