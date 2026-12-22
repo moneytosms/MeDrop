@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "environment": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "python": "3.12.16",
+  "daemon_sha256": "d2b5fc1f8f31f0ae8a08c6e805f882cdc6be5886440fc3a9414c671374249958",
+  "transport": "two isolated authenticated IPv4 loopback daemons",
+  "files": 16,
+  "bytes_per_file": 4096,
+  "logical_bytes": 65536,
+  "fixture_manifest_sha256": "74a63764ef409f6f7813da5c69d5fcf22e70507c8a8c1a043b7d09f2ec1d07b6",
+  "enqueue_ms": 4.377764,
+  "observed_sender_completion_ms": 1021.6557879999999,
+  "logical_completion_mib_per_second": 0.061175202777787235,
+  "all_receipts_independently_verified": true,
+  "method": "One native directory queue operation from local control POST to observed sender completion, including queue scheduling and 500 ms polling. Fixture generation, receipt enumeration and independent disk hashes excluded. No wire, physical throughput, or peak memory claim.",
+  "source_commit": "2b0e88944322759c1148b63b8a1f67ec94860568",
+  "source_tree": "6f8031b80875268d2b331ea12f04db9251bec062",
+  "daemon_build": "go build -p 1 -buildvcs=false -trimpath -o BUILT_SHARED ./cmd/shared",
+  "invocation": "python3 benchmarks/small_corpus.py --daemon BUILT_SHARED --count 16 --file-bytes 4096 --timeout 180",
+  "run_context": "Shared Linux cloud host, loopback only. Benchmark harness added locally; root application source exactly matches main. Not a native device or comparative run."
+}
