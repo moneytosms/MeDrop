@@ -123,6 +123,20 @@ func run(ctx context.Context, args []string) error {
 		}
 		return doctor(ctx, *state, os.Stdout)
 	case "discover":
+		if len(a) == 2 && a[1] == "--managed" {
+			raw, err := client.Call(ctx, *state, "GET", "discovery", nil)
+			if err != nil {
+				return errors.New("managed discovery status unavailable")
+			}
+			if !*machine {
+				fmt.Fprintln(os.Stderr, "Unverified candidates only. Compare full fingerprints before pairing.")
+			}
+			_, err = fmt.Fprintln(os.Stdout, string(raw))
+			return err
+		}
+		if len(a) != 1 {
+			return errors.New("usage: discover [--managed]")
+		}
 		if len(a) != 1 {
 			return errors.New("usage: discover")
 		}

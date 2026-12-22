@@ -330,3 +330,15 @@ before confirmation. These are local shortcuts, not changes to trust,
 permissions or transfers. Stale reviewed group membership is rejected;
 favorite changes are idempotent pinned add/remove operations. Reload before
 repeating an uncertain change. Native Android interaction still needs device testing.
+
+### Scoped application-source inbox
+
+Open **Application-source inbox**, inspect the status, and review enabling one
+paired sender. Explicitly designated application text can arrive into one
+volatile slot while the engine is running; newer items replace old ones and
+expire within 60 seconds. Consent is off after engine restart. Closing the
+panel does not pause it: explicitly review Pause to stop consent and clear
+the slot. Read reveals only a bounded escaped excerpt from the exact reviewed
+generation and digest. Clear acts on that generation only. This does not
+capture or write the Android OS clipboard, persist text, record history or
+poll automatically. Native Android interaction remains unverified on devices.

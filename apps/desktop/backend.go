@@ -50,6 +50,7 @@ type App struct {
 	daemon          string
 	startMu         sync.Mutex
 	approvalMu      sync.Mutex
+	fanoutMu        sync.Mutex
 	pngReviewMu     sync.Mutex
 	pngReview       *stagedPNGReview
 	pngSaveMu       sync.Mutex
@@ -61,6 +62,7 @@ type App struct {
 	clip            draftSourceSession
 	quick           bool
 	startupPaths    []string
+	openInbox       bool
 	state           string
 	home            string
 	ctx             context.Context
@@ -453,7 +455,8 @@ func (a *App) QueueAction(id, action string) error {
 	return a.request(context.Background(), http.MethodPost, "queue", map[string]string{"id": id, "action": action}, nil)
 }
 
-func (a *App) QuickShare() bool { return a.quick }
+func (a *App) QuickShare() bool        { return a.quick }
+func (a *App) OpenInboxOnLaunch() bool { return a.openInbox }
 
 // InitialShareSelection contains paths explicitly handed to this instance by
 // the OS launcher. Exposing them to the draft does not inspect file contents,
