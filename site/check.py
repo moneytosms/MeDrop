@@ -74,6 +74,9 @@ for path in page.assets:
 assert page.images > 0
 assert page.scripts == ["assets/demo.js", "assets/downloads.js"], "expected local scripts only"
 assert all(url in page.links for url in (RELEASE, DOWNLOAD, CHECKSUM)), "preview release or checksum link missing"
+html = (ROOT / "index.html").read_text()
+assert "Preview 2 is on hold." in html and "Historical APK (diagnostics only)" in html and "Do not clear data or uninstall" in html, "Android crash advisory missing"
+assert 'class="button primary download-apk"' not in html, "Android crash advisory must not promote the broken APK"
 package_root = REPO + "/releases/download/v0.1.0-preview.2/"
 cli = ["device-share-0.1.0-preview.2-" + target + (".tar.gz" if target.startswith("linux") else ".zip")
        for target in ("linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64", "windows-amd64", "windows-arm64")]

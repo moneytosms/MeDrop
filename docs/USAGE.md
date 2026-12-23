@@ -14,6 +14,12 @@ before relying on any particular feature.
 
 ### Android (8.0 and newer)
 
+**Known issue: the published preview 2 APK crashes on cold launch.** Do not
+download or use it as a working Android app while a fix is being verified.
+If already installed, do not clear data or uninstall as a workaround; keep
+app-private state. The instructions below are for controlled diagnostics on
+disposable profiles only until a verified replacement is published.
+
 The [preview release](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.2)
 is the download location. Download `MeDrop-0.1.0-preview.2-debug.apk` and compare its
 SHA-256 against `SHA256SUMS`; do not use somebody else's APK mirror.
