@@ -1,0 +1,308 @@
+{
+  "environment": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "python": "3.12.16",
+  "repeats_per_build": 1,
+  "binary_sha256": {
+    "base": "42029d3a26658275699ddf0f332fd8bded9536d7f996166f5af94f444c70f0da",
+    "candidate": "0427a9c7b66422305c0c12848b23abf5072ad487f0e53c07df669cc24198ef57"
+  },
+  "trials": {
+    "corpus100": {
+      "base": [
+        {
+          "schema": 1,
+          "environment": "Linux-6.18.64-x86_64-with-glibc2.41",
+          "python": "3.12.16",
+          "daemon_sha256": "42029d3a26658275699ddf0f332fd8bded9536d7f996166f5af94f444c70f0da",
+          "transport": "two isolated authenticated IPv4 loopback daemons",
+          "files": 100,
+          "bytes_per_file": 4096,
+          "logical_bytes": 409600,
+          "fixture_manifest_sha256": "4c50a78abfe8b19dff84ccfd2b1b73cb4298d6d6ddffa6f00b7d931b12a7efa9",
+          "enqueue_ms": 2.630062,
+          "observed_sender_completion_ms": 1009.7732189999999,
+          "logical_completion_mib_per_second": 0.38684428607330695,
+          "all_receipts_independently_verified": true,
+          "method": "One native directory queue operation from local control POST to observed sender completion, including queue scheduling and 500 ms polling. Fixture generation, receipt enumeration and independent disk hashes excluded. No wire, physical throughput, or peak memory claim."
+        }
+      ],
+      "candidate": [
+        {
+          "schema": 1,
+          "environment": "Linux-6.18.64-x86_64-with-glibc2.41",
+          "python": "3.12.16",
+          "daemon_sha256": "0427a9c7b66422305c0c12848b23abf5072ad487f0e53c07df669cc24198ef57",
+          "transport": "two isolated authenticated IPv4 loopback daemons",
+          "files": 100,
+          "bytes_per_file": 4096,
+          "logical_bytes": 409600,
+          "fixture_manifest_sha256": "4c50a78abfe8b19dff84ccfd2b1b73cb4298d6d6ddffa6f00b7d931b12a7efa9",
+          "enqueue_ms": 12.435582,
+          "observed_sender_completion_ms": 517.928007,
+          "logical_completion_mib_per_second": 0.754207138290554,
+          "all_receipts_independently_verified": true,
+          "method": "One native directory queue operation from local control POST to observed sender completion, including queue scheduling and 500 ms polling. Fixture generation, receipt enumeration and independent disk hashes excluded. No wire, physical throughput, or peak memory claim."
+        }
+      ]
+    },
+    "corpus500": {
+      "base": [
+        {
+          "schema": 1,
+          "environment": "Linux-6.18.64-x86_64-with-glibc2.41",
+          "python": "3.12.16",
+          "daemon_sha256": "42029d3a26658275699ddf0f332fd8bded9536d7f996166f5af94f444c70f0da",
+          "transport": "two isolated authenticated IPv4 loopback daemons",
+          "files": 500,
+          "bytes_per_file": 4096,
+          "logical_bytes": 2048000,
+          "fixture_manifest_sha256": "13a63d7c3d65e1513746a9a530b8795e24240823a5479d4fbbd6306c4cb21f09",
+          "enqueue_ms": 10.07617,
+          "observed_sender_completion_ms": 3686.288684,
+          "logical_completion_mib_per_second": 0.529835063780371,
+          "all_receipts_independently_verified": true,
+          "method": "One native directory queue operation from local control POST to observed sender completion, including queue scheduling and 500 ms polling. Fixture generation, receipt enumeration and independent disk hashes excluded. No wire, physical throughput, or peak memory claim."
+        }
+      ],
+      "candidate": [
+        {
+          "schema": 1,
+          "environment": "Linux-6.18.64-x86_64-with-glibc2.41",
+          "python": "3.12.16",
+          "daemon_sha256": "0427a9c7b66422305c0c12848b23abf5072ad487f0e53c07df669cc24198ef57",
+          "transport": "two isolated authenticated IPv4 loopback daemons",
+          "files": 500,
+          "bytes_per_file": 4096,
+          "logical_bytes": 2048000,
+          "fixture_manifest_sha256": "13a63d7c3d65e1513746a9a530b8795e24240823a5479d4fbbd6306c4cb21f09",
+          "enqueue_ms": 8.16061,
+          "observed_sender_completion_ms": 1692.5562009999999,
+          "logical_completion_mib_per_second": 1.1539498652074598,
+          "all_receipts_independently_verified": true,
+          "method": "One native directory queue operation from local control POST to observed sender completion, including queue scheduling and 500 ms polling. Fixture generation, receipt enumeration and independent disk hashes excluded. No wire, physical throughput, or peak memory claim."
+        }
+      ]
+    },
+    "corpus1000": {
+      "base": [
+        {
+          "schema": 1,
+          "environment": "Linux-6.18.64-x86_64-with-glibc2.41",
+          "python": "3.12.16",
+          "daemon_sha256": "42029d3a26658275699ddf0f332fd8bded9536d7f996166f5af94f444c70f0da",
+          "transport": "two isolated authenticated IPv4 loopback daemons",
+          "files": 1000,
+          "bytes_per_file": 4096,
+          "logical_bytes": 4096000,
+          "fixture_manifest_sha256": "93c003503594ab8b65c5e3fc0a43d28d424a295b6fc33bc0c2d74a37387936d7",
+          "enqueue_ms": 16.078262,
+          "observed_sender_completion_ms": 7821.864195,
+          "logical_completion_mib_per_second": 0.4994014090013231,
+          "all_receipts_independently_verified": true,
+          "method": "One native directory queue operation from local control POST to observed sender completion, including queue scheduling and 500 ms polling. Fixture generation, receipt enumeration and independent disk hashes excluded. No wire, physical throughput, or peak memory claim."
+        }
+      ],
+      "candidate": [
+        {
+          "schema": 1,
+          "environment": "Linux-6.18.64-x86_64-with-glibc2.41",
+          "python": "3.12.16",
+          "daemon_sha256": "0427a9c7b66422305c0c12848b23abf5072ad487f0e53c07df669cc24198ef57",
+          "transport": "two isolated authenticated IPv4 loopback daemons",
+          "files": 1000,
+          "bytes_per_file": 4096,
+          "logical_bytes": 4096000,
+          "fixture_manifest_sha256": "93c003503594ab8b65c5e3fc0a43d28d424a295b6fc33bc0c2d74a37387936d7",
+          "enqueue_ms": 19.397802,
+          "observed_sender_completion_ms": 2562.2603449999997,
+          "logical_completion_mib_per_second": 1.524532824161551,
+          "all_receipts_independently_verified": true,
+          "method": "One native directory queue operation from local control POST to observed sender completion, including queue scheduling and 500 ms polling. Fixture generation, receipt enumeration and independent disk hashes excluded. No wire, physical throughput, or peak memory claim."
+        }
+      ]
+    },
+    "100MiB": {
+      "base": [
+        {
+          "size": 104857600,
+          "sha256": "7e8281cc9b8cf30835a521ce3d4f6a9beef7450ea04e776a5b64046df147abf6",
+          "verified": true,
+          "enqueue_ms": 1.28545,
+          "arrival_ms": 1488.514566,
+          "completion_ms": 1490.426469,
+          "logical_arrival_mib_per_second": 67.18106915723658,
+          "sender_proc": {
+            "cpu_ticks": 42,
+            "start_ticks": 720301,
+            "rss_kib": 17000,
+            "lifetime_peak_rss_kib": 17000
+          },
+          "receiver_proc": {
+            "cpu_ticks": 99,
+            "start_ticks": 720304,
+            "rss_kib": 16936,
+            "lifetime_peak_rss_kib": 16936
+          }
+        }
+      ],
+      "candidate": [
+        {
+          "size": 104857600,
+          "sha256": "7e8281cc9b8cf30835a521ce3d4f6a9beef7450ea04e776a5b64046df147abf6",
+          "verified": true,
+          "enqueue_ms": 14.007562,
+          "arrival_ms": 885.554014,
+          "completion_ms": 887.558618,
+          "logical_arrival_mib_per_second": 112.92365956121114,
+          "sender_proc": {
+            "cpu_ticks": 79,
+            "start_ticks": 720527,
+            "rss_kib": 17404,
+            "lifetime_peak_rss_kib": 17404
+          },
+          "receiver_proc": {
+            "cpu_ticks": 49,
+            "start_ticks": 720530,
+            "rss_kib": 16784,
+            "lifetime_peak_rss_kib": 16784
+          }
+        }
+      ]
+    },
+    "fairness": {
+      "base": [
+        {
+          "schema": 1,
+          "environment": "Linux-6.18.64-x86_64-with-glibc2.41",
+          "python": "3.12.16",
+          "daemon_sha256": "42029d3a26658275699ddf0f332fd8bded9536d7f996166f5af94f444c70f0da",
+          "transport": "three isolated IPv4 loopback daemons, authenticated native TLS",
+          "gate_bytes": 131072,
+          "measurement_window_seconds": 1.041812289,
+          "method": "Raw local control POST and 25 ms polling; fixture generation and independent digest checks excluded from observed individual arrival intervals. Bulk transport intentionally gated; no physical network throughput claim. Relay counters measure forwarded encrypted TCP payload only, not packet headers or link retransmissions. CPU covers the outer measurement window; process lifetime peak RSS includes startup.",
+          "samples": [
+            {
+              "trial": 1,
+              "bulk_bytes": 4194304,
+              "bulk_sha256": "259426eb6b0c8f60132626287f0d3aea714ffb50f13ced883b291f733fe0ac6c",
+              "text_utf8_bytes": 256,
+              "text_sha256": "a66e0b3d55dcb64ccfcb0ddce6056dd3d4fa9e4462dd616c22ceeb5efa160d8c",
+              "bulk_enqueue_ms": 1.630786,
+              "text_enqueue_ms": 1.876728,
+              "text_observed_arrival_ms": 446.993846,
+              "bulk_gate_elapsed_ms": 913.755194,
+              "bulk_observed_after_release_ms": 30.167244,
+              "bulk_observed_total_ms_including_gate": 943.922438,
+              "bulk_relay_at_gate": {
+                "sender_to_receiver_tcp_payload_bytes": 131072,
+                "receiver_to_sender_tcp_payload_bytes": 1912,
+                "accepted_connections": 1
+              },
+              "bulk_relay_forwarded": {
+                "sender_to_receiver_tcp_payload_bytes": 4202861,
+                "receiver_to_sender_tcp_payload_bytes": 2105,
+                "accepted_connections": 1
+              },
+              "small_arrived_while_bulk_gated": true,
+              "independent_byte_verification": true
+            }
+          ],
+          "summary_text_observed_arrival_ms": {
+            "samples": 1,
+            "median_ms": 446.993846,
+            "min_ms": 446.993846,
+            "max_ms": 446.993846
+          },
+          "linux_proc_metrics": {
+            "sender": {
+              "cpu_seconds_in_outer_measurement_window": 0.05,
+              "rss_kib_before": 15524,
+              "rss_kib_after": 17708,
+              "lifetime_peak_rss_kib_at_end": 17708
+            },
+            "bulk-receiver": {
+              "cpu_seconds_in_outer_measurement_window": 0.02,
+              "rss_kib_before": 15644,
+              "rss_kib_after": 16840,
+              "lifetime_peak_rss_kib_at_end": 16840
+            },
+            "message-receiver": {
+              "cpu_seconds_in_outer_measurement_window": 0.01,
+              "rss_kib_before": 15772,
+              "rss_kib_after": 16576,
+              "lifetime_peak_rss_kib_at_end": 16576
+            }
+          }
+        }
+      ],
+      "candidate": [
+        {
+          "schema": 1,
+          "environment": "Linux-6.18.64-x86_64-with-glibc2.41",
+          "python": "3.12.16",
+          "daemon_sha256": "0427a9c7b66422305c0c12848b23abf5072ad487f0e53c07df669cc24198ef57",
+          "transport": "three isolated IPv4 loopback daemons, authenticated native TLS",
+          "gate_bytes": 131072,
+          "measurement_window_seconds": 0.25782808,
+          "method": "Raw local control POST and 25 ms polling; fixture generation and independent digest checks excluded from observed individual arrival intervals. Bulk transport intentionally gated; no physical network throughput claim. Relay counters measure forwarded encrypted TCP payload only, not packet headers or link retransmissions. CPU covers the outer measurement window; process lifetime peak RSS includes startup.",
+          "samples": [
+            {
+              "trial": 1,
+              "bulk_bytes": 4194304,
+              "bulk_sha256": "259426eb6b0c8f60132626287f0d3aea714ffb50f13ced883b291f733fe0ac6c",
+              "text_utf8_bytes": 256,
+              "text_sha256": "a66e0b3d55dcb64ccfcb0ddce6056dd3d4fa9e4462dd616c22ceeb5efa160d8c",
+              "bulk_enqueue_ms": 3.529498,
+              "text_enqueue_ms": 1.464197,
+              "text_observed_arrival_ms": 32.331531,
+              "bulk_gate_elapsed_ms": 95.668718,
+              "bulk_observed_after_release_ms": 30.375557,
+              "bulk_observed_total_ms_including_gate": 126.044275,
+              "bulk_relay_at_gate": {
+                "sender_to_receiver_tcp_payload_bytes": 131072,
+                "receiver_to_sender_tcp_payload_bytes": 1912,
+                "accepted_connections": 1
+              },
+              "bulk_relay_forwarded": {
+                "sender_to_receiver_tcp_payload_bytes": 4202862,
+                "receiver_to_sender_tcp_payload_bytes": 2105,
+                "accepted_connections": 1
+              },
+              "small_arrived_while_bulk_gated": true,
+              "independent_byte_verification": true
+            }
+          ],
+          "summary_text_observed_arrival_ms": {
+            "samples": 1,
+            "median_ms": 32.331531,
+            "min_ms": 32.331531,
+            "max_ms": 32.331531
+          },
+          "linux_proc_metrics": {
+            "sender": {
+              "cpu_seconds_in_outer_measurement_window": 0.05,
+              "rss_kib_before": 15604,
+              "rss_kib_after": 17800,
+              "lifetime_peak_rss_kib_at_end": 17800
+            },
+            "bulk-receiver": {
+              "cpu_seconds_in_outer_measurement_window": 0.02,
+              "rss_kib_before": 16076,
+              "rss_kib_after": 17032,
+              "lifetime_peak_rss_kib_at_end": 17032
+            },
+            "message-receiver": {
+              "cpu_seconds_in_outer_measurement_window": 0.01,
+              "rss_kib_before": 15816,
+              "rss_kib_after": 16608,
+              "lifetime_peak_rss_kib_at_end": 16608
+            }
+          }
+        }
+      ]
+    }
+  },
+  "base_commit": "476cbd234bf5153bd0e27e43bdf3f34ef1bf138f",
+  "candidate_commit": "8a244e04d048486543bb144e3830a8e160e47b07",
+  "candidate_tree": "a25f90909c4ae56dab6a9d619563d60f3d3c8d33"
+}

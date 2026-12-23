@@ -399,3 +399,11 @@ performance improvements), [Croc](https://github.com/schollz/croc) (direct /
 relay modes), [rsync](https://rsync.samba.org/ftp/rsync/rsync.html) (delta transfer)
 and [Tailscale connection types](https://tailscale.com/docs/reference/connection-types)
 (direct versus relayed routes). No direct throughput ranking is established.
+
+## Combined queue and receipt performance (Dec 23)
+
+See [the combined benchmark evidence](benchmarks/COMBINED-PERFORMANCE.md)
+for the matched queue wakeup and incremental receipt measurements, exact
+candidate reconstruction, independent byte/receipt checks, merged-main
+source confirmation and the separate HTTP/2 no-go experiment. These are
+synthetic loopback results, not physical-device throughput claims.
