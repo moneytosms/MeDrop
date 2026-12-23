@@ -93,7 +93,7 @@ func TestReceiveVerifiedStagingFreshResumeAndSymlink(t *testing.T) {
 			}
 			receiving := ReceivingSettings{PreservePermissions: tc.preserve, PreserveTimes: tc.preserve}
 			if tc.external {
-				receiving.DefaultDir = t.TempDir()
+				receiving.DefaultDir = canonicalTempDir(t)
 				receiving.ConflictPolicy = "rename"
 				if err := os.WriteFile(filepath.Join(receiving.DefaultDir, "sample.txt"), []byte("untouched"), 0600); err != nil {
 					t.Fatal(err)
