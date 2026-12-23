@@ -44,14 +44,22 @@ The exact published Preview 3 APK (SHA-256
 `6daf9d8641b354418801fac5b3a46e1599585c503d3fded4cc0065ea12dac023`)
 passed launch, UI pin pairing and a hash-verified Android-to-host text transfer
 in the [API 35 x86_64 emulator diagnostic job](https://github.com/moneytosms/MeDrop/actions/runs/51327531627/job/158566100327). Host-to-Android text receive reproduced a fatal SIGSYS
-(filesystem permission syscall), so inbound transfer acceptance is blocked.
-This is not physical-phone evidence. Do not use important files or clear
-existing app data to work around the crash; use a disposable test profile.
+(filesystem permission syscall), so Preview 3 inbound acceptance was blocked.
+This historical crash was addressed in the combined Preview 4 candidate.
+The [API 35 x86_64 paired native gate](https://github.com/moneytosms/MeDrop/actions/runs/51337375245/job/158599625018)
+passed cold launch, engine restart and stable process, mutual pin-verified
+pairing with one-sided trust rejection, loopback and both directions of text,
+exact incoming 4099-byte binary, and explicit clipboard copy/paste with no
+automatic submit. This is emulator evidence, not physical device acceptance
+or confirmation of every file workflow. Outbound picker and SAF export
+remain separate unverified paths. Android 8+ can install/send; native
+receiving requires Android 11+ (API 30), and Android explicit overwrite is
+unsupported. Use disposable test data and preserve existing app-private state.
 
 The [sixth candidate](RC-STATUS.md) and [historical evidence log](TEST-EVIDENCE.md)
 preserve earlier exact-revision evidence. They are not substitutes for the
 release tag's checks. The published
-[preview release](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.3)
+[preview release](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.4)
 must identify the exact APK source revision and checksum; check that artifact
 rather than assuming it is identical to an earlier workflow output.
 The [V1 implementation map](V1-IMPLEMENTATION-MAP.md) describes open
@@ -93,7 +101,9 @@ queue entry or success toast alone is not proof of exact byte delivery.
 
 ## 3. First phone + computer acceptance (about 20 minutes)
 
-Install the verified APK on the disposable Android profile as in the
+For the full bidirectional test use Android 11+ (API 30). On Android 8–10,
+verify receiving is unavailable and only test sending. Install the verified
+APK on the disposable Android profile as in the
 [usage guide](USAGE.md). Build and run the matching computer daemon with a
 fresh state directory. Start both on their actual intended private IPv4
 addresses, manually compare fingerprints and pair both ways. For the first
