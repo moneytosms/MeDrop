@@ -13,6 +13,7 @@ import xml.etree.ElementTree as ET
 PACKAGE = "dev.deviceshare.android"
 UI_FILE = "/data/local/tmp/device-share-native-launch.xml"
 MAX_UI_BYTES = 1 << 20
+MAX_CRASH_BYTES = 1 << 20
 
 
 def require(ok, message):
@@ -112,6 +113,29 @@ def verify_app_ui(adb):
             pass  # The disposable AVD is separately torn down by the workflow.
 
 
+def verify_process_alive(adb, expected_pid=None):
+    # Only the crash buffer of the fresh synthetic emulator is queried. Never
+    # print raw logcat or UI content. Detect Java and native fatal records.
+    crash = adb("logcat", "-b", "crash", "-d", "-t", "500")
+    require(len(crash) <= MAX_CRASH_BYTES, "oversized crash buffer")
+    pattern = rb"(?:Process:\s*" + re.escape(PACKAGE.encode()) + rb"(?:,|\s|$)|>>>\s*" + re.escape(PACKAGE.encode()) + rb"\s*<<<)"
+    if re.search(pattern, crash):
+        classes = re.findall(rb"\b(?:java|android|kotlin|dalvik|androidx)\.[A-Za-z0-9_.$]*(?:Exception|Error)\b", crash)
+        names = list(dict.fromkeys(item.decode("ascii") for item in classes))[:4]
+        frames = re.findall(rb"\bat (dev\.deviceshare\.android\.[A-Za-z0-9_.$]+\([A-Za-z0-9_.$-]+:\d+\))", crash)
+        locations = list(dict.fromkeys(item.decode("ascii") for item in frames))[:6]
+        detail = ", ".join(names) if names else "native or uncategorized fatal error"
+        if locations:
+            detail += "; app frames: " + ", ".join(locations)
+        raise RuntimeError(f"Android app crashed: {detail}")
+    # `pidof` must return exactly one positive process PID, which must not
+    # change across initial launch, all UI checks, and the stability interval.
+    pid = adb("shell", "pidof", PACKAGE).strip()
+    require(re.fullmatch(rb"[1-9][0-9]*", pid), "Android app process is missing")
+    require(expected_pid is None or pid == expected_pid, "Android app process restarted")
+    return pid
+
+
 def run(args):
     require(re.fullmatch(r"emulator-[0-9]{4,5}", args.serial), "disposable emulator serial required")
     require(re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", args.avd), "exact AVD name required")
@@ -123,25 +147,39 @@ def run(args):
         "ADB_SERVER_SOCKET", "ANDROID_SERIAL", "ANDROID_ADB_SERVER_ADDRESS", "ANDROID_ADB_SERVER_PORT",
     }}
 
-    def adb(*parts, timeout=15):
+    boot_timeout = getattr(args, "boot_timeout", 180)
+    require(90 <= boot_timeout <= 600, "invalid boot timeout")
+    slow = boot_timeout > 180
+
+    def adb(*parts, timeout=None):
+        if timeout is None:
+            timeout = 45 if slow else 20
         cmd = [args.adb, "-H", "127.0.0.1", "-P", "5037", "-s", args.serial, *parts]
         result = subprocess.run(cmd, capture_output=True, timeout=timeout, env=env)
         require(result.returncode == 0, f"ADB {parts[0]} failed")
         return result.stdout
 
-    adb("wait-for-device", timeout=90)
+    adb("wait-for-device", timeout=boot_timeout)
     require(adb("emu", "avd", "name").decode().splitlines() == [args.avd, "OK"], "unexpected AVD")
     require(adb("shell", "getprop", "ro.kernel.qemu").strip() == b"1", "emulator required")
-    deadline = time.monotonic() + 90
+    deadline = time.monotonic() + boot_timeout
     while adb("shell", "getprop", "sys.boot_completed").strip() != b"1":
         require(time.monotonic() < deadline, "Android boot timed out")
         time.sleep(1)
     packages = adb("shell", "pm", "list", "packages", PACKAGE).splitlines()
     require(("package:" + PACKAGE).encode() not in packages, "fresh installation required")
-    require(b"Success" in adb("install", str(args.apk), timeout=60), "debug APK install failed")
-    launched = adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity", timeout=30)
+    require(b"Success" in adb("install", str(args.apk), timeout=180 if slow else 90), "debug APK install failed")
+    adb("logcat", "-b", "crash", "-c")
+    adb("shell", "wm", "dismiss-keyguard")
+    launched = adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity", timeout=120 if slow else 45)
+    pid = verify_process_alive(adb)
     require(b"Status: ok" in launched, "native app launch failed")
-    verify_app_ui(adb)
+    try:
+        verify_app_ui(adb)
+    finally:
+        verify_process_alive(adb, pid)
+    time.sleep(3)
+    verify_process_alive(adb, pid)
     print(f"PASS: native launch, dock navigation, disabled send and trust for blank drafts; APK SHA-256 {args.sha256}")
 
 
@@ -152,6 +190,7 @@ def main():
     parser.add_argument("--avd", required=True)
     parser.add_argument("--apk", type=Path, required=True)
     parser.add_argument("--sha256", required=True)
+    parser.add_argument("--boot-timeout", type=int, default=180, help="bounded emulator readiness timeout (90–600 seconds)")
     try:
         run(parser.parse_args())
     except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as err:
