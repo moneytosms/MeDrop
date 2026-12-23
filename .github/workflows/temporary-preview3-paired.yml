@@ -113,16 +113,63 @@ jobs:
                   require(node.get("enabled")=="false" or target.get("enabled")=="false", f"{label} enabled before consent")
               def enter(self,label,value):
                   require(re.fullmatch(r"[a-zA-Z0-9 .:-]+",value), "unsafe synthetic input")
-                  node,target=self.find(label,"down")
-                  self.point(target if target.get("clickable")=="true" else node)
+                  self.find(label,"down")
+                  # Tap the actual editable node rather than a potentially clickable
+                  # outer Compose parent or its floating label. Verify exact focus.
+                  def locate():
+                      tree=self.tree()
+                      parents={child:parent for parent in tree.iter() for child in parent}
+                      labels=[n for n in tree.iter("node") if n.get("package")==PACKAGE and label in
+                              (n.get("text"),n.get("content-desc"))]
+                      edit=[n for n in tree.iter("node") if n.get("package")==PACKAGE and
+                            n.get("class")=="android.widget.EditText"]
+                      for node in labels:
+                          current=node
+                          while current is not None:
+                              if current in edit: return current
+                              descendants=[n for n in current.iter("node") if n in edit]
+                              if len(descendants)==1: return descendants[0]
+                              current=parents.get(current)
+                              if current is None or current.tag!="node": break
+                      # A floating label may be a sibling exposed independently by
+                      # Compose accessibility. Match only an overlapping edit control.
+                      if len(labels)==1:
+                          x1,y1,x2,y2=native.bounds(labels[0])
+                          matches=[]
+                          for node in edit:
+                              a,b,c,d=native.bounds(node)
+                              if a<=x1<c and b<=y1<d and x2<=c: matches.append(node)
+                          if len(matches)==1: return matches[0]
+                      return None
+                  field=host.eventually(locate,f"editable {label} could not be located",timeout=15)
+                  self.point(field)
+                  def focused():
+                      nodes=[n for n in self.tree().iter("node") if n.get("package")==PACKAGE and
+                             n.get("class")=="android.widget.EditText" and n.get("focused")=="true"]
+                      require(len(nodes)<=1,"ambiguous focused edit field")
+                      return nodes[0] if nodes else None
+                  active=host.eventually(focused,f"{label} field did not focus",timeout=12)
+                  # Field is fresh and expected empty, apart from Compose's hint text.
+                  current=active.get("text","")
+                  require(current in ("",label),f"{label} focus pointed to unexpected nonempty control")
                   self.adb("shell","input","text",value.replace(" ","%s"))
-                  host.eventually(lambda: any(n.get("package")==PACKAGE and n.get("class")=="android.widget.EditText" and value in n.get("text","") for n in self.tree().iter("node")),
-                                  f"entered {label} did not match the synthetic value",timeout=20)
-                  # Only dismiss a visible keyboard; never navigate away on a hidden IME.
+                  def exact():
+                      n=focused()
+                      return n is not None and n.get("text","")==value
+                  try:
+                      host.eventually(exact,f"entered {label} did not match synthetic input",timeout=16)
+                  except RuntimeError:
+                      # Report only structural/character-count evidence, not a pin or UI raw data.
+                      n=focused()
+                      actual=n.get("text","") if n is not None else ""
+                      print(f"Field diagnostic: {label}; focused={n is not None}; observed_len={len(actual)}; expected_len={len(value)}; label_only={actual==label}; colon_present={':' in actual}",flush=True)
+                      raise
+                  # Inspect the system IME state; dismiss only a shown keyboard.
                   ime=self.adb("shell","dumpsys","input_method")
-                  if b"mInputShown=true" in ime or b"mIsInputViewShown=true" in ime:
+                  if re.search(rb"(?:mInputShown|mIsInputViewShown|isInputViewShown|mShowRequested)=true",ime):
                       self.adb("shell","input","keyevent","KEYCODE_BACK")
                   time.sleep(.5)
+                  print("Paired smoke: verified exact "+label+" entry",flush=True)
               def status(self):
                   node,_=self.find("default loopback fingerprint","down",
                                    lambda n: re.fullmatch(r"127\.0\.0\.1:49821\s+[0-9a-fA-F]{64}",n.get("text","")) is not None)
