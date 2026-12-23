@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
+	"encoding/json"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -112,6 +113,51 @@ func TestReceiptAppendPersistsAndMaintainsSnapshotCache(t *testing.T) {
 	}
 	if !reflect.DeepEqual(loaded.Inbox, d.data.Inbox) || len(loaded.Queue) != 1 || loaded.Queue[0].Status != "failed" {
 		t.Fatalf("reopen lost receipt or pending snapshot change: %+v", loaded)
+	}
+}
+
+func TestReceiptAppendPreservesImportedLegacyDuplicates(t *testing.T) {
+	dir := t.TempDir()
+	legacy := db{Inbox: []Item{
+		{TransferKey: "duplicate", Path: "first", Dismissed: true},
+		{TransferKey: "duplicate", Path: "second"},
+		{Path: "unkeyed"},
+	}}
+	raw, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, metadataLegacyName), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := openStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &daemon{dir: dir, store: store}
+	cleanupFixtureStore(t, d)
+	d.data, err = store.load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"new-one", "new-two"} {
+		if err := d.appendReceiptLocked(Item{TransferKey: key, Path: key}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	d.store, err = openStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := d.store.load()
+	if err != nil || !reflect.DeepEqual(reopened.Inbox, d.data.Inbox) {
+		t.Fatalf("legacy append changed ledger: %v %+v", err, reopened.Inbox)
+	}
+	if len(reopened.Inbox) != 5 || !reflect.DeepEqual(reopened.Inbox[:3], legacy.Inbox) {
+		t.Fatalf("legacy duplicate/empty keys were lost or reordered: %+v", reopened.Inbox)
 	}
 }
 
