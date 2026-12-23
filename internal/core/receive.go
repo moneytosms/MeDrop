@@ -351,9 +351,8 @@ func publishRenamed(root *os.Root, tmpRel, targetRel string) (publishOutcome, er
 		if dir != "." {
 			candidateRel = filepath.Join(dir, candidate)
 		}
-		err := root.Link(tmpRel, candidateRel)
+		err := publishReceiveAbsent(root, tmpRel, candidateRel)
 		if err == nil {
-			_ = root.Remove(tmpRel)
 			return true, nil
 		}
 		if errors.Is(err, fs.ErrExist) {
@@ -423,9 +422,8 @@ func publishReceived(root *os.Root, tmpRel, targetRel, policy string, digest []b
 	for attempt := 0; attempt < 16; attempt++ {
 		info, err := root.Lstat(targetRel)
 		if os.IsNotExist(err) {
-			lerr := root.Link(tmpRel, targetRel)
+			lerr := publishReceiveAbsent(root, tmpRel, targetRel)
 			if lerr == nil {
-				_ = root.Remove(tmpRel)
 				return publishOutcome{result: "published", storedRel: targetRel, storedName: filepath.Base(targetRel)}, nil
 			}
 			if errors.Is(lerr, fs.ErrExist) {
@@ -448,7 +446,7 @@ func publishReceived(root *os.Root, tmpRel, targetRel, policy string, digest []b
 		case "skip":
 			return publishOutcome{result: "skipped", storedRel: targetRel, storedName: filepath.Base(targetRel)}, nil
 		case "replace":
-			if !info.Mode().IsRegular() {
+			if !receiveReplaceSupported || !info.Mode().IsRegular() {
 				return publishOutcome{}, errReceiveConflict
 			}
 			backup := ""
@@ -590,6 +588,13 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.mu.Unlock()
+	// Older Android releases have no public atomic no-overwrite rename
+	// primitive for untrusted apps. They can still advertise already
+	// recorded receipts above; reject new receives before staging bytes.
+	if !receivePublicationAvailable() {
+		http.Error(w, "native receiving requires Android 11 or later", http.StatusServiceUnavailable)
+		return
+	}
 	temp := filepath.Join(".partial", fp+"-"+id)
 	digestPath := temp + ".digest"
 	d.mu.Lock()

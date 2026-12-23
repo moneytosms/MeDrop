@@ -441,14 +441,23 @@ func TestPublishReceivedConflictPolicies(t *testing.T) {
 	// Replace only when explicitly configured, and never follows symlinks.
 	root, dir, tmp = setup(t, "existing")
 	out, err = publishReceived(root, tmp, "doc.txt", "replace", digest([]byte("incoming")), 8)
-	if err != nil || out.result != "replaced" {
-		t.Fatalf("replace: %+v %v", out, err)
-	}
-	if got, _ := os.ReadFile(filepath.Join(dir, "doc.txt")); string(got) != "incoming" {
-		t.Fatalf("replace did not replace: %q", got)
-	}
-	if out.backupRel == "" {
-		t.Fatal("replace created no backup")
+	if receiveReplaceSupported {
+		if err != nil || out.result != "replaced" {
+			t.Fatalf("replace: %+v %v", out, err)
+		}
+		if got, _ := os.ReadFile(filepath.Join(dir, "doc.txt")); string(got) != "incoming" {
+			t.Fatalf("replace did not replace: %q", got)
+		}
+		if out.backupRel == "" {
+			t.Fatal("replace created no backup")
+		}
+	} else {
+		if !errors.Is(err, errReceiveConflict) {
+			t.Fatalf("unsupported replacement did not fail closed: %+v %v", out, err)
+		}
+		if got, _ := os.ReadFile(filepath.Join(dir, "doc.txt")); string(got) != "existing" {
+			t.Fatalf("unsupported replacement changed the destination: %q", got)
+		}
 	}
 	root, dir, tmp = setup(t, "")
 	outside := filepath.Join(t.TempDir(), "outside.txt")
