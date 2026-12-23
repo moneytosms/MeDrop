@@ -57,12 +57,15 @@ def find_control(tree, label):
 
 def verify_app_ui(adb, exercise_engine=False):
     def find(label, scroll=False, predicate=None):
-        for _ in range(10):
+        for attempt in range(18 if scroll == "both" else 10):
             adb("shell", "uiautomator", "dump", UI_FILE)
             raw = adb("exec-out", "head", "-c", str(MAX_UI_BYTES + 1), UI_FILE)
             tree = parse_ui(raw)
             if predicate is None:
-                match = find_control(tree, label)
+                labels = label if isinstance(label, tuple) else (label,)
+                matches = [candidate for value in labels if (candidate := find_control(tree, value)) is not None]
+                require(len(matches) <= 1, "ambiguous Android UI controls")
+                match = matches[0] if matches else None
             else:
                 nodes = [n for n in tree.iter("node") if n.get("package") == PACKAGE and predicate(n)]
                 require(len(nodes) <= 1, "ambiguous Android status indicator")
@@ -76,37 +79,55 @@ def verify_app_ui(adb, exercise_engine=False):
                     x1, y1, x2, y2 = bounds(containers[0])
                     x = str((x1 + x2) // 2)
                     bottom, top = str((y1 + 3*y2) // 4), str((3*y1 + y2) // 4)
-                    first, last = (top, bottom) if scroll == "up" else (bottom, top)
+                    upward = scroll == "up" or (scroll == "both" and attempt < 6)
+                    first, last = (top, bottom) if upward else (bottom, top)
                     adb("shell", "input", "swipe", x, first, x, last, "350")
             time.sleep(0.3)
         # Do not emit the hierarchy or app text.
         raise RuntimeError(f"expected Android UI control was not observed: {label}")
 
-    def tap(label, scroll=False):
-        _, button = find(label, scroll=scroll)
+    def tap_control(label, button):
         require(button.get("enabled") == "true" and button.get("clickable") == "true",
                 f"{label} was not actionable")
         x1, y1, x2, y2 = bounds(button)
         adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+
+    def tap(label, scroll=False):
+        _, button = find(label, scroll=scroll)
+        tap_control(label, button)
+
+    def ensure_settings(opened, scroll):
+        # The two exact labels encode current state. Opening from Sharing is
+        # on/off starts BELOW the header, so seek down, not up. After a
+        # toggle, require the opposite exact label to prove state changed;
+        # content layout/scroll can move when a form expands or collapses.
+        closed_label, open_label = "Connection settings", "Hide connection settings"
+        expected = open_label if opened else closed_label
+        node, button = find((closed_label, open_label), scroll=scroll)
+        current = next(label for label in (closed_label, open_label)
+                       if label in (node.get("text"), node.get("content-desc")))
+        if current != expected:
+            tap_control(current, button)
+            find(expected, scroll="both")
 
     try:
         print("Native smoke stage: confirm initial UI", flush=True)
         find("Connection settings")
         if exercise_engine:
             find("Sharing is off")
-            tap("Connection settings")
+            ensure_settings(True, scroll=True)
             find("127.0.0.1:49821", scroll=True)
-            tap("Hide connection settings", scroll="up")
+            ensure_settings(False, scroll="up")
             print("Native smoke stage: start default loopback engine", flush=True)
             tap("Start sharing", scroll=True)
             find("Sharing is on", scroll="up")
             print("Native smoke stage: engine reports sharing is on", flush=True)
-            tap("Connection settings", scroll="up")
+            ensure_settings(True, scroll=True)
             status_node, _ = find("verified default loopback status", scroll=True, predicate=lambda n: bool(re.fullmatch(
                 r"127\.0\.0\.1:49821\s+[0-9a-fA-F]{64}", n.get("text", ""))))
             first_status = status_node.get("text", "")
             print("Native smoke stage: loopback engine status verified", flush=True)
-            tap("Hide connection settings", scroll="up")
+            ensure_settings(False, scroll="up")
             tap("Devices")
             find("No trusted devices yet", scroll=True)
         # Dock jumps must take the user to the actual section, not merely update
@@ -141,10 +162,10 @@ def verify_app_ui(adb, exercise_engine=False):
             print("Native smoke stage: restart existing local engine/database", flush=True)
             tap("Start sharing", scroll=True)
             find("Sharing is on", scroll="up")
-            tap("Connection settings", scroll="up")
+            ensure_settings(True, scroll=True)
             find("unchanged local loopback identity after restart", scroll=True,
                  predicate=lambda n: n.get("text", "") == first_status)
-            tap("Hide connection settings", scroll="up")
+            ensure_settings(False, scroll="up")
             tap("Devices")
             find("No trusted devices yet", scroll=True)
             tap("Stop", scroll="up")
