@@ -119,6 +119,7 @@ type daemon struct {
 	reachabilityGeneration  uint64
 	reachability            map[string]reachabilityCacheEntry
 	scopedDiscovery         *discovery.ScopedDiscovery
+	tailscaleInventory      tailscaleInventoryCache
 	pairingOffers           pairingOffers
 	remotePairing           remotePairingControl
 	clipboardOffer          *clipboardOffer
@@ -626,6 +627,8 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 			return
 		}
 		emit(w, d.routePolicy.View())
+	case "GET /v1/discovery/tailscale":
+		d.controlTailscaleInventory(w, r)
 	case "GET /v1/discovery":
 		w.Header().Set("Cache-Control", "no-store")
 		emit(w, d.scopedDiscovery.Status())

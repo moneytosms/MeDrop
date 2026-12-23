@@ -1,6 +1,11 @@
 package discovery
 
-import "testing"
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+)
 
 func TestTailscaleCandidatesAreHints(t *testing.T) {
 	candidates, err := parseTailscale([]byte(`{"BackendState":"Running","Peer":{
@@ -8,5 +13,36 @@ func TestTailscaleCandidatesAreHints(t *testing.T) {
   "offline":{"HostName":"Other","Online":false,"TailscaleIPs":["100.65.0.23"]}}}`), 41999)
 	if err != nil || len(candidates) != 2 || candidates[0].Address != "100.64.23.9:41999" || candidates[1].Address != "[fd7a:115c:a1e0::9]:41999" {
 		t.Fatalf("candidates=%v err=%v", candidates, err)
+	}
+}
+
+func TestInventoryMaximumResponseAndLegacyAddressSelection(t *testing.T) {
+	var raw strings.Builder
+	raw.WriteString(`{"BackendState":"Running","Peer":{`)
+	for i := 0; i < 520; i++ {
+		if i != 0 {
+			raw.WriteByte(',')
+		}
+		fmt.Fprintf(&raw, `"%03d":{"HostName":"%s","Online":true,"TailscaleIPs":["fd7a:115c:a1e0:1111:2222:3333:4444:%x","fd7a:115c:a1e0:2111:2222:3333:4444:%x","fd7a:115c:a1e0:3111:2222:3333:4444:%x"]}`,
+			i, strings.Repeat("n", 48), i+0x1000, i+0x1000, i+0x1000)
+	}
+	raw.WriteString(`}}`)
+	got, err := parseTailscaleDevices([]byte(raw.String()), 65535)
+	if err != nil || len(got) != 512 {
+		t.Fatalf("inventory size %d: %v", len(got), err)
+	}
+	for _, c := range got {
+		if len(c.AlternateAddresses) != 2 {
+			t.Fatal("lost alternate addresses")
+		}
+	}
+	body, err := json.Marshal(TailscaleInventory{Available: true, Candidates: got})
+	if err != nil || len(body) > 256<<10 {
+		t.Fatalf("inventory exceeds bounded client: %d, %v", len(body), err)
+	}
+	single := []byte(`{"BackendState":"Running","Peer":{"p":{"HostName":"Laptop","Online":true,"TailscaleIPs":["100.64.0.1","100.64.0.2","100.64.0.3","100.64.0.4"]}}}`)
+	flat, err := parseTailscale(single, 49821)
+	if err != nil || len(flat) != 4 {
+		t.Fatalf("legacy flattened list changed: %+v %v", flat, err)
 	}
 }
