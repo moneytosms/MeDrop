@@ -535,8 +535,7 @@ class MainActivity : ComponentActivity() {
             try {
                 val config = JSONObject(call("config"))
                 val receiving = config.optJSONObject("receiving") ?: JSONObject()
-                conflictPolicy = receiving.optString("conflict_policy")
-                    .takeIf { it in setOf("reject", "rename", "overwrite") } ?: "reject"
+                conflictPolicy = AndroidReceiveCapability.readSavedConflictPolicy(receiving.optString("conflict_policy"))
                 defaultDir = receiving.optString("default_dir")
                 preserveTimes = receiving.optBoolean("preserve_times", false)
                 preservePermissions = receiving.optBoolean("preserve_permissions", false)
@@ -899,6 +898,8 @@ class MainActivity : ComponentActivity() {
         Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().verticalScroll(scroll)
             .padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             ShareHeader(listening)
+            if (!AndroidReceiveCapability.supportsNativeReceive(Build.VERSION.SDK_INT))
+                ShareNotice(AndroidReceiveCapability.UNSUPPORTED_VERSION)
             if (serviceError.isNotBlank()) ShareNotice(serviceError, error = true)
             if (notice.isNotBlank()) ShareNotice(notice)
             ConnectionSection(controls)
@@ -996,7 +997,8 @@ class MainActivity : ComponentActivity() {
             if (configError.isNotBlank()) Text(configError, color = MaterialTheme.colorScheme.error)
             Text("When a file with the same name already exists", style = MaterialTheme.typography.titleSmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (policy in listOf("reject" to "Reject", "rename" to "Rename", "overwrite" to "Overwrite")) {
+                for (policy in listOf("reject" to "Reject", "rename" to "Rename",
+                    "skip" to "Skip", "compare" to "Compare")) {
                     FilterChip(
                         selected = conflictPolicy == policy.first,
                         onClick = { conflictPolicy = policy.first },
@@ -1005,8 +1007,13 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
-            Text("Reject keeps both files safe. Rename adds a suffix to the incoming name. Overwrite replaces the existing local file.",
+            Text("Reject declines a conflict. Rename saves a distinct copy. Skip keeps the existing file. Compare reuses identical content or saves a distinct copy. Replacing existing files is not supported on Android.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (!AndroidReceiveCapability.canSaveConflictPolicy(conflictPolicy)) {
+                Text(if (AndroidReceiveCapability.isLegacyReplace(conflictPolicy))
+                    AndroidReceiveCapability.LEGACY_OVERWRITE else AndroidReceiveCapability.UNKNOWN_POLICY,
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
             OutlinedTextField(
                 value = defaultDir,
                 onValueChange = { defaultDir = it.take(4096) },
@@ -1026,7 +1033,8 @@ class MainActivity : ComponentActivity() {
                 Switch(checked = preservePermissions, onCheckedChange = null)
                 Text("Preserve file permissions when supported", modifier = Modifier.padding(start = 8.dp))
             }
-            Button(enabled = !busy, onClick = {
+            Button(enabled = !busy && AndroidReceiveCapability.canSaveConflictPolicy(conflictPolicy), onClick = {
+                if (!AndroidReceiveCapability.canSaveConflictPolicy(conflictPolicy)) return@Button
                 val folder = defaultDir.trim()
                 val invalid = receivingDirError(folder, filesDir)
                 if (invalid != null) {
@@ -1726,7 +1734,10 @@ class MainActivity : ComponentActivity() {
         var awaitingPNG by controls.awaitingPNGState
         var pendingExport by controls.pendingExportState
         val export = controls.export
-        SectionHeading("Inbox", "Review incoming items and manage saved receipts.", anchors.anchor(ShareSection.Inbox))
+        SectionHeading("Inbox", if (AndroidReceiveCapability.supportsNativeReceive(Build.VERSION.SDK_INT))
+            "Review incoming items and manage saved receipts."
+            else "Incoming file and text transfers are unavailable on this Android version. You can still review or export saved receipts.",
+            anchors.anchor(ShareSection.Inbox))
         IncomingApprovalPanel(session, foreground && privatePairResumed && listening, busy)
         InboxArchivePanel(session, foreground && privatePairResumed && listening,
             busy || exporting || pendingExport != null || savingPNG || awaitingPNG || readyPNG != null,
