@@ -647,7 +647,7 @@ func TestNotificationPlansAndInjectionSafety(t *testing.T) {
 		}
 	}
 	linux := plans["linux"]
-	if linux.Name != "notify-send" || linux.Args[0] != "--app-name=Device Share" || linux.Args[1] != "--" || linux.Args[2] != "Title one" || len(linux.Args) != 4 {
+	if linux.Name != "notify-send" || linux.Args[0] != "--app-name=MeDrop" || linux.Args[1] != "--" || linux.Args[2] != "Title one" || len(linux.Args) != 4 {
 		t.Fatalf("unexpected linux plan: %+v", linux)
 	}
 	windows := plans["windows"]
@@ -889,7 +889,7 @@ func TestAutostartTempHomeAndRendering(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(desktopFile), "Exec=\""+exe+"\" \"--state\" \""+state+"\"") || !strings.Contains(string(desktopFile), autostartMarker) || !strings.Contains(string(desktopFile), "X-GNOME-Autostart-enabled=true") {
+	if !strings.Contains(string(desktopFile), "Exec=\""+exe+"\" \"--state\" \""+state+"\"") || !strings.Contains(string(desktopFile), "Name=MeDrop\n") || !strings.Contains(string(desktopFile), autostartMarker) || !strings.Contains(string(desktopFile), "X-GNOME-Autostart-enabled=true") {
 		t.Fatalf("unexpected desktop entry:\n%s", desktopFile)
 	}
 	if err := linuxApp.RemoveAutostart(); err != nil {

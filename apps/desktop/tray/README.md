@@ -84,7 +84,7 @@ powershell.exe -NoProfile -STA -File .\apps\desktop\tray\windows.ps1 -Desktop 'C
 - Linux remains user-configured using the desktop/compositor's own shortcut
   settings (the [file-manager and keyboard handoff guide](../integration/README.md)
   has examples). Global shortcut portals have variable compositor support;
-  Device Share does not install an event tap, system-wide key monitor,
+  MeDrop does not install an event tap, system-wide key monitor,
   evdev listener, X11 key grab workaround, or Accessibility hook.
 
 The tray reports an OS registration failure instead of replacing the shortcut

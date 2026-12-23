@@ -146,7 +146,7 @@ function QueueProgress({entry}:{entry:Entry}) {
 }
 
 function ShareMark({className}: {className?:string}) {
- return <svg className={className} viewBox="0 0 32 32" fill="none" aria-hidden="true"><circle cx="16" cy="16" r="12" stroke="currentColor" strokeWidth="1.35" opacity=".38"/><circle cx="16" cy="16" r="8" stroke="currentColor" strokeWidth="1.6" opacity=".68"/><path d="M16 11v10m-4-4 4 4 4-4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>;
+ return <img className={className} src="/mark.svg" alt="" aria-hidden="true" draggable={false}/>;
 }
 function PeerAvatar({name}: {name:string}) {
  // The control API does not guarantee an OS or form factor; initials never pretend to identify hardware.
@@ -695,7 +695,7 @@ function App(){
    setPaths([]);setMessage('');setPanel('queue');setAnnouncement('Added to the transfer queue.');
  });
  return <div className="app">
-  <header><span className="glyph"><ShareMark/></span><div className="app-title"><h1>Device Share</h1><small>{data?.status.name||'Your local workspace'}</small></div>
+  <header><span className="glyph"><ShareMark/></span><div className="app-title"><h1>MeDrop</h1><small>{data?.status.name||'Your local workspace'}</small></div>
    <nav className="app-nav" aria-label="Workspace navigation"><a href="#devices">Devices</a><a href="#share">Share</a><a href="#activity">Activity</a><a href="#settings">Settings</a></nav>
    <span className={'status '+(data&&!connectionError?'online':'')}>{connectionError?'Disconnected':data?'Daemon online':'Connecting'}</span><label className="appearance"><span className="sr">Appearance</span><select value={theme} onChange={e=>setTheme(e.target.value as Theme)}><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label></header>
   {connectionError&&<aside role="status" className="connection">{connectionError} <button onClick={()=>void update()}>Retry</button>{canStart&&<button disabled={busy} onClick={()=>{if(window.confirm('Start the configured local daemon? It listens only on this computer and may remain running after you close the window.'))void act(async()=>{await bridge().StartLocalDaemon();setAnnouncement('Local daemon is running.')})}}>Start local daemon</button>}</aside>}

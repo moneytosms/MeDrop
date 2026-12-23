@@ -1202,7 +1202,7 @@ func notificationPlan(goos, title, body string) (commandPlan, error) {
 			},
 		}, nil
 	case "linux":
-		return commandPlan{Name: "notify-send", Args: []string{"--app-name=Device Share", "--", cleanTitle, cleanBody}}, nil
+		return commandPlan{Name: "notify-send", Args: []string{"--app-name=MeDrop", "--", cleanTitle, cleanBody}}, nil
 	case "windows":
 		const script = `Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; $n = New-Object System.Windows.Forms.NotifyIcon; $n.Icon = [System.Drawing.SystemIcons]::Information; $n.BalloonTipTitle = $env:DEVICE_SHARE_NOTIFY_TITLE; $n.BalloonTipText = $env:DEVICE_SHARE_NOTIFY_BODY; $n.Visible = $true; $n.ShowBalloonTip(5000); Start-Sleep -Seconds 6; $n.Dispose()`
 		return commandPlan{
@@ -1438,7 +1438,7 @@ func renderDesktopEntry(exe string, args []string) []byte {
 	for i, arg := range all {
 		parts[i] = desktopExecArg(arg)
 	}
-	return []byte("[Desktop Entry]\nType=Application\nName=Device Share\nComment=" + autostartMarker + "\nExec=" + strings.Join(parts, " ") + "\nTerminal=false\nX-GNOME-Autostart-enabled=true\n")
+	return []byte("[Desktop Entry]\nType=Application\nName=MeDrop\nComment=" + autostartMarker + "\nExec=" + strings.Join(parts, " ") + "\nTerminal=false\nX-GNOME-Autostart-enabled=true\n")
 }
 
 func windowsQuoteArg(arg string) string {

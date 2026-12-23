@@ -303,6 +303,10 @@ async function click(name) {
 addEventListener('load', async () => {
   try {
     await waitFor(()=>document.querySelectorAll('.picked li').length===2&&document.body.innerText.includes('2 selected items ready'),'startup selection draft in quick palette');
+    if(document.title!=='MeDrop'||document.querySelector('header h1')?.textContent!=='MeDrop') throw Error('desktop public branding missing');
+    const brand=document.querySelector('header .glyph img');
+    await waitFor(()=>brand?.complete&&brand.naturalWidth>0,'packaged MeDrop mark loaded');
+    if(brand.getAttribute('alt')!==''||!document.querySelector('link[rel=icon]')?.href.endsWith('/mark.svg')) throw Error('brand icon accessibility or favicon incorrect');
     const send=()=>[...document.querySelectorAll('button')].find(el=>el.textContent==='Send');
     if(!send()?.disabled||handoffSends.length||actions.length)throw Error('startup selection sent without explicit device and Send');
     const destination=await waitFor(()=>[...document.querySelectorAll('[role=option]')].find(el=>el.textContent.includes('Right')),'trusted quick destination');
