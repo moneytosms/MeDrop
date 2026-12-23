@@ -6,7 +6,8 @@ if [[ $# != 5 ]]; then
   exit 2
 fi
 tag=$1 source=$2 apk=$3 native_status=$4 out=$5
-[[ "$tag" == v0.1.0-preview.1 && "$source" =~ ^[0-9a-f]{40}$ ]]
+case "$tag" in v0.1.0-preview.1) version_code=1 ;; v0.1.0-preview.2) version_code=2 ;; *) exit 1 ;; esac
+[[ "$source" =~ ^[0-9a-f]{40}$ ]]
 [[ "$(git rev-parse HEAD)" == "$source" ]]
 [[ -f "$apk" && ! -L "$apk" && -f "$native_status" && ! -L "$native_status" ]]
 [[ ! -e "$out" ]]
@@ -19,7 +20,7 @@ cp -- "$apk" "$out/$apk_name"
 "$(dirname "$0")/verify-apk.sh" "$out/$apk_name" | tee "$out/android-preview-verification.txt"
 badging=$("$tools/aapt" dump badging "$out/$apk_name")
 certs=$("$tools/apksigner" verify --print-certs "$out/$apk_name")
-grep -Fq "versionCode='1' versionName='${tag#v}'" <<<"$badging"
+grep -Fq "versionCode='$version_code' versionName='${tag#v}'" <<<"$badging"
 grep -Fxq "application-debuggable" <<<"$badging"
 grep -Eq '^Signer #1 certificate DN: .*CN=Android Debug(,|$)' <<<"$certs"
 cert=$(awk -F': ' '/^Signer #1 certificate SHA-256 digest: / { print $2 }' <<<"$certs")

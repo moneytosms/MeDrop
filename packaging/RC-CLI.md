@@ -2,8 +2,9 @@
 
 The manually dispatched **Unsigned CLI test artifacts** workflow builds from
 its selected GitHub revision (`github.sha`, checked out by full commit SHA).
-It is not triggered by pushes or PRs, does not create a release or tag, does
-not publish to package registries, and uses no signing credentials. It has
+It can also be called by the explicit multi-platform preview release
+workflow. This staging workflow never creates a release or tag, publishes
+to package registries, or uses signing credentials. It has
 read-only repository permissions. Its seven-day Actions artifacts contain only
 one portable CLI/daemon archive, its exact SHA-256 sidecar and `SOURCE.json`
 per target. Dispatch intentionally on a reviewed revision; a workflow from
@@ -15,7 +16,10 @@ pinned Go toolchain. The staging helper validates exact member names, ordinary
 files (no links), bounded uncompressed member sizes, executable format and CPU
 architecture, and sidecar digest. When the runner OS and CPU match the target
 it extracts only the just-built `share` executable into a temporary directory
-and runs `share version`. For cross-builds `SOURCE.json` reports the native
+and runs `share version`. The named preview.2 form additionally checks that
+the binary reports the exact release version. Windows ARM64 remains a
+cross-build on a Windows x64 host, while the other five jobs use matching
+native runners. For cross-builds `SOURCE.json` reports the native
 version smoke as false; this is not a native execution failure or guarantee.
 The source record includes full Git commit and tree, target, archive hash and
 Go toolchain. It is provenance metadata, not a trusted signature, attestation

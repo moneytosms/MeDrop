@@ -36,7 +36,7 @@ on:
 
 # Cancel only superseded PR attempts; keep every main/manual check.
 concurrency:
-  group: android-${{ inputs.preview_tag != '' && 'preview' || 'standard' }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  group: android-${{ inputs.preview_tag != '' && inputs.preview_tag || 'standard' }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -52,6 +52,7 @@ jobs:
       GRADLE_REV: 8.11.1
       GRADLE_SHA256: f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6
       GOTELEMETRY: "off"
+      ORG_GRADLE_PROJECT_deviceShareVersionCode: ${{ inputs.preview_tag == 'v0.1.0-preview.2' && '2' || '1' }}
       ORG_GRADLE_PROJECT_deviceShareVersionName: ${{ inputs.preview_tag != '' && inputs.preview_tag || '0.1-dev' }}
     steps:
       - uses: actions/checkout@v4
@@ -68,7 +69,7 @@ jobs:
           PREVIEW_TAG: ${{ inputs.preview_tag }}
         run: |
           set -euo pipefail
-          test "$PREVIEW_TAG" = v0.1.0-preview.1
+          case "$PREVIEW_TAG" in v0.1.0-preview.1|v0.1.0-preview.2) ;; *) exit 1 ;; esac
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           go vet ./...
           go test ./...

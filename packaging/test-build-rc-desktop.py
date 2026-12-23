@@ -57,6 +57,27 @@ class DesktopStageTest(unittest.TestCase):
                     self.assertEqual(package.read(f"{stem}/{rc.output_files(target)[0]}"), fixtures.binary(target))
                     self.assertTrue(package.getinfo(f"{stem}/{rc.output_files(target)[0]}").external_attr >> 16 & 0o100)
 
+    def test_named_preview_companion_binaries_and_root(self):
+        for target in ("linux-amd64", "darwin-amd64", "windows-amd64"):
+            with tempfile.TemporaryDirectory() as tmp, self.subTest(target=target):
+                root = Path(tmp)
+                native, stage, companion = (root / name for name in ("native", "stage", "cli"))
+                for dir in (native, stage, companion):
+                    dir.mkdir()
+                bundle(native, target)
+                suffix = ".exe" if target.startswith("windows-") else ""
+                for command in rc.cli.COMMANDS:
+                    (companion / (command + suffix)).write_bytes(fixtures.binary(target))
+                archive = rc.stage_bundle(native, target, stage, "a"*40, "b"*40, {}, "0.1.0-preview.2", companion)
+                self.assertEqual(archive.name, f"device-share-desktop-0.1.0-preview.2-{target}.zip")
+                with ZipFile(archive) as package:
+                    for command in rc.cli.COMMANDS:
+                        name = f"{archive.stem}/bin/{command}{suffix}"
+                        self.assertEqual(package.read(name), fixtures.binary(target))
+                        self.assertTrue(package.getinfo(name).external_attr >> 16 & 0o100)
+                with self.assertRaisesRegex(ValueError, "requires matching"):
+                    rc.stage_bundle(native, target, stage, "a"*40, "b"*40, {}, "0.1.0-preview.2")
+
     def test_extra_cache_or_key_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -76,6 +97,23 @@ class DesktopStageTest(unittest.TestCase):
             (root / "Device Share.app/Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleExecutable": "wrong"}))
             with self.assertRaisesRegex(ValueError, "metadata"):
                 rc.inspect_bundle(root, "darwin-arm64")
+
+    def test_linux_companion_smoke_uses_native_binaries_and_is_fail_closed(self):
+        exe, companion, cwd = Path("/native/desktop"), Path("/bundle/bin"), "/temporary"
+        with patch.object(rc.subprocess, "check_output", return_value="resolved") as linkage, patch.object(rc.subprocess, "run") as run:
+            rc.qualify_linux_companion(exe, companion, cwd)
+            linkage.assert_called_once_with(["ldd", str(exe)], text=True)
+            args, kwargs = run.call_args
+            self.assertEqual(args[0], [rc.sys.executable, str(rc.ROOT / "tests/smoke.py"),
+                                       "--native-sync", "--cli", str(companion / "share"),
+                                       "--daemon", str(companion / "shared")])
+            self.assertEqual(kwargs["env"]["DEVICE_SHARE_IDENTITY_BACKEND"], "file")
+            self.assertEqual(kwargs["cwd"], cwd)
+            self.assertTrue(kwargs["check"])
+        with patch.object(rc.subprocess, "check_output", return_value="libmissing => not found"), patch.object(rc.subprocess, "run") as run:
+            with self.assertRaisesRegex(ValueError, "unresolved"):
+                rc.qualify_linux_companion(exe, companion, cwd)
+            run.assert_not_called()
 
     def test_native_target_required_before_build(self):
         with patch.object(rc.cli, "source_tree", return_value="b"*40), patch.object(rc.cli, "target_host", return_value="linux-amd64"):

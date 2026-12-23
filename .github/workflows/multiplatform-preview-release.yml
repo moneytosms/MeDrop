@@ -1,0 +1,286 @@
+name: Multi-platform preview release
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/multiplatform-preview-release.yml'
+      - '.github/workflows/rc-cli.yml'
+      - '.github/workflows/rc-desktop.yml'
+      - '.github/workflows/android-check.yml'
+      - 'packaging/preview-release.py'
+      - 'packaging/test-preview-release.py'
+      - 'packaging/build-rc-cli.py'
+      - 'packaging/build-rc-desktop.py'
+      - 'mobile/android/stage-preview.sh'
+      - 'mobile/android/preview-artifact.py'
+      - 'mobile/android/app/build.gradle.kts'
+  push:
+    branches: [main]
+    # A single purpose-built request, not arbitrary main pushes or tag patterns.
+    paths: ['mobile/releases/v0.1.0-preview.2.request.json']
+  workflow_dispatch:
+    inputs:
+      preview_tag:
+        description: 'Release tag (only v0.1.0-preview.2 is qualified)'
+        type: string
+        required: true
+        default: v0.1.0-preview.2
+      publish:
+        description: 'Publish this exact source as a portable multi-platform GitHub prerelease'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+concurrency:
+  group: multi-preview-release-${{ github.event_name == 'pull_request' && github.ref || 'v0.1.0-preview.2' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  request:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.validate.outputs.tag }}
+      publish: ${{ steps.validate.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate the deliberate preview request
+        id: validate
+        env:
+          MANUAL_TAG: ${{ inputs.preview_tag }}
+          MANUAL_PUBLISH: ${{ inputs.publish }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          tag=v0.1.0-preview.2
+          publish=false
+          case "$GITHUB_EVENT_NAME" in
+            pull_request)
+              # The PR proves the full release build and artifact staging,
+              # but can never publish.
+              ;;
+            push)
+              test "$GITHUB_REF" = refs/heads/main
+              manifest=mobile/releases/v0.1.0-preview.2.request.json
+              # Only the first addition of the dedicated file in an exact,
+              # isolated request commit may cause a release. Later changes
+              # to the request (or any other file) cannot publish.
+              test "$(git diff --name-status HEAD^1 HEAD)" = "$(printf 'A\t%s' "$manifest")"
+              test -f "$manifest" && test ! -L "$manifest"
+              python3 - "$manifest" <<'PY'
+          import json
+          import sys
+          with open(sys.argv[1], encoding="utf-8") as stream:
+              request = json.load(stream)
+          if not isinstance(request, dict) or set(request) != {"tag", "publish_debug_preview"} or request["tag"] != "v0.1.0-preview.2" or request["publish_debug_preview"] is not True:
+              raise SystemExit("invalid preview request")
+          PY
+              publish=true
+              ;;
+            workflow_dispatch)
+              test "$GITHUB_REF" = refs/heads/main
+              test "$MANUAL_TAG" = "$tag"
+              case "$MANUAL_PUBLISH" in
+                true) publish=true ;;
+                false|'') ;;
+                *) exit 1 ;;
+              esac
+              ;;
+            *) exit 1 ;;
+          esac
+          printf 'tag=%s\npublish=%s\n' "$tag" "$publish" >> "$GITHUB_OUTPUT"
+      - name: Exercise asset inventory validation
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s mobile/android -p 'test_preview_artifact.py'
+          python3 -B packaging/test-preview-release.py
+          python3 -B packaging/test-install.py
+
+  qualify:
+    needs: request
+    uses: ./.github/workflows/android-check.yml
+    with:
+      preview_tag: ${{ needs.request.outputs.tag }}
+      native_launch: true
+    permissions:
+      contents: read
+
+  qualify-cli:
+    needs: request
+    uses: ./.github/workflows/rc-cli.yml
+    with:
+      version: '0.1.0-preview.2'
+    permissions:
+      contents: read
+
+  qualify-desktop:
+    needs: request
+    uses: ./.github/workflows/rc-desktop.yml
+    with:
+      version: '0.1.0-preview.2'
+    permissions:
+      contents: read
+
+  assemble:
+    needs: [request, qualify, qualify-cli, qualify-desktop]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/preview-stage
+      - name: Prove the actual complete 17-asset inventory before merge
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          tree=$(git rev-parse HEAD^{tree})
+          bash -n packaging/install.sh
+          python3 -B packaging/preview-release.py assemble "$RUNNER_TEMP/preview-stage" "$RUNNER_TEMP/preview-assets" "$GITHUB_SHA" "$tree" packaging/install.sh
+          python3 -B packaging/preview-release.py verify "$RUNNER_TEMP/preview-assets" "$GITHUB_SHA" "$tree"
+          (cd "$RUNNER_TEMP/preview-assets" && sha256sum --check --strict SHA256SUMS)
+
+  publish:
+    needs: [request, qualify, qualify-cli, qualify-desktop, assemble]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'moneytosms/MeDrop' && needs.request.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Only this job can write to releases or tags. The build/review jobs
+    # have no release write permission.
+    permissions:
+      contents: write
+      actions: read
+    env:
+      PREVIEW_TAG: ${{ needs.request.outputs.tag }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/preview-stage
+      - name: Verify exact source and staged assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$PREVIEW_TAG" = v0.1.0-preview.2
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          bash -n packaging/install.sh
+          python3 -B packaging/preview-release.py assemble "$RUNNER_TEMP/preview-stage" "$RUNNER_TEMP/preview-assets" "$GITHUB_SHA" "$(git rev-parse HEAD^{tree})" packaging/install.sh
+          (cd "$RUNNER_TEMP/preview-assets" && sha256sum --check --strict SHA256SUMS)
+      - name: Check exact main Core CI before any release write
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          wait_for_check() {
+            local workflow=$1 expected_jobs=$2 id status conclusion row jobs
+            for attempt in {1..30}; do
+              row=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs" \
+                -f head_sha="$GITHUB_SHA" -f event=push -f branch=main -f per_page=20 \
+                --jq '.workflow_runs[0] | select(.) | [.id,.status,(.conclusion // "-")] | @tsv')
+              if [[ -n "$row" ]]; then
+                IFS=$'\t' read -r id status conclusion <<<"$row"
+                if [[ "$status" == completed ]]; then
+                  test "$conclusion" = success
+                  jobs=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs" -f filter=latest -f per_page=100)
+                  jq -e --argjson n "$expected_jobs" '.total_count == $n and (.jobs | length) == $n and all(.jobs[]; .status == "completed" and .conclusion == "success")' <<<"$jobs" >/dev/null
+                  echo "Exact source $workflow: all $expected_jobs jobs successful in run $id"
+                  return
+                fi
+              fi
+              sleep 10
+            done
+            echo "Exact-source $workflow did not complete in time; refusing publication." >&2
+            exit 1
+          }
+          wait_for_check check.yml 6
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            wait_for_check android-check.yml 1
+          fi
+      - name: Create and verify the single multi-platform prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          assets="$RUNNER_TEMP/preview-assets"
+          tree=$(git rev-parse HEAD^{tree})
+          notes="$RUNNER_TEMP/preview-release-notes.md"
+          python3 -B packaging/preview-release.py notes "$assets" "$GITHUB_SHA" "$tree" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$notes"
+          mapfile -t names < <(python3 -B packaging/preview-release.py names)
+          test "${#names[@]}" -eq 17
+
+          # Atomic tag reservation. No force, deletion, or clobber. A rerun
+          # after tag creation fails closed rather than replacing the release.
+          if gh release view "$PREVIEW_TAG" >/dev/null 2>&1; then
+            echo 'Release already exists; refusing to replace it.' >&2
+            exit 1
+          fi
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f "ref=refs/tags/$PREVIEW_TAG" -f "sha=$GITHUB_SHA" >/dev/null
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$PREVIEW_TAG" --jq .object.sha)" = "$GITHUB_SHA"
+
+          # Use numeric REST IDs throughout the draft phase, since draft
+          # releases may not yet have a public tag URL. The API is explicit
+          # about draft/prerelease state and asset upload never clobbers.
+          rid=$(gh api --method POST "repos/$GITHUB_REPOSITORY/releases" \
+            -f "tag_name=$PREVIEW_TAG" -f "target_commitish=$GITHUB_SHA" \
+            -f 'name=MeDrop 0.1.0-preview.2 (multi-platform test build)' \
+            -F "body=@$notes" -F draft=true -F prerelease=true -f make_latest=false --jq .id)
+          [[ "$rid" =~ ^[0-9]+$ ]]
+          for name in "${names[@]}"; do
+            type=application/octet-stream
+            case "$name" in
+              *.apk) type=application/vnd.android.package-archive ;;
+              *.json) type=application/json ;;
+              *.zip) type=application/zip ;;
+              *.tar.gz) type=application/gzip ;;
+              *) type=text/plain ;;
+            esac
+            curl --fail-with-body --silent --show-error --request POST \
+              -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: $type" \
+              --data-binary "@$assets/$name" \
+              "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$rid/assets?name=$name" >/dev/null
+          done
+
+          # Download and compare exact draft bytes before publishing.
+          check="$RUNNER_TEMP/preview-downloaded"
+          mkdir -- "$check"
+          gh api "repos/$GITHUB_REPOSITORY/releases/$rid" > "$RUNNER_TEMP/preview-draft.json"
+          jq -e --arg tag "$PREVIEW_TAG" '.draft == true and .prerelease == true and .tag_name == $tag and (.assets | length) == 17' "$RUNNER_TEMP/preview-draft.json" >/dev/null
+          for name in "${names[@]}"; do
+            aid=$(jq -er --arg name "$name" '.assets[] | select(.name == $name and .state == "uploaded") | .id' "$RUNNER_TEMP/preview-draft.json")
+            [[ "$aid" =~ ^[0-9]+$ ]]
+            curl --fail-with-body --silent --show-error --location \
+              -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/octet-stream' \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/assets/$aid" \
+              --output "$check/$name"
+            cmp -- "$assets/$name" "$check/$name"
+          done
+          python3 -B packaging/preview-release.py verify "$check" "$GITHUB_SHA" "$tree"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$PREVIEW_TAG" --jq .object.sha)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$rid" \
+            -F draft=false -F prerelease=true -f make_latest=false --silent
+          gh api "repos/$GITHUB_REPOSITORY/releases/$rid" > "$RUNNER_TEMP/preview-published.json"
+          jq -e --arg tag "$PREVIEW_TAG" '.draft == false and .prerelease == true and .tag_name == $tag and (.assets | length) == 17' "$RUNNER_TEMP/preview-published.json" >/dev/null
+          jq '{html_url,tag_name,assets:[.assets[] | {name,size,digest,browser_download_url}]}' "$RUNNER_TEMP/preview-published.json"

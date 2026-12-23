@@ -11,7 +11,11 @@ APK = "MeDrop-0.1.0-preview.1-debug.apk"
 PROVENANCE = "android-preview-provenance.json"
 REPORT = "android-preview-verification.txt"
 SUMS = "SHA256SUMS"
+VERSIONS = {TAG: (APK, 1), "v0.1.0-preview.2": ("MeDrop-0.1.0-preview.2-debug.apk", 2)}
 PAYLOADS = (APK, PROVENANCE, REPORT)
+
+def payloads(tag):
+    return (VERSIONS[tag][0], PROVENANCE, REPORT)
 NATIVE_STATUS = (
     "Passed: API 35 fresh hosted emulator launch, navigation, disabled empty send and blank pairing trust smoke (not paired transfer or real-device testing).",
     "Not run: hosted KVM unavailable; native launch and physical Android tests remain pending.",
@@ -34,29 +38,30 @@ def digest(path):
 
 
 def validate_request(tag, sha):
-    require(tag == TAG, "Only the first preview tag is qualified by this workflow")
+    require(tag in VERSIONS, "Unsupported preview tag")
     require(re.fullmatch(r"[0-9a-f]{40}", sha), "Expected exact source commit SHA")
 
 
-def expected_checksum_text(root):
-    return "".join(f"{digest(root / name)}  {name}\n" for name in PAYLOADS)
+def expected_checksum_text(root, tag=TAG):
+    return "".join(f"{digest(root / name)}  {name}\n" for name in payloads(tag))
 
 
 def stage(root, tag, sha, cert, native_file):
     validate_request(tag, sha)
     require(re.fullmatch(r"[0-9a-fA-F]{64}", cert), "Invalid signing certificate digest")
-    require(set(p.name for p in root.iterdir()) == {APK, REPORT}, "Unexpected staging file")
+    apk, version_code = VERSIONS[tag]
+    require(set(p.name for p in root.iterdir()) == {apk, REPORT}, "Unexpected staging file")
     native = native_file.read_text(encoding="utf-8").strip()
     require(native in NATIVE_STATUS, "Unexpected native test result")
     data = {
         "schema": 1,
         "source_commit": sha,
         "tag": tag,
-        "apk": APK,
-        "apk_sha256": digest(root / APK),
+        "apk": apk,
+        "apk_sha256": digest(root / apk),
         "package": "dev.deviceshare.android",
         "version_name": tag.removeprefix("v"),
-        "version_code": 1,
+        "version_code": version_code,
         "min_sdk": 26,
         "target_sdk": 35,
         "abi": ["arm64-v8a", "armeabi-v7a", "x86", "x86_64"],
@@ -66,25 +71,27 @@ def stage(root, tag, sha, cert, native_file):
         "physical_devices": "Not verified",
     }
     (root / PROVENANCE).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    (root / SUMS).write_text(expected_checksum_text(root), encoding="utf-8")
+    (root / SUMS).write_text(expected_checksum_text(root, tag), encoding="utf-8")
     verify(root, tag, sha)
 
 
 def verify(root, tag, sha):
     validate_request(tag, sha)
-    require(set(p.name for p in root.iterdir()) == set(PAYLOADS) | {SUMS}, "Unexpected release asset set")
-    for name in (*PAYLOADS, SUMS):
+    apk, version_code = VERSIONS[tag]
+    files = payloads(tag)
+    require(set(p.name for p in root.iterdir()) == set(files) | {SUMS}, "Unexpected release asset set")
+    for name in (*files, SUMS):
         digest(root / name)  # rejects symlinks and missing paths
     data = json.loads((root / PROVENANCE).read_text(encoding="utf-8"))
     expected = {
         "schema": 1,
         "source_commit": sha,
         "tag": tag,
-        "apk": APK,
-        "apk_sha256": digest(root / APK),
+        "apk": apk,
+        "apk_sha256": digest(root / apk),
         "package": "dev.deviceshare.android",
         "version_name": tag.removeprefix("v"),
-        "version_code": 1,
+        "version_code": version_code,
         "min_sdk": 26,
         "target_sdk": 35,
         "abi": ["arm64-v8a", "armeabi-v7a", "x86", "x86_64"],
@@ -96,7 +103,7 @@ def verify(root, tag, sha):
     require(re.fullmatch(r"[0-9a-f]{64}", data.get("certificate_sha256", "")), "Invalid signing certificate digest")
     require(data.get("native_launch") in NATIVE_STATUS, "Unexpected native test result")
     require(set(data) == set(expected) | {"certificate_sha256", "native_launch"}, "Unexpected provenance keys")
-    require((root / SUMS).read_text(encoding="utf-8") == expected_checksum_text(root), "Checksum inventory mismatch")
+    require((root / SUMS).read_text(encoding="utf-8") == expected_checksum_text(root, tag), "Checksum inventory mismatch")
     print(f"Verified preview asset inventory for {sha}: {data['apk_sha256']}")
 
 
@@ -114,7 +121,7 @@ require a fresh install; uninstalling deletes private app data. Keep important
 data outside the preview.
 
 Android 8.0+ (min SDK 26), target SDK 35, package `dev.deviceshare.android`,
-version 0.1.0-preview.1 (code 1).
+version {tag.removeprefix("v")} (code {VERSIONS[tag][1]}).
 
 - Source commit: `{sha}`
 - APK SHA-256: `{data["apk_sha256"]}`
@@ -123,7 +130,7 @@ version 0.1.0-preview.1 (code 1).
 - Physical Android, native desktop devices, independent LAN/VPN/multicast
   and broader V1 qualification remain **not completed**.
 
-Download `{APK}` and `SHA256SUMS`, then compare the APK digest before
+Download `{VERSIONS[tag][0]}` and `SHA256SUMS`, then compare the APK digest before
 installing. The provenance JSON records the debug certificate hash, ABI
 coverage and source. The verification report includes APK signature, package,
 launcher, ZIP/ELF 16 KiB alignment and metadata checks. The exact source

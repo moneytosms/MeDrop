@@ -12,7 +12,7 @@ android {
         applicationId = "dev.deviceshare.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
+        versionCode = providers.gradleProperty("deviceShareVersionCode").orElse("1").get().toInt()
         versionName = providers.gradleProperty("deviceShareVersionName").orElse("0.1-dev").get().removePrefix("v")
     }
     buildFeatures { compose = true }

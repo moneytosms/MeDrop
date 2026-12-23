@@ -1,13 +1,13 @@
 # Native desktop test-candidate staging (unsigned)
 
 The optional **Unsigned desktop test artifacts** Actions workflow is manually
-triggered only. It checks out the selected exact `github.sha` with read-only
-repository permission, builds a native macOS arm64 `.app` or Windows amd64
-executable, and retains a ZIP, SHA-256 sidecar and `SOURCE.json` for seven days.
+triggered manually or called by the explicitly gated preview workflow. It checks out the selected exact `github.sha` with read-only
+repository permission, builds native macOS Intel/arm64 `.app`, Linux amd64/arm64, and Windows amd64
+executables, and retains a ZIP, SHA-256 sidecar and `SOURCE.json` for seven days.
 It does not create tags/releases, sign/notarize, install or launch an app, start
 a daemon, register startup or publish to package managers. It uses no keys or
-secrets. The workflow definition is not yet proof of a successful hosted native
-build; run it on an explicitly reviewed candidate revision and check each job.
+secrets. Each target must pass its actual hosted native build before the named preview
+can be published; the workflow definition alone is not evidence.
 
 The exact version pins are Go 1.26.12, Node 24.23.0 (bundled npm 11.21.3), Wails
 v2.10.2 and Python 3.12 on hosted runners. Node's production install is
@@ -27,8 +27,11 @@ bundle layout, executable architecture and app icon/Info.plist on macOS; Windows
 and Linux use the single executable. Unexpected sibling output, cached data,
 links/reparse points and unrelated bundle members fail. The final archive
 preserves executable modes and contains only app output, desktop usage notes,
-license and security docs. It does not include the daemon/CLI or an installation
-script. Use the identical source commit for the separate [CLI packages](RC-CLI.md).
+license and security docs. The manual commit-RC form does not include the
+daemon/CLI. The named preview.2 form also packages its four matching
+source-built CLI executables in `bin/`, verifies executable architecture and
+runs `share version` natively. Start the daemon explicitly; no startup or
+OS service is registered. Separate [CLI packages](RC-CLI.md) remain available.
 Keep each stage's `SOURCE.json` with that stage; when constructing a combined
 RC manifest, include the expected archive and sidecar files and preserve these
 per-artifact records separately (their filenames repeat across stages).
@@ -57,10 +60,10 @@ and the [pinned project guide](../apps/desktop/README.md). The helper does not
 install OS prerequisites. The reviewed Wails v2 flags are documented in
 [CLI reference](https://v2.wails.io/docs/reference/cli/); the exact Node/npm
 pin is listed in [Node v24.23.0 release notes](https://nodejs.org/en/blog/release/v24.23.0).
-Hosted Linux dependency provisioning is intentionally not guessed or added
-in this workflow; local native build support still requires real proof. Other
-macOS/Windows architectures also require native machines or an explicitly
-qualified hosted runner; workflow currently targets only two combinations.
+The Linux hosted build installs GTK3/WebKitGTK 4.1 development requirements
+on its disposable runner. The portable ZIP still needs equivalent compatible
+runtime libraries on the target OS. The release matrix has five native
+desktop combinations and does not claim Windows ARM64 desktop support.
 
 A failed build can leave partial files in the private stage or generated files
 in the disposable checkout. Do not distribute failure output. Never reuse a
