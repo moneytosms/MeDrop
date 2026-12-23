@@ -203,5 +203,6 @@ func (d *daemon) advanceNetworkRetries(now time.Time) int {
 	for _, old := range changed {
 		d.data.Queue[old.idx].networkRetryEligible = false
 	}
+	d.signalQueueLocked()
 	return len(changed)
 }

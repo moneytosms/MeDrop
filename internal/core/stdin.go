@@ -219,6 +219,7 @@ func (d *daemon) receiveStreamChecked(w http.ResponseWriter, r *http.Request, pe
 		return
 	}
 	committed = true
+	d.signalQueueLocked()
 	w.WriteHeader(http.StatusAccepted)
 	if approval != nil {
 		approval.consume()

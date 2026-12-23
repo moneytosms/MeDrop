@@ -150,6 +150,7 @@ type daemon struct {
 	inbound                 chan struct{}
 	root                    *os.Root
 	active                  map[string]struct{}
+	queueChanged            chan struct{} // Broadcast generation; guarded by mu.
 	jobCancels              map[string]context.CancelFunc
 	outbound                map[string]*transferProgress // Local progress by exact active job ID.
 
@@ -801,6 +802,7 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 			http.Error(w, "could not save peer", 500)
 			return
 		}
+		d.signalQueueLocked()
 		d.invalidateClipboardAutoLocked(oldClipboard)
 		d.invalidateReachabilityLocked(p.Name)
 		if revoking || !exists || !sameIncomingPermissions(old.Permissions, p.Permissions) {
@@ -882,6 +884,7 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 				http.Error(w, "could not persist discard", 500)
 				return
 			}
+			d.signalQueueLocked()
 			if target.Spooled {
 				d.removeSpool(target.ID)
 			}
@@ -943,6 +946,7 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 			http.Error(w, "could not save queue", 500)
 			return
 		}
+		d.signalQueueLocked()
 		if cancel {
 			if f := d.jobCancels[req.ID]; f != nil {
 				f()
@@ -1111,6 +1115,7 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 			http.Error(w, "could not save queue", 500)
 			return
 		}
+		d.signalQueueLocked()
 		w.WriteHeader(202)
 		emit(w, j)
 	default:
@@ -1130,14 +1135,7 @@ func (d *daemon) work(ctx context.Context) {
 }
 
 func (d *daemon) workLane(ctx context.Context, smallOnly bool) {
-	t := time.NewTicker(500 * time.Millisecond)
-	defer t.Stop()
 	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		}
 		d.mu.Lock()
 		if ctx.Err() != nil {
 			d.mu.Unlock()
@@ -1147,7 +1145,12 @@ func (d *daemon) workLane(ctx context.Context, smallOnly bool) {
 		d.expireJobsLocked(now)
 		idx := d.nextQueueJobLocked(now, smallOnly)
 		if idx < 0 {
+			wake := d.queueWakeLocked()
+			due := d.nextQueueDeadlineLocked(now, smallOnly)
 			d.mu.Unlock()
+			if !waitQueueChange(ctx, wake, due) {
+				return
+			}
 			continue
 		}
 		j := d.data.Queue[idx]
@@ -1161,6 +1164,8 @@ func (d *daemon) workLane(ctx context.Context, smallOnly bool) {
 		d.jobCancels[j.ID] = finish
 		progress := newTransferProgress(j)
 		d.outbound[j.ID] = progress
+		// The auxiliary lane may now be eligible to dispatch a distinct pin.
+		d.signalQueueLocked()
 		d.mu.Unlock()
 		e := errors.New("peer revoked")
 		success := ""
@@ -1193,6 +1198,9 @@ func (d *daemon) workLane(ctx context.Context, smallOnly bool) {
 		d.mu.Lock()
 		delete(d.jobCancels, j.ID)
 		delete(d.outbound, j.ID)
+		// Freeing a reservation changes lane eligibility even when the
+		// current job was cancelled or paused while sending.
+		d.signalQueueLocked()
 		for idx = 0; idx < len(d.data.Queue) && d.data.Queue[idx].ID != j.ID; idx++ {
 		}
 		if idx >= len(d.data.Queue) {
