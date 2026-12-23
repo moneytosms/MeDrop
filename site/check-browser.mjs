@@ -30,12 +30,31 @@ const child = spawn(chrome, ['--headless','--no-sandbox','--disable-dev-shm-usag
   '--user-data-dir='+profile,'about:blank'], { stdio:['ignore','ignore','pipe'] });
 let socket;
 let log = '';
+let spawnError;
+let browserClosed=false;
+// Register immediately: the close event follows process exit AND stdio closure,
+// so a wrapper or Chromium descendant cannot race the profile removal as easily.
+const childClosed=new Promise(ok=>child.once('close',()=>{browserClosed=true;ok();}));
+child.once('error',error=>{spawnError=error;});
 child.stderr.on('data', chunk => { log=(log+chunk.toString()).slice(-6000); });
 const wait = ms => new Promise(ok=>setTimeout(ok,ms));
+async function waitForBrowserClose(ms) {
+  if(browserClosed) return true;
+  let timer;
+  try {
+    return await Promise.race([
+      childClosed.then(()=>true),
+      new Promise(ok=>{timer=setTimeout(()=>ok(false),ms);})
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 async function until(fn, explanation) {
   for(let i=0;i<200;i++){
     try { const value = await fn(); if(value) return value; } catch {}
-    if (child.exitCode !== null) throw new Error('Chromium exited: '+log);
+    if (spawnError) throw spawnError;
+    if (browserClosed || child.exitCode !== null || child.signalCode !== null) throw new Error('Chromium exited: '+log);
     await wait(100);
   }
   throw new Error(explanation+'\n'+log);
@@ -89,7 +108,27 @@ try {
     console.log(`Chromium ${width}px ${theme}: no horizontal overflow, local assets, preview label, navigation and release links passed`);
   }
 } finally {
-  socket?.close(); child.kill(); server.close();
-  await new Promise(ok=>{if(child.exitCode!==null)ok();else{child.once('exit',ok);setTimeout(ok,2000).unref();}});
-  await rm(profile,{recursive:true,force:true});
+  try {
+    // Prefer a graceful Chromium shutdown, so profile-writing helpers finish.
+    // Send the close command without awaiting a CDP reply: the browser itself
+    // may close the socket before replying.
+    if(!browserClosed && socket?.readyState===WebSocket.OPEN) {
+      socket.send(JSON.stringify({id:++seq,method:'Browser.close'}));
+    }
+    socket?.close();
+    if(!(await waitForBrowserClose(3000))) {
+      child.kill('SIGTERM');
+      if(!(await waitForBrowserClose(3000))) {
+        child.kill('SIGKILL');
+        if(!(await waitForBrowserClose(3000))) throw new Error('Chromium did not shut down: '+log);
+      }
+    }
+    // Chromium/Crashpad helpers can still release directory handles just after
+    // the browser closes. Node's bounded retries handle transient ENOTEMPTY,
+    // EBUSY or EPERM without suppressing a persistent cleanup failure.
+    await rm(profile,{recursive:true,force:true,maxRetries:10,retryDelay:100});
+  } finally {
+    // Even on a persistent profile-cleanup error, close our loopback server.
+    await new Promise(ok=>{server.close(ok);server.closeAllConnections();});
+  }
 }
