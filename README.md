@@ -1,200 +1,140 @@
-# Device sharing
+<div align="center">
 
-A local-first utility for sending files and text between your own devices.
-MeDrop is a working name only. There is no sign-in, hosted relay, or Tailscale
-requirement. Two machines that can reach each other by IP can share after
-pairing; WireGuard and other VPNs supply a route, not identity or permission.
+# MeDrop
 
-## Get oriented
+**Anything, anywhere, between your devices.**
 
-- [Product brief](SPEC.md) describes the intended product, not release status.
-- [Architecture](ARCHITECTURE.md) explains the shared engine and trust boundaries.
-- [Sixth candidate validation](docs/RC-STATUS.md) records exact source and tests; [V1 implementation map](docs/V1-IMPLEMENTATION-MAP.md) separates remaining engineering from device acceptance.
-- [Security](SECURITY.md) covers where not to expose the service.
-- [Benchmark protocol](BENCHMARKS.md) and [reference tools](docs/REFERENCES.md).
-- Run local checks with `./scripts/check.sh`. See the [evidence log](docs/TEST-EVIDENCE.md) for actually
-  exercised workflows; do not infer support from a CI definition.
+A local-first way to share files, text and clipboard content across the
+devices you already own. No mandatory account, cloud relay or network provider.
 
-## Build and run the core
+[**Download Android preview**](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.1)
+ · [Project site](https://moneytosms.github.io/MeDrop/)
+ · [Quick start](docs/USAGE.md)
+ · [Specification](SPEC.md)
 
-Requires Go 1.25 or later. The examples assume a Unix terminal; use the
-corresponding executable suffix and paths on Windows.
+</div>
 
-```sh
-go build -buildvcs=false -o ./share ./cmd/share
-go build -buildvcs=false -o ./shared ./cmd/shared
-STATE="$HOME/.local/state/device-share"
-./shared --state "$STATE" --name "$(hostname)" --listen 127.0.0.1:47101
-```
+![Device-first desktop workspace with synthetic device and transfer fixtures](site/assets/desktop-preview.webp)
 
-Loopback is a safe smoke-test default. On two devices select the intended LAN
-or VPN IP on each machine instead of binding broadly. The status action shows
-the peer's listening address and full identity fingerprint.
+<sub>Desktop frontend preview rendered from the actual app with sample device
+data. Not a capture of an installed native desktop session.</sub>
 
-To use the Linux systemd user service, install the two binaries under
-`~/.local/bin` and copy `packaging/linux/device-share.service` to
-`~/.config/systemd/user`. Review the bind address, then run
-`systemctl --user daemon-reload` and
-`systemctl --user enable --now device-share`. Disable with
-`systemctl --user disable --now device-share`; removing the binaries or service
-does not erase your inbox or identity. The sample does not configure the OS
-clipboard or open a firewall port. On macOS, adapt the [LaunchAgent sample](packaging/macos/dev.deviceshare.daemon.plist) with your actual paths and install it manually under `~/Library/LaunchAgents/dev.deviceshare.daemon.plist`. Validate with `plutil -lint`; load using `launchctl bootstrap gui/$(id -u) PATH_TO_PLIST` and remove using `launchctl bootout gui/$(id -u)/dev.deviceshare.daemon`. The example was parsed as a property list; its native launch lifecycle was not tested here.
+## Try the first Android preview
 
-## Core workflow
+**v0.1.0-preview.1** is a testing pre-release for Android 8.0 and newer.
+Download `MeDrop-0.1.0-preview.1-debug.apk` and compare its SHA-256 against
+`SHA256SUMS` from the [release assets](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.1).
+The preview is debug/test-signed, not a production-signed Play Store release.
+Use replaceable files on private networks. A future signing identity may
+require reinstalling; export data before uninstalling, and re-pair afterward.
 
-Start the daemon as an ordinary user on each machine. Compare each instance’s
-identity fingerprint over a separate trusted channel and pair **both** peers
-before sending. A known name does not prove identity.
+Other interfaces are available from source; do not assume a signed desktop
+installer is included.
 
-Invoke `./share` from the checkout or put the binary on PATH. The CLI uses the matching daemon state directory (default or explicit). Example
-commands, after the daemon is running:
+| Interface | Start here |
+| --- | --- |
+| Android | [Install, pair and share](docs/USAGE.md#1-get-the-preview) |
+| Desktop | [Native Wails build](apps/desktop/README.md) |
+| Terminal / CLI | [Build the core and command reference](docs/CLI-REFERENCE.md) |
+| Headless server | [Run the shared engine](docs/USAGE.md#2-put-two-devices-on-the-same-private-route) |
+| Browser | [Temporary scoped links](docs/USAGE.md#7-temporary-browser-links) |
 
-```sh
-share --state "$STATE" status
-share --state "$STATE" pair other-device 192.168.1.20:47101 VERIFIED_FINGERPRINT
-share --state "$STATE" send other-device ./report.pdf
-share --state "$STATE" text other-device "Build finished"
-share --state "$STATE" peers
-share --state "$STATE" queue
-share --state "$STATE" inbox
-```
+## Built for your own devices
 
-Optional LAN discovery is separate; it is not proof of identity:
+**One engine, several ways to share.** Pick a trusted device in the desktop
+or Android app, use a keyboard-first terminal, or queue a file directly from
+a script. All native clients use the same transfer engine.
 
-```sh
-go build -buildvcs=false -o share-lan ./cmd/share-lan
-./share-lan announce --interface IFACE --address PRIVATE_IP:PORT --name LABEL
-./share discover
-```
+**Direct transfer, not a cloud upload.** Send files, text and links over
+reachable LAN or private VPN addresses. Tailscale and WireGuard are optional
+routes, not account requirements. Queued work waits for the peer to become
+reachable; there is no central store-and-forward.
 
-Only advertise a privately reachable listener on the intended interface.
-Confirm full fingerprints before trusting any candidate. Multicast may not
-work across subnets and is not required over WireGuard or routed networks.
+**Pair deliberately, then share.** Persistent identities are verified using
+full certificate fingerprints on both devices. Discovery can suggest an
+address, but cannot establish trust. Receiving permissions, review and
+conflict handling are explicit.
 
-Use a reachable VPN address the same way. Public exposure and automatic
-router configuration are not required. Do not bind to an untrusted network
-without reviewing the conditions in SECURITY.md.
+**A useful clipboard without a clipboard watcher.** Offer text or supported
+rich content and explicitly choose when to accept or copy it. Headless
+devices have an inbox. App-owned source delivery is scoped and opt-in;
+ambient OS-wide background capture remains unavailable.
 
-## Optional tools
+**Incremental updates when files change.** The source includes native one-way
+CLI sync, preview, block reuse and receiver-granted destinations, alongside
+optional SSH/rsync compatibility. Ordinary existing-file sync and advanced
+interface parity are not fully qualified; consult the
+[implementation map](docs/V1-IMPLEMENTATION-MAP.md).
 
-- Native peer sync accepts repeatable `--exclude GLOB` patterns, for example
-  `share sync --peer laptop --grant documents --exclude '*.tmp' ./work`.
-  Exclusions skip matching files or subdirectories without removing
-  existing data at the receiver.
-- Directory sends skip dot-prefixed descendants by default.
-  Pass `share send --include-hidden PEER DIRECTORY` to include them;
-  symlinks remain unsupported. Explicitly selected individual dotfiles
-  do not need the option.
-- `share tui` opens the terminal UI. Use uppercase `P` for independently
-  verified manual pairing and uppercase `T` to manage incoming permissions
-  or remove trust. Pairing both ways is required; the terminal starts a new
-  peer with all incoming permissions off. `share devices` lists paired devices.
-- `share peer-book` lists favorites and groups; use `peer-book favorite PEER`
-  or `peer-book set-group GROUP PEER...` to organize paired destinations.
-  Managing the book does not grant trust or transmit anything.
-  `share send-group --yes GROUP FILE...` explicitly queues one pinned
-  transfer per current group member. Results report each accepted job;
-  a partial failure is not rolled back, so inspect the queue before retrying.
-- `share inbox read TRANSFER_KEY` writes received text as-is; use `share --json inbox read TRANSFER_KEY`
-  for a structured response. Find the key with `share --json inbox`.
-- `share inbox save TRANSFER_KEY DESTINATION` saves a byte-verified copy to
-  a new local file. It refuses existing names and symlinked parent paths.
-  Use a real existing directory on a filesystem that supports hard links;
-  the original inbox item stays in place.
-- `share --json queue` can include a live `progress` object for an
-  actively sending job. Streamed bytes and time remaining are estimates,
-  including tentative position after resume; they do not prove delivery.
-  The estimate disappears during preparation, a stall or receipt verification.
-  Only a verified receiver response marks the job complete.
-- Use `share queue pause ID` to hold a transfer across daemon restarts and
-  `share queue resume ID` to put it back on the queue. If it was actively
-  streaming, wait for the current connection to stop before resuming.
-  `share queue expire ID 24h` sets a dispatch deadline on a queued or paused
-  transfer (1 second to 30 days); `share queue expire ID never` clears the
-  deadline while it is still waiting. This never interrupts an active transfer.
-  Expired jobs are not retried and their originals are not removed.
-- `share clip push PEER` reads clipboard text only where a supported
-  OS clipboard command is available; on headless hosts use `share text PEER -`
-  to read UTF-8 text from standard input.
-- `share clip offer PEER -` creates an explicit one-time offer from UTF-8
-  text on stdin (64 KiB maximum). On that paired peer, use
-  `share clip pull OFFERING_PEER` to read it as JSON. The source stores one
-  offer in process memory, expires it after 60 seconds, and never reads the
-  OS clipboard for this path. The receiver controls incoming clipboard
-  permission. Consumption doesn't automatically write either OS clipboard.
-  To withdraw an offer before consumption, use `share clip cancel OFFER_ID`
-  with the receipt from `clip offer`. A stale receipt cannot cancel a newer
-  offer. This never recalls text already pulled by the recipient.
-- `share sync --dry-run ./source ./destination` previews local one-way updates;
-  run without `--dry-run` to apply. The native local sync path does not delete
-  destination-only files. For remote interoperability, `share scp` and
-  `share rsync` use installed tools with separate SSH setup and permissions.
-- For native remote sync, the receiver explicitly grants a named directory
-  to a paired sender: `share sync-grants add project sender ./destination`.
-  On the sender, preview with
-  `share sync --dry-run --peer receiver --grant project ./source`.
-  Omit `--dry-run` to apply. The receiver chooses the root, changed files use
-  verified block deltas where possible, and unrelated files are not deleted.
-  Use `--ignore-file /path/outside/source` for bounded plain exclusion
-  patterns, optionally with repeatable `--exclude`. The ignore file is
-  read on the sender only and must not be inside the synced tree; the
-  receiving peer independently denies hidden paths in remote sync.
-- `share share FILE` starts a short-lived loopback-only download. This is
-  explicitly plaintext HTTP, not an encrypted peer transfer. Remote browser
-  sharing needs a specific private address, a TLS certificate trusted by the
-  recipient, and the PEM private key:
-  `share share --listen 192.168.1.20:8443 --cert cert.pem --key key.pem FILE`.
-  Optionally pass `--upload-dir EXISTING_DIRECTORY` to receive token-gated
-  uploads (64 MiB maximum). Append `?view=1` to a direct download link to
-  show an explicit receive screen (name, size, and download button). Add
-  `--qr PATH.png` before the file to save a QR for that HTTPS receive
-  screen, without overwriting an existing PNG. The QR is download-only
-  even when uploads are enabled. Use a private address reachable by the
-  recipient and a certificate valid for that IP. Loopback is usable only
-  on this device. Anyone holding the applicable link or QR can use it until
-  the session expires. Don't publish either or bypass certificate warnings;
-  delete the local PNG when you're done. The output folder must support
-  hard links so the app can publish the complete image without overwriting.
-  Set `--download-limit 1` for a one-use HTTPS link or another positive
-  number for multiple attempts. The link opens a receive screen first.
-  Previewing it never consumes an attempt; starting a full download does,
-  even if it is interrupted. Limited downloads don't support resuming via
-  byte ranges. Without the option (or with `0`), range support is unchanged.
-  The separate upload allowance is unaffected.
+## Quick start
 
-## Scope and release status
-
-A source ZIP is not a signed installer or a full V1 release. UI source,
-cross-compilation, and test doubles do not establish on-device integration.
-The [scope matrix](docs/SCOPE.md) separates implemented pieces from the full brief. Review the evidence log
-before relying on a particular install, platform, or feature.
-
-[V1 validation checklist](docs/REQUIREMENTS.md) distinguishes runtime verification from build-only evidence.
-
-### Pairing cards and optional mesh discovery
+Start two engines on devices you control. Android installs from the preview
+APK; build the matching computer peer from the source tag using Go 1.25+:
 
 ```sh
-go build -o share-pair ./cmd/share-pair
-./share-pair export --state "$STATE" --png pair.png
-./share-pair inspect < scanned-card.txt
-./share-lan tailscale --peer-port 49821
+git clone https://github.com/moneytosms/MeDrop.git
+cd MeDrop
+git checkout v0.1.0-preview.1
+go build -buildvcs=false -o share ./cmd/share
+go build -buildvcs=false -o shared ./cmd/shared
+
+STATE="$HOME/.local/state/device-share-preview"
+./shared --state "$STATE" --name laptop --listen 127.0.0.1:47101
 ```
 
-A card is a QR and text representation of the device's address and full
-certificate fingerprint. Inspection is read-only. Android and desktop can
-preview PNG images or pasted card text. Independently verify the fingerprint
-and approve pairing on **both** devices. A QR preview does not grant trust;
-live camera scanning is not implemented. The Tailscale command is optional and only asks the local CLI for
-address hints. It doesn't contact candidates or require provider access for
-ordinary pairing. Use configured IPs or hostnames for generic VPNs.
+Loopback is a local-only smoke-test default. For real device transfers stop
+the local listener and select each device's actual private LAN or VPN address
+explicitly instead. The same state directory is used by the daemon and CLI;
+on Windows use executable suffixes and your own state path.
 
-Use `share watch add PEER GRANT ROOT [INTERVAL_SECONDS]` to opt into a
-persisted one-way job with a receiver-created grant. You can pause, resume,
-list or remove it. Sync is atomic per file, not a whole-directory transaction,
-and does not delete destination-only files.
+In another terminal with the same `STATE`, run `./share --state "$STATE" status`.
+On Android, open **Connection settings**, set its own private listen address,
+then **Start sharing**. Compare and trust the full fingerprints **both ways**.
+Choose a trusted destination, select files or text, then explicitly queue.
+See the [complete two-device walkthrough](docs/USAGE.md#2-put-two-devices-on-the-same-private-route)
+before enabling discovery, approval policy, clipboard or anything else.
 
-`share send PEER - report.bin` stages binary stdin in daemon-owned private
-storage before it returns a queued job. The stdin route has a 512 MiB per-file
-and 1 GiB shared spool limit; use normal file-path sending for larger files.
-A spool is removed after durable completion; terminal jobs can be discarded
-explicitly with `share queue discard ID` without affecting received files.
+## Validation, not marketing
+
+The integrated UI product revision
+[`85e7fa6`](https://github.com/moneytosms/MeDrop/commit/85e7fa69023e29c56dda122b0fd31174d603cc4e)
+passed [all six Core jobs](https://github.com/moneytosms/MeDrop/actions/runs/51251674483)
+and [Android debug APK checks](https://github.com/moneytosms/MeDrop/actions/runs/51251674450).
+The exact-source host `./scripts/check.sh` also passed on Dec 23, 2026,
+with the local clipboard-writer success fixture explicitly skipped because
+a private AF_UNIX socket was unavailable. The tests include shared-engine, portable desktop, Chromium, Android host
+fixtures and APK validation; these are not proof of physical phone or
+installed native desktop operation. The published release identifies its
+own actual source and artifact checksum.
+
+**Still open:** physical LAN/VPN and Android/desktop device acceptance;
+provenance-safe OS-wide clipboard capture; atomic existing-file sync
+compare-and-replace under concurrent writes; full advanced interface parity;
+production signing and broader package/security qualification.
+
+- [Testing guide and physical acceptance checklist](docs/TESTING.md)
+- [Preview release notes](docs/RELEASE-PREVIEW.md)
+- [V1 implementation map](docs/V1-IMPLEMENTATION-MAP.md)
+- [Exact earlier candidate evidence](docs/RC-STATUS.md) and [test log](docs/TEST-EVIDENCE.md)
+- [Benchmark methods and measured evidence](BENCHMARKS.md)
+
+## Under the hood
+
+Local Go daemon · TLS 1.3 with explicit peer pins · authenticated local IPC ·
+SQLite-backed queue metadata · Wails/React desktop · Bubble Tea terminal ·
+Kotlin/Compose Android with Go Mobile bindings.
+
+The project targets broad cross-platform coverage, but implementation and
+device qualification vary. The [specification](SPEC.md) describes the target,
+not a release claim. [Architecture](ARCHITECTURE.md), [design](DESIGN.md),
+[scope](docs/SCOPE.md) and [development notes](AGENTS.md) explain how to
+contribute and where the boundaries are.
+
+Run `go vet ./...`, `go test ./...` and `./scripts/check.sh` before proposing
+core changes. See [testing instructions](docs/TESTING.md#5-developer--repeatable-tests)
+for separate desktop/Android builds, real loopback integration, and the
+physical matrix.
+
+Keep private networks private. Never publish daemon/control ports, trust an
+unverified fingerprint, execute received content, or silently overwrite files.
+[Security model and reporting](SECURITY.md) · [License](LICENSE)
