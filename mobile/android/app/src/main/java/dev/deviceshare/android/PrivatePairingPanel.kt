@@ -1,6 +1,16 @@
 package dev.deviceshare.android
 
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
@@ -41,6 +51,8 @@ internal fun PrivatePairingPanel(
         mutableStateOf(if (initialDraft.isNotBlank()) "Private card read locally. Select Inspect to review it." else "")
     }
     var draft by remember { mutableStateOf(initialDraft) }
+    var pasteOpen by remember { mutableStateOf(initialDraft.isNotBlank()) }
+    var revealCard by remember { mutableStateOf(false) }
     var localPin by remember(engine) { mutableStateOf("") }
     var preview by remember { mutableStateOf<PrivateIdentity?>(null) }
     var offer by remember { mutableStateOf<PrivateOffer?>(null) }
@@ -60,6 +72,8 @@ internal fun PrivatePairingPanel(
         preview = null
         scanning = false
         busy = false
+        revealCard = false
+        pasteOpen = false
         message = reason
     }
 
@@ -116,8 +130,9 @@ internal fun PrivatePairingPanel(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Private pairing", style = MaterialTheme.typography.titleMedium)
-        Text("Both devices need a configured private LAN or VPN address. Connecting does not grant trust.")
+        Text("Private QR pairing", style = MaterialTheme.typography.titleMedium)
+        Text("On the same private network. Both devices must approve the fingerprints.",
+            style = MaterialTheme.typography.bodyMedium)
         if (scanning) {
             val scanEpoch = epoch
             QrScannerPanel(
@@ -134,17 +149,18 @@ internal fun PrivatePairingPanel(
                     busy = true
                     scope.launch {
                         try {
-                            val expires = withContext(Dispatchers.IO) {
+                            val inspected = withContext(Dispatchers.IO) {
                                 val local = JSONObject(Bindings.inspectPrivatePairCard(card))
-                                Instant.parse(local.getString("expires_at"))
+                                readPrivateIdentity(local, Instant.parse(local.getString("expires_at")))
                             }
                             if (alive(revision)) {
-                                if (!Instant.now().isBefore(expires)) {
+                                if (!Instant.now().isBefore(inspected.deadline)) {
                                     message = "This private pairing card expired."
                                 } else {
-                                    // The scanner cannot seed the reviewed identity. Inspect, then connect separately.
+                                    // The scanner only previews the verified card structure, never connects or trusts.
                                     draft = card
-                                    message = "Private card read locally. Select Inspect to review it."
+                                    preview = inspected
+                                    message = "Card read locally."
                                 }
                             }
                         } catch (error: CancellationException) {
@@ -164,13 +180,13 @@ internal fun PrivatePairingPanel(
                 },
             )
         } else if (offer == null && result == null) {
-            TextButton(enabled = !busy, onClick = {
-                if (!current() || busy || offer != null || result != null) return@TextButton
+            Button(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = {
+                if (!current() || busy || offer != null || result != null) return@Button
                 clear()
                 scanning = true
             }) { Text("Scan private pairing QR") }
-            TextButton(enabled = !busy, onClick = {
-                if (!current() || busy || offer != null || result != null) return@TextButton
+            OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = {
+                if (!current() || busy || offer != null || result != null) return@OutlinedButton
                 clear()
                 val revision = epoch
                 busy = true
@@ -197,8 +213,10 @@ internal fun PrivatePairingPanel(
                         }
                     }
                 }
-            }) { Text("Open temporary private listener") }
+            }) { Text("Show my one-time QR") }
 
+            TextButton(enabled = !busy, onClick = { pasteOpen = !pasteOpen }) { Text("Paste a pairing card") }
+            if (pasteOpen) {
             OutlinedTextField(draft, {
                 epoch++
                 draft = it.take(1024)
@@ -229,8 +247,9 @@ internal fun PrivatePairingPanel(
                     }
                 }
             }) { Text("Inspect card without connecting") }
+            }
             preview?.let { inspected ->
-                Text("Unverified: ${inspected.name} · ${inspected.address}")
+                Text("Unverified: ${incomingLiteral(inspected.name)} · ${incomingLiteral(inspected.address)}")
                 Text(inspected.pin)
                 TextButton(enabled = !busy, onClick = {
                     // An obsolete click may still be queued after the draft changed.
@@ -265,10 +284,16 @@ internal fun PrivatePairingPanel(
         }
 
         offer?.takeIf { it.code.isNotEmpty() }?.let { active ->
-            Text("Share the card privately with the intended device. Expires at ${active.deadline}.")
-            OutlinedTextField(active.card, {}, readOnly = true, label = { Text("Card (select to copy)") },
-                modifier = Modifier.fillMaxWidth())
-            Text("One-time code: ${active.code}")
+            Text("Scan from the other device. Expires in 3 minutes.", style = MaterialTheme.typography.bodyMedium)
+            PrivatePairQr(active.card)
+            TextButton(onClick = { revealCard = !revealCard }) {
+                Text(if (revealCard) "Close card text" else "Show card text")
+            }
+            if (revealCard) {
+                OutlinedTextField(active.card, {}, readOnly = true, label = { Text("Card (select to copy)") },
+                    modifier = Modifier.fillMaxWidth())
+                Text("One-time code: ${active.code}")
+            }
         }
         result?.let { pending ->
             Text("Compare these complete fingerprints on a separate trusted channel.")
@@ -288,5 +313,25 @@ internal fun PrivatePairingPanel(
             TextButton(onClick = { clear("Private pairing cancelled.") }) { Text("Cancel private pairing") }
         }
         if (message.isNotEmpty()) Text(message)
+    }
+}
+
+/** Render the shared engine's validated, expiring card locally; never use a remote QR service. */
+@Composable
+private fun PrivatePairQr(card: String) {
+    val bitmap = remember(card) {
+        runCatching {
+            require(card.length in 1..1024)
+            val matrix = QRCodeWriter().encode(card, BarcodeFormat.QR_CODE, 512, 512)
+            val pixels = IntArray(matrix.width * matrix.height) { index ->
+                if (matrix[index % matrix.width, index / matrix.width]) 0xff000000.toInt() else 0xffffffff.toInt()
+            }
+            Bitmap.createBitmap(pixels, matrix.width, matrix.height, Bitmap.Config.ARGB_8888).asImageBitmap()
+        }.getOrNull()
+    }
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        if (bitmap != null) Image(bitmap, contentDescription = "One-time private pairing QR code",
+            modifier = Modifier.size(240.dp))
+        else Text("QR unavailable. Share the card text privately.")
     }
 }

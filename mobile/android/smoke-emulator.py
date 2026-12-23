@@ -380,7 +380,7 @@ def accepted(args):
             require(peer.get("permissions", {}).get("clipboard") is True, "enable Clipboard permission")
             clipboard_png_stage(adb, cli, android_meta, cleanup, root, prefix)
         step("Select the host tile. Tap Choose files to open the Android document picker, then "
-             "Back without selecting. Verify no document count appears and Queue transfer "
+             "Back without selecting. Verify no document count appears and Send "
              "is still disabled.")
         require_no_submission(baseline.get("Queue") or [], android_meta().get("Queue") or [],
                               cli("inbox") or [])
@@ -397,7 +397,7 @@ def accepted(args):
             print(f"PASS: {case} received via native protocol; SHA-256 {digest(payload)}")
 
         step(f"Keep the host tile selected. Tap Choose files, pick Downloads/{Path(remote['picker']).name}, "
-             "and tap Queue transfer.")
+             "and tap Send.")
         verify_delivery("picker")
         before_share = {job["id"] for job in (android_meta().get("Queue") or [])}
         require(len(before_share) == 1, "expected exactly one picker job")
@@ -407,8 +407,8 @@ def accepted(args):
         def open_share_sheet():
             step(f"In the emulator’s Files app, open Downloads, long-press {Path(remote['sharesheet']).name}, "
                  "tap system Share, and choose MeDrop. Verify there is 1 document selected. "
-                 "Check that no recipient is selected and that Queue transfer is disabled. "
-                 "Do not select a recipient or tap Queue transfer yet.")
+                 "Check that no recipient is selected and that Send is disabled. "
+                 "Do not select a recipient or tap Send yet.")
 
         def require_not_submitted(action):
             require({job["id"] for job in (android_meta().get("Queue") or [])} == before_share,
@@ -418,12 +418,12 @@ def accepted(args):
         open_share_sheet()
         require_not_submitted("share-sheet prefill")
         step("Tap Clear draft. Check for Draft cleared, no selected documents, no recipient, "
-             "and disabled Queue transfer. Do not queue anything.")
+             "and disabled Send. Do not queue anything.")
         require_not_submitted("Clear draft")
         print("PASS: Android share-sheet prefill and Clear draft did not create queue entries or deliver")
         open_share_sheet()
         require_not_submitted("reopened share-sheet prefill")
-        step("Select or check the exact trusted host tile, then tap Queue transfer.")
+        step("Select or check the exact trusted host tile, then tap Send.")
         verify_delivery("sharesheet")
         share_jobs = [job for job in (android_meta().get("Queue") or []) if job["id"] not in before_share]
         require(len(share_jobs) == 1 and share_jobs[0]["peer"] == HOST_PEER and
@@ -436,13 +436,13 @@ def accepted(args):
         eventually(lambda: expected_item(android_meta().get("Inbox") or [], name,
                                          HOST_PEER, len(payload)), "Android never received return file")
         adb("shell", "test", "!", "-e", export_path)
-        step(f"Tap Refresh in Connection settings, then locate {name} in Inbox. Choose "
+        step(f"Tap Refresh on Devices, then locate {name} in Inbox. Choose "
              "Save as…, select the emulator's local Downloads and save using the exact original name.")
         pulled = root / "exported-android.bin"
         adb("pull", export_path, str(pulled))
         require_equal(payload, pulled.read_bytes())
         print(f"PASS: Android explicit SAF export matches returned file; SHA-256 {digest(payload)}")
-        step("Return to Connection settings and tap Stop. Confirm Sharing is off. "
+        step("Return to Devices and tap Stop. Confirm Sharing is off. "
              "The debug app and synthetic private state are left only in the disposable AVD.")
     print("PASS: local emulator smoke complete (not physical-device verification)")
 

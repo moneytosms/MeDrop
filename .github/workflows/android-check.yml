@@ -189,6 +189,14 @@ jobs:
           set -euo pipefail
           apk=mobile/android/app/build/outputs/apk/debug/app-debug.apk
           sha=$(sha256sum "$apk" | cut -d' ' -f1)
+          # Synthetic screenshots are CI inspection artifacts, never published
+          # release assets. Record the exact source and APK associated with
+          # those captures even if the native smoke subsequently fails.
+          if [[ -z "$PREVIEW_TAG" ]]; then
+            export MEDROP_UI_SCREENSHOTS="$RUNNER_TEMP/medrop-ui"
+            mkdir -p -- "$MEDROP_UI_SCREENSHOTS"
+            printf '{"source_commit":"%s","apk_sha256":"%s","synthetic":true}\n' "$GITHUB_SHA" "$sha" > "$MEDROP_UI_SCREENSHOTS/source.json"
+          fi
           # Reuse one fresh emulator for original launch and real paired transfers.
           # Historical tags retain their previous evidence contract.
           if [[ -z "$PREVIEW_TAG" || "$PREVIEW_TAG" == v0.1.0-preview.4 ]]; then
@@ -200,6 +208,15 @@ jobs:
           if [[ -n "$PREVIEW_TAG" ]]; then
             echo 'Passed: API 35 x86_64 fresh hosted emulator launch, stable process, default loopback engine start/stop/restart, no trusted devices, navigation and disabled empty send/blank trust smoke (not paired transfer or real-device testing).' > "$RUNNER_TEMP/preview-native-status.txt"
           fi
+
+      - name: Retain synthetic Android UI inspection captures
+        if: always() && inputs.preview_tag == ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: android-ui-screenshots-${{ github.sha }}
+          path: ${{ runner.temp }}/medrop-ui/
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Stage checked Android preview APK and provenance
         if: inputs.preview_tag != ''
