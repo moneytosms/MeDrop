@@ -6,9 +6,9 @@ from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent
 REPO = "https://github.com/moneytosms/MeDrop"
-RELEASE = REPO + "/releases/tag/v0.1.0-preview.1"
-DOWNLOAD = REPO + "/releases/download/v0.1.0-preview.1/MeDrop-0.1.0-preview.1-debug.apk"
-CHECKSUM = REPO + "/releases/download/v0.1.0-preview.1/SHA256SUMS"
+RELEASE = REPO + "/releases/tag/v0.1.0-preview.2"
+DOWNLOAD = REPO + "/releases/download/v0.1.0-preview.2/MeDrop-0.1.0-preview.2-debug.apk"
+CHECKSUM = REPO + "/releases/download/v0.1.0-preview.2/SHA256SUMS"
 
 
 class Page(HTMLParser):
@@ -36,7 +36,7 @@ class Page(HTMLParser):
             self.assets.append(attrs.get("href" if tag == "link" else "src", ""))
         assert not any(name.startswith("on") for name in attrs), "inline event handler"
         if tag == "script":
-            assert attrs.get("src") == "assets/demo.js" and "defer" in attrs, "unexpected script"
+            assert attrs.get("src") in ("assets/demo.js", "assets/downloads.js") and "defer" in attrs, "unexpected script"
             self.scripts.append(attrs["src"])
             self.inside_script = True
         if tag == "img":
@@ -72,8 +72,20 @@ for path in page.assets:
     asset = (ROOT / path).resolve()
     assert asset.is_relative_to(ROOT / "assets") and asset.is_file(), f"missing local file {path}"
 assert page.images > 0
-assert page.scripts == ["assets/demo.js"], "expected only local sample demo script"
+assert page.scripts == ["assets/demo.js", "assets/downloads.js"], "expected local scripts only"
 assert all(url in page.links for url in (RELEASE, DOWNLOAD, CHECKSUM)), "preview release or checksum link missing"
-for path in ("docs/USAGE.md", "docs/TESTING.md", "docs/RELEASE-PREVIEW.md"):
+package_root = REPO + "/releases/download/v0.1.0-preview.2/"
+cli = ["device-share-0.1.0-preview.2-" + target + (".tar.gz" if target.startswith("linux") else ".zip")
+       for target in ("linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64", "windows-amd64", "windows-arm64")]
+desktop = ["device-share-desktop-0.1.0-preview.2-" + target + ".zip"
+           for target in ("linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64", "windows-amd64")]
+packages = {DOWNLOAD, *(package_root + name for name in cli + desktop)}
+assert packages <= set(page.links), "incomplete platform download matrix"
+for doc in ("README.md", "docs/DOWNLOADS.md"):
+    content = (ROOT.parent / doc).read_text()
+    assert all(link in content for link in packages), f"{doc} missing a package link"
+    assert package_root + "install.sh" in content, f"{doc} missing installer command"
+assert package_root + "install.sh" in (ROOT / "index.html").read_text(), "installer command missing"
+for path in ("docs/USAGE.md", "docs/TESTING.md", "docs/RELEASE-PREVIEW.md", "docs/DOWNLOADS.md"):
     assert f"{REPO}/blob/main/{path}" in page.links, f"missing guide {path}"
 print(f"Landing page: {len(page.links)} safe links, {len(page.ids)} unique IDs, {len(page.assets)} local asset references passed; {page.words} visible words.")

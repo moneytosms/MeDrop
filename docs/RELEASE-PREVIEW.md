@@ -1,8 +1,11 @@
 # First Android preview: v0.1.0-preview.1
 
+This is the historical first-APK record. For current Android, desktop and
+terminal packages, see the [preview.2 download guide](DOWNLOADS.md).
+
 **Status: testing preview. Not stable V1, independently audited, or a Play Store
 release.** The [release entry](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.1)
-will be the download and checksum source once published. The
+is the download and checksum source for this historical preview. The
 [project site](https://moneytosms.github.io/MeDrop/),
 [usage guide](USAGE.md) and [testing guide](TESTING.md) describe the preview
 workflow. Use only disposable or replaceable data on private networks.

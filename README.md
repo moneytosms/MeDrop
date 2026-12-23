@@ -7,7 +7,7 @@
 A local-first way to share files, text and clipboard content across the
 devices you already own. No mandatory account, cloud relay or network provider.
 
-[**Download Android preview**](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.1)
+[**Download preview**](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.2)
  · [Project site](https://moneytosms.github.io/MeDrop/)
  · [Quick start](docs/USAGE.md)
  · [Specification](SPEC.md)
@@ -19,25 +19,44 @@ devices you already own. No mandatory account, cloud relay or network provider.
 <sub>Desktop frontend preview rendered from the actual app with sample device
 data. Not a capture of an installed native desktop session.</sub>
 
-## Try the first Android preview
+## Download the testing preview
 
-**v0.1.0-preview.1** is a testing pre-release for Android 8.0 and newer.
-Download `MeDrop-0.1.0-preview.1-debug.apk` and compare its SHA-256 against
-`SHA256SUMS` from the [release assets](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.1).
-The preview is debug/test-signed, not a production-signed Play Store release.
-Use replaceable files on private networks. A future signing identity may
-require reinstalling; export data before uninstalling, and re-pair afterward.
+**0.1.0-preview.2** includes Android, portable desktop and terminal packages.
+Use [release assets](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.2) and verify [SHA-256](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.2/SHA256SUMS).
+Android is test/debug-signed; desktop packages are not production-signed or
+notarized. Physical device and native installation acceptance remain pending.
 
-Other interfaces are available from source; do not assume a signed desktop
-installer is included.
+| Platform | App and tools | Terminal only |
+| --- | --- | --- |
+| Android 8+ | [Universal APK](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.2/MeDrop-0.1.0-preview.2-debug.apk) | Not needed on Android |
+| macOS | [ARM64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.2/device-share-desktop-0.1.0-preview.2-darwin-arm64.zip) · [x64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.2/device-share-desktop-0.1.0-preview.2-darwin-amd64.zip) | [ARM64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.2/device-share-0.1.0-preview.2-darwin-arm64.zip) · [x64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.2/device-share-0.1.0-preview.2-darwin-amd64.zip) |
+| Windows | [x64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.2/device-share-desktop-0.1.0-preview.2-windows-amd64.zip) | [x64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.2/device-share-0.1.0-preview.2-windows-amd64.zip) · [ARM64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.2/device-share-0.1.0-preview.2-windows-arm64.zip) |
+| Linux | [x64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.2/device-share-desktop-0.1.0-preview.2-linux-amd64.zip) · [ARM64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.2/device-share-desktop-0.1.0-preview.2-linux-arm64.zip) | [x64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.2/device-share-0.1.0-preview.2-linux-amd64.tar.gz) · [ARM64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.2/device-share-0.1.0-preview.2-linux-arm64.tar.gz) |
 
-| Interface | Start here |
-| --- | --- |
-| Android | [Install, pair and share](docs/USAGE.md#1-get-the-preview) |
-| Desktop | [Native Wails build](apps/desktop/README.md) |
-| Terminal / CLI | [Build the core and command reference](docs/CLI-REFERENCE.md) |
-| Headless server | [Run the shared engine](docs/USAGE.md#2-put-two-devices-on-the-same-private-route) |
-| Browser | [Temporary scoped links](docs/USAGE.md#7-temporary-browser-links) |
+**Desktop includes the matching daemon and terminal tools.** Extract the ZIP,
+then start its bundled `bin/shared` explicitly before opening the desktop app. Windows ARM64
+has terminal tools only. Desktop packages are portable ZIPs, not OS installers.
+See [installation steps and runtime dependencies](docs/DOWNLOADS.md).
+
+### Install terminal tools with curl (Linux and macOS)
+
+```sh
+curl -fL --proto '=https' https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.2/install.sh -o install.sh
+```
+
+Review the downloaded script and compare its SHA-256 with the release
+checksum before running it:
+
+```sh
+sh install.sh
+```
+
+The installer selects the supported OS and CPU, verifies the archive and installs
+into `~/.local/bin` for your user. It refuses conflicting existing files and
+does not edit PATH or start the daemon. Use a fresh absolute directory with
+`sh install.sh --bin-dir "$HOME/.local/bin/medrop-preview2"` if needed.
+See [installer details](docs/DOWNLOADS.md#terminal-installer).
+Windows users can extract the matching terminal ZIP without an installer.
 
 ## Built for your own devices
 
@@ -68,26 +87,25 @@ interface parity are not fully qualified; consult the
 
 ## Quick start
 
-Start two engines on devices you control. Android installs from the preview
-APK; build the matching computer peer from the source tag using Go 1.25+:
+Start two engines on devices you control. Android uses the preview APK.
+On your computer, install or extract the matching terminal package first.
+With the terminal tools on your PATH:
 
 ```sh
-git clone https://github.com/moneytosms/MeDrop.git
-cd MeDrop
-git checkout v0.1.0-preview.1
-go build -buildvcs=false -o share ./cmd/share
-go build -buildvcs=false -o shared ./cmd/shared
-
 STATE="$HOME/.local/state/device-share-preview"
-./shared --state "$STATE" --name laptop --listen 127.0.0.1:47101
+shared --state "$STATE" --name laptop --listen 127.0.0.1:47101
 ```
+
+Keep the terminal tools and desktop app on the same release. If you extracted
+a portable archive, run the binaries from its `bin` directory instead.
+The [usage guide](docs/USAGE.md) includes build-from-source and Windows commands.
 
 Loopback is a local-only smoke-test default. For real device transfers stop
 the local listener and select each device's actual private LAN or VPN address
 explicitly instead. The same state directory is used by the daemon and CLI;
 on Windows use executable suffixes and your own state path.
 
-In another terminal with the same `STATE`, run `./share --state "$STATE" status`.
+In another terminal with the same `STATE`, run `share --state "$STATE" status`.
 On Android, open **Connection settings**, set its own private listen address,
 then **Start sharing**. Compare and trust the full fingerprints **both ways**.
 Choose a trusted destination, select files or text, then explicitly queue.

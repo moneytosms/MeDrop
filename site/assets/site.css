@@ -253,3 +253,66 @@ h2 { font-size:clamp(2.2rem,4.3vw,3.5rem) }
 @media(prefers-reduced-motion:reduce) {
   *,*::before,*::after { animation:none!important; transition:none!important; scroll-behavior:auto!important; }
 }
+
+/* Downloads: a quiet platform selector, with all packages visible without JS. */
+[hidden] { display:none!important }
+.download-picker { border:1px solid var(--line); background:var(--panel); border-radius:14px; overflow:hidden }
+.download-tabs { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); border-bottom:1px solid var(--line); padding:0 19px }
+.download-tabs button { position:relative; display:flex; justify-content:center; align-items:center; gap:8px; min-height:58px; color:var(--sub); background:transparent; border:0; font-size:.91rem; font-weight:650; cursor:pointer; padding:8px 4px }
+.download-tabs button svg { width:25px; height:25px }
+.download-tabs button[aria-selected=true] { color:var(--blue-text) }
+.download-tabs button[aria-selected=true]::after { content:""; position:absolute; bottom:-1px; left:10px; right:10px; height:3px; background:var(--blue) }
+.download-tabs button:hover { color:var(--ink); background:var(--soft) }
+.download-tabs button:focus-visible { outline-offset:-4px }
+.platform-panel { padding:25px 30px }
+.platform-panel:not([role=tabpanel])+.platform-panel { border-top:1px solid var(--line) }
+.android-package { display:grid; grid-template-columns:135px minmax(0,1fr); align-items:center; gap:20px; max-width:620px; }
+.android-package h3,.platform-note h3 { font-size:1.55rem; letter-spacing:-.04em; line-height:1.2; margin-bottom:6px }
+.android-package p,.platform-note p { color:var(--sub); font-size:.89rem; margin-bottom:12px }
+.package-columns { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:28px; }
+.package-group + .package-group { border-left:1px solid var(--line); padding-left:28px }
+.package-group h4 { font-size:1.02rem; letter-spacing:-.02em; margin:0 0 3px; }
+.package-group p { color:var(--sub); font-size:.8rem; margin:0 0 13px }
+.package-link { display:flex; justify-content:space-between; align-items:center; gap:14px; text-decoration:none; color:var(--ink); min-height:59px; padding:9px 12px; border:1px solid var(--line); border-radius:8px; margin-top:8px }
+.package-link:hover { background:var(--soft); border-color:var(--blue) }
+.package-link strong,.package-link small { display:block }
+.package-link strong { font-size:.89rem; font-weight:660 }
+.package-link small { font-size:.73rem; color:var(--sub) }
+.package-link svg { width:18px; height:18px; color:var(--blue-text) }
+.download-footer { border-top:1px solid var(--line); display:flex; justify-content:space-between; align-items:center; gap:14px; flex-wrap:wrap; padding:12px 30px; background:var(--soft) }
+.download-footer p { font-size:.77rem; color:var(--sub) }
+.download-footer .release-links { margin:0; gap:14px; font-size:.77rem }
+.download-footer .release-links a { white-space:nowrap }
+.download-footer .release-links svg { width:14px; height:14px }
+.install-strip { margin-top:26px; display:grid; grid-template-columns:minmax(0,.65fr) minmax(0,1fr); gap:28px; align-items:center; border-top:1px solid var(--line); padding-top:24px }
+.install-strip h3 { font-size:1.24rem; letter-spacing:-.03em; margin-bottom:5px }
+.install-strip p { color:var(--sub); font-size:.82rem; }
+.install-strip .text-link { margin-top:8px; font-size:.82rem }
+.command-area { min-width:0 }
+.command-panel { display:flex; align-items:start; gap:10px; justify-content:space-between; color:var(--dark-ink); background:var(--dark); border:1px solid var(--dark-line); border-radius:10px; padding:13px; min-width:0 }
+.command-panel code { font: .77rem/1.65 ui-monospace,SFMono-Regular,Consolas,monospace; word-break:break-all; user-select:all; min-width:0 }
+.command-panel button { background:var(--stage); color:var(--dark-ink); border:1px solid #56718e; border-radius:6px; padding:8px 10px; font-size:.74rem; font-weight:630; white-space:nowrap; cursor:pointer }
+.command-panel button:hover { background:#325580 }
+.command-panel button:focus-visible { outline-color:var(--ray) }
+.copy-status:empty { display:none; }
+.copy-status { margin:7px 0 0 }
+.command-area>p:last-child { margin-top:9px }
+.command-area>p code { font-family:ui-monospace,SFMono-Regular,Consolas,monospace; color:var(--ink); font-weight:650 }
+@media(max-width:760px) {
+  .download-tabs { padding-inline:7px }
+  .download-tabs button { gap:4px; font-size:.81rem; min-height:54px }
+  .download-tabs button svg { width:21px; height:21px }
+  .platform-panel { padding:18px }
+  .package-columns { grid-template-columns:1fr; gap:14px }
+  .package-group + .package-group { border-left:0; border-top:1px solid var(--line); padding-left:0; padding-top:14px }
+  .download-footer { padding:12px 18px; }
+  .install-strip { grid-template-columns:1fr; gap:13px }
+}
+@media(max-width:420px) {
+  .download-tabs button { flex-direction:column; gap:3px; min-height:60px; font-size:.76rem; padding-inline:1px }
+  .download-tabs button[aria-selected=true]::after { left:4px;right:4px }
+  .android-package { grid-template-columns:67px minmax(0,1fr); gap:11px }
+  .android-package .button { width:100%; padding-inline:8px; font-size:.85rem }
+  .command-panel { flex-direction:column; gap:7px }
+  .command-panel button { align-self:flex-end }
+}
