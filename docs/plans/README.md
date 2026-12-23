@@ -106,6 +106,13 @@ LAN/VPN acceptance are separate from the cloud-verified coding batch.
 
 - [wave3-cli-tui.md](wave3-cli-tui.md) — CLI/TUI parity for config, trust, networks, transfers, receive, clip, pair, sync, share, doctor, completion, TUI panels.
 
+## Future performance experiments
+
+- [transfer-performance-protocol.md](transfer-performance-protocol.md) — measured
+  next steps for authenticated transport reuse, HTTP/2, bounded manifests,
+  adaptive streaming/compression, route diagnostics and optional QUIC. These
+  are implementation proposals, not shipped capabilities.
+
 ## Wave 2 verification checklist
 
 Use this list to check a finished Wave 2 PR. The linked specs give the exact contract and limits.
