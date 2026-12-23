@@ -1038,7 +1038,7 @@ func (m screen) View() string {
 	}
 	var w strings.Builder
 	line := func(s string) { fmt.Fprintln(&w, m.fit(s)) }
-	fmt.Fprintln(&w, m.accent(m.fit("Device sharing  /  "+m.title)))
+	fmt.Fprintln(&w, m.accent(m.fit(productDisplayName+"  /  "+m.title)))
 	if m.mode == "device" {
 		return m.selectedDeviceView()
 	}

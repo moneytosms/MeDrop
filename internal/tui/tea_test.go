@@ -27,7 +27,28 @@ func TestKeyNavigation(t *testing.T) {
 }
 func TestLineModeExit(t *testing.T) {
 	var out bytes.Buffer
-	if e := Run(context.Background(), t.TempDir(), strings.NewReader("x\n"), &out); e != nil || !strings.Contains(out.String(), "x exit") {
+	if e := Run(context.Background(), t.TempDir(), strings.NewReader("x\n"), &out); e != nil || !strings.Contains(out.String(), "x exit") || !strings.HasPrefix(out.String(), "MeDrop  |  ") {
 		t.Fatalf("bad exit: %v", e)
+	}
+}
+
+func TestMeDropDisplayHeadings(t *testing.T) {
+	tests := []struct {
+		name string
+		view screen
+		want string
+	}{
+		{"overview", screen{title: "Overview", width: 80}, "MeDrop  /  Overview"},
+		{"devices", screen{mode: "devices", title: "devices", width: 80}, "MeDrop  /  devices"},
+		{"generic", screen{title: "status", width: 80}, "MeDrop  /  status"},
+		{"trust", screen{mode: "trust", trust: trustEditor{phase: trustList}, width: 80}, "MeDrop · Trusted peers"},
+		{"queue confirmation", screen{mode: queueConfirmMode, width: 80}, "MeDrop / Confirm queue action"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.view.View(); !strings.HasPrefix(got, tc.want) {
+				t.Fatalf("view %q does not start with %q", got, tc.want)
+			}
+		})
 	}
 }
