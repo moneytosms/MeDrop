@@ -358,12 +358,18 @@ def capture_dark_and_scaled_ui(adb, ui, pid):
         ui.tap("Pair a device","down")
         ui.find("Scan QR","down")
         native.capture_ui(adb,"14-dark-scaled-pair")
+        # Leave the child Pair screen using its actual Back action while the
+        # current configuration is stable. Recreating the activity then
+        # returns to Devices; do not tap an already selected tab during that
+        # lifecycle transition (the accessibility node can be inactive).
+        ui.tap("Back")
+        ui.find("Settings")
     finally:
         if original_scale=="null": adb("shell","settings","delete","system","font_scale")
         else: adb("shell","settings","put","system","font_scale",original_scale)
         adb("shell","cmd","uimode","night",mode.group(1))
         time.sleep(1.5)
-    ui.tap("Devices")
+    ui.find("Settings")
     ui.find("Sharing is off")
     native.verify_process_alive(adb,pid,diagnostic=True)
     print("PASS synthetic dark theme and 1.3x text Send/Pair reachability; restored settings",flush=True)
