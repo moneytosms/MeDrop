@@ -310,7 +310,7 @@ async function openClipboardTools(){await navigateUI('share');const button=[...d
 
 async function click(name) {
   const button = await waitFor(
-    () => [...document.querySelectorAll('button')].find(el => el.textContent === name && isEnabled(el) && visible(el)), name,
+    () => [...document.querySelectorAll('button')].find(el => (el.textContent === name||el.getAttribute('aria-label')===name) && isEnabled(el) && visible(el)), name,
   );
   button.click();
 }
@@ -355,7 +355,7 @@ addEventListener('load', async () => {
         preview.textContent !== '<b>literal content</b>' || preview.querySelector('b')) {
       throw Error('unexpected bridge actions or preview');
     }
-    await click('＋ Pair');
+    await click('+ Pair');
     await waitFor(()=>document.querySelector('dialog[open] .primary-pair'),'QR-first modal');
     if(document.querySelector('.pair-review'))throw Error('pair dialog unnecessarily shows manual fields on entry');
     if (pairingOfferCalls.length) throw Error('opening pairing started an offer automatically');
@@ -375,7 +375,7 @@ addEventListener('load', async () => {
       const cardText=(await (await fetch('/private-pair-smoke.txt')).text()).trim();
       const qrBytes=new Uint8Array(await showFixture.arrayBuffer());
       let qr='';for(let i=0;i<qrBytes.length;i+=16384)qr+=String.fromCharCode(...qrBytes.subarray(i,i+16384));
-      await click('＋ Pair');
+      await click('+ Pair');
       await click('Show my QR');
       await waitFor(()=>typeof pendingPrivateStart==='function','normal v3 QR start');
       const shown={...privateFixture(),offer_card:cardText,code:new URL(cardText).searchParams.get('code'),qr_png:btoa(qr)};
@@ -383,26 +383,26 @@ addEventListener('load', async () => {
       await waitFor(()=>document.querySelector('img[alt="Temporary private pairing QR"]')&&document.body.innerText.includes(shown.code),'normal v3 QR is visible');
       if(actions.length!==3)throw Error('show QR implicitly granted trust');
       await waitFor(()=>document.body.innerText.includes('f'.repeat(64))&&document.body.innerText.includes('e'.repeat(64)),'v3 QR claim requires both complete fingerprints');
-      await click('Review in manual trust form');
+      await click('Continue to trust review');
       const verifyButton=await waitFor(()=>document.querySelector('.pair-review button.primary'),'show-side trust review');
       if(!verifyButton.disabled||actions.length!==3)throw Error('show-side claim saved trust without fingerprint confirmation');
       await click('Close pairing');
     }
-    await click('＋ Pair');
+    await click('+ Pair');
     await click('Paste card or more QR options');
     const privateCard=await waitFor(()=>document.querySelector('section[aria-label="Private pairing"] textarea'),'private card input');
     let finishCamera, stoppedTracks=0;
     Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:()=>new Promise(resolve=>{finishCamera=resolve;})}});
-    await click('Scan private QR with camera');
+    await click('Scan QR');
     await waitFor(()=>typeof finishCamera==='function','explicit camera request');
-    await click('Close private camera');
+    await click('Close camera');
     finishCamera({getTracks:()=>[{stop:()=>{stoppedTracks++;}}]});
     await waitFor(()=>stoppedTracks===1,'late camera stream stopped');
     Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:async()=>{throw Error('permission denied');}}});
-    await click('Scan private QR with camera');
+    await click('Scan QR');
     await waitFor(()=>document.body.innerText.includes('Camera unavailable or permission denied.'),'private camera fallback');
     if(privatePairCalls.some(x=>x[0]==='redeem'))throw Error('camera initiated private connection');
-    await click('Close private camera');
+    await click('Close camera');
     delete navigator.mediaDevices;
     const sample = await fetch('/private-pair-smoke.png');
     if (requirePairingFixtures && !sample.ok) throw Error('missing private pairing smoke PNG');
@@ -426,18 +426,18 @@ addEventListener('load', async () => {
         window.createImageBitmap=undefined;
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(privateCard,'');
         privateCard.dispatchEvent(new Event('input',{bubbles:true}));
-        await click('Choose private QR PNG (native picker)');
+        await click('Import QR image');
         await waitFor(()=>privateCard.value===expected,'native private QR draft without WebView decoder');
         if(callCounts()!==checkpoint) throw Error('native private image caused network or trust activity');
       } finally {window.createImageBitmap=originalBitmap;nativePairingPixels=null;}
-      await click('Choose private QR PNG (native picker)');
+      await click('Import QR image');
       await waitFor(()=>privateCard.value===expected&&!privateCard.disabled,'native picker cancellation preserves draft');
       if(callCounts()!==checkpoint)throw Error('native picker cancellation caused network or trust activity');
       if(nativeCameraCalls.length)throw Error('native camera started without click');
       delayNativeReserve=true;
-      await click('Scan private QR with native camera');
+      await click('Use native camera');
       await waitFor(()=>typeof finishNativeReserve==='function','native camera reservation pending');
-      await click('Close private camera');
+      await click('Close camera');
       finishNativeReserve(nativeToken);
       await waitFor(()=>nativeCameraCalls.some(x=>x[0]==='cancel'),'late native reservation cancelled');
       if(nativeCameraCalls.some(x=>x[0]==='scan'))throw Error('closed native camera started scan');
@@ -445,7 +445,7 @@ addEventListener('load', async () => {
       nativeScanResult=expected;
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(privateCard,'');
       privateCard.dispatchEvent(new Event('input',{bubbles:true}));
-      await click('Scan private QR with native camera');
+      await click('Use native camera');
       await waitFor(()=>privateCard.value===expected&&!privateCard.disabled,'native camera private draft');
       if(callCounts()!==checkpoint||!nativeCameraCalls.some(x=>x[0]==='scan'&&x[1]===nativeToken))throw Error('native camera went beyond private draft');
 
@@ -460,7 +460,7 @@ addEventListener('load', async () => {
       const track = live.getVideoTracks()[0];
       let requests = 0, frames;
       const draw = () => ctx.drawImage(qr, 0, 0, frame.width, frame.height);
-      const connect = () => [...privateSection.querySelectorAll('button')].find(x => x.textContent === 'Connect using private card');
+      const connect = () => [...privateSection.querySelectorAll('button')].find(x => x.textContent === 'Connect');
       Object.defineProperty(navigator, 'mediaDevices', {configurable:true,value:{
         getUserMedia: async options => {
           requests++;
@@ -473,13 +473,13 @@ addEventListener('load', async () => {
         privateCard.dispatchEvent(new Event('input', {bubbles:true}));
         await waitFor(() => privateCard.value === '' && connect()?.disabled, 'empty private draft');
         if (requests || privateSection.querySelector('video')) throw Error('private camera opened before click');
-        await click('Scan private QR with camera');
+        await click('Scan QR');
         frames = setInterval(draw, 50);
         await waitFor(() => requests === 1 && privateCard.value === expected &&
           !privateSection.querySelector('video') && track.readyState === 'ended', 'live private QR draft with camera stopped');
         const save = [...document.querySelectorAll('form button')].find(x => x.textContent === 'Save trusted device');
         if (callCounts() !== checkpoint || save&&!save.disabled ||
-            [...privateSection.querySelectorAll('button')].some(x => x.textContent === 'Review in manual trust form')) {
+            [...privateSection.querySelectorAll('button')].some(x => x.textContent === 'Continue to trust review')) {
           throw Error('private camera went beyond the draft');
         }
       } finally {
@@ -493,9 +493,9 @@ addEventListener('load', async () => {
       privateCard.dispatchEvent(new Event('input',{bubbles:true}));
     }
     if(privatePairCalls.some(x=>x[0]==='redeem'))throw Error('paste caused private connection');
-    await click('Connect using private card');
+    await click('Connect');
     await waitFor(()=>document.body.innerText.includes('f'.repeat(64))&&document.body.innerText.includes('e'.repeat(64)),'full private fingerprints');
-    await click('Review in manual trust form');
+    await click('Continue to trust review');
     if(actions.length!==3||!Array.from(document.querySelectorAll('form button')).find(x=>x.textContent==='Save trusted device')?.disabled)throw Error('private claim or review granted trust');
 
     await click('Other one-time code');
@@ -513,7 +513,7 @@ addEventListener('load', async () => {
     if(legacyImage.ok){
       await click('Pair with QR');
       nativePairingPixels=await fixturePixels(await legacyImage.blob());
-      await click('Choose private QR PNG (native picker)');
+      await click('Import QR image');
       const legacyRaw=(await (await fetch('/pair-smoke.txt')).text()).trim();
       const review=await waitFor(()=>document.querySelector('input[placeholder^=\"deviceshare:\"]')?.value===legacyRaw&&document.querySelector('.pair-review:not([hidden])'),'legacy QR routes to explicit review');
       if(!review.querySelector('button.primary')?.disabled||actions.length!==3)throw Error('legacy QR bypassed explicit trust');
@@ -761,7 +761,7 @@ addEventListener('load', async () => {
     };
     const keyEvent = (target, key, extra = {}) => target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, ...extra }));
     const noOverflow = label => {
-      if (document.documentElement.scrollWidth > innerWidth + 1) throw Error('horizontal overflow: ' + label);
+      if (Math.max(document.documentElement.scrollWidth,document.body.scrollWidth) > document.documentElement.clientWidth + 1) throw Error('horizontal overflow: ' + label+' client='+document.documentElement.clientWidth+' scroll='+document.documentElement.scrollWidth+' body='+document.body.scrollWidth);
     };
 
     // Startup handoff already proved --quick-share opened the palette. Reopen

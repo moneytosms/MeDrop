@@ -79,11 +79,12 @@ async function run() {
           };
           const click=async selector=>{await evaluate(`(()=>{const el=document.querySelector(${JSON.stringify(selector)});if(!el)throw Error('missing control: '+${JSON.stringify(selector)});el.focus();el.click()})()`);await sleep(150);};
           const grab=async(name,selector)=>{
-            const valid=await evaluate(`!!document.querySelector(${JSON.stringify(selector)})?.getClientRects().length && document.documentElement.scrollWidth<=innerWidth+1`);
-            if(!valid)throw Error('visual screen hidden or overflowing: '+name);
+            const layout=await evaluate(`({visible:!!document.querySelector(${JSON.stringify(selector)})?.getClientRects().length,client:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth,body:document.body.scrollWidth,inner:innerWidth})`);
+            console.log(name+' viewport '+JSON.stringify(layout));
+            if(!layout.visible||Math.max(layout.scroll,layout.body)>layout.client+1)throw Error('visual screen hidden or overflowing: '+name+' '+JSON.stringify(layout));
             const metrics=await rpc('Page.getLayoutMetrics',{});
             const bounds=metrics.cssContentSize;
-            const shot=await rpc('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:{x:0,y:0,width:Math.min(bounds.width,await evaluate('innerWidth')),height:Math.max(bounds.height,await evaluate('innerHeight')),scale:1}});
+            const shot=await rpc('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:{x:0,y:0,width:await evaluate('innerWidth'),height:Math.max(bounds.height,await evaluate('innerHeight')),scale:1}});
             await writeFile(path.join(dir,name+'.png'),Buffer.from(shot.data,'base64'));console.log('Captured '+name);
           };
           // The regression fixture used deliberately terse and adversarial
@@ -123,6 +124,7 @@ async function run() {
           await click('nav a[href="#devices"]');await grab('07-devices-dark','.devices');
           await viewport(1200,800);await grab('07b-devices-wide-dark','.devices');
           await viewport(390,844);await grab('08-narrow-dark','.devices');
+          await viewport(375,844);await grab('08b-375px-narrow-dark','.devices');
           await click('.candidate-list li button');await grab('09-narrow-pair','dialog[open]');
           await click('dialog button[aria-label="Close pairing"]');
           console.log('Desktop screenshot and trusted keyboard checks passed.');

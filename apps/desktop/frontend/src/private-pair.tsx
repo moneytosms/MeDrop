@@ -117,14 +117,14 @@ export function PrivatePair({getAPI,disabled,localPin,onReview,onLegacyCard,init
  return <section className="permission-panel primary-pair" aria-label="Private pairing">
   {!offer&&!peer&&<>
    <div className="pair-choice">
-    <h3>Show my QR</h3><p>Opens a temporary private pairing listener. Trust still requires both devices to confirm.</p>
+    <h3>Let another device scan</h3><p>Temporarily accepts pairing requests on this private network. Verify both devices before trusting.</p>
     <button className="primary" type="button" disabled={disabled||busy||cameraOpen} onClick={()=>void start()}>Show my QR</button>
    </div>
    <div className="pair-choice">
     <h3>Scan the other device</h3>
     <div className="actions">
-     <button type="button" disabled={!cameraOpen&&(disabled||busy)} onClick={()=>{onCameraChange(!cameraOpen);setNotice('');}}>{cameraOpen?'Close private camera':'Scan private QR with camera'}</button>
-     <button type="button" disabled={disabled||busy||cameraOpen} onClick={()=>void importPNG()}>Choose private QR PNG (native picker)</button>
+     <button type="button" disabled={!cameraOpen&&(disabled||busy)} onClick={()=>{onCameraChange(!cameraOpen);setNotice('');}}>{cameraOpen?'Close camera':'Scan QR'}</button>
+     <button type="button" disabled={disabled||busy||cameraOpen} onClick={()=>void importPNG()}>Import QR image</button>
     </div>
     {cameraOpen&&!disabled&&(nativeCamera?<NativePairCamera getAPI={getAPI} onCard={scanned}/>:<PairCamera onCard={scanned}/>)}
     <button className="text-button" type="button" aria-expanded={more} onClick={()=>setMore(v=>!v)}>Paste card or more QR options</button>
@@ -133,10 +133,10 @@ export function PrivatePair({getAPI,disabled,localPin,onReview,onLegacyCard,init
      <label>Load private QR PNG<input type="file" accept="image/png" disabled={busy||disabled||cameraOpen} onChange={e=>{
       const file=e.currentTarget.files?.[0];e.currentTarget.value='';if(file)void importPNG(file);
      }}/></label>
-     {nativeAvailable&&!cameraOpen&&<button type="button" disabled={disabled||busy} onClick={()=>{onCameraChange(true,true);setNotice('');}}>Scan private QR with native camera</button>}
+     {nativeAvailable&&!cameraOpen&&<button type="button" disabled={disabled||busy} onClick={()=>{onCameraChange(true,true);setNotice('');}}>Use native camera</button>}
     </div>
     {draft&&<div className="saved-state"><strong>{draft.searchParams.get('name')}</strong><small>{draft.searchParams.get('addr')} · Unverified</small></div>}
-    <button type="button" disabled={disabled||busy||cameraOpen||!card.trim()} onClick={()=>void connect()}>Connect using private card</button>
+    <button type="button" className="primary" hidden={!card.trim()} disabled={disabled||busy||cameraOpen||!card.trim()} onClick={()=>void connect()}>Connect</button>
    </div>
   </>}
   {offer?.code&&<><p>Expires at <time dateTime={offer.expires_at}>{new Date(offer.expires_at).toLocaleTimeString()}</time></p><code>{offer.code}</code>
@@ -146,7 +146,7 @@ export function PrivatePair({getAPI,disabled,localPin,onReview,onLegacyCard,init
   {peer&&<><h3>Verify both devices</h3><p>Compare both full fingerprints on a separate trusted channel, then save on each device.</p>
    <p>This device: <code style={{overflowWrap:'anywhere'}}>{localPin||'Unavailable'}</code></p>
    <p>{peer.name}: <code style={{overflowWrap:'anywhere'}}>{peer.fingerprint}</code></p>
-   <button type="button" disabled={disabled||!/^([0-9a-f]{64})$/i.test(localPin)} onClick={()=>{if(offer&&Date.now()>=Date.parse(offer.expires_at)){clear('Private offer expired.');return;}onReview(peer);clear('Continue in the manual trust form below.');}}>Review in manual trust form</button></>}
+   <button type="button" disabled={disabled||!/^([0-9a-f]{64})$/i.test(localPin)} onClick={()=>{if(offer&&Date.now()>=Date.parse(offer.expires_at)){clear('Private offer expired.');return;}onReview(peer);clear('Continue in the manual trust form below.');}}>Continue to trust review</button></>}
   {(offer||peer||busy||cameraOpen)&&<button type="button" onClick={()=>clear('Private pairing closed.',true)}>Cancel private pairing</button>}
   {notice&&<p role="status">{notice}</p>}
  </section>;

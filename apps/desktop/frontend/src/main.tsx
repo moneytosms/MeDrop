@@ -45,7 +45,7 @@ function PairingDialog({onClose,children}:{onClose:()=>void,children:React.React
  },[]);
  return <dialog className="pair-dialog" ref={ref} aria-labelledby="pair-dialog-title" onCancel={e=>{e.preventDefault();closeRef.current()}} onClick={e=>{if(e.target===e.currentTarget)closeRef.current()}}>
   <div className="dialog-content">
-   <div className="dialog-head"><div><h2 id="pair-dialog-title">Pair a device</h2><p className="muted">Connect another device once to start sharing.</p></div><button aria-label="Close pairing" onClick={onClose}>Close pairing</button></div>
+   <div className="dialog-head"><div><h2 id="pair-dialog-title">Pair a device</h2><p className="muted">Connect another device once to start sharing.</p></div><button className="dialog-close" aria-label="Close pairing" title="Close pairing" onClick={onClose}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
    {children}
   </div>
  </dialog>;
@@ -792,7 +792,7 @@ function App(){
  return <div className="app">
   <header><span className="glyph"><ShareMark/></span><div className="app-title"><h1>MeDrop</h1></div>
    <span className={'status '+(data&&!connectionError?'online':'')}>{connectionError?'Disconnected':data?'Connected':'Connecting'}</span>
-   <button className="header-pair primary" disabled={busy||!canShare} onClick={()=>openPair()}>＋ Pair</button>
+   <button className="header-pair primary" disabled={busy||!canShare} onClick={()=>openPair()}>+ Pair</button>
   </header>
   <div className="app-shell">
    <nav className="app-nav" aria-label="Workspace navigation">{(['devices','share','activity','inbox','settings'] as const).map(item=><a key={item} href={'#'+item} aria-current={screen===item||item==='settings'&&screen==='device-controls'?'page':undefined} onClick={e=>{e.preventDefault();goScreen(item)}}><NavIcon name={item}/><span>{screenNames[item]}</span></a>)}</nav>

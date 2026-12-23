@@ -340,3 +340,17 @@ header h1{font-size:1.15rem;font-weight:720}
 .pair-source>.text-button{text-align:left}
 
 .primary-pair .pair-choice{display:grid;gap:8px;border:1px solid var(--line);border-radius:12px;padding:12px;min-width:0}.primary-pair .pair-choice h3{font-size:1rem}.primary-pair .pair-choice p{margin:0}.primary-pair .pair-choice>.text-button{text-align:left}.primary-pair .pair-choice .actions button{flex:1}.primary-pair .pair-choice>button.primary{justify-self:start}
+
+/* Keep the scrollable viewport's available width distinct from its scrollbar. */
+html,body,#app,.app{width:100%;max-width:100%;min-width:0}
+.app-shell,header,.app-nav,.page{max-width:100%;min-width:0}
+.screen-main{max-width:min(1050px,100%);min-width:0}
+.dialog-close{display:grid;place-items:center;width:36px;height:36px;min-height:36px;padding:0;border:1px solid var(--border);border-radius:9px}
+.devices .peer-list{grid-template-columns:repeat(auto-fit,minmax(min(100%,146px),180px));justify-content:center}
+@media(max-width:500px){
+ header{flex-wrap:nowrap}
+ header .app-title{flex:1;min-width:0}
+ header .status{flex:none;margin-left:0}
+ .header-pair{flex:none;min-width:0;padding:6px 9px}
+ .devices .peer-list{grid-template-columns:repeat(auto-fit,minmax(min(100%,115px),1fr))}
+}
