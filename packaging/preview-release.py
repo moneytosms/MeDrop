@@ -11,7 +11,7 @@ import stat
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-TAG = "v0.1.0-preview.4"
+TAG = "v0.1.0-preview.5"
 VERSION = TAG[1:]
 APK = f"MeDrop-{VERSION}-debug.apk"
 ANDROID_PROV = "android-preview-provenance.json"
@@ -169,10 +169,10 @@ def verify(directory, commit, tree):
                 and record["archive"] == name and record["sha256"] == data["assets"][name]["sha256"], "archive provenance mismatch")
     apk = data["android"]
     require(apk == json.loads((directory / ANDROID_PROV).read_text()) and apk["source_commit"] == commit and apk["tag"] == TAG
-            and apk["apk"] == APK and apk["version_code"] == 4 and apk["version_name"] == VERSION
+            and apk["apk"] == APK and apk["version_code"] == 5 and apk["version_name"] == VERSION
             and apk["native_launch"] == android.NATIVE_REQUIRED
             and apk["apk_sha256"] == data["assets"][APK]["sha256"], "Android provenance mismatch")
-    android.validate_paired_evidence(apk.get("paired_transfer"), apk["apk_sha256"])
+    android.validate_paired_evidence(apk.get("paired_transfer"), apk["apk_sha256"], TAG)
     print(f"Verified {len(ASSETS)} exact preview assets at {commit}")
 
 
@@ -181,14 +181,21 @@ def notes(directory, commit, tree, repo, run, output):
     require(repo.lower() == "moneytosms/medrop" and re.fullmatch("[0-9]+", run), "invalid release source")
     record = json.loads((directory / PROVENANCE).read_text())
     native = record["android"]["native_launch"]
-    output.write_text(f"""# MeDrop 0.1.0-preview.4 — multi-platform test build
+    output.write_text(f"""# MeDrop 0.1.0-preview.5 — multi-platform test build
 
 A portable testing prerelease, not a production-signed stable V1.
 
+## What changed
+
+- Android and desktop now open on a device-first workspace. Pairing, Send, Transfers, Inbox and Settings have distinct flows instead of one crowded screen. The private QR flow is an explicit choice; manual address or existing card pairing remains available.
+- Choose an assigned private Wi-Fi or VPN address to start receiving, rather than editing a bind address in an everyday send flow. Desktop can show unpaired Tailscale address hints from the local Tailscale CLI. A hint does not prove reachability or that MeDrop is installed, and never grants trust. Android cannot read the separate VPN app's peer inventory; use its private QR, IP or MagicDNS fallback. Both devices must still verify fingerprints.
+
+## Build and qualification
+
 - Source: `{commit}`; exact CI: https://github.com/{repo}/actions/runs/{run}
-- Android universal debug APK: Android 8.0+, code 4, version {VERSION}. CI debug certificates may differ from earlier previews, so an in-place upgrade cannot be promised. A reinstall deletes private app data; use disposable data and preserve important files outside the app.
+- Android universal debug APK: Android 8.0+, code 5, version {VERSION}. CI debug certificates may differ from earlier previews, so an in-place upgrade cannot be promised. A reinstall deletes private app data; use disposable data and preserve important files outside the app.
 - Android native launch: {native}
-- Corrects prior Android receive-time seccomp chmod and hard-link publication failures using descriptor-based metadata and API-gated atomic no-replace publication. APK minimum SDK is 26 (Android 8.0); new native receiving is disabled on Android 8–10 and requires Android 11+ with the supported public no-replace primitive. Native send on older versions is not emulator-qualified here. Android explicit overwrite/replace is unavailable; no destination is silently replaced. The paired native test verifies text in both directions, explicit Copy/Paste without submitting, mutual fingerprint trust and loopback binding, incoming 4,099-byte binary receipt, exact persisted queue/inbox counts with no extra jobs, and stable process on the exact API35 hosted x86_64 emulator. SAF export and outbound picker are not covered. Physical phones and independent LAN/VPN remain unverified.
+- Retains the Android receive-time fixes for seccomp chmod and hard-link publication failures using descriptor-based metadata and API-gated atomic no-replace publication. APK minimum SDK is 26 (Android 8.0); new native receiving is disabled on Android 8–10 and requires Android 11+ with the supported public no-replace primitive. Native send on older versions is not emulator-qualified here. Android explicit overwrite/replace is unavailable; no destination is silently replaced. The paired native test verifies text in both directions, explicit Copy/Paste without submitting, mutual fingerprint trust and loopback binding, incoming 4,099-byte binary receipt, exact persisted queue/inbox counts with no extra jobs, and stable process on the exact API35 hosted x86_64 emulator. The same exact APK gate also verifies SAF Save As to a new target, picker cancellation without submission, file selection without submission, and a byte-exact 2,050-byte outbound binary transfer after explicit Send. The native driver also verifies a user-selected private listener, a temporary private QR claim listener closed on Back without losing the transfer listener, Stop closure, no unauthorized trust/jobs/inbox, and restoration of loopback without changing the device fingerprint. Physical phones and independent LAN/VPN remain unverified.
 - Desktop ZIPs: Linux x64/ARM64, macOS Intel/Apple Silicon, Windows x64. Each includes its matching four CLI/daemon binaries in `bin/`; start the daemon explicitly. No automatic network exposure, service installation, production signature or notarization is included. Linux needs GTK3/WebKitGTK 4.1 and Windows needs WebView2.
 - CLI archives: Linux, macOS and Windows x64/ARM64. Windows ARM64 is cross-compiled and architecture-checked, not native-smoked. All other CLI targets, plus desktop companion CLI, execute the version smoke on their native runner. Both Linux desktop companion packages also run the real two-daemon loopback transfer/sync smoke and check GUI runtime linkage, not GUI launch.
 - Curl-based CLI installer: read the [installation guide](https://github.com/{repo}/tree/{commit}) and verify `SHA256SUMS`. The installer does not start a daemon or configure autostart.
