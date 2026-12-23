@@ -1,4 +1,4 @@
-name: Disposable combined exact APK paired retry
+name: Disposable combined exact Android optional file picker and export
 on:
   push:
     branches: [friday/temporary-preview3-paired]
@@ -8,8 +8,12 @@ permissions:
   contents: read
   actions: read
 jobs:
-  paired-retry:
+  file-interaction:
     if: github.repository == 'moneytosms/MeDrop' && github.ref == 'refs/heads/friday/temporary-preview3-paired'
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [saf, outbound-file]
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
@@ -51,7 +55,7 @@ jobs:
           test "$(cat SOURCE)" = "$CANDIDATE_SOURCE"
           test "$(cat SOURCE_TREE)" = "$CANDIDATE_TREE"
           printf '%s  candidate.apk\n' "$EXPECTED_SHA" | sha256sum --check --strict
-      - name: Install exact improved harness and overlay-aware paired fixtures
+      - name: Install exact improved harness and optional synthetic paired fixtures
         shell: bash
         run: |
           set -euo pipefail
@@ -1102,17 +1106,20 @@ jobs:
               unittest.main()
           TEST
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -v -s mobile/android -p test_smoke_native_paired.py
-      - name: Mandatory retained exact combined APK paired proof
+      - name: Actual optional Android file interaction with exact retained APK
         timeout-minutes: 30
         shell: bash
+        env:
+          MODE: ${{ matrix.mode }}
         run: |
           set -euo pipefail
+          case "$MODE" in saf) flag=--saf ;; outbound-file) flag=--outbound-file ;; *) exit 2 ;; esac
           apk="$RUNNER_TEMP/paired-candidate/candidate.apk"
-          bash mobile/android/ci-native-paired.sh "$apk" "$EXPECTED_SHA" "$RUNNER_TEMP/paired-candidate/paired-retry-evidence.json"
-          cat "$RUNNER_TEMP/paired-candidate/paired-retry-evidence.json"
+          bash mobile/android/ci-native-paired.sh "$apk" "$EXPECTED_SHA" "$RUNNER_TEMP/paired-candidate/optional-$MODE.json" --paired-only "$flag"
+          cat "$RUNNER_TEMP/paired-candidate/optional-$MODE.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: combined-paired-retry-evidence
-          path: ${{ runner.temp }}/paired-candidate/paired-retry-evidence.json
+          name: optional-combined-paired-evidence-${{ matrix.mode }}
+          path: ${{ runner.temp }}/paired-candidate/optional-${{ matrix.mode }}.json
           retention-days: 7
           if-no-files-found: error
