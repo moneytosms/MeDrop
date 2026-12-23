@@ -13,31 +13,43 @@ import (
 )
 
 const shareCSS = `
-:root{color-scheme:light dark;font:16px/1.5 system-ui,sans-serif;--ink:#152846;--sub:#405775;--bg:#edf5ff;--card:#fff;--blue:#125ad3;--line:#c9dcf5}
+:root{color-scheme:light dark;font:16px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;--ink:#192332;--sub:#546277;--bg:#f1f3f6;--card:#fff;--blue:#205bc5;--action:#205bc5;--line:#dce2ea;--soft:#f6f8fb;--ring:#e9f1ff;--shadow:0 16px 52px #182c4010}
 *{box-sizing:border-box}
-body{margin:0;min-height:100svh;display:grid;place-items:center;padding:1rem;background:var(--bg);color:var(--ink)}
-main{width:min(100%,32rem);padding:clamp(1.25rem,5vw,2.5rem);background:var(--card);border:1px solid var(--line);border-radius:1.5rem}
-.badge{display:grid;place-items:center;width:5rem;height:5rem;margin-bottom:1.5rem;border:1px solid var(--line);border-radius:50%;color:var(--blue)}
+body{margin:0;min-height:100svh;display:grid;place-items:center;padding:clamp(.75rem,3vw,2rem);background:var(--bg);color:var(--ink)}
+main{width:min(100%,32rem);min-width:0;padding:clamp(1.25rem,5vw,2.4rem);background:var(--card);border:1px solid var(--line);border-radius:1.5rem;box-shadow:var(--shadow)}
+.masthead{display:flex;justify-content:space-between;align-items:center;gap:.75rem;border-bottom:1px solid var(--line);padding-bottom:1rem;margin-bottom:1.75rem;flex-wrap:wrap}
+.brand{font-size:.875rem;font-weight:680;letter-spacing:-.02em;color:var(--ink)}
+.capability{font-size:.75rem;font-weight:550;background:var(--soft);color:var(--sub);border:1px solid var(--line);border-radius:2rem;padding:.3rem .65rem}
+.badge{display:grid;place-items:center;width:5rem;height:5rem;margin:0 auto 1rem;border:1px solid var(--line);background:var(--ring);border-radius:50%;color:var(--blue)}
 .badge svg{width:3.5rem;height:3.5rem}
-.brand{font-size:.75rem;font-weight:750;letter-spacing:.12em;text-transform:uppercase;color:var(--sub)}
-h1{font-size:clamp(1.7rem,6vw,2.35rem);line-height:1.12;margin:.35rem 0 .65rem}
-p{color:var(--sub);margin:.4rem 0 1.25rem}
-label{display:block;font-weight:650;margin-bottom:.45rem}
-input{width:100%;font:inherit;padding:.7rem;border:1px solid var(--line);border-radius:.7rem;color:inherit;background:var(--bg)}
-input::file-selector-button{font:inherit;padding:.25rem .6rem;margin-right:.6rem;cursor:pointer}
+h1{font-size:clamp(1.65rem,6vw,2.25rem);font-weight:670;letter-spacing:-.045em;line-height:1.12;margin:.35rem 0 .65rem;text-align:center;overflow-wrap:anywhere}
+p{color:var(--sub);margin:.4rem 0 1.25rem;overflow-wrap:anywhere}
+h1+p{text-align:center;margin-bottom:1.65rem}
+label{display:block;font-size:.875rem;font-weight:650;margin-bottom:.55rem}
+input{width:100%;min-width:0;font:inherit;padding:.8rem;border:1px dashed var(--line);border-radius:.9rem;color:inherit;background:var(--soft);min-height:3.75rem}
+input::file-selector-button{font:inherit;font-weight:600;padding:.35rem .65rem;margin-right:.55rem;cursor:pointer;border:1px solid var(--line);color:var(--ink);background:var(--card);border-radius:.5rem}
 .action:disabled{cursor:default;opacity:.75}
-.action{display:block;width:100%;margin-top:1rem;min-height:3rem;padding:.75rem 1rem;border:0;border-radius:.75rem;text-align:center;text-decoration:none;color:white;background:#125ad3;font:inherit;font-weight:700;cursor:pointer}
+.action{display:block;width:100%;margin-top:.9rem;min-height:3rem;padding:.75rem 1rem;border:1px solid transparent;border-radius:.75rem;text-align:center;text-decoration:none;color:white;background:var(--action);font:inherit;font-weight:650;cursor:pointer;overflow-wrap:anywhere}
+.action:not(:disabled):hover{filter:brightness(.94)}
 :focus-visible{outline:3px solid var(--blue);outline-offset:3px}
-.file{overflow-wrap:anywhere;border:1px solid var(--line);border-radius:.75rem;padding:.85rem}
-.note{margin:1rem 0 0;font-size:.875rem}
+.file{overflow-wrap:anywhere;border:1px solid var(--line);border-radius:.85rem;padding:1rem;background:var(--soft);min-width:0}
+.file-summary{display:flex;align-items:center;gap:.85rem}
+.file-summary svg{width:2.25rem;height:2.25rem;flex:none;color:var(--blue)}
+.file-summary div{min-width:0}
+.file-summary strong{display:block;font-size:.95rem;font-weight:650;unicode-bidi:plaintext}
+.file-summary small{color:var(--sub);font-size:.8rem}
+.note{margin:1rem 0 0;font-size:.8125rem}
+.note:empty{display:none}
+.expiry{border-top:1px solid var(--line);padding-top:1rem;margin-top:1.5rem}
 .shared{margin-top:1.25rem;min-width:0}
-.shared h2{font-size:1rem;margin:0 0 .45rem}
+.shared h2{font-size:.875rem;margin:0 0 .45rem;font-weight:650}
 .shared pre{white-space:pre-wrap;max-height:18rem;overflow:auto;margin:0;font:inherit;unicode-bidi:plaintext}
 .shared .url{display:block;overflow-wrap:anywhere;word-break:break-word;unicode-bidi:isolate}
 .shared time{white-space:nowrap}
 .copy[hidden]{display:none}
-.copy{background:var(--bg);color:var(--ink);border:1px solid var(--line)}
-@media(prefers-color-scheme:dark){:root{--ink:#e6efff;--sub:#b4c7e6;--bg:#101a2a;--card:#18263b;--blue:#89b9ff;--line:#3b5276}}
+.copy{background:var(--soft);color:var(--ink);border:1px solid var(--line)}
+@media(prefers-color-scheme:dark){:root{--ink:#ecf0f7;--sub:#b4c0d1;--bg:#131820;--card:#1e2631;--blue:#9ac2ff;--action:#205bc5;--line:#3c4859;--soft:#252f3d;--ring:#273a57;--shadow:0 16px 52px #0003}}
+@media(max-width:24rem){.masthead{margin-bottom:1.25rem}.badge{width:4rem;height:4rem}.badge svg{width:2.75rem;height:2.75rem}}
 `
 
 const copyShareJS = `
@@ -87,8 +99,8 @@ var sharePage = template.Must(template.New("share").Parse(`<!doctype html>
 <title>{{if .Upload}}Send a file{{else if .Content}}Receive shared content{{else}}Receive a file{{end}} · Device Share</title>
 <style>` + shareCSS + `</style>
 <main>
+ <header class="masthead"><span class="brand">Device Share</span><span class="capability">Temporary link</span></header>
  <div class="badge" aria-hidden="true"><svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2"><circle cx="32" cy="32" r="28" opacity=".25"/><circle cx="32" cy="32" r="20" opacity=".5"/><circle cx="32" cy="32" r="11"/><circle cx="32" cy="32" r="3" fill="currentColor" stroke="none"/></svg></div>
- <div class="brand">Device Share</div>
  {{if eq .UploadState "received"}}
  <h1>File received</h1><p>The receiving device saved the file. This link cannot accept another one.</p>
  {{else if eq .UploadState "expired"}}
@@ -130,7 +142,7 @@ var sharePage = template.Must(template.New("share").Parse(`<!doctype html>
  <script>` + copyShareJS + `</script>
  {{end}}
  {{if .Name}}<section class="shared" aria-labelledby="file-title">
-  <h2 id="file-title">File</h2><div class="file"><strong>{{.Name}}</strong><br>{{.Size}} bytes</div>
+  <h2 id="file-title">File</h2><div class="file file-summary"><svg aria-hidden="true" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h10l6 6v19H7V5a2 2 0 0 1 2-2Z"/><path d="M19 3v7h6M11 16h10M11 21h7"/></svg><div><strong>{{.Name}}</strong><small>{{.Size}} bytes</small></div></div>
   {{if and .Limited (not .Remaining)}}
   <p class="note">No file download attempts remain. Ask the sender for a new link.</p>
   {{else}}
@@ -138,18 +150,18 @@ var sharePage = template.Must(template.New("share").Parse(`<!doctype html>
   {{if .Limited}}<p class="note">Download attempts left: {{.Remaining}}. An interrupted download still counts.</p>{{end}}
   {{end}}
  </section>{{end}}
- <p class="note">Expires at <time datetime="{{.Content.Expires.UTC.Format "2006-01-02T15:04:05Z"}}">{{.Content.Expires.UTC.Format "15:04:05"}} UTC</time>, or sooner if the sender stops sharing.</p>
+ <p class="note expiry">Expires at <time datetime="{{.Content.Expires.UTC.Format "2006-01-02T15:04:05Z"}}">{{.Content.Expires.UTC.Format "15:04:05"}} UTC</time>, or sooner if the sender stops sharing.</p>
  {{else if .Exhausted}}
  <h1>Download unavailable</h1><p>This link has no download attempts left. Ask the sender for a new link.</p>
  {{else}}
  <h1>Receive a file</h1><p>A device has shared this file with you.</p>
- <div class="file"><strong>{{.Name}}</strong><br>{{.Size}} bytes</div>
+ <div class="file file-summary"><svg aria-hidden="true" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h10l6 6v19H7V5a2 2 0 0 1 2-2Z"/><path d="M19 3v7h6M11 16h10M11 21h7"/></svg><div><strong>{{.Name}}</strong><small>{{.Size}} bytes</small></div></div>
  <a class="action" href="?download=1">Download file</a>
  {{if .Remaining}}<p class="note">Download attempts left: {{.Remaining}}. Starting a download uses one attempt, even if it is interrupted.</p>{{end}}
  <p class="note">Only open files you trust.</p>
  {{end}}
  {{if and (not .Content) (not .Expires.IsZero)}}
- <p class="note">Expires at <time datetime="{{.Expires.UTC.Format "2006-01-02T15:04:05Z"}}">{{.Expires.UTC.Format "15:04:05"}} UTC</time>, or sooner if the sender stops sharing.</p>
+ <p class="note expiry">Expires at <time datetime="{{.Expires.UTC.Format "2006-01-02T15:04:05Z"}}">{{.Expires.UTC.Format "15:04:05"}} UTC</time>, or sooner if the sender stops sharing.</p>
  {{end}}
 </main></html>`))
 
