@@ -6,7 +6,7 @@ if [[ $# != 5 ]]; then
   exit 2
 fi
 tag=$1 source=$2 apk=$3 native_status=$4 out=$5
-case "$tag" in v0.1.0-preview.1) version_code=1 ;; v0.1.0-preview.2) version_code=2 ;; *) exit 1 ;; esac
+case "$tag" in v0.1.0-preview.1) version_code=1 ;; v0.1.0-preview.2) version_code=2 ;; v0.1.0-preview.3) version_code=3 ;; *) exit 1 ;; esac
 [[ "$source" =~ ^[0-9a-f]{40}$ ]]
 [[ "$(git rev-parse HEAD)" == "$source" ]]
 [[ -f "$apk" && ! -L "$apk" && -f "$native_status" && ! -L "$native_status" ]]

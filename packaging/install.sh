@@ -5,7 +5,7 @@ set -eu
 export LC_ALL=C
 umask 077
 
-VERSION=0.1.0-preview.2
+VERSION=0.1.0-preview.3
 TAG=v$VERSION
 BASE_URL=https://github.com/moneytosms/MeDrop/releases/download/$TAG
 commands="share shared share-lan share-pair"
@@ -14,7 +14,7 @@ die() { printf 'MeDrop: %s\n' "$*" >&2; exit 1; }
 
 usage() {
     cat <<'USAGE'
-MeDrop 0.1.0-preview.2 CLI installer (unsigned testing preview)
+MeDrop 0.1.0-preview.3 CLI installer (unsigned testing preview)
 Usage: sh install.sh [--bin-dir ABSOLUTE_DIRECTORY]
 Installs share, shared, share-lan and share-pair on Linux/macOS amd64/arm64.
 Default: ~/.local/bin; use a separate --bin-dir if any destination conflicts.

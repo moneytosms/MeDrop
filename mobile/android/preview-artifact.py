@@ -11,15 +11,18 @@ APK = "MeDrop-0.1.0-preview.1-debug.apk"
 PROVENANCE = "android-preview-provenance.json"
 REPORT = "android-preview-verification.txt"
 SUMS = "SHA256SUMS"
-VERSIONS = {TAG: (APK, 1), "v0.1.0-preview.2": ("MeDrop-0.1.0-preview.2-debug.apk", 2)}
+VERSIONS = {TAG: (APK, 1), "v0.1.0-preview.2": ("MeDrop-0.1.0-preview.2-debug.apk", 2),
+            "v0.1.0-preview.3": ("MeDrop-0.1.0-preview.3-debug.apk", 3)}
 PAYLOADS = (APK, PROVENANCE, REPORT)
 
 def payloads(tag):
     return (VERSIONS[tag][0], PROVENANCE, REPORT)
+NATIVE_REQUIRED = 'Passed: API 35 x86_64 fresh hosted emulator launch, stable process, default loopback engine start/stop/restart, no trusted devices, navigation and disabled empty send/blank trust smoke (not paired transfer or real-device testing).'
 NATIVE_STATUS = (
     "Passed: API 35 fresh hosted emulator launch, navigation, disabled empty send and blank pairing trust smoke (not paired transfer or real-device testing).",
     "Not run: hosted KVM unavailable; native launch and physical Android tests remain pending.",
     "Not run: hosted emulator launch smoke disabled; physical Android tests remain pending.",
+    NATIVE_REQUIRED,
 )
 
 
@@ -53,6 +56,8 @@ def stage(root, tag, sha, cert, native_file):
     require(set(p.name for p in root.iterdir()) == {apk, REPORT}, "Unexpected staging file")
     native = native_file.read_text(encoding="utf-8").strip()
     require(native in NATIVE_STATUS, "Unexpected native test result")
+    if tag == "v0.1.0-preview.3":
+        require(native == NATIVE_REQUIRED, "Preview.3 requires successful actual native runtime qualification")
     data = {
         "schema": 1,
         "source_commit": sha,
@@ -102,6 +107,8 @@ def verify(root, tag, sha):
         require(data.get(key) == value, f"Unexpected provenance field: {key}")
     require(re.fullmatch(r"[0-9a-f]{64}", data.get("certificate_sha256", "")), "Invalid signing certificate digest")
     require(data.get("native_launch") in NATIVE_STATUS, "Unexpected native test result")
+    if tag == "v0.1.0-preview.3":
+        require(data["native_launch"] == NATIVE_REQUIRED, "Preview.3 requires successful actual native runtime qualification")
     require(set(data) == set(expected) | {"certificate_sha256", "native_launch"}, "Unexpected provenance keys")
     require((root / SUMS).read_text(encoding="utf-8") == expected_checksum_text(root, tag), "Checksum inventory mismatch")
     print(f"Verified preview asset inventory for {sha}: {data['apk_sha256']}")

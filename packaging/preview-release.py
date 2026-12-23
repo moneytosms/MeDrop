@@ -11,7 +11,7 @@ import stat
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-TAG = "v0.1.0-preview.2"
+TAG = "v0.1.0-preview.3"
 VERSION = TAG[1:]
 APK = f"MeDrop-{VERSION}-debug.apk"
 ANDROID_PROV = "android-preview-provenance.json"
@@ -169,7 +169,8 @@ def verify(directory, commit, tree):
                 and record["archive"] == name and record["sha256"] == data["assets"][name]["sha256"], "archive provenance mismatch")
     apk = data["android"]
     require(apk == json.loads((directory / ANDROID_PROV).read_text()) and apk["source_commit"] == commit and apk["tag"] == TAG
-            and apk["apk"] == APK and apk["version_code"] == 2 and apk["version_name"] == VERSION
+            and apk["apk"] == APK and apk["version_code"] == 3 and apk["version_name"] == VERSION
+            and apk["native_launch"] == android.NATIVE_REQUIRED
             and apk["apk_sha256"] == data["assets"][APK]["sha256"], "Android provenance mismatch")
     print(f"Verified {len(ASSETS)} exact preview assets at {commit}")
 
@@ -179,13 +180,14 @@ def notes(directory, commit, tree, repo, run, output):
     require(repo.lower() == "moneytosms/medrop" and re.fullmatch("[0-9]+", run), "invalid release source")
     record = json.loads((directory / PROVENANCE).read_text())
     native = record["android"]["native_launch"]
-    output.write_text(f"""# MeDrop 0.1.0-preview.2 — multi-platform test build
+    output.write_text(f"""# MeDrop 0.1.0-preview.3 — multi-platform test build
 
 A portable testing prerelease, not a production-signed stable V1.
 
 - Source: `{commit}`; exact CI: https://github.com/{repo}/actions/runs/{run}
-- Android universal debug APK: Android 8.0+, code 2, version {VERSION}. CI debug certificates may differ from preview.1, so an in-place upgrade cannot be promised. A reinstall deletes private app data; use disposable data and preserve important files outside the app.
+- Android universal debug APK: Android 8.0+, code 3, version {VERSION}. CI debug certificates may differ from earlier previews, so an in-place upgrade cannot be promised. A reinstall deletes private app data; use disposable data and preserve important files outside the app.
 - Android native launch: {native}
+- Corrects the earlier Compose startup ART VerifyError; native smoke proves launch and default loopback start/stop/restart with persistent identity on the fresh hosted Android emulator, not physical device acceptance.
 - Desktop ZIPs: Linux x64/ARM64, macOS Intel/Apple Silicon, Windows x64. Each includes its matching four CLI/daemon binaries in `bin/`; start the daemon explicitly. No automatic network exposure, service installation, production signature or notarization is included. Linux needs GTK3/WebKitGTK 4.1 and Windows needs WebView2.
 - CLI archives: Linux, macOS and Windows x64/ARM64. Windows ARM64 is cross-compiled and architecture-checked, not native-smoked. All other CLI targets, plus desktop companion CLI, execute the version smoke on their native runner. Both Linux desktop companion packages also run the real two-daemon loopback transfer/sync smoke and check GUI runtime linkage, not GUI launch.
 - Curl-based CLI installer: read the [installation guide](https://github.com/{repo}/tree/{commit}) and verify `SHA256SUMS`. The installer does not start a daemon or configure autostart.

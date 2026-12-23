@@ -1,13 +1,7 @@
 name: Android preview release
 on:
-  pull_request:
-    paths:
-      - '.github/workflows/android-preview-release.yml'
-      - '.github/workflows/android-check.yml'
-      - 'mobile/android/stage-preview.sh'
-      - 'mobile/android/preview-artifact.py'
-      - 'mobile/android/test_preview_artifact.py'
-      - 'mobile/android/app/build.gradle.kts'
+  # Historical preview.1 remains reproducible from its immutable tag. The
+  # current multi-platform preview runs the mandatory native runtime gate.
   push:
     branches: [main]
     # A single purpose-built request, not arbitrary main pushes or tag patterns.

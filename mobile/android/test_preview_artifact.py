@@ -55,6 +55,25 @@ class PreviewInventoryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             preview.verify(self.out, preview.TAG, SHA)
 
+    def test_preview3_requires_native_engine_qualification(self):
+        tag = "v0.1.0-preview.3"
+        new, code = preview.VERSIONS[tag]
+        (self.out / preview.APK).rename(self.out / new)
+        for native in preview.NATIVE_STATUS[:-1]:
+            self.native.write_text(native)
+            with self.assertRaisesRegex(ValueError, "requires successful actual native"):
+                preview.stage(self.out, tag, SHA, "b" * 64, self.native)
+        self.native.write_text(preview.NATIVE_REQUIRED)
+        preview.stage(self.out, tag, SHA, "b" * 64, self.native)
+        preview.verify(self.out, tag, SHA)
+        data = json.loads((self.out / preview.PROVENANCE).read_text())
+        self.assertEqual((data["version_code"], data["version_name"]), (3, "0.1.0-preview.3"))
+        data["native_launch"] = preview.NATIVE_STATUS[1]
+        (self.out / preview.PROVENANCE).write_text(json.dumps(data))
+        (self.out / preview.SUMS).write_text(preview.expected_checksum_text(self.out, tag))
+        with self.assertRaisesRegex(ValueError, "requires successful actual native"):
+            preview.verify(self.out, tag, SHA)
+
     def test_native_status_not_fabricated(self):
         self.native.write_text("Unqualified real phone pass")
         with self.assertRaises(ValueError):

@@ -12,6 +12,7 @@ for cmd in apksigner zipalign aapt; do
   [[ -x "$tools/$cmd" ]] || { echo "Missing $tools/$cmd" >&2; exit 2; }
 done
 command -v readelf >/dev/null
+command -v go >/dev/null # require actual JNI Go build metadata, not just ELF headers
 "$tools/apksigner" verify --verbose "$apk"
 "$tools/zipalign" -c -P 16 4 "$apk"
 unzip -tq "$apk"
@@ -34,10 +35,26 @@ for resource in mipmap/ic_medrop_launcher drawable/ic_medrop_mark \
   grep -Fq "dev.deviceshare.android:$resource" <<<"$resources"
 done
 echo "MeDrop launcher label, icon and native vector resources verified."
+# APK must ship the exact upstream SQLite driver license from source.
+license_member=assets/licenses/go-sqlite3-LICENSE.md
+[[ "$(grep -Fxc "$license_member" <<<"$members")" == 1 ]]
+unzip -p "$apk" "$license_member" | cmp - "$(dirname "$0")/app/src/main/assets/licenses/go-sqlite3-LICENSE.md"
+echo "Embedded Android native SQLite driver license verified."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 for abi in arm64-v8a armeabi-v7a x86 x86_64; do
   unzip -p "$apk" "lib/$abi/libgojni.so" >"$tmp/libgojni.so"
+  case "$abi" in arm64-v8a) goarch=arm64 ;; armeabi-v7a) goarch=arm ;; x86) goarch=386 ;; x86_64) goarch=amd64 ;; esac
+  build_info=$(go version -m "$tmp/libgojni.so")
+  grep -Fxq $'\tbuild\tGOOS=android' <<<"$build_info"
+  grep -Fxq $'\tbuild\tCGO_ENABLED=1' <<<"$build_info"
+  grep -Fxq $'\tbuild\tGOARCH='"$goarch" <<<"$build_info"
+  grep -Fq $'\tdep\tgithub.com/mattn/go-sqlite3\tv1.14.55\t' <<<"$build_info"
+  if grep -Fq $'\tdep\tmodernc.org/' <<<"$build_info"; then
+    echo "$abi: forbidden modernc Linux libc/SQLite dependency linked into Android" >&2
+    exit 1
+  fi
+  echo "$abi: Android native SQLite dependency and build metadata verified."
   readelf -lW "$tmp/libgojni.so" | awk -v abi="$abi" '
     $1=="LOAD" { n++; if ($NF!="0x4000") bad=1 }
     END { if (!n || bad) exit 1; printf "%s: %d ELF LOAD segments aligned to 16 KiB\n", abi, n }

@@ -8,6 +8,15 @@ on:
       - '.github/workflows/android-check.yml'
       - 'packaging/preview-release.py'
       - 'packaging/test-preview-release.py'
+      - 'packaging/install.sh'
+      - 'packaging/test-install.py'
+      - 'packaging/linux/build-release.sh'
+      - 'packaging/build-portable.py'
+      - 'mobile/android/ci-native-launch.sh'
+      - 'mobile/android/smoke-native-launch.py'
+      - 'mobile/android/test_smoke_emulator.py'
+      - 'mobile/android/verify-apk.sh'
+      - 'mobile/android/test_preview_artifact.py'
       - 'packaging/build-rc-cli.py'
       - 'packaging/build-rc-desktop.py'
       - 'mobile/android/stage-preview.sh'
@@ -16,14 +25,14 @@ on:
   push:
     branches: [main]
     # A single purpose-built request, not arbitrary main pushes or tag patterns.
-    paths: ['mobile/releases/v0.1.0-preview.2.request.json']
+    paths: ['mobile/releases/v0.1.0-preview.3.request.json']
   workflow_dispatch:
     inputs:
       preview_tag:
-        description: 'Release tag (only v0.1.0-preview.2 is qualified)'
+        description: 'Release tag (only v0.1.0-preview.3 is qualified)'
         type: string
         required: true
-        default: v0.1.0-preview.2
+        default: v0.1.0-preview.3
       publish:
         description: 'Publish this exact source as a portable multi-platform GitHub prerelease'
         type: boolean
@@ -32,7 +41,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: multi-preview-release-${{ github.event_name == 'pull_request' && github.ref || 'v0.1.0-preview.2' }}
+  group: multi-preview-release-${{ github.event_name == 'pull_request' && github.ref || 'v0.1.0-preview.3' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -60,7 +69,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          tag=v0.1.0-preview.2
+          tag=v0.1.0-preview.3
           publish=false
           case "$GITHUB_EVENT_NAME" in
             pull_request)
@@ -69,7 +78,7 @@ jobs:
               ;;
             push)
               test "$GITHUB_REF" = refs/heads/main
-              manifest=mobile/releases/v0.1.0-preview.2.request.json
+              manifest=mobile/releases/v0.1.0-preview.3.request.json
               # Only the first addition of the dedicated file in an exact,
               # isolated request commit may cause a release. Later changes
               # to the request (or any other file) cannot publish.
@@ -80,7 +89,7 @@ jobs:
           import sys
           with open(sys.argv[1], encoding="utf-8") as stream:
               request = json.load(stream)
-          if not isinstance(request, dict) or set(request) != {"tag", "publish_debug_preview"} or request["tag"] != "v0.1.0-preview.2" or request["publish_debug_preview"] is not True:
+          if not isinstance(request, dict) or set(request) != {"tag", "publish_debug_preview"} or request["tag"] != "v0.1.0-preview.3" or request["publish_debug_preview"] is not True:
               raise SystemExit("invalid preview request")
           PY
               publish=true
@@ -116,7 +125,7 @@ jobs:
     needs: request
     uses: ./.github/workflows/rc-cli.yml
     with:
-      version: '0.1.0-preview.2'
+      version: '0.1.0-preview.3'
     permissions:
       contents: read
 
@@ -124,7 +133,7 @@ jobs:
     needs: request
     uses: ./.github/workflows/rc-desktop.yml
     with:
-      version: '0.1.0-preview.2'
+      version: '0.1.0-preview.3'
     permissions:
       contents: read
 
@@ -178,7 +187,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$PREVIEW_TAG" = v0.1.0-preview.2
+          test "$PREVIEW_TAG" = v0.1.0-preview.3
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           bash -n packaging/install.sh
           python3 -B packaging/preview-release.py assemble "$RUNNER_TEMP/preview-stage" "$RUNNER_TEMP/preview-assets" "$GITHUB_SHA" "$(git rev-parse HEAD^{tree})" packaging/install.sh
@@ -244,7 +253,7 @@ jobs:
           # about draft/prerelease state and asset upload never clobbers.
           rid=$(gh api --method POST "repos/$GITHUB_REPOSITORY/releases" \
             -f "tag_name=$PREVIEW_TAG" -f "target_commitish=$GITHUB_SHA" \
-            -f 'name=MeDrop 0.1.0-preview.2 (multi-platform test build)' \
+            -f 'name=MeDrop 0.1.0-preview.3 (multi-platform test build)' \
             -F "body=@$notes" -F draft=true -F prerelease=true -f make_latest=false --jq .id)
           [[ "$rid" =~ ^[0-9]+$ ]]
           for name in "${names[@]}"; do
