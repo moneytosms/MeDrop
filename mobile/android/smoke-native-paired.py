@@ -255,12 +255,29 @@ def exercise(adb,args):
     pid=native.verify_process_alive(adb)
     print("Paired smoke: initial app and default listener",flush=True)
     ui.find("Sharing is off","up")
-    ui.tap("Connection settings","down")
+    ui.tap("Receive on Wi-Fi or VPN","down")
+    ui.find("Receive on your network")
+    # On this fresh AVD, the picker must offer only real numeric private endpoints.
+    chooser = ui.tree()
+    proposed = [n.get("text", "").removeprefix("Start on ") for n in chooser.iter("node")
+                if n.get("package") == PACKAGE and n.get("text", "").startswith("Start on ")]
+    private4 = tuple(ipaddress.IPv4Network(x) for x in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"))
+    require(bool(proposed), "assigned private endpoint not offered")
+    for endpoint in proposed:
+        host_part, port = endpoint.rsplit(":", 1)
+        ip = ipaddress.ip_address(host_part.strip("[]"))
+        require(port == "49821" and (any(ip in network for network in private4) if ip.version == 4
+                else ip in ipaddress.IPv6Network("fc00::/7")), "unsafe network chooser endpoint")
+    native.capture_ui(adb, "11-private-network-choice")
+    ui.tap("Cancel")
+    ui.find("Sharing is off")
+    print("PASS private network choices, explicit cancellation did not start sharing", flush=True)
+    ui.tap("Settings")
     ui.find("127.0.0.1:49821","down")
-    ui.tap("Hide connection settings","up")
+    ui.tap("Devices")
     ui.tap("Start sharing","down")
     ui.find("Sharing is on","up")
-    ui.tap("Connection settings","down")
+    ui.tap("Settings")
     guest_pin=ui.status()
     # Independent socket probe only against the disposable emulator's own
     # assigned RFC1918 IPv4 endpoints. No scans, public hosts, or real LAN.
@@ -285,7 +302,6 @@ def exercise(adb,args):
         print("Socket probe unsupported by emulator shell; engine-reported bind address checked only",flush=True)
     require(supported and bool(ips),"actual loopback-only socket probe unavailable")
     args.proof["verified_loopback_bind"]=True
-    ui.tap("Hide connection settings","up")
     ui.tap("Devices")
     ui.find("No trusted devices yet","down")
     with tempfile.TemporaryDirectory(prefix="medrop-paired-ci-") as temp:
@@ -313,30 +329,25 @@ def exercise(adb,args):
                 ui.find("No trusted devices yet", "up")
                 # The sender may connect, but no receiver trusts it solely due to loopback.
                 ui.tap("Compose")
-                ui.disabled("Queue transfer","down")
+                ui.disabled("Send","down")
                 ui.tap("Devices")
                 args.proof["one_sided_no_trust"]=True
                 print("Paired smoke: one-sided host trust did not trust Android peer",flush=True)
-                # The initial native gate leaves its blank manual pairing
-                # panel open. Close it to exercise the same entry path.
-                if not args.paired_only:
-                    ui.tap("Hide pairing","down")
-                    ui.tap("Devices")
                 ui.tap("Pair a device","down")
+                ui.tap("Enter details or import QR","down")
                 ui.enter("Peer name",host.HOST_PEER)
                 ui.enter("Peer host and port",host_endpoint)
                 ui.enter("Verified full fingerprint",host_pin)
                 ui.disabled("Trust verified peer","down")
                 ui.tap("I compared the full fingerprint with the other device through a trusted channel.","up")
                 ui.tap("Trust verified peer","down")
-                ui.tap("Devices")
-                ui.tap("Hide pairing","down")
-                ui.tap("Devices")
+                ui.find(host.HOST_PEER,"down")
+                native.capture_ui(adb, "08-paired-devices")
                 ui.tap(host.HOST_PEER,"down")
-                ui.tap("Compose")
                 ui.find("Trusted · delivery not yet confirmed","down")
+                native.capture_ui(adb, "09-focused-send")
                 ui.enter("Text or link",TO_HOST.decode())
-                ui.tap("Queue transfer","down")
+                ui.tap("Send","down")
                 receipt=host.eventually(lambda: (cli("inbox") or [None])[0],
                                        "Android text never reached host",timeout=60)
                 require(len(cli("inbox"))==1 and receipt["sender"]=="Android" and receipt["kind"]=="text","unexpected host receipt")
@@ -422,6 +433,7 @@ def exercise(adb,args):
                 ui.tap("Refresh","up")
                 ui.tap("Received")
                 ui.find(INCOMING_FILE,"down")
+                native.capture_ui(adb, "10-received-file")
                 args.proof["small_file_to_android_sha256"]=hashlib.sha256(INCOMING_BYTES).hexdigest()
                 print("PASS host-to-Android binary receipt SHA256 "+args.proof["small_file_to_android_sha256"],flush=True)
 
@@ -442,7 +454,7 @@ def exercise(adb,args):
                         n.get("class")=="android.widget.EditText" and n.get("text")==TO_GUEST.decode())
                 require(len(cli("inbox"))==1,"clipboard paste submitted a transfer")
                 ui.tap("Clear draft","down")
-                ui.disabled("Queue transfer","up")
+                ui.disabled("Send","up")
                 args.proof["explicit_copy"]=True
                 args.proof["clipboard_paste_no_submission"]=True
                 print("PASS explicit Android Copy/Paste exact text and no auto submission",flush=True)
@@ -466,18 +478,17 @@ def exercise(adb,args):
                     try:
                         ui.tap("Devices")
                         ui.tap(host.HOST_PEER,"down")
-                        ui.tap("Compose")
-                        ui.disabled("Queue transfer","down")
+                        ui.disabled("Send","down")
                         ui.tap("Choose files","up")
                         ui.saf_find(("Show roots","Open navigation drawer","Show navigation drawer"))
                         adb("shell","input","keyevent","KEYCODE_BACK")
-                        ui.disabled("Queue transfer","down")
+                        ui.disabled("Send","down")
                         require(len(cli("inbox"))==1,"cancelled picker submitted transfer")
                         ui.tap("Choose files","up")
                         ui.saf_choose(OUTGOING_FILE)
                         ui.find("1 documents selected","down")
                         require(len(cli("inbox"))==1,"document selection submitted transfer")
-                        ui.tap("Queue transfer","down")
+                        ui.tap("Send","down")
                         receipt=host.eventually(lambda:host.expected_item(cli("inbox") or [],OUTGOING_FILE,"Android",len(OUTGOING_BYTES)),
                                                 "Android outgoing file not received",timeout=60)
                         stored=(state/receipt["path"]).resolve()

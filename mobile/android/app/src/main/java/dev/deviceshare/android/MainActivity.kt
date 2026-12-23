@@ -19,6 +19,7 @@ import android.system.OsConstants
 import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.ManagedActivityResultLauncher
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -418,7 +419,11 @@ class MainActivity : ComponentActivity() {
         var bootStart by mutableStateOf(AppSettings.bootStart(this@MainActivity))
         var bootConsent by mutableStateOf(false)
         var status by mutableStateOf("")
-        var settingsOpen by mutableStateOf(false)
+        var page by mutableStateOf(ShareSection.Devices)
+        var networkDialog by mutableStateOf(false)
+        var manualPairOpen by mutableStateOf(false)
+        var legacyImportOpen by mutableStateOf(false)
+        var localAddressChoices by mutableStateOf<List<String>>(emptyList())
         var pairingOpen by mutableStateOf(false)
         var privatePairOpen by mutableStateOf(false)
         var scannerOpen by mutableStateOf(false)
@@ -468,6 +473,46 @@ class MainActivity : ComponentActivity() {
         var readyPNG by mutableStateOf<PNGSaveSelection?>(null)
         var savingPNG by mutableStateOf(false)
 
+        fun navigate(next: ShareSection) {
+            if (next == page) return
+            if (pairingOpen && next != ShareSection.Pair) {
+                closePrivatePairing?.invoke()
+                invalidateCard()
+                manualPairOpen = false
+                legacyImportOpen = false
+                privatePairOpen = false
+                scannerOpen = false
+                pairingOpen = false
+                pairCardText = ""
+                peer = ""; address = ""; fingerprint = ""
+                allowFiles = true; allowText = true; allowClipboard = false
+            }
+            if (next == ShareSection.Pair) pairingOpen = true
+            if (next != ShareSection.Offer) {
+                clipboardOpen = false
+                clipboardSaveJob?.cancel()
+                clipboardConsent = null
+                richPreview = null
+                pendingPNG = null
+                readyPNG = null
+                pendingOfferPNG = null
+                readyOfferPNG = null
+                dropPNGDraft()
+            }
+            if (next != ShareSection.PeerSettings) {
+                editTarget = null
+                revokeTarget = null
+            }
+            if (next == ShareSection.Offer) clipboardOpen = true
+            page = next
+        }
+
+        fun findNearby() {
+            candidates = emptyList()
+            searchNumber++
+            lan.start({ hints -> candidates = hints }, { notice = it })
+        }
+
         fun invalidateCard() {
             cardRevision++
             readyPrivatePng = null
@@ -506,8 +551,9 @@ class MainActivity : ComponentActivity() {
             (0 until it.length()).map { i -> it.getJSONObject(i) }
         }
         fun perform(action: suspend () -> Unit) {
+            if (busy) return
+            busy = true
             scope.launch {
-                busy = true
                 try { action() } catch (e: kotlinx.coroutines.CancellationException) { throw e }
                 catch (e: Exception) { notice = e.message ?: "Operation failed" }
                 finally { busy = false }
@@ -551,6 +597,31 @@ class MainActivity : ComponentActivity() {
             } catch (_: Exception) {
                 configError = "Receiving settings are unavailable in this engine build. Start sharing with a matching daemon."
             }
+        }
+        fun startSharing() = perform {
+                val requested = listen.trim()
+                require(isSafeSharingEndpoint(requested)) { "Choose a loopback or private network address and port." }
+                AppSettings.setListen(this@MainActivity, listen.trim())
+                AppSettings.setName(this@MainActivity, name.trim())
+                AppSettings.setAdvertise(this@MainActivity, advertise)
+                if (advertise && LanDiscovery.privateListenPort(listen.trim()) == null) {
+                    notice = "LAN advertising needs an explicit private LAN or VPN address; sharing starts without it."
+                }
+                startForegroundService(Intent(this@MainActivity, TransferService::class.java)
+                    .setAction(TransferService.START).putExtra("listen",listen.trim()).putExtra("name",name.trim())
+                    .putExtra("advertise", advertise))
+                for (attempt in 0..20) {
+                    try { refresh(); loadConfig(); break } catch (e: Exception) {
+                        if (e is kotlinx.coroutines.CancellationException || attempt == 20) throw e
+                        kotlinx.coroutines.delay(100)
+                    }
+                }
+        }
+        fun stopSharing() = perform {
+            stopService(Intent(this@MainActivity, TransferService::class.java))
+            scannerOpen = false
+            status = ""
+            notice = ""
         }
         fun configureAdvertise(enabled: Boolean, listening: Boolean) {
             if (!listening) return
@@ -833,6 +904,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        LaunchedEffect(shareRevision) {
+            if ((intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE) &&
+                (sharedUris.isNotEmpty() || sharedText.isNotBlank())) navigate(ShareSection.Devices)
+        }
         LaunchedEffect(listening) {
             if (!listening) {
                 status = ""; trustedPeers = emptyList(); recipient = null; pinConfirmed = false
@@ -886,35 +961,94 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun ScreenState.Workspace(controls: ScreenControls) {
         val listening = controls.session != null
-        val serviceError = controls.serviceError
-        val scroll = rememberScrollState()
-        val anchors = remember { ShareAnchors() }
-        fun jump(section: ShareSection) {
-            val target = anchors.target(section, scroll.value) ?: return
-            scope.launch { scroll.animateScrollTo(target) }
+        val topLevel = page in ShareSection.mainPages
+        fun goBack() = navigate(when (page) {
+            ShareSection.Offer, ShareSection.PeerSettings -> ShareSection.Send
+            ShareSection.ReceivingSettings -> ShareSection.Settings
+            else -> ShareSection.Devices
+        })
+        BackHandler(enabled = page != ShareSection.Devices) { goBack() }
+        // Lookup is foreground-only and bounded. Discovery never grants trust.
+        LaunchedEffect(foreground, page, listening) {
+            if (foreground && page == ShareSection.Devices) findNearby()
+        }
+        // A newly received item shouldn't require a trip to connection settings.
+        LaunchedEffect(foreground, listening, busy, page) {
+            if (foreground && listening && !busy && page == ShareSection.Inbox) {
+                while (true) {
+                    try { inbox = list(call("inbox")).asReversed() }
+                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (_: Exception) { /* retain the last verified snapshot */ }
+                    delay(2500)
+                }
+            }
         }
         Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.weight(1f).fillMaxWidth().then(anchors.viewport()), contentAlignment = Alignment.TopCenter) {
-        Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().verticalScroll(scroll)
-            .padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            ShareHeader(listening)
-            if (!AndroidReceiveCapability.supportsNativeReceive(Build.VERSION.SDK_INT))
+            ShareHeader(listening, onSettings = { navigate(ShareSection.Settings) },
+                onBack = if (topLevel) null else ({ goBack() }))
+            if (controls.serviceError.isNotBlank()) ShareNotice(controls.serviceError, error = true)
+            if (!AndroidReceiveCapability.supportsNativeReceive(Build.VERSION.SDK_INT) && page == ShareSection.Settings)
                 ShareNotice(AndroidReceiveCapability.UNSUPPORTED_VERSION)
-            if (serviceError.isNotBlank()) ShareNotice(serviceError, error = true)
-            if (notice.isNotBlank()) ShareNotice(notice)
-            ConnectionSection(controls)
-            DevicesSection(controls, anchors)
-            SendSection(controls, anchors, ::jump)
-            QueueSection(controls, anchors)
-            InboxSection(controls, anchors)
+            key(page) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                    Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        when (page) {
+                            ShareSection.Devices -> DevicesSection(controls)
+                            ShareSection.Pair -> PairSection(controls)
+                            ShareSection.Send -> SendSection(controls)
+                            ShareSection.Queue -> QueueSection(controls)
+                            ShareSection.Inbox -> InboxSection(controls)
+                            ShareSection.Clipboard -> ClipboardSection(controls)
+                            ShareSection.Offer -> ClipboardOfferSection(controls)
+                            ShareSection.PeerSettings -> PeerSettingsSection(controls)
+                            ShareSection.Settings -> ConnectionSection(controls)
+                            ShareSection.ReceivingSettings -> ReceivingSettingsSection(controls)
+                            ShareSection.Tools -> DeviceToolsSection(controls)
+                        }
+                    }
+                }
+            }
+            if (notice.isNotBlank()) ShareStatusPreview(notice, false, onDismiss = { notice = "" })
+            if (WindowInsets.ime.getBottom(LocalDensity.current) == 0) {
+                ShareDock(page, onJump = { navigate(it) })
+            }
+        }
+        if (networkDialog) NetworkDialog(listening)
+    }
 
-        }
-        }
-        if (WindowInsets.ime.getBottom(LocalDensity.current) == 0) {
-            val latestStatus = serviceError.ifBlank { notice }
-            if (latestStatus.isNotBlank()) ShareStatusPreview(latestStatus, serviceError.isNotBlank()) { jump(ShareSection.Devices) }
-            ShareDock(onJump = ::jump)
-        }
+    @Composable
+    private fun ScreenState.NetworkDialog(listening: Boolean) {
+        AlertDialog(onDismissRequest = { networkDialog = false },
+            title = { Text("Receive on your network") },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (listening) "Stop sharing first to change the listen address. This may interrupt transfers."
+                        else "Choose this phone’s private address. Only that interface is used; new devices still need pairing.")
+                    if (localAddressChoices.isEmpty()) Text("No private interface address found. Connect Wi-Fi or your VPN, or enter an address in Settings.")
+                    for (endpoint in localAddressChoices) {
+                        OutlinedButton(enabled = !listening && !busy, modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                listen = endpoint
+                                // No implicit mDNS publishing, including across a VPN.
+                                advertise = false
+                                networkDialog = false
+                                startSharing()
+                            }) { Text("Start on $endpoint") }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { networkDialog = false; navigate(ShareSection.Settings) }) { Text("Settings") }
+            },
+            dismissButton = { TextButton(onClick = { networkDialog = false }) { Text("Cancel") } })
+    }
+
+    private fun ScreenState.chooseNetwork() {
+        perform {
+            localAddressChoices = withContext(Dispatchers.IO) { privateNetworkEndpoints() }
+            networkDialog = true
         }
     }
 
@@ -923,13 +1057,17 @@ class MainActivity : ComponentActivity() {
     private fun ScreenState.ConnectionSection(controls: ScreenControls) {
         val listening = controls.session != null
         val bootError = controls.bootError
-        TextButton(onClick={settingsOpen=!settingsOpen}, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text(if (settingsOpen) "Hide connection settings" else "Connection settings")
+        SectionHeading("Connection settings", "Choose where this device can receive.")
+        if(status.isNotBlank()){
+            Text(status)
+            TextButton(onClick={ clipboard.setPrimaryClip(ClipData.newPlainText("Device address and fingerprint",status)) }) { Text("Copy pairing details") }
         }
-        if (settingsOpen) {
-        OutlinedTextField(name, {name=it}, label={Text("This device’s name")}, singleLine=true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(listen, {listen=it}, label={Text("Listen address")}, singleLine=true, modifier = Modifier.fillMaxWidth())
-        Text("Loopback is private to this phone. Enter the phone’s private LAN or VPN address and port to receive from another device. Android can stop background transfers. Reopen the app to restart them.")
+        TextButton(onClick = { navigate(ShareSection.Tools) }) { Text("Manage devices") }
+        OutlinedTextField(name, {name=it}, enabled = !listening, label={Text("This device’s name")}, singleLine=true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(listen, {listen=it}, enabled = !listening, label={Text("Listen address")}, singleLine=true, modifier = Modifier.fillMaxWidth())
+        Text("Loopback is this phone only. Use a private Wi-Fi or VPN address to receive on your network.",
+            style = MaterialTheme.typography.bodySmall)
+        OutlinedButton(enabled = !listening && !busy, onClick = { chooseNetwork() }) { Text("Choose network address") }
         Row(Modifier.fillMaxWidth().toggleable(value = advertise, role = Role.Checkbox, onValueChange = {
                 advertise = it
                 AppSettings.setAdvertise(this@MainActivity, it)
@@ -938,7 +1076,7 @@ class MainActivity : ComponentActivity() {
             Checkbox(checked = advertise, onCheckedChange = null)
             Text("Advertise this device on the local network", modifier = Modifier.padding(start = 8.dp))
         }
-        Text("Off by default. Only advertises when sharing uses an explicit private LAN or VPN address, never loopback. Nearby names are untrusted hints and grant no trust. Applies immediately while sharing is on.",
+        Text("Optional LAN discovery; never grants trust.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(Modifier.fillMaxWidth().toggleable(value = bootStart, role = Role.Checkbox, onValueChange = {
                 if (it) bootConsent = true else {
@@ -949,10 +1087,9 @@ class MainActivity : ComponentActivity() {
             Checkbox(checked = bootStart, onCheckedChange = null)
             Text("Start sharing when this device boots", modifier = Modifier.padding(start = 8.dp))
         }
-        Text("Off by default and not guaranteed. Android may refuse a dataSync service at boot (Android 15+), stop it at a time limit, or restrict it for battery. Enable battery-unrestricted use only through Android settings if you choose; the app never bypasses them.",
+        Text("Optional. Android may restrict or stop background sharing.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (bootError.isNotBlank()) Text(bootError, color = MaterialTheme.colorScheme.error)
-        }
         if (bootConsent) AlertDialog(onDismissRequest = { bootConsent = false },
             title = { Text("Start sharing at boot?") },
             text = { Text("Android may refuse to start a dataSync foreground service at boot (Android 15+), stop it after a time limit, or restrict it for battery. Sharing is not guaranteed to stay on. You can turn this off at any time.") },
@@ -963,37 +1100,24 @@ class MainActivity : ComponentActivity() {
             }) { Text("Enable at boot") } },
             dismissButton = { TextButton(onClick = { bootConsent = false }) { Text("Cancel") } })
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (!listening) Button(modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled=!busy, onClick={ perform {
-                AppSettings.setListen(this@MainActivity, listen.trim())
-                AppSettings.setName(this@MainActivity, name.trim())
-                AppSettings.setAdvertise(this@MainActivity, advertise)
-                if (advertise && LanDiscovery.privateListenPort(listen.trim()) == null) {
-                    notice = "LAN advertising needs an explicit private LAN or VPN address; sharing starts without it."
-                }
-                startForegroundService(Intent(this@MainActivity, TransferService::class.java)
-                    .setAction(TransferService.START).putExtra("listen",listen.trim()).putExtra("name",name.trim())
-                    .putExtra("advertise", advertise))
-                for (attempt in 0..20) {
-                    try { refresh(); break } catch (e: Exception) {
-                        if (e is kotlinx.coroutines.CancellationException || attempt == 20) throw e
-                        kotlinx.coroutines.delay(100)
-                    }
-                }
-            }}) { Text("Start sharing") }
+            if (!listening) Button(modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                enabled = !busy, onClick = { startSharing() }) { Text("Start sharing") }
             if (listening) OutlinedButton(enabled=!busy,onClick={ perform { refresh() }}) { Text("Refresh") }
-            if (listening) OutlinedButton(enabled=!busy,onClick={ perform {
-                stopService(Intent(this@MainActivity,TransferService::class.java))
-                scannerOpen = false
-                status=""
-            }}) { Text("Stop") }
+            if (listening) OutlinedButton(enabled = !busy, onClick = { stopSharing() }) { Text("Stop") }
         }
-        if(settingsOpen && status.isNotBlank()){
-            Text(status)
-            TextButton(onClick={ clipboard.setPrimaryClip(ClipData.newPlainText("Device address and fingerprint",status)) }) { Text("Copy pairing details") }
+        if (listening) OutlinedButton(onClick = { navigate(ShareSection.ReceivingSettings) }, modifier = Modifier.fillMaxWidth()) {
+            Text("Receiving settings")
         }
-        if (listening && settingsOpen) {
-            HorizontalDivider()
-            SectionHeading("Receiving settings", "Saved by the shared engine. Android can only receive into this app’s private storage; SAF folders are not supported.")
+    }
+
+    @OptIn(ExperimentalLayoutApi::class)
+    @Composable
+    private fun ScreenState.ReceivingSettingsSection(controls: ScreenControls) {
+        if (controls.session == null) {
+            SectionHeading("Receiving settings", "Start sharing to change this device’s settings.")
+            return
+        }
+        SectionHeading("Receiving settings", "Received files stay inside the app until you export them.")
             if (configError.isNotBlank()) Text(configError, color = MaterialTheme.colorScheme.error)
             Text("When a file with the same name already exists", style = MaterialTheme.typography.titleSmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1074,83 +1198,124 @@ class MainActivity : ComponentActivity() {
                 }) { Text("Save folder for $peerName") }
             }
             TextButton(enabled = !busy, onClick = { perform { loadConfig() } }) { Text("Reload receiving settings") }
-            HorizontalDivider()
-        }
     }
 
     @OptIn(ExperimentalLayoutApi::class)
     @Composable
-    private fun ScreenState.DevicesSection(controls: ScreenControls, anchors: ShareAnchors) {
-        val session = controls.session
-        val listening = session != null
-        val destination = controls.destination
-        val destinationPin = controls.destinationPin
-        val destinationTrusted = controls.destinationTrusted
-        val peers = controls.peers
-        val choosePairQr = controls.choosePairQr
-        SectionHeading("Your devices", "Choose a trusted destination. Reachability is checked when sending.", anchors.anchor(ShareSection.Devices))
-        ShareCard {
-            if (trustedPeers.isEmpty()) {
-                DeviceStageEmpty(listening)
-            } else {
-                BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-                    val columns = if (maxWidth.value / scale < 300f) 1 else if (maxWidth.value / scale >= 520f) 3 else 2
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        for (batch in trustedPeers.chunked(columns)) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                for (saved in batch) {
-                                    val target = saved.getString("name")
-                                    val pin = saved.getString("fingerprint")
-                                    DeviceTile(target, destinationTrusted && target == destination && pin == destinationPin,
-                                        !busy && listening, Modifier.weight(1f)) {
-                                        recipient = Recipient(target, pin)
-                                    }
+    private fun ScreenState.DevicesSection(controls: ScreenControls) {
+        val listening = controls.session != null
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Your devices", style = MaterialTheme.typography.headlineMedium)
+            TextButton(onClick = { findNearby() }) { Text("Find nearby devices") }
+        }
+        if (trustedPeers.isEmpty()) {
+            DeviceStageEmpty(listening)
+        } else {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+                val columns = if (maxWidth.value / scale < 300f) 1 else if (maxWidth.value / scale >= 520f) 3 else 2
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    for (batch in trustedPeers.chunked(columns)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            for (saved in batch) {
+                                val target = saved.getString("name")
+                                val pin = saved.getString("fingerprint")
+                                DeviceTile(target, controls.destinationTrusted && target == controls.destination && pin == controls.destinationPin,
+                                    !busy && listening, Modifier.weight(1f)) {
+                                    recipient = Recipient(target, pin)
+                                    navigate(ShareSection.Send)
                                 }
-                                repeat(columns - batch.size) { Spacer(Modifier.weight(1f)) }
                             }
+                            repeat(columns - batch.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }
             }
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick={
-            candidates = emptyList()
-            searchNumber++
-            lan.start({ candidates = it }, { notice = it })
-        }) { Text("Find nearby devices") }
-        OutlinedButton(onClick={
-            invalidateCard()
-            if (pairingOpen) {
-                closePrivatePairing?.invoke()
-                privatePairOpen = false
+        Button(onClick = { navigate(ShareSection.Pair) }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+            Text("Pair a device")
+        }
+        if (!listening) {
+            OutlinedButton(onClick = { chooseNetwork() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                Text("Receive on Wi-Fi or VPN")
             }
-            pairingOpen = !pairingOpen
-        }) { Text(if (pairingOpen) "Hide pairing" else "Pair a device") }
+            TextButton(onClick = { startSharing() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                Text("Start sharing")
+            }
+        } else {
+            if (status.isNotBlank() && !isPrivatePairEndpoint(status.substringBefore('\n'))) {
+                Text("This phone only · loopback", style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                TextButton(onClick = { perform { refresh() } }, enabled = !busy) { Text("Refresh") }
+                TextButton(onClick = { stopSharing() }, enabled = !busy) { Text("Stop") }
+            }
         }
-        if (candidates.isNotEmpty()) SectionHeading("Nearby · not verified", "Select a hint to review its pairing details. Discovery never grants trust.")
-        for (candidate in candidates.take(12)) {
-            TextButton(onClick={
-                invalidateCard()
-                closePrivatePairing?.invoke()
-                privatePairOpen = false
-                peer = candidate.label
-                pairingOpen = true
-                address = candidate.address
-                fingerprint = ""
-                pinConfirmed = false
-            }) { Text(incomingLiteral(candidate.label) + " · " + incomingLiteral(candidate.address)) }
+        if (sharedUris.isNotEmpty() || sharedText.isNotBlank()) ShareCard {
+            Text("Ready to share", style = MaterialTheme.typography.titleMedium)
+            Text("Choose a trusted device to send your draft.")
+            if (sharedUris.isNotEmpty()) DraftFileCount(sharedUris.size)
         }
-        if (pairingOpen) {
-        TextButton(enabled = !busy && !readingQr && pendingQr == null && pendingPrivatePng == null &&
-            readyPrivatePng == null && listening && privatePairResumed,
-            onClick = {
-                if (privatePairOpen) closePrivatePairing?.invoke()
-                invalidateCard()
-                scannerOpen = false
-                privatePairOpen = !privatePairOpen
-            }) { Text(if (privatePairOpen) "Back to manual pairing" else "Use a private one-time card") }
+        val discovered = candidates.filter { candidate ->
+            candidate.address != status.substringBefore('\n') &&
+                trustedPeers.none { it.optString("address") == candidate.address }
+        }
+        if (discovered.isNotEmpty()) {
+            SectionHeading("Nearby", "Not paired")
+            for (candidate in discovered.take(12)) {
+                OutlinedButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = {
+                    invalidateCard()
+                    peer = candidate.label
+                    address = candidate.address
+                    fingerprint = ""
+                    navigate(ShareSection.Pair)
+                    manualPairOpen = true
+                }) {
+                    Text(incomingLiteral(candidate.label) + " · " + incomingLiteral(candidate.address))
+                }
+            }
+        }
+    }
+
+    @OptIn(ExperimentalLayoutApi::class)
+    @Composable
+    private fun ScreenState.PairSection(controls: ScreenControls) {
+        val session = controls.session
+        val listening = session != null
+        SectionHeading("Pair a device", "Verify once, then send anytime.")
+        if (!privatePairOpen && !manualPairOpen) {
+            if (!listening) {
+                Button(onClick = { chooseNetwork() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Receive on Wi-Fi or VPN") }
+                OutlinedButton(onClick = { startSharing() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Start sharing") }
+            } else if (!isPrivatePairEndpoint(status.substringBefore('\n'))) {
+                ShareNotice("Sharing is currently limited to this phone. Choose a private network to pair by QR.")
+                OutlinedButton(onClick = { chooseNetwork() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Choose network address") }
+                TextButton(onClick = { stopSharing() }, enabled = !busy) { Text("Stop sharing to change network") }
+            }
+            Button(enabled = listening && privatePairResumed && isPrivatePairEndpoint(status.substringBefore('\n')) && !busy,
+                onClick = { invalidateCard(); privatePairOpen = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                Text("Pair with a private QR")
+            }
+            OutlinedButton(onClick = { manualPairOpen = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                Text("Enter details or import QR")
+            }
+            if (listening) TextButton(onClick = { navigate(ShareSection.Settings) }) { Text("My address and fingerprint") }
+            Text("On Android, Tailscale peers can be added using their private QR, IP or MagicDNS name.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            return
+        }
+        TextButton(onClick = {
+            closePrivatePairing?.invoke()
+            invalidateCard()
+            scannerOpen = false
+            privatePairOpen = false
+            manualPairOpen = false
+            legacyImportOpen = false
+            peer = ""; address = ""; fingerprint = ""; pairCardText = ""
+            allowFiles = true; allowText = true; allowClipboard = false
+        }) { Text("Pairing methods") }
         if (privatePairOpen) {
             session?.let { active ->
                 key(active) {
@@ -1172,12 +1337,26 @@ class MainActivity : ComponentActivity() {
                             allowText = false
                             allowClipboard = false
                             privatePairOpen = false
+                            manualPairOpen = true
                         },
                     )
                     SideEffect { if (privateSeed.isNotEmpty()) privateSeed = "" }
                 }
             }
         } else {
+            TextButton(onClick = {
+                if (legacyImportOpen) { invalidateCard(); scannerOpen = false; pairCardText = "" }
+                legacyImportOpen = !legacyImportOpen
+            }) { Text(if (legacyImportOpen) "Enter address manually" else "Import an existing QR or card") }
+            if (legacyImportOpen) LegacyPairImport(controls)
+            if (!scannerOpen) ManualPairForm(controls)
+        }
+    }
+
+    @Composable
+    private fun ScreenState.LegacyPairImport(controls: ScreenControls) {
+        val listening = controls.session != null
+        val choosePairQr = controls.choosePairQr
         TextButton(enabled = !busy && !readingQr && pendingQr == null && pendingPrivatePng == null &&
             readyPrivatePng == null && listening && privatePairResumed && !scannerOpen, onClick = {
             val active = TransferService.sessions.value ?: return@TextButton
@@ -1237,7 +1416,7 @@ class MainActivity : ComponentActivity() {
             )
         }
         OutlinedTextField(pairCardText, { invalidateCard(); pairCardText = it.take(1024) },
-            label = { Text("Pairing card text (optional)") })
+            modifier = Modifier.fillMaxWidth(), label = { Text("Pairing card text (optional)") })
         TextButton(enabled=!busy && pairCardText.isNotBlank(), onClick={
             invalidateCard()
             val revision = cardRevision
@@ -1258,11 +1437,19 @@ class MainActivity : ComponentActivity() {
                 pinConfirmed = false
                 scannerOpen = false
                 cardPreview = null
+                legacyImportOpen = false
             }) { Text("Use these details") }
         }
-        OutlinedTextField(peer,{invalidateCard(); peer=it},label={Text("Peer name")},singleLine=true)
-        OutlinedTextField(address,{invalidateCard(); address=it},label={Text("Peer host and port")},singleLine=true)
-        OutlinedTextField(fingerprint,{invalidateCard(); fingerprint=it},label={Text("Verified full fingerprint")})
+    }
+
+    @OptIn(ExperimentalLayoutApi::class)
+    @Composable
+    private fun ScreenState.ManualPairForm(controls: ScreenControls) {
+        val listening = controls.session != null
+        val peers = controls.peers
+        OutlinedTextField(peer,{invalidateCard(); peer=it},modifier=Modifier.fillMaxWidth(),label={Text("Peer name")},singleLine=true)
+        OutlinedTextField(address,{invalidateCard(); address=it},modifier=Modifier.fillMaxWidth(),label={Text("Peer host and port")},singleLine=true)
+        OutlinedTextField(fingerprint,{invalidateCard(); fingerprint=it},modifier=Modifier.fillMaxWidth(),label={Text("Verified full fingerprint")})
         Text("Let this new peer send", style=MaterialTheme.typography.titleSmall)
         FlowRow(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
             FilterChip(allowFiles,{allowFiles=!allowFiles; pinConfirmed=false},label={Text("Files")}, modifier=Modifier.heightIn(min=48.dp))
@@ -1282,44 +1469,50 @@ class MainActivity : ComponentActivity() {
             Text("I compared the full fingerprint with the other device through a trusted channel.",
                 modifier = Modifier.padding(start = 8.dp))
         }
-        Button(enabled=!busy && !readingQr && pendingQr == null && !scannerOpen && listening && pinConfirmed && peer.isNotBlank() && peer.trim() !in peers && address.isNotBlank() && fingerprint.trim().matches(Regex("[0-9a-fA-F]{64}")),
-            onClick={perform {
+        Button(modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+            enabled=!busy && !readingQr && pendingQr == null && !scannerOpen && listening && pinConfirmed && peer.isNotBlank() && peer.trim() !in peers && address.isNotBlank() && fingerprint.trim().matches(Regex("[0-9a-fA-F]{64}")),
+            onClick={
+                if (busy || !pairingOpen || !manualPairOpen || !pinConfirmed || privatePairOpen ||
+                    !privatePairResumed || readingQr || pendingQr != null || scannerOpen) return@Button
+                val engine = controls.session ?: return@Button
+                val revision = cardRevision
                 val permissions = JSONObject().put("files",allowFiles).put("text",allowText).put("clipboard",allowClipboard)
-                call("peers",JSONObject().put("name",peer.trim()).put("address",address.trim()).put("fingerprint",fingerprint.trim()).put("permissions",permissions).put("require_new",true))
-                pinConfirmed = false
-                refresh()
-            }}) { Text("Trust verified peer") }
-        if (peer.trim() in peers) Text("This alias is already trusted. Select its trusted tile, then use Permissions to edit it.")
-        }
-        }
+                val request = JSONObject().put("name",peer.trim()).put("address",address.trim())
+                    .put("fingerprint",fingerprint.trim()).put("permissions",permissions).put("require_new",true)
+                perform {
+                    require(TransferService.sessions.value === engine && pairingOpen && cardRevision == revision &&
+                        pinConfirmed && privatePairResumed) { "Pairing review changed. Verify the fingerprint again." }
+                    call("peers", request)
+                    pinConfirmed = false
+                    refresh()
+                    if (pairingOpen && cardRevision == revision) navigate(ShareSection.Devices)
+                    notice = "Device paired on this phone. Pair this phone on the other device too."
+                }
+            }) { Text("Trust verified peer") }
+        if (peer.trim() in peers) Text("Already paired. Open that device to edit permissions.")
     }
 
     @OptIn(ExperimentalLayoutApi::class)
     @Composable
-    private fun ScreenState.SendSection(controls: ScreenControls, anchors: ShareAnchors, jump: (ShareSection) -> Unit) {
+    private fun ScreenState.SendSection(controls: ScreenControls) {
         val session = controls.session
         val listening = session != null
         val destination = controls.destination
-        val destinationPin = controls.destinationPin
         val destinationTrusted = controls.destinationTrusted
-        var clipboardReceipt by controls.clipboardReceiptState
-        var clipboardFormat by controls.clipboardFormatState
-        var awaitingOfferPNG by controls.awaitingOfferPNGState
-        var awaitingPNG by controls.awaitingPNGState
-        var pendingExport by controls.pendingExportState
         val pick = controls.pick
-        val pickOfferPNG = controls.pickOfferPNG
-        val savePNG = controls.savePNG
-        SectionHeading("Send", "Choose files, paste text or type a link. Nothing is sent until you queue it.", anchors.anchor(ShareSection.Send))
+        SectionHeading("New transfer", "")
         ShareCard {
             DraftDestination(if (destinationTrusted) destination else null)
-            OutlinedTextField(sharedText,{sharedText=it}, modifier=Modifier.fillMaxWidth(), label={Text("Text or link")})
+            TextButton(onClick = { navigate(ShareSection.Devices) }) {
+                Text(if (destinationTrusted) "Change device" else "Choose device")
+            }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick={pick.launch(arrayOf("*/*"))}, modifier = Modifier.heightIn(min = 48.dp)) {Text("Choose files")}
                 OutlinedButton(onClick={ sharedText=clipboard.primaryClip?.getItemAt(0)?.text?.toString()?.take(16_384).orEmpty() },
                     modifier = Modifier.heightIn(min = 48.dp)) {Text("Paste clipboard")}
             }
             if(sharedUris.isNotEmpty()) DraftFileCount(sharedUris.size)
+            OutlinedTextField(sharedText,{sharedText=it}, modifier=Modifier.fillMaxWidth(), label={Text("Text or link")})
             Button(modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled=!busy && listening && destinationTrusted && (sharedText.isNotBlank() || sharedUris.isNotEmpty()),onClick={
                 val chosen = recipient
                 val revision = shareRevision
@@ -1347,7 +1540,7 @@ class MainActivity : ComponentActivity() {
                     }
                     refresh()
                 }
-            }) { Text("Queue transfer") }
+            }) { Text("Send") }
             if (sharedText.isNotBlank() || sharedUris.isNotEmpty()) {
                 TextButton(enabled = !busy, onClick = {
                     shareRevision++
@@ -1360,22 +1553,33 @@ class MainActivity : ComponentActivity() {
                 }) { Text("Clear draft") }
             }
         }
-        PeerBookPanel(session, foreground && privatePairResumed && listening, busy || exporting || pendingExport != null || savingPNG)
-        MultiSendPanel(session, foreground && privatePairResumed && listening, busy || exporting || pendingExport != null || savingPNG)
-        TextButton(onClick = { jump(ShareSection.Clipboard) }) { Text("More clipboard tools") }
         if (destinationTrusted && listening) {
-            TextButton(onClick = {
-                clipboardOpen = !clipboardOpen
-                if (!clipboardOpen) {
-                    richPreview = null
-                    pendingPNG = null
-                    readyPNG = null
-                    pendingOfferPNG = null
-                    readyOfferPNG = null
-                    dropPNGDraft()
-                }
-            }, enabled = !busy) { Text(if (clipboardOpen) "Hide one-time clipboard sharing" else "One-time clipboard sharing") }
-            if (clipboardOpen) {
+            OutlinedButton(onClick = { navigate(ShareSection.Offer) }, modifier = Modifier.fillMaxWidth()) { Text("One-time clipboard sharing") }
+            TextButton(onClick = { navigate(ShareSection.PeerSettings) }) { Text("Device permissions") }
+        }
+        TextButton(onClick = { navigate(ShareSection.Tools) }) { Text("Send to multiple devices") }
+        TextButton(onClick = { navigate(ShareSection.Clipboard) }) { Text("More clipboard tools") }
+    }
+
+    @OptIn(ExperimentalLayoutApi::class)
+    @Composable
+    private fun ScreenState.ClipboardOfferSection(controls: ScreenControls) {
+        val session = controls.session
+        val listening = session != null
+        val destination = controls.destination
+        val destinationTrusted = controls.destinationTrusted
+        var clipboardReceipt by controls.clipboardReceiptState
+        var clipboardFormat by controls.clipboardFormatState
+        var awaitingOfferPNG by controls.awaitingOfferPNGState
+        var awaitingPNG by controls.awaitingPNGState
+        var pendingExport by controls.pendingExportState
+        val pickOfferPNG = controls.pickOfferPNG
+        val savePNG = controls.savePNG
+        SectionHeading("One-time clipboard sharing", "")
+        DraftDestination(if (destinationTrusted) destination else null)
+        if (destinationTrusted && listening && clipboardOpen) {
+            OutlinedTextField(sharedText, { sharedText = it }, modifier = Modifier.fillMaxWidth(),
+                label = { Text("Text or link") })
                 Text("Offer composer text, HTML source, HTTP(S) URL, or selected PNG once. Pulling shows an inert preview without changing your clipboard.",
                     style = MaterialTheme.typography.bodySmall)
                 TextButton(enabled = !busy && privatePairResumed && !awaitingOfferPNG &&
@@ -1497,7 +1701,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-            }
         }
         offerPNGDraft?.takeIf { privatePairResumed && it.epoch == clipboardUiEpoch &&
             offerTargetStillSelected(it.request) }?.let { draft ->
@@ -1609,6 +1812,16 @@ class MainActivity : ComponentActivity() {
                 }
             }) { Text("Cancel offer") }
         }
+    }
+
+    @OptIn(ExperimentalLayoutApi::class)
+    @Composable
+    private fun ScreenState.PeerSettingsSection(controls: ScreenControls) {
+        val listening = controls.session != null
+        val destinationTrusted = controls.destinationTrusted
+        val destination = controls.destination
+        SectionHeading("Device permissions", "")
+        DraftDestination(if (destinationTrusted) destination else null)
         for (saved in trustedPeers.filter { destinationTrusted && it.optString("name") == destination }) {
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 TextButton(enabled=!busy, onClick={
@@ -1660,20 +1873,17 @@ class MainActivity : ComponentActivity() {
 
     @OptIn(ExperimentalLayoutApi::class)
     @Composable
-    private fun ScreenState.QueueSection(controls: ScreenControls, anchors: ShareAnchors) {
+    private fun ScreenState.QueueSection(controls: ScreenControls) {
         val listening = controls.session != null
         val askNotifications = controls.askNotifications
-        HorizontalDivider()
+        SectionHeading("Transfers", "")
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             TextButton(onClick={ askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS) }) {
                 Text("Enable transfer notifications")
             }
         }
-        SectionHeading("Queue", "Track queued work and verified receipts.", anchors.anchor(ShareSection.Queue))
         TextButton(enabled = !busy && listening, onClick = { cleanupConfirm = true }) { Text("Clear staged files") }
-        Text("Delivered staged copies are removed automatically. Queued, active and retryable transfers keep their files; recent picker results are left alone.",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (cleanupConfirm) {
             AlertDialog(onDismissRequest = { cleanupConfirm = false },
                 title = { Text("Clear staged files?") },
@@ -1725,7 +1935,7 @@ class MainActivity : ComponentActivity() {
 
     @OptIn(ExperimentalLayoutApi::class)
     @Composable
-    private fun ScreenState.InboxSection(controls: ScreenControls, anchors: ShareAnchors) {
+    private fun ScreenState.InboxSection(controls: ScreenControls) {
         val session = controls.session
         val listening = session != null
         val destination = controls.destination
@@ -1735,9 +1945,9 @@ class MainActivity : ComponentActivity() {
         var pendingExport by controls.pendingExportState
         val export = controls.export
         SectionHeading("Inbox", if (AndroidReceiveCapability.supportsNativeReceive(Build.VERSION.SDK_INT))
-            "Review incoming items and manage saved receipts."
-            else "Incoming file and text transfers are unavailable on this Android version. You can still review or export saved receipts.",
-            anchors.anchor(ShareSection.Inbox))
+            ""
+            else "Receiving is unavailable on this Android version.")
+        TextButton(enabled = !busy && listening, onClick = { perform { refresh() } }) { Text("Refresh") }
         IncomingApprovalPanel(session, foreground && privatePairResumed && listening, busy)
         InboxArchivePanel(session, foreground && privatePairResumed && listening,
             busy || exporting || pendingExport != null || savingPNG || awaitingPNG || readyPNG != null,
@@ -1798,8 +2008,28 @@ class MainActivity : ComponentActivity() {
                 })
             }
         }
-        HorizontalDivider()
-        SectionHeading("Clipboard tools", "Review offers, requests and saved clipboard history.", anchors.anchor(ShareSection.Clipboard))
+        TextButton(onClick = { navigate(ShareSection.Clipboard) }) { Text("Clipboard tools") }
+    }
+
+    @Composable
+    private fun ScreenState.DeviceToolsSection(controls: ScreenControls) {
+        SectionHeading("Device tools", "Manage your saved devices and send to several.")
+        val session = controls.session
+        val active = foreground && privatePairResumed && session != null
+        val blocked = busy || exporting || controls.pendingExportState.value != null || savingPNG
+        PeerBookPanel(session, active, blocked)
+        MultiSendPanel(session, active, blocked)
+    }
+
+    @Composable
+    private fun ScreenState.ClipboardSection(controls: ScreenControls) {
+        val session = controls.session
+        val listening = session != null
+        val pendingExport = controls.pendingExportState.value
+        val destinationTrusted = controls.destinationTrusted
+        val destination = controls.destination
+        val destinationPin = controls.destinationPin
+        SectionHeading("Clipboard tools", "")
         ClipboardSourceInboxPanel(session, foreground && privatePairResumed && listening, busy || exporting || pendingExport != null || savingPNG)
         ClipboardRequestSenderPanel(session, foreground && privatePairResumed && listening, busy || exporting || pendingExport != null || savingPNG)
         ClipboardReferencePanel(session, foreground && privatePairResumed && listening, busy || exporting || pendingExport != null || savingPNG,

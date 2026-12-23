@@ -42,23 +42,34 @@ These are build checks, not a substitute for testing on a device whose
 
 ## Interface
 
-The Android app opens on your trusted-device picker, with discovery and
-pairing kept separate. The bottom shortcuts jump to **Devices** (including
-connection controls), **Compose**, **Transfers**, and **Received**, without
-disposing pending file or pairing reviews. Compose presents the selected
-trusted destination, the current draft and a single explicit Queue transfer
-action. Sharing status is not a claim that another device is reachable;
-receiving policy remains under Connection settings.
+The Android app opens on **Devices**, with discovered unpaired hints in a separate
+Nearby group. Tap a paired device to enter its focused send screen. **Compose**,
+**Transfers**, and **Received** are independent pages; tap **Settings** for the
+connection and receiving settings. A file shared from another app returns to
+the device picker without a preselected recipient.
 
-On a physical device, check both system themes, a narrow portrait display
-and enlarged system text. Confirm long device names and trust labels stay
-readable, the keyboard leaves enough space for the draft, every shortcut
-reaches its actual section, and switching sections never changes the selected
-recipient. Repeat with a share-sheet draft, which must start with no selected
-recipient, and a pairing draft, which must still require fingerprint review.
-The optional native launch workflow checks shortcuts and the disabled send
-and trust controls for a fresh blank draft; the host harness fixture does not
-prove native rendering.
+**Pair a device** opens a dedicated method chooser. On a private Wi-Fi or VPN
+listener, use the time-limited private QR flow first. Manual addresses and
+existing QR/card imports remain available. Pairing reviews are cleared when
+leaving the pairing screen, and closing a private QR flow cancels its listener.
+Trust still requires independent full-fingerprint comparison on both devices.
+
+From **Devices**, **Receive on Wi-Fi or VPN** suggests actual assigned private
+interface addresses. Choosing one explicitly starts only that listener; Cancel
+does nothing. For Tailscale, if Android exposes its CGNAT or ULA interface
+address, it may appear in this chooser. The Android client cannot read another
+VPN app's peer inventory, so add remote Tailscale peers with a private QR, IP
+address or MagicDNS name and port. LAN discovery runs automatically for a short
+time when entering Devices; it never grants trust. mDNS advertising remains
+optional and is not enabled merely by choosing a VPN address.
+
+On a physical device, check both system themes, narrow portrait display and
+enlarged system text. Confirm long names and trust labels remain readable,
+the keyboard leaves space for the draft, file and pairing routes stay separate,
+and moving between pages never changes a draft's pinned recipient. Verify
+leaving a review, QR expiry, and native share/file pickers separately. The
+standard Android CI captures synthetic screens and performs the actual native
+paired smoke; those checks do not verify behavior on a physical phone.
 
 ## Verify on a phone
 
@@ -114,13 +125,13 @@ subnets and VPNs.
 
 Optional **Advertise this device on the local network** in **Connection
 settings** is off by default. When enabled and sharing is running on an explicit
-private LAN/VPN address (never loopback, wildcard, link-local or public), the
+private LAN address (never loopback, wildcard, link-local, CGNAT or public), the
 foreground service registers `_deviceshare._tcp` with Android NSD using the
 device name and saved listen port. It unregisters on stop, timeout or failure;
 loopback-only listeners do not advertise. Advertised names are untrusted hints
 and grant no trust.
 
-In **Pair a device**, choose an exported QR PNG from Files (up to 4 MiB,
+In **Pair a device → Enter details or import QR → Import an existing QR or card**, choose an exported QR PNG from Files (up to 4 MiB,
 1024 × 1024), paste pairing card text, or use **Scan QR with camera**. Camera
 scanning asks for the runtime CAMERA permission, shows a CameraX preview, and
 decodes Y-plane QR frames locally with
@@ -135,13 +146,15 @@ channel, then explicitly confirm and tap **Trust verified peer**.
 
 ### Private pairing on Android
 
-A private pairing card is different from a standard device QR. On the receiving
-phone, open **Pair a device**, then use **Choose private QR PNG** or
-**Scan private pairing QR**, or paste the private card as text. Keep private cards
-off public channels and use them before their deadline.
+A private pairing card differs from a standard device QR. On both devices,
+start sharing on an explicit reachable private address. On Android open
+**Pair a device → Pair with a private QR**. Tap **Show my one-time QR** on the
+issuing device, then **Scan private pairing QR** on the receiving phone; a local
+preview appears. To import a saved private QR PNG, use the advanced import route.
+Keep cards off public channels and use them before their deadline.
 
-Importing or scanning a card only fills a draft. Use **Inspect card without
-connecting** to review it locally. **Connect using this private card** is a
+Importing or scanning alone does not connect or trust a peer. For imported or
+pasted text, use **Inspect card without connecting** to review it locally. **Connect using this private card** is a
 separate step that contacts the other device; connecting does not trust it.
 Compare the full fingerprint with the other device through a trusted channel
 before granting trust and receiving permissions. Cancel or wait for expiry if
@@ -263,7 +276,7 @@ and advertising off and start networking on a private address only when needed.
 
 | Check | Expected result |
 | --- | --- |
-| Launch | Open **Pair a device** with blank fields. **Trust verified peer** stays disabled and no peer is added. |
+| Launch | Open **Pair a device → Enter details or import QR** with blank fields. **Trust verified peer** stays disabled and no peer is added. |
 | Private QR draft | Cancel **Choose private QR PNG**, then import a fresh synthetic card. It fills only a draft. Use **Inspect card without connecting**, then cancel without connecting. Peer records, queue, and inbox stay unchanged. Repeat separately with **Scan private pairing QR** if testing camera; leaving the app stops scanning. |
 | PNG preview and cancel | Separately pair the two test devices by comparing their full fingerprints and enable Clipboard for the chosen peer. On the peer, offer a synthetic PNG with `share clip offer-png PHONE_ALIAS ./fixture.png` and note its byte length and SHA-256. On Android, select that peer, open **One-time clipboard sharing**, then **Preview offered PNG or text**. The verified dimensions and size appear, but no file is saved. Tap **Save PNG…**, then cancel the picker. No new file, queue or inbox entry should appear. |
 | Explicit local save | Make a fresh PNG offer, preview it, and save to a new test filename in local Downloads. Compare the exported SHA-256 to the fixture. For collision coverage, repeat with a disposable same-name sentinel and never approve replacement. Confirm the sentinel's digest is unchanged. If the provider instead creates a numbered sibling, compare the sibling to the fixture. |

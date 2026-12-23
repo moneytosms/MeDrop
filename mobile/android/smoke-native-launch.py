@@ -55,8 +55,23 @@ def find_control(tree, label):
     return label_node, target
 
 
+def capture_ui(adb, screen):
+    """Optional synthetic-only evidence from the disposable verified AVD."""
+    directory = os.environ.get("MEDROP_UI_SCREENSHOTS")
+    if not directory:
+        return
+    require(re.fullmatch(r"[a-z0-9-]{1,50}", screen) is not None, "invalid screenshot name")
+    path = Path(directory)
+    require(path.is_absolute(), "screenshot directory must be absolute")
+    raw = adb("exec-out", "screencap", "-p")
+    require(raw.startswith(b"\x89PNG\r\n\x1a\n") and len(raw) <= 12 << 20,
+            "synthetic screenshot invalid")
+    path.mkdir(parents=True, exist_ok=True)
+    (path / (screen + ".png")).write_bytes(raw)
+
+
 def verify_app_ui(adb, exercise_engine=False):
-    def find(label, scroll=False, predicate=None):
+    def find(label, scroll=False, predicate=None, forbidden=()):
         for attempt in range(18 if scroll == "both" else 10):
             adb("shell", "uiautomator", "dump", UI_FILE)
             raw = adb("exec-out", "head", "-c", str(MAX_UI_BYTES + 1), UI_FILE)
@@ -71,6 +86,8 @@ def verify_app_ui(adb, exercise_engine=False):
                 require(len(nodes) <= 1, "ambiguous Android status indicator")
                 match = (nodes[0], nodes[0]) if nodes else None
             if match:
+                require(not any(find_control(tree, item) is not None for item in forbidden),
+                        "controls from another navigation screen are visible")
                 return match
             if scroll:
                 containers = [n for n in tree.iter("node") if n.get("package") == PACKAGE
@@ -96,80 +113,67 @@ def verify_app_ui(adb, exercise_engine=False):
         _, button = find(label, scroll=scroll)
         tap_control(label, button)
 
-    def ensure_settings(opened, scroll):
-        # The two exact labels encode current state. Opening from Sharing is
-        # on/off starts BELOW the header, so seek down, not up. After a
-        # toggle, require the opposite exact label to prove state changed;
-        # content layout/scroll can move when a form expands or collapses.
-        closed_label, open_label = "Connection settings", "Hide connection settings"
-        expected = open_label if opened else closed_label
-        node, button = find((closed_label, open_label), scroll=scroll)
-        current = next(label for label in (closed_label, open_label)
-                       if label in (node.get("text"), node.get("content-desc")))
-        if current != expected:
-            tap_control(current, button)
-            find(expected, scroll="both")
-
     try:
-        print("Native smoke stage: confirm initial UI", flush=True)
-        find("Connection settings")
+        print("Native smoke stage: confirm device-first home", flush=True)
+        find("Settings", forbidden=("Peer name", "Listen address", "Text or link", "Clear staged files"))
+        capture_ui(adb, "01-devices-first-run")
         if exercise_engine:
             find("Sharing is off")
-            ensure_settings(True, scroll=True)
+            tap("Settings")
             find("127.0.0.1:49821", scroll=True)
-            ensure_settings(False, scroll="up")
+            capture_ui(adb, "02-connection-settings")
+            tap("Devices")
             print("Native smoke stage: start default loopback engine", flush=True)
             tap("Start sharing", scroll=True)
-            find("Sharing is on", scroll="up")
+            find("Sharing is on")
             print("Native smoke stage: engine reports sharing is on", flush=True)
-            ensure_settings(True, scroll=True)
+            tap("Settings")
             status_node, _ = find("verified default loopback status", scroll=True, predicate=lambda n: bool(re.fullmatch(
                 r"127\.0\.0\.1:49821\s+[0-9a-fA-F]{64}", n.get("text", ""))))
             first_status = status_node.get("text", "")
             print("Native smoke stage: loopback engine status verified", flush=True)
-            ensure_settings(False, scroll="up")
             tap("Devices")
-            find("No trusted devices yet", scroll=True)
-        # Dock jumps must take the user to the actual section, not merely update
-        # a decorative tab. A blank draft must not become sendable by navigating.
-        print("Native smoke stage: dock navigation and blank send/trust controls", flush=True)
+            find("No trusted devices yet")
+        print("Native smoke stage: dedicated navigation and blank send/trust controls", flush=True)
         tap("Compose")
-        label, send = find("Queue transfer", scroll=True)
+        label, send = find("Send", scroll=True, forbidden=("Peer name", "Listen address", "Clear staged files"))
         require(label.get("enabled") == "false" or send.get("enabled") == "false",
                 "empty unpaired draft unexpectedly enabled sending")
+        capture_ui(adb, "03-compose-empty")
         tap("Transfers")
-        find("Nothing queued")
+        find("Nothing queued", forbidden=("Text or link", "Peer name", "Listen address"))
+        capture_ui(adb, "04-transfers-empty")
         tap("Received")
-        find("Your inbox is clear")
+        find("Your inbox is clear", forbidden=("Peer name", "Text or link", "Listen address"))
+        capture_ui(adb, "05-inbox-empty")
         tap("Devices")
         if exercise_engine:
-            find("No trusted devices yet", scroll=True)
+            find("No trusted devices yet")
         else:
-            find("Connection settings")
-        _, button = find("Pair a device", scroll=True)
-        require(button.get("enabled") == "true" and button.get("clickable") == "true",
-                "pairing entry point was not actionable")
-        x1, y1, x2, y2 = bounds(button)
-        adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
-        find("Hide pairing")
+            find("Settings")
+        tap("Pair a device", scroll=True)
+        find("Pair with a private QR", forbidden=("Text or link", "Peer name", "Listen address"))
+        capture_ui(adb, "06-pairing-methods")
+        tap("Enter details or import QR")
         label, trust = find("Trust verified peer", scroll=True)
         require(label.get("enabled") == "false" or trust.get("enabled") == "false",
                 "blank pairing draft permitted approval")
+        capture_ui(adb, "07-pairing-manual")
+        tap("Devices")
         if exercise_engine:
             print("Native smoke stage: stop engine", flush=True)
-            tap("Stop", scroll="up")
-            find("Sharing is off", scroll="up")
+            tap("Stop", scroll=True)
+            find("Sharing is off")
             print("Native smoke stage: restart existing local engine/database", flush=True)
             tap("Start sharing", scroll=True)
-            find("Sharing is on", scroll="up")
-            ensure_settings(True, scroll=True)
+            find("Sharing is on")
+            tap("Settings")
             find("unchanged local loopback identity after restart", scroll=True,
                  predicate=lambda n: n.get("text", "") == first_status)
-            ensure_settings(False, scroll="up")
             tap("Devices")
-            find("No trusted devices yet", scroll=True)
-            tap("Stop", scroll="up")
-            find("Sharing is off", scroll="up")
+            find("No trusted devices yet")
+            tap("Stop", scroll=True)
+            find("Sharing is off")
             print("Native smoke stage: existing local engine/database restarted safely", flush=True)
     finally:
         try:

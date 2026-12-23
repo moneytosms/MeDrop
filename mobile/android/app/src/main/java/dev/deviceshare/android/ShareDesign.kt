@@ -10,7 +10,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -69,47 +69,37 @@ internal fun DeviceShareTheme(content: @Composable () -> Unit) {
     ), content = content)
 }
 
-/** Scroll shortcuts, not screens: moving around never disposes the active review/picker state. */
+/** Independent navigation destinations. Only the four ordinary workflows are in the dock. */
 internal enum class ShareSection(val label: String) {
-    Devices("Devices"), Send("Compose"), Queue("Transfers"), Inbox("Received"), Clipboard("Clipboard")
-}
-
-internal class ShareAnchors {
-    private var viewport: LayoutCoordinates? = null
-    private val headings = mutableMapOf<ShareSection, LayoutCoordinates>()
-
-    fun viewport(): Modifier = Modifier.onGloballyPositioned { viewport = it }
-
-    fun anchor(section: ShareSection): Modifier = Modifier.onGloballyPositioned { headings[section] = it }
-
-    fun target(section: ShareSection, scroll: Int): Int? {
-        if (section == ShareSection.Devices) return 0
-        val root = viewport?.takeIf { it.isAttached } ?: return null
-        val heading = headings[section]?.takeIf { it.isAttached } ?: return null
-        val relativeY = root.localPositionOf(heading, Offset.Zero).y
-        return (relativeY + scroll).takeIf { it.isFinite() }?.roundToInt()?.coerceAtLeast(0)
+    Devices("Devices"), Send("Compose"), Queue("Transfers"), Inbox("Received"),
+    Settings("Settings"), ReceivingSettings("Receiving settings"), Pair("Pair"), Clipboard("Clipboard"), Offer("Offer"), PeerSettings("Peer settings"), Tools("Tools");
+    companion object {
+        val mainPages = listOf(Devices, Send, Queue, Inbox)
     }
 }
 
 @Composable
-internal fun ShareDock(onJump: (ShareSection) -> Unit) {
-    Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 4.dp) {
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Row(Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly) {
-                ShareSection.entries.filterNot { it == ShareSection.Clipboard }.forEach { section ->
-                    Column(
-                        Modifier.weight(1f).heightIn(min = 64.dp).clip(RoundedCornerShape(12.dp))
-                            .clickable(role = Role.Button, onClick = { onJump(section) })
-                            .padding(horizontal = 2.dp, vertical = 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        DockIcon(section)
-                        Text(section.label, style = MaterialTheme.typography.labelMedium,
-                            textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+internal fun ShareDock(selected: ShareSection, onJump: (ShareSection) -> Unit) {
+    Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surface, shadowElevation = 3.dp) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly) {
+            ShareSection.mainPages.forEach { section ->
+                val active = selected == section
+                Column(
+                    Modifier.weight(1f).heightIn(min = 64.dp).clip(RoundedCornerShape(12.dp))
+                        .selectable(selected = active, role = Role.Tab, onClick = { onJump(section) })
+                        .padding(horizontal = 2.dp, vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Surface(shape = RoundedCornerShape(20.dp), color = if (active)
+                        MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface) {
+                        Box(Modifier.width(56.dp).height(32.dp), contentAlignment = Alignment.Center) { DockIcon(section) }
                     }
+                    Text(section.label, style = MaterialTheme.typography.labelMedium,
+                        textAlign = TextAlign.Center,
+                        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal)
                 }
             }
         }
@@ -147,32 +137,31 @@ private fun DockIcon(section: ShareSection) {
                 line(.50f,.60f,.65f,.46f); line(.18f,.55f,.18f,.86f)
                 line(.18f,.86f,.82f,.86f); line(.82f,.86f,.82f,.55f)
             }
+            else -> Unit
         }
     }
 }
 
 @Composable
-internal fun ShareHeader(listening: Boolean) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Image(
-                painter = painterResource(R.drawable.ic_medrop_mark),
-                contentDescription = null,
-                modifier = Modifier.size(36.dp),
-            )
-            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+internal fun ShareHeader(listening: Boolean, onSettings: () -> Unit, onBack: (() -> Unit)?) {
+    Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (onBack != null) TextButton(onClick = onBack) { Text("Back") }
+            Image(painter = painterResource(R.drawable.ic_medrop_mark), contentDescription = null,
+                modifier = Modifier.size(38.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Surface(shape = CircleShape, color = if (listening) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.outline, modifier = Modifier.size(6.dp)) {}
+                    Text(if (listening) "Sharing is on" else "Sharing is off",
+                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            if (onBack == null) TextButton(onClick = onSettings) { Text("Settings") }
         }
-        Text("Share with your devices", style = MaterialTheme.typography.headlineMedium,
-            modifier = Modifier.semantics { heading() }, fontWeight = FontWeight.SemiBold)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Surface(shape = CircleShape, color = if (listening) MaterialTheme.colorScheme.primary
-                else MaterialTheme.colorScheme.outline, modifier = Modifier.size(8.dp)) {}
-            Text(if (listening) "Sharing is on" else "Sharing is off",
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
-        }
-        Text("Send files and text to devices you trust, without an account.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
     }
 }
 
@@ -196,9 +185,10 @@ internal fun ShareNotice(text: String, error: Boolean = false) {
     }
 }
 
-/** Keep operation feedback visible near the active controls; Devices has the complete message. */
+/** Compact feedback while full details are deliberately opened in a modal. */
 @Composable
-internal fun ShareStatusPreview(text: String, error: Boolean, onDetails: () -> Unit) {
+internal fun ShareStatusPreview(text: String, error: Boolean, onDismiss: () -> Unit) {
+    var details by remember(text) { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     Surface(Modifier.widthIn(max = 640.dp).fillMaxWidth(),
         color = if (error) colors.errorContainer else colors.secondaryContainer,
@@ -206,12 +196,17 @@ internal fun ShareStatusPreview(text: String, error: Boolean, onDetails: () -> U
         Row(Modifier.padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(text, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodySmall)
-            TextButton(onClick = onDetails, colors = ButtonDefaults.textButtonColors(
+            if (text.length > 70) TextButton(onClick = { details = true }) { Text("Details") }
+            TextButton(onClick = onDismiss, colors = ButtonDefaults.textButtonColors(
                 contentColor = if (error) colors.onErrorContainer else colors.onSecondaryContainer)) {
-                Text("Details")
+                Text("Dismiss")
             }
         }
     }
+    if (details) AlertDialog(onDismissRequest = { details = false },
+        title = { Text("Transfer status") },
+        text = { Text(text) },
+        confirmButton = { TextButton(onClick = { details = false; onDismiss() }) { Text("Dismiss") } })
 }
 
 @Composable
@@ -219,7 +214,7 @@ internal fun SectionHeading(title: String, detail: String, modifier: Modifier = 
     Column(modifier.fillMaxWidth().padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.semantics { heading() })
-        Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -229,7 +224,7 @@ internal fun DeviceStageEmpty(listening: Boolean) {
     val scheme = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(Modifier.size(124.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(164.dp), contentAlignment = Alignment.Center) {
             Canvas(Modifier.matchParentSize().clearAndSetSemantics {}) {
                 for (r in listOf(.25f, .37f, .48f)) {
                     drawCircle(scheme.primary.copy(alpha = .20f), size.minDimension*r, style = Stroke(1.dp.toPx()))
@@ -241,7 +236,7 @@ internal fun DeviceStageEmpty(listening: Boolean) {
         }
         Text(if (listening) "No trusted devices yet" else "Your devices appear here",
             style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-        Text(if (listening) "Pair a device or look for nearby unverified hints." else "Start sharing before you can select a destination.",
+        Text(if (listening) "Pair once to start sending." else "Pair a device to get started.",
             style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, textAlign = TextAlign.Center)
     }
 }

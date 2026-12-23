@@ -26,7 +26,7 @@ Launch passed. Manually verify using synthetic data only:
 4. Resume. Compare the received file's SHA-256 to the source.
 5. Send one test document back; Save as with SAF and compare SHA-256.
 6. Send synthetic text via another app's share sheet, then stop the engine.
-7. Open Pair a device > Scan QR with camera. Deny CAMERA first and verify PNG
+7. Open Pair a device > Enter details or import QR > Import an existing QR or card > Scan QR with camera. Deny CAMERA first and verify PNG
    and text paths still work; then grant, scan a disposable pairing card, rotate
    the device, press Home while scanning and verify the camera indicator turns
    off. Confirm the scan fills the unverified preview and still needs the full
