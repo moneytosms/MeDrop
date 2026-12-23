@@ -366,6 +366,28 @@ addEventListener('load', async () => {
     pendingPrivateStart(privateFixture());pendingPrivateStart=undefined;
     await waitFor(() => privatePairCalls.some(x=>x[0]==='cancel'&&x[1]===privateFixture().id), 'late start cancelled');
     if (document.body.innerText.includes('23456-ABCDE')) throw Error('late offer displayed after close');
+
+    // Normal v3 show -> QR -> claim status uses the same real fixture card
+    // decoded later by the receiving scanner. Show is explicit, and even
+    // successful claim status is only a pending identity review.
+    const showFixture=await fetch('/private-pair-smoke.png');
+    if(showFixture.ok){
+      const cardText=(await (await fetch('/private-pair-smoke.txt')).text()).trim();
+      const qrBytes=new Uint8Array(await showFixture.arrayBuffer());
+      let qr='';for(let i=0;i<qrBytes.length;i+=16384)qr+=String.fromCharCode(...qrBytes.subarray(i,i+16384));
+      await click('＋ Pair');
+      await click('Show my QR');
+      await waitFor(()=>typeof pendingPrivateStart==='function','normal v3 QR start');
+      const shown={...privateFixture(),offer_card:cardText,code:new URL(cardText).searchParams.get('code'),qr_png:btoa(qr)};
+      pendingPrivateStart(shown);pendingPrivateStart=undefined;
+      await waitFor(()=>document.querySelector('img[alt="Temporary private pairing QR"]')&&document.body.innerText.includes(shown.code),'normal v3 QR is visible');
+      if(actions.length!==3)throw Error('show QR implicitly granted trust');
+      await waitFor(()=>document.body.innerText.includes('f'.repeat(64))&&document.body.innerText.includes('e'.repeat(64)),'v3 QR claim requires both complete fingerprints');
+      await click('Review in manual trust form');
+      const verifyButton=await waitFor(()=>document.querySelector('.pair-review button.primary'),'show-side trust review');
+      if(!verifyButton.disabled||actions.length!==3)throw Error('show-side claim saved trust without fingerprint confirmation');
+      await click('Close pairing');
+    }
     await click('＋ Pair');
     await click('Paste card or more QR options');
     const privateCard=await waitFor(()=>document.querySelector('section[aria-label="Private pairing"] textarea'),'private card input');

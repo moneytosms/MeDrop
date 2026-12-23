@@ -70,7 +70,7 @@ async function run() {
           await mkdir(dir,{recursive:true});
           const evaluate=async expression=>{
             const reply=await rpc('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});
-            if(reply.exceptionDetails)throw Error(reply.exceptionDetails.text);
+            if(reply.exceptionDetails)throw Error(reply.exceptionDetails.exception?.description||reply.exceptionDetails.text+' in '+expression.slice(0,160));
             return reply.result.value;
           };
           const viewport=async(width,height)=>{
@@ -84,7 +84,7 @@ async function run() {
             const metrics=await rpc('Page.getLayoutMetrics',{});
             const bounds=metrics.cssContentSize;
             const shot=await rpc('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip:{x:0,y:0,width:Math.min(bounds.width,await evaluate('innerWidth')),height:Math.max(bounds.height,await evaluate('innerHeight')),scale:1}});
-            await writeFile(path.join(dir,name+'.png'),Buffer.from(shot.data,'base64'));
+            await writeFile(path.join(dir,name+'.png'),Buffer.from(shot.data,'base64'));console.log('Captured '+name);
           };
           // The regression fixture used deliberately terse and adversarial
           // names. Use realistic synthetic names only for the visual pass.
@@ -101,7 +101,7 @@ async function run() {
           await evaluate(`(()=>{const select=document.querySelector("label.appearance select");select.value="light";select.dispatchEvent(new Event("change",{bubbles:true}))})()`);
           await click('nav a[href="#devices"]');
           await sleep(2000);
-          if(await evaluate('!!document.querySelector("button[aria-label=\"Dismiss message\"]")'))await click('button[aria-label="Dismiss message"]');
+          if(await evaluate(`!!document.querySelector('button[aria-label="Dismiss message"]')`))await click('button[aria-label="Dismiss message"]');
           await viewport(1200,800);await grab('00-devices-wide-light','.devices');
           await viewport(980,700);await grab('01-devices-light','.devices');
           await click('button.header-pair');
