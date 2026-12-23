@@ -17,7 +17,7 @@ const hardTimeout = setTimeout(() => finish(Error(`Browser timed out: ${stage}`)
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 function finish(error) {
   clearTimeout(hardTimeout);
-  if (error) console.error(error);
+  if (error) console.error(`Browser stage: ${stage}`, error);
   browser.kill('SIGKILL');
   process.exit(error ? 1 : 0);
 }
@@ -63,7 +63,7 @@ async function eventually(fn) {
     await call('Page.navigate', {url:target});
     await eventually(async () => {
       const { result } = await call('Runtime.evaluate', {
-        expression: "document.body?.innerText.includes('Download attempts left: 1') && document.documentElement.scrollWidth === innerWidth",
+        expression: "document.body?.innerText.includes('Download attempts left: 1') && document.documentElement.scrollWidth === innerWidth && document.querySelector('.capability')?.textContent === 'Temporary link' && document.querySelector('.file-summary svg')?.getAttribute('aria-hidden') === 'true'",
         returnByValue:true
       });
       return result.value;
@@ -80,17 +80,38 @@ async function eventually(fn) {
   }
   stage = 'find file input';
   await call('Page.navigate', { url: target });
+  await eventually(async () => {
+    const { result } = await call('Runtime.evaluate', {
+      expression: "document.readyState === 'complete' && !!document.querySelector('input[type=file]')",
+      returnByValue: true
+    });
+    return result.value;
+  });
   const nodeId = await eventually(async () => {
-    const { root } = await call('DOM.getDocument');
-    const input = await call('DOM.querySelector', { nodeId: root.nodeId, selector: 'input[type=file]' });
-    return input.nodeId;
+    try {
+      const { root } = await call('DOM.getDocument');
+      const input = await call('DOM.querySelector', { nodeId: root.nodeId, selector: 'input[type=file]' });
+      return input.nodeId;
+    } catch (error) {
+      // During navigation Chromium can invalidate the just-returned node ID.
+      if (error.message.includes('Could not find node with given id')) return false;
+      throw error;
+    }
   });
   stage = 'verify narrow layout and allowed styling';
   const { result: layout } = await call('Runtime.evaluate', {
-    expression: "document.documentElement.scrollWidth === innerWidth && getComputedStyle(document.querySelector('main')).borderTopLeftRadius === '24px' && document.querySelector('label').control.id === 'file'",
+    expression: "document.documentElement.scrollWidth === innerWidth && getComputedStyle(document.querySelector('main')).borderTopLeftRadius === '24px' && document.querySelector('label').control.id === 'file' && document.querySelector('.capability').textContent === 'Temporary link' && getComputedStyle(document.querySelector('h1')).textAlign === 'center'",
     returnByValue: true
   });
   if (!layout.value) throw Error('Upload page layout or stylesheet did not apply');
+  stage = 'check dark appearance and keyboard focus';
+  await call('Emulation.setEmulatedMedia', {features:[{name:'prefers-color-scheme', value:'dark'}]});
+  const { result: dark } = await call('Runtime.evaluate', {
+    expression: "document.querySelector('#file').focus(); document.documentElement.scrollWidth === innerWidth && getComputedStyle(document.querySelector('main')).backgroundColor === 'rgb(30, 38, 49)' && document.activeElement.id === 'file' && getComputedStyle(document.activeElement).outlineStyle === 'solid'",
+    returnByValue: true
+  });
+  if (!dark.value) throw Error('Dark appearance or keyboard focus did not apply');
+  await call('Emulation.setEmulatedMedia', {features:[{name:'prefers-color-scheme', value:'light'}]});
   stage = 'populate and submit form';
   await call('DOM.setFileInputFiles', { nodeId, files: [file] });
   await call('Runtime.evaluate', { expression: "setTimeout(() => document.querySelector('form').requestSubmit(), 50)" });

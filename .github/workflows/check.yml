@@ -74,6 +74,15 @@ jobs:
       - name: Cross-compile desktop (build only)
         run: GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -tags production .
         working-directory: apps/desktop
+      - name: Exercise temporary share pages and file upload in Chromium
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          go build -o "$d/share" ./cmd/share
+          python3 tests/browser_share.py --cli "$d/share" --browser "$(command -v google-chrome)"
       - name: Exercise both desktop pairing QR paths in Chromium
         timeout-minutes: 8
         run: |
