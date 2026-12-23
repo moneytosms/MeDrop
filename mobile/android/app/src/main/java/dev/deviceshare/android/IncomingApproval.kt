@@ -1,5 +1,6 @@
 package dev.deviceshare.android
 
+import android.os.Build
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -50,7 +51,8 @@ private fun incomingReviewText(d: IncomingDecision): String = with(d.request) {
         "Keep mode: $permissions (${incomingLiteral(mode)})", "State: $state", "Expires: $expiry",
         if (d.action == "approve") "Allows this item to arrive. Delivery is not confirmed." else
             "Blocks this request; does not delete saved or staged bytes.",
-        if (d.action == "approve" && conflict == "replace") "Configured replacement policy can overwrite an existing file." else ""
+        if (d.action == "approve" && AndroidReceiveCapability.isLegacyReplace(conflict))
+            "Existing files will not be replaced on Android. If the destination exists, this item will be rejected." else ""
     ).filter { it.isNotEmpty() }.joinToString("\n")
 }
 
@@ -92,6 +94,8 @@ internal fun IncomingApprovalPanel(engine: bindings.Session?, active: Boolean, b
         if (!open) { rows = null; policy = null; decision = null; policyReview = null; message = "" }
     }) { Text(if (open) "Hide native incoming requests" else "Native incoming requests") }
     if (!open || !active || engine == null) return
+    val canReceive = AndroidReceiveCapability.supportsNativeReceive(Build.VERSION.SDK_INT)
+    if (!canReceive) Text(AndroidReceiveCapability.UNSUPPORTED_VERSION, style = MaterialTheme.typography.bodySmall)
     Text("Review native transfers before receiving content when manual approval is enabled. Each item is reviewed separately.",
         style = MaterialTheme.typography.bodySmall)
     Text("Default policy: " + when (policy) {
@@ -123,8 +127,8 @@ internal fun IncomingApprovalPanel(engine: bindings.Session?, active: Boolean, b
         Text("${incomingLiteral(n.peer)} · ${n.state}", style = MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val liveNotice = Instant.now().isBefore(n.expiry)
-            if (n.state == "pending") TextButton(enabled = liveNotice && !busy && !blocked, onClick = {
-                if (live() && Instant.now().isBefore(n.expiry)) decision = IncomingDecision(n, "approve")
+            if (n.state == "pending") TextButton(enabled = canReceive && liveNotice && !busy && !blocked, onClick = {
+                if (canReceive && live() && Instant.now().isBefore(n.expiry)) decision = IncomingDecision(n, "approve")
             }) { Text("Review approval") }
             if (n.state == "pending" || n.state == "approved") TextButton(enabled = liveNotice && !busy && !blocked, onClick = {
                 if (live() && Instant.now().isBefore(n.expiry)) decision = IncomingDecision(n, "decline")
@@ -137,7 +141,8 @@ internal fun IncomingApprovalPanel(engine: bindings.Session?, active: Boolean, b
         AlertDialog(onDismissRequest = { decision = null },
             title = { Text("Review exact incoming item") },
             text = { Column(Modifier.heightIn(max = 420.dp).verticalScroll(scroll)) { Text(incomingReviewText(d)) } },
-            confirmButton = { TextButton(enabled = fullyReviewed && !busy && !blocked && Instant.now().isBefore(d.request.expiry), onClick = {
+            confirmButton = { TextButton(enabled = (d.action != "approve" || canReceive) && fullyReviewed && !busy && !blocked && Instant.now().isBefore(d.request.expiry), onClick = {
+                if (d.action == "approve" && !canReceive) return@TextButton
                 if (!live() || !Instant.now().isBefore(d.request.expiry)) { decision = null; message = "Request expired or engine changed. Reload."; return@TextButton }
                 decision = null
                 run { session ->
