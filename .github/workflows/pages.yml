@@ -21,7 +21,9 @@ jobs:
           node-version: 24
       - run: python3 site/check.py
       - name: Real browser layout and navigation checks
-        run: node site/check-browser.mjs "$(command -v google-chrome)"
+        run: |
+          node site/check-browser.mjs "$(command -v google-chrome)"
+          node site/check-motion.mjs "$(command -v google-chrome)"
       - name: Stage only public static files
         run: |
           mkdir -p public

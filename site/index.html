@@ -4,231 +4,162 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta name="description" content="MeDrop is a local-first, open-source utility for sharing files and text between your own paired devices, across private networks.">
-  <title>MeDrop — Anything, anywhere, between your devices.</title>
+  <meta name="description" content="MeDrop shares files, folders and clipboard content between the devices you own. Local-first, open-source and network agnostic.">
+  <title>MeDrop — Your devices. One place to share.</title>
   <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="assets/site.css">
+  <script src="assets/demo.js" defer></script>
 </head>
 <body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+    <symbol id="icon-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+    <symbol id="icon-external" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12"/></symbol>
+    <symbol id="icon-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+    <symbol id="icon-laptop" viewBox="0 0 48 48"><rect x="8" y="7" width="32" height="25" rx="3"/><path d="m8 32-5 7h42l-5-7M19 39h10"/></symbol>
+    <symbol id="icon-phone" viewBox="0 0 48 48"><rect x="14" y="4" width="20" height="40" rx="5"/><path d="M21 9h6m-5 29h4"/></symbol>
+    <symbol id="icon-server" viewBox="0 0 48 48"><rect x="7" y="7" width="34" height="14" rx="3"/><rect x="7" y="27" width="34" height="14" rx="3"/><path d="M13 14h2m-2 20h2m8-20h12M23 34h12"/></symbol>
+    <symbol id="icon-file" viewBox="0 0 32 32"><path d="M6 3h12l8 8v18H6zM18 3v8h8M11 17h10m-10 5h8"/></symbol>
+    <symbol id="icon-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></symbol>
+    <symbol id="icon-check" viewBox="0 0 24 24"><path d="m5 12 4 4 10-10"/></symbol>
+    <symbol id="icon-clipboard" viewBox="0 0 32 32"><rect x="7" y="6" width="18" height="23" rx="3"/><rect x="12" y="3" width="8" height="6" rx="2"/><path d="M12 15h8m-8 5h8"/></symbol>
+    <symbol id="icon-terminal" viewBox="0 0 32 32"><rect x="3" y="5" width="26" height="22" rx="4"/><path d="m9 11 5 5-5 5m9 0h6"/></symbol>
+  </svg>
   <a class="skip" href="#main">Skip to content</a>
-  <header class="header">
+  <header class="header" id="top">
     <div class="shell nav">
-      <a class="brand" href="#top" aria-label="MeDrop home">
-        <img src="assets/mark.svg" width="34" height="34" alt="">
-        <span>MeDrop</span>
-      </a>
+      <a class="brand" href="#top"><img src="assets/mark.svg" width="36" height="36" alt="">MeDrop</a>
       <nav aria-label="Main navigation">
-        <a href="#interface">Interface</a>
-        <a href="#how">How it works</a>
-        <a href="#platforms">Platforms</a>
-        <a href="#testing">Testing</a>
+        <a href="#interface">Product</a><a href="#platforms">Get it</a><a href="#testing">Testing</a>
       </nav>
-      <a class="source-link" href="https://github.com/moneytosms/MeDrop">GitHub <span class="external-arrow" aria-hidden="true"></span></a>
+      <a class="source-link" href="https://github.com/moneytosms/MeDrop">GitHub <svg aria-hidden="true"><use href="#icon-external"/></svg></a>
     </div>
   </header>
   <main id="main">
-    <section class="hero shell" id="top">
+    <section class="shell hero">
       <div class="hero-copy">
-        <p class="eyebrow"><span class="dot"></span> Open-source · First preview</p>
-        <h1>Anything, anywhere,<br> between your devices.</h1>
-        <p class="lede">A straightforward way to move files, notes and clipboard content between devices you own. Pick a trusted device, choose what to share, and let the transfer engine do the rest.</p>
+        <div class="edition">Open source. Android preview.</div>
+        <h1>Your devices.<br>One place to share<span class="period">.</span></h1>
+        <p class="lede">Files, folders and clipboard content on your own network. Pair once. Send directly.</p>
         <div class="hero-actions">
-          <a class="button primary" href="https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.1/MeDrop-0.1.0-preview.1-debug.apk">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>
-            Download Android APK
-          </a>
-          <a class="button secondary" href="https://github.com/moneytosms/MeDrop/blob/main/docs/USAGE.md">Read the usage guide <span class="external-arrow" aria-hidden="true"></span></a>
+          <a class="button primary" href="https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.1/MeDrop-0.1.0-preview.1-debug.apk"><svg aria-hidden="true"><use href="#icon-download"/></svg> Download Android APK</a>
+          <a class="text-link" href="https://github.com/moneytosms/MeDrop/blob/main/docs/USAGE.md">How to use <svg aria-hidden="true"><use href="#icon-arrow"/></svg></a>
         </div>
-        <p class="disclosure">Android 8.0+ (API 26) · Test/debug signed. Not a stable V1. <a href="https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.1/SHA256SUMS">Verify checksum</a>.</p>
+        <p class="disclosure">Android 8+. Test-signed preview. Not a stable V1. <a href="https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.1/SHA256SUMS">Verify checksum.</a></p>
       </div>
-      <figure class="hero-visual" aria-labelledby="network-caption">
-        <div class="visual-label"><span class="ring-icon" aria-hidden="true"></span> Your private network <span class="visual-tag">Illustration</span></div>
-        <div class="device-map" aria-hidden="true">
-          <div class="radar radar-outer"></div><div class="radar radar-middle"></div><div class="radar radar-inner"></div>
-          <div class="connection connection-top"></div><div class="connection connection-bottom"></div>
-          <div class="map-device map-laptop">
-            <svg viewBox="0 0 48 42" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="4" width="30" height="23" rx="3"/><path d="M9 27 3 35h42l-6-8M19 35h10"/></svg>
-            <span>Laptop</span>
-          </div>
-          <div class="map-device map-phone">
-            <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="14" y="5" width="20" height="38" rx="5"/><path d="M21 10h6M22 37h4"/></svg>
-            <span>Android</span>
-          </div>
-          <div class="map-device map-server">
-            <svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="8" y="8" width="32" height="12" rx="3"/><rect x="8" y="28" width="32" height="12" rx="3"/><path d="M13 14h2m-2 20h2m7-20h12M22 34h12"/></svg>
-            <span>Server</span>
-          </div>
-          <div class="share-center"><img src="assets/mark.svg" width="64" height="64" alt=""></div>
-          <div class="file-token">
-            <svg viewBox="0 0 26 30" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 2h10l7 7v19H5zM15 2v7h7M9 14h9m-9 5h9m-9 5h6"/></svg>
-            <span>File <small>Explicit recipient</small></span>
+      <section class="demo" id="demo" data-phase="idle" data-peer="phone" aria-labelledby="demo-heading">
+        <div class="demo-header">
+          <div><p>Interactive demo</p><h2 id="demo-heading">Choose a destination</h2></div>
+
+        </div>
+        <div class="demo-stage">
+          <svg class="routes" viewBox="0 0 400 280" preserveAspectRatio="none" aria-hidden="true">
+            <g class="rings"><ellipse cx="200" cy="85" rx="64" ry="60"/><ellipse cx="200" cy="85" rx="109" ry="101"/><ellipse cx="200" cy="85" rx="158" ry="147"/></g>
+            <g class="route-lines"><path class="route route-laptop" d="M200 85 68 217"/><path class="route route-phone" d="M200 85V217"/><path class="route route-server" d="M200 85 332 217"/></g>
+          </svg>
+          <div class="origin" aria-hidden="true"><img src="assets/mark.svg" width="54" height="54" alt=""><span>This device</span></div>
+          <div class="packet" aria-hidden="true"><svg><use href="#icon-file"/></svg></div>
+          <div class="peers" role="group" aria-label="Sample destinations">
+            <button class="peer" type="button" data-peer="laptop" aria-pressed="false" disabled><span class="peer-mark"><svg aria-hidden="true"><use href="#icon-laptop"/></svg></span><span>Laptop</span></button>
+            <button class="peer" type="button" data-peer="phone" aria-pressed="true" disabled><span class="peer-mark"><svg aria-hidden="true"><use href="#icon-phone"/></svg></span><span>Android</span></button>
+            <button class="peer" type="button" data-peer="server" aria-pressed="false" disabled><span class="peer-mark"><svg aria-hidden="true"><use href="#icon-server"/></svg></span><span>Server</span></button>
           </div>
         </div>
-        <figcaption id="network-caption">
-          <strong>One engine. Your own network.</strong>
-          <span>LAN, configured VPN or reachable private IP. No mandatory cloud relay.</span>
-        </figcaption>
-      </figure>
+        <div class="demo-controls">
+          <div class="sample-file"><span class="sample-icon"><svg aria-hidden="true"><use href="#icon-file"/></svg></span><div><strong>notes.pdf</strong><span id="demo-target">To Android</span></div></div>
+          <button type="button" id="demo-send" class="demo-send" disabled>Send sample <svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
+        </div>
+        <p class="demo-status" id="demo-status" role="status" aria-live="polite">Interactive demo. No actual files or devices.</p>
+        <noscript><p class="demo-status">Enable JavaScript to try this local illustration.</p></noscript>
+      </section>
     </section>
 
-    <div class="value-strip">
-      <div class="shell value-inner">
-        <p><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 7v6c0 4 8 8 8 8s8-4 8-8V7l-8-4Z"/><path d="m8 12 3 3 5-6"/></svg> Explicit device trust</p>
-        <p><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18h11a4 4 0 1 0-1-8 6 6 0 0 0-11-1 5 5 0 0 0 1 9ZM3 3l18 18"/></svg> No account required</p>
-        <p><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h13M17 9l3 3-3 3"/></svg> Queue for later</p>
-      </div>
-    </div>
+    <section class="shell essentials" aria-label="Principles">
+      <div><svg aria-hidden="true"><use href="#icon-lock"/></svg><strong>Verified peers</strong><span>Trust by fingerprint.</span></div>
+      <div><svg aria-hidden="true"><use href="#icon-server"/></svg><strong>Any private network</strong><span>LAN, VPN or manual IP.</span></div>
+      <div><svg aria-hidden="true"><use href="#icon-check"/></svg><strong>No accounts</strong><span>No mandatory cloud relay.</span></div>
+    </section>
 
-    <section class="shell section interface-section" id="interface">
-      <div class="section-heading">
-        <p class="eyebrow">A device-first experience</p>
-        <h2>One place to pick, compose and send.</h2>
-        <p>Choose a device first, or start with content and choose the destination after. Activity stays nearby, while advanced device settings stay out of the ordinary send flow.</p>
+    <section class="shell interface-section" id="interface">
+      <div class="section-head">
+        <h2>Pick. Send. Follow<span class="period">.</span></h2>
+        <p>A familiar device picker, with transfers and incoming files always close at hand.</p>
       </div>
       <figure class="app-preview">
-        <div class="window-bar"><span aria-hidden="true"></span><span>Desktop preview</span><span>Sample devices</span></div>
-        <img src="assets/desktop-preview.webp" width="1200" height="880" alt="Actual desktop interface showing a named local device, four sample trusted destinations, Files, Text and Clipboard choices, a file drop area, and a transfer activity panel.">
-        <figcaption>Rendered from the actual React desktop build with synthetic bridge data; not evidence of an installed native session or connected physical devices.</figcaption>
+        <div class="window-bar"><span>Desktop interface</span><span>Source-built preview</span></div>
+        <img src="assets/desktop-preview.webp" width="1200" height="880" alt="Desktop sharing interface with four synthetic trusted destinations, file draft, reviewed Android recipient and paused transfer.">
+        <figcaption>Actual desktop frontend with sample data. Native device testing is still pending. <a href="assets/desktop-preview.webp">View full size <svg aria-hidden="true"><use href="#icon-external"/></svg></a></figcaption>
       </figure>
     </section>
 
-    <section class="shell section" id="how">
-      <div class="section-heading">
-        <p class="eyebrow">The ordinary flow</p>
-        <h2>Choose a device.<br>Share what you need.</h2>
-        <p>No transfer codes to coordinate on every send, and no remote paths to remember during an ordinary inbox transfer.</p>
-      </div>
-      <ol class="steps">
-        <li><span class="step-number">01</span><div><h3>Pair once, deliberately.</h3><p>Start sharing on both devices. Enter a reachable private address or inspect a pairing card, verify the full fingerprint independently, and trust both devices explicitly. LAN discovery is only a hint.</p></div></li>
-        <li><span class="step-number">02</span><div><h3>Choose the content and recipient.</h3><p>Use your device picker, Android share sheet, file chooser or terminal. Review the selected destination before queuing. Clipboard capture is explicit; it is not continuous background monitoring.</p></div></li>
-        <li><span class="step-number">03</span><div><h3>Follow the transfer and receipt.</h3><p>Watch preparation, sending and confirmation. Offline work can wait in the sender's queue. A job is complete only after the receiving engine verifies publication; save a received copy from the inbox.</p></div></li>
-      </ol>
-    </section>
-
-    <section class="section muted-section" id="capabilities">
+    <section class="capabilities" id="capabilities">
       <div class="shell">
-        <div class="section-heading">
-          <p class="eyebrow">Beyond a single file</p>
-          <h2>Sharing, not a second workspace.</h2>
-          <p>Keep your files on your devices. The engine coordinates transfer, trust, state and receipts; it is not a hosted storage service.</p>
-        </div>
+        <div class="section-head"><h2>More than files<span class="period">.</span></h2><p>Different content, one transfer engine.</p></div>
         <div class="feature-rows">
-          <article class="feature-row">
-            <div class="feature-glyph"><svg viewBox="0 0 36 36" aria-hidden="true"><path d="M6 9h10l4 4h10v17H6zM18 3v19m-5-5 5 5 5-5"/></svg></div>
-            <div><h3>Files and folders</h3><p>Stream file or directory contents without first wrapping them in an archive. Queue, pause, retry and resume; inspect verified receipts and receiving conflicts.</p></div>
-            <span class="feature-scope">Core · CLI · Desktop · Android files</span>
+          <article class="feature">
+            <div class="feature-visual file-flow" aria-hidden="true">
+              <div class="flow-card"><svg><use href="#icon-file"/></svg><span>Archive.zip</span></div>
+              <div class="flow-line"><span></span><svg><use href="#icon-arrow"/></svg></div>
+              <div class="flow-card receipt"><svg><use href="#icon-check"/></svg><span>Inbox</span></div>
+            </div>
+            <div class="feature-copy"><span class="feature-num">01</span><h3>Files &amp; folders</h3><p>Stream directly. Queue, pause and resume offline work.</p></div>
           </article>
-          <article class="feature-row">
-            <div class="feature-glyph"><svg viewBox="0 0 36 36" aria-hidden="true"><rect x="7" y="8" width="22" height="24" rx="3"/><rect x="13" y="4" width="10" height="8" rx="2"/><path d="M12 18h12m-12 5h9"/></svg></div>
-            <div><h3>Text and explicit clipboard sharing</h3><p>Send a note, URL or snippet; share one-time typed clipboard offers where supported. Rich clipboard paths vary by client. OS-wide automatic capture is not available.</p></div>
-            <span class="feature-scope">Explicit, permission-gated</span>
+          <article class="feature">
+            <div class="feature-visual clip-flow" aria-hidden="true">
+              <div class="clip-note"><svg><use href="#icon-clipboard"/></svg><span>See you at 4.</span></div>
+              <div class="flow-line"><span></span><svg><use href="#icon-arrow"/></svg></div>
+              <div class="clip-note clip-receive"><svg><use href="#icon-phone"/></svg><span>Copy by choice</span></div>
+            </div>
+            <div class="feature-copy"><span class="feature-num">02</span><h3>Clipboard, on your terms</h3><p>Share text, links or supported rich offers. No OS-wide background capture.</p></div>
           </article>
-          <article class="feature-row">
-            <div class="feature-glyph"><svg viewBox="0 0 36 36" aria-hidden="true"><path d="M4 10h25l-5-5m5 5-5 5M32 26H7l5-5m-5 5 5 5M13 17h10"/></svg></div>
-            <div><h3>Incremental one-way synchronization</h3><p>Review a dry run against a named receiver grant. Reuse matching content and transmit changed data where possible. Advanced reviewed update semantics and multi-platform filesystem protection are still being developed.</p></div>
-            <span class="feature-scope">Core and source-built clients</span>
-          </article>
-          <article class="feature-row">
-            <div class="feature-glyph"><svg viewBox="0 0 36 36" aria-hidden="true"><rect x="4" y="6" width="28" height="24" rx="4"/><path d="M4 12h28M9 9h1m3 0h1M12 21h12m-6-6 6 6-6 6"/></svg></div>
-            <div><h3>Temporary browser sharing</h3><p>Create a scoped, expiring link for someone on your private network without the app. Sensitive remote browser transfers require a properly trusted HTTPS certificate. Upload and download are separate capabilities.</p></div>
-            <span class="feature-scope">CLI / TUI entry points</span>
+          <article class="feature">
+            <div class="feature-visual sync-flow" aria-hidden="true">
+              <div class="block-group"><span>Source</span><div class="blocks"><i></i><i></i><i></i><i></i><i></i></div></div>
+              <div class="flow-line"><span></span><svg><use href="#icon-arrow"/></svg></div>
+              <div class="block-group"><span>Destination</span><div class="blocks"><i></i><i></i><i class="changed"></i><i></i><i></i></div><small>Changed block</small></div>
+            </div>
+            <div class="feature-copy"><span class="feature-num">03</span><h3>Incremental sync</h3><p>Preview a one-way update and reuse matching blocks. Advanced review remains in progress.</p></div>
           </article>
         </div>
-        <p class="small-note">These describe implemented product paths, not universal feature parity. See the <a href="https://github.com/moneytosms/MeDrop/blob/main/docs/V1-IMPLEMENTATION-MAP.md">V1 implementation map</a>.</p>
+        <div class="browser-note"><svg aria-hidden="true"><use href="#icon-external"/></svg><div><strong>Need to share without the app?</strong><span>Temporary private-network browser links, with explicit scope and expiry.</span></div><a class="text-link" href="https://github.com/moneytosms/MeDrop/blob/main/docs/USAGE.md">Browser guide <svg aria-hidden="true"><use href="#icon-arrow"/></svg></a></div>
       </div>
     </section>
 
-    <section class="shell section" id="platforms">
-      <div class="section-heading">
-        <p class="eyebrow">Get the preview</p>
-        <h2>Native engine. Multiple interfaces.</h2>
-        <p>The first release is an Android test build. Other interfaces are available from the repository, not as signed production downloads.</p>
-      </div>
+    <section class="shell platform-section" id="platforms">
+      <div class="section-head"><h2>Ready to try<span class="period">?</span></h2><p>First preview on Android. Desktop and terminal are available from source.</p></div>
       <div class="platform-layout">
         <article class="android-download">
-          <div class="platform-kicker"><span class="dot"></span> Android · Release artifact</div>
-          <h3>Try the APK.</h3>
-          <p>Native Kotlin + Compose with the shared Go engine. Choose documents, review QR pairing, queue to trusted peers, and save or copy received content explicitly.</p>
-          <a class="button primary" href="https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.1/MeDrop-0.1.0-preview.1-debug.apk">Download test APK <span class="external-arrow" aria-hidden="true"></span></a>
-          <p class="small-note">Android 8.0+ (API 26), test-signed. Verify the <a href="https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.1/SHA256SUMS">SHA256SUMS</a> and <a href="https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.1">release notes</a> before sideloading on a disposable test device. Real phone acceptance is pending.</p>
+          <div class="phone-art" aria-hidden="true"><svg><use href="#icon-phone"/></svg><span class="phone-ring"></span></div>
+          <div><h3>Android preview</h3><p>Android 8 and newer. Debug test signature; use a test device.</p><a class="button primary" href="https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.1/MeDrop-0.1.0-preview.1-debug.apk"><svg aria-hidden="true"><use href="#icon-download"/></svg> Download APK</a><div class="release-links"><a href="https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.1/SHA256SUMS">SHA-256</a><a href="https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.1">Release notes</a></div></div>
         </article>
         <div class="platform-list">
-          <article><div><h3>Desktop</h3><p>Wails + React, device-first picker and sharing workspace. Native installation/runtime validation remains.</p></div><a href="https://github.com/moneytosms/MeDrop/tree/main/apps/desktop">Build from source <span class="external-arrow" aria-hidden="true"></span></a></article>
-          <article><div><h3>Terminal &amp; headless</h3><p>Go daemon, CLI and keyboard-first terminal interface for servers and everyday shell use.</p></div><a href="https://github.com/moneytosms/MeDrop#build-and-run-the-core">Build from source <span class="external-arrow" aria-hidden="true"></span></a></article>
-          <article><div><h3>Browser</h3><p>Optional temporary file or content sharing from a running peer, not a hosted app or relay.</p></div><a href="https://github.com/moneytosms/MeDrop/blob/main/docs/USAGE.md">Usage guide <span class="external-arrow" aria-hidden="true"></span></a></article>
-          <article><div><h3>iOS / iPadOS</h3><p>Future platform; not part of this preview.</p></div><span class="muted">Not available</span></article>
+          <a href="https://github.com/moneytosms/MeDrop/tree/main/apps/desktop"><svg aria-hidden="true"><use href="#icon-laptop"/></svg><div><strong>Desktop</strong><span>Wails and React. Build from source.</span></div><svg aria-hidden="true"><use href="#icon-external"/></svg></a>
+          <a href="https://github.com/moneytosms/MeDrop#build-and-run-the-core"><svg aria-hidden="true"><use href="#icon-terminal"/></svg><div><strong>Terminal and servers</strong><span>Go CLI, TUI and daemon. Build from source.</span></div><svg aria-hidden="true"><use href="#icon-external"/></svg></a>
+          <a href="https://github.com/moneytosms/MeDrop/blob/main/docs/USAGE.md"><svg aria-hidden="true"><use href="#icon-lock"/></svg><div><strong>Setup and pairing</strong><span>Pair both devices on private IPs.</span></div><svg aria-hidden="true"><use href="#icon-external"/></svg></a>
         </div>
       </div>
     </section>
 
-    <section class="shell section quickstart" id="quickstart">
-      <div>
-        <p class="eyebrow">Pair with a computer</p>
-        <h2>Start a peer<br>from your terminal.</h2>
-        <p>Requires Go 1.25 or newer and a clone of the repository. This example starts a loopback-only daemon for local testing. For a real phone-to-computer transfer, intentionally change both listeners to private IP addresses they can reach.</p>
-        <a class="text-link" href="https://github.com/moneytosms/MeDrop/blob/main/docs/USAGE.md">Full setup and pairing instructions <span class="external-arrow" aria-hidden="true"></span></a>
-      </div>
-      <div class="terminal">
-        <div class="terminal-header"><span aria-hidden="true"></span> Local smoke test <span>shell</span></div>
-        <pre><code><span class="comment"># Build from the repository root</span>
-go build -o ./share ./cmd/share
-go build -o ./shared ./cmd/shared
-
-<span class="comment"># Start the daemon (keep running)</span>
-STATE="$HOME/.local/state/device-share"
-./shared --state "$STATE" \
-  --name "Test peer" --listen 127.0.0.1:47101
-
-<span class="comment"># In another terminal, set STATE again</span>
-./share --state "$STATE" status</code></pre>
-      </div>
-    </section>
-
-    <section class="section muted-section" id="testing">
-      <div class="shell">
-        <div class="section-heading">
-          <p class="eyebrow">Verification, not marketing</p>
-          <h2>What has actually been tested?</h2>
-          <p>The UI candidate at <a href="https://github.com/moneytosms/MeDrop/commit/85e7fa69023e29c56dda122b0fd31174d603cc4e">85e7fa6</a> passed the recorded checks below. Read the release evidence for the exact published revision.</p>
-        </div>
-        <div class="evidence">
-          <div class="evidence-row"><span class="state passed">Passed</span><div><h3>Core checks</h3><p>All six hosted jobs: Linux, macOS, Windows, desktop build and portable packaging checks. Go vet/tests and targeted race tests passed.</p></div><a href="https://github.com/moneytosms/MeDrop/actions/runs/51251674483">CI run <span class="external-arrow" aria-hidden="true"></span></a></div>
-          <div class="evidence-row"><span class="state passed">Passed</span><div><h3>Android build &amp; host checks</h3><p>Debug APK build, signature and alignment checks; 17 Android host smoke tests. These are not phone runtime validation.</p></div><a href="https://github.com/moneytosms/MeDrop/actions/runs/51251674450">APK CI <span class="external-arrow" aria-hidden="true"></span></a></div>
-          <div class="evidence-row"><span class="state passed">Passed</span><div><h3>Local paired workflows</h3><p>Five paired loopback terminal suites, exact receipt bytes, guarded no-overwrite flows, Chromium upload/download and narrow viewport checks.</p></div><a href="https://github.com/moneytosms/MeDrop/blob/main/docs/TESTING.md">Testing guide <span class="external-arrow" aria-hidden="true"></span></a></div>
-          <div class="evidence-row"><span class="state pending">Pending</span><div><h3>Independent devices and release acceptance</h3><p>Real phone camera/SAF/background behavior, desktop native startup/pickers, LAN/VPN/IPv6 and platform security review. No production signing or stable V1 claim.</p></div><a href="https://github.com/moneytosms/MeDrop/blob/main/docs/V1-HARDWARE.md">Hardware checklist <span class="external-arrow" aria-hidden="true"></span></a></div>
+    <section class="verification" id="testing">
+      <div class="shell verification-inner">
+        <div><div class="edition">Release evidence</div><h2>Built to be tested<span class="period">.</span></h2><p>Core checks, Android APK build and five paired loopback suites passed on the UI candidate. Phone, native desktop and independent network acceptance remain pending.</p></div>
+        <div class="proof-links">
+          <a href="https://github.com/moneytosms/MeDrop/actions/runs/51251674483"><svg aria-hidden="true"><use href="#icon-check"/></svg><span>Core CI</span><svg aria-hidden="true"><use href="#icon-external"/></svg></a>
+          <a href="https://github.com/moneytosms/MeDrop/actions/runs/51251674450"><svg aria-hidden="true"><use href="#icon-check"/></svg><span>Android APK check</span><svg aria-hidden="true"><use href="#icon-external"/></svg></a>
+          <a href="https://github.com/moneytosms/MeDrop/blob/main/docs/TESTING.md"><svg aria-hidden="true"><use href="#icon-file"/></svg><span>Testing guide</span><svg aria-hidden="true"><use href="#icon-external"/></svg></a>
+          <a href="https://github.com/moneytosms/MeDrop/blob/main/docs/V1-IMPLEMENTATION-MAP.md"><svg aria-hidden="true"><use href="#icon-file"/></svg><span>V1 limitations</span><svg aria-hidden="true"><use href="#icon-external"/></svg></a>
         </div>
       </div>
     </section>
 
-    <section class="shell section safety" id="trust">
-      <div class="section-heading">
-        <p class="eyebrow">Trust is deliberate</p>
-        <h2>Private by default.<br>Explicit by design.</h2>
-        <p>MeDrop uses TLS and independently verified device identity for native peer transfers. It never assumes a shared network means shared trust.</p>
-      </div>
-      <div class="safety-list">
-        <p><strong>Loopback first.</strong> Select a specific reachable private IP to allow another device to connect. Never expose daemon or control ports publicly.</p>
-        <p><strong>Nothing runs automatically.</strong> Incoming content is untrusted; no received payload is executed or URL automatically opened.</p>
-        <p><strong>Existing files stay protected.</strong> Default conflict policy is not silent replacement. Review any explicit overwrite or receiving policy.</p>
-        <p><strong>Your system clipboard is yours.</strong> Explicit sharing and optional history are not a guarantee of secret detection; keep history off unless you need it.</p>
-        <a class="text-link" href="https://github.com/moneytosms/MeDrop/blob/main/SECURITY.md">Read the security model <span class="external-arrow" aria-hidden="true"></span></a>
-      </div>
-    </section>
-
-    <section class="shell final-section">
-      <div><p class="eyebrow">Start small</p><h2>Test with two devices you own.</h2><p>Use synthetic files, a private network and verified fingerprints. Report what you actually observed, without keys, tokens, addresses or private content.</p></div>
-      <div class="final-actions">
-        <a class="button primary" href="https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.1/MeDrop-0.1.0-preview.1-debug.apk">Download Android APK <span class="external-arrow" aria-hidden="true"></span></a>
-        <a class="button secondary" href="https://github.com/moneytosms/MeDrop/issues">Report an issue <span class="external-arrow" aria-hidden="true"></span></a>
-      </div>
+    <section class="shell closing">
+      <div><h2>Yours to explore<span class="period">.</span></h2><p>Use your own devices and synthetic files. Verify fingerprints. Keep listeners private.</p></div>
+      <div class="closing-actions"><a class="button primary" href="https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.1/MeDrop-0.1.0-preview.1-debug.apk">Get the preview <svg aria-hidden="true"><use href="#icon-arrow"/></svg></a><a class="text-link" href="https://github.com/moneytosms/MeDrop/issues">Report an issue <svg aria-hidden="true"><use href="#icon-external"/></svg></a></div>
     </section>
   </main>
   <footer class="footer">
     <div class="shell footer-inner">
-      <div><a class="brand" href="#top"><img src="assets/mark.svg" width="28" height="28" alt=""><span>MeDrop</span></a><p>Working name · MIT licensed · Local-first</p></div>
-      <div class="footer-links">
-        <a href="https://github.com/moneytosms/MeDrop">Source</a><a href="https://github.com/moneytosms/MeDrop/blob/main/docs/USAGE.md">Usage</a><a href="https://github.com/moneytosms/MeDrop/blob/main/docs/TESTING.md">Testing</a><a href="https://github.com/moneytosms/MeDrop/blob/main/docs/RELEASE-PREVIEW.md">Release notes</a><a href="https://github.com/moneytosms/MeDrop/blob/main/LICENSE">License</a>
-      </div>
+      <div><a class="brand" href="#top"><img src="assets/mark.svg" width="30" height="30" alt="">MeDrop</a><p>MIT licensed. Local-first. Working name.</p></div>
+      <div class="footer-links"><a href="https://github.com/moneytosms/MeDrop">Source</a><a href="https://github.com/moneytosms/MeDrop/blob/main/docs/USAGE.md">Usage</a><a href="https://github.com/moneytosms/MeDrop/blob/main/docs/TESTING.md">Testing</a><a href="https://github.com/moneytosms/MeDrop/blob/main/docs/RELEASE-PREVIEW.md">Preview</a><a href="https://github.com/moneytosms/MeDrop/blob/main/SECURITY.md">Security</a><a href="https://github.com/moneytosms/MeDrop/blob/main/LICENSE">License</a></div>
     </div>
   </footer>
 </body>
