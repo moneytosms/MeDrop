@@ -19,7 +19,7 @@ const pairingOfferCalls = [];
 const privatePairCalls = [];
 let pairPreviewCalls = 0;
 let pendingPrivateStart;
-const privateFixture = () => ({id:'ABCDEFGHIJKLMNOPQRSTUVWX',code:'23456-ABCDE',offer_card:'deviceshare://pair?v=3&fixture=mock',expires_at:new Date(Date.now()+60000).toISOString()});
+const privateFixture = () => ({id:'ABCDEFGHIJKLMNOPQRSTUVWX',code:'23456-ABCDE',offer_card:'deviceshare://pair?'+new URLSearchParams({v:'3',name:'Private fixture',addr:'192.168.1.10:4520',sha256:'f'.repeat(64),code:'23456-ABCDE',exp:String(Math.floor(Date.now()/1000)+60),claim_addr:'192.168.1.10:4521'}).toString(),expires_at:new Date(Date.now()+60000).toISOString()});
 
 const actions = [];
 let transfer;
@@ -304,9 +304,9 @@ async function waitFor(fn, label) {
 }
 const isEnabled = element => element && !element.disabled;
 const visible = el => el && el.getClientRects().length>0&&!el.closest('[hidden]')&&(!document.querySelector('dialog[open]')||el.closest('dialog[open]'));
-async function go(screen){const link=await waitFor(()=>document.querySelector('nav a[href="#'+screen+'"]'),screen);link.click();await waitFor(()=>link.getAttribute('aria-current')==='page'&&visible(document.querySelector(screen==='share'?'.compose-page':screen==='devices'?'.devices':screen==='settings'?'.settings':'.activity')),screen+' active'); }
-async function selectPeer(name){await go('devices');const radio=await waitFor(()=>[...document.querySelectorAll('.peer input')].find(el=>visible(el.closest('label'))&&el.closest('label').textContent.includes(name)),name);radio.click();await waitFor(()=>document.querySelector('nav a[href="#share"]').getAttribute('aria-current')==='page','send screen');}
-async function openClipboardTools(){await go('share');const button=[...document.querySelectorAll('button')].find(b=>visible(b)&&b.textContent==='Clipboard tools');if(button.getAttribute('aria-expanded')!=='true')await click('Clipboard tools');}
+async function navigateUI(screen){const link=await waitFor(()=>document.querySelector('nav a[href="#'+screen+'"]'),screen);link.click();await waitFor(()=>link.getAttribute('aria-current')==='page'&&visible(document.querySelector(screen==='share'?'.compose-page':screen==='devices'?'.devices':screen==='settings'?'.settings':'.activity')),screen+' active'); }
+async function selectPeer(name){await navigateUI('devices');const radio=await waitFor(()=>[...document.querySelectorAll('.peer input')].find(el=>visible(el.closest('label'))&&el.closest('label').textContent.includes(name)),name);radio.click();await waitFor(()=>document.querySelector('nav a[href="#share"]').getAttribute('aria-current')==='page','send screen');}
+async function openClipboardTools(){await navigateUI('share');const button=[...document.querySelectorAll('button')].find(b=>visible(b)&&b.textContent==='Clipboard tools');if(button.getAttribute('aria-expanded')!=='true')await click('Clipboard tools');}
 
 async function click(name) {
   const button = await waitFor(
@@ -338,15 +338,15 @@ addEventListener('load', async () => {
     await click('Send');
     await waitFor(()=>handoffSends.length===1&&!document.querySelector('.picked li'),'explicit handoff transfer');
     if(JSON.stringify(handoffSends[0])!==JSON.stringify(['Right','b'.repeat(64),['/synthetic/handoff note.txt','/synthetic/handoff folder'],'']))throw Error('handoff lost exact selected device or paths');
-    await go('activity');
+    await navigateUI('activity');
     await click('Resume');
     await waitFor(() => actions.length === 1, 'queue command');
-    await go('share');
+    await navigateUI('share');
     await click('Clipboard');
     await click('Use clipboard text');
     await click('Send');
     await waitFor(() => actions.length === 2, 'clipboard command');
-    await go('inbox');
+    await navigateUI('inbox');
     await click('Save as');
     await waitFor(() => actions.length === 3, 'native-save command');
     await click('Preview text');
@@ -356,18 +356,18 @@ addEventListener('load', async () => {
       throw Error('unexpected bridge actions or preview');
     }
     await click('＋ Pair');
-    if(!document.querySelector('dialog[open]')||document.querySelector('.pair-review')?.hidden!==true)throw Error('pair dialog is not a focused QR-first view');
+    await waitFor(()=>document.querySelector('dialog[open] .primary-pair'),'QR-first modal');
+    if(document.querySelector('.pair-review'))throw Error('pair dialog unnecessarily shows manual fields on entry');
     if (pairingOfferCalls.length) throw Error('opening pairing started an offer automatically');
     if (privatePairCalls.length) throw Error('opening private pairing started network activity');
-    await click('More options');
-    await click('Start temporary private listener');
+    await click('Show my QR');
     await waitFor(() => !!pendingPrivateStart, 'private start requested');
     await click('Close pairing');
     pendingPrivateStart(privateFixture());pendingPrivateStart=undefined;
     await waitFor(() => privatePairCalls.some(x=>x[0]==='cancel'&&x[1]===privateFixture().id), 'late start cancelled');
     if (document.body.innerText.includes('23456-ABCDE')) throw Error('late offer displayed after close');
     await click('＋ Pair');
-    await click('More options');
+    await click('Paste card or more QR options');
     const privateCard=await waitFor(()=>document.querySelector('section[aria-label="Private pairing"] textarea'),'private card input');
     let finishCamera, stoppedTracks=0;
     Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:()=>new Promise(resolve=>{finishCamera=resolve;})}});
@@ -476,7 +476,7 @@ addEventListener('load', async () => {
     await click('Review in manual trust form');
     if(actions.length!==3||!Array.from(document.querySelectorAll('form button')).find(x=>x.textContent==='Save trusted device')?.disabled)throw Error('private claim or review granted trust');
 
-    await click('Show my code');
+    await click('Other one-time code');
     await click('Show one-time code and QR');
     await waitFor(() => document.querySelector('img[alt="Scan this private pairing QR"]') &&
       document.body.innerText.includes('ABCDE-FG234'), 'pairing offer rendered');
@@ -485,8 +485,22 @@ addEventListener('load', async () => {
       !document.querySelector('img[alt="Scan this private pairing QR"]'), 'pairing offer cleared');
     if (JSON.stringify(pairingOfferCalls) !== JSON.stringify([['start'],['cancel','pair-offer-test']]) ||
       actions.length !== 3) throw Error('pairing offer changed trust or cancelled the wrong offer');
-    await click('Pair with QR');
-    await click('Paste a pairing card');
+    // A legacy identity QR scanned from the new primary view must route
+    // to the manual review, never connect or save automatically.
+    const legacyImage=await fetch('/pair-smoke.png');
+    if(legacyImage.ok){
+      await click('Pair with QR');
+      nativePairingPixels=await fixturePixels(await legacyImage.blob());
+      await click('Choose private QR PNG (native picker)');
+      const legacyRaw=(await (await fetch('/pair-smoke.txt')).text()).trim();
+      const review=await waitFor(()=>document.querySelector('input[placeholder^=\"deviceshare:\"]')?.value===legacyRaw&&document.querySelector('.pair-review:not([hidden])'),'legacy QR routes to explicit review');
+      if(!review.querySelector('button.primary')?.disabled||actions.length!==3)throw Error('legacy QR bypassed explicit trust');
+      nativePairingPixels=null;
+    }else await click('Manual or card');
+    if(document.querySelector('button[aria-expanded=true]')?.textContent!=='Paste a pairing card'){
+      const paste=[...document.querySelectorAll('button')].find(b=>b.textContent==='Paste a pairing card');
+      if(paste.getAttribute('aria-expanded')!=='true')await click('Paste a pairing card');
+    }
     await click('More QR options');
     const card = await waitFor(() => document.querySelector('input[placeholder^="deviceshare:"]'), 'pair card');
     const setInput = (input, value) => {
@@ -685,7 +699,7 @@ addEventListener('load', async () => {
     await waitFor(()=>document.body.innerText.includes('One-time PNG offer created for Right.'), 'native PNG offer acknowledgement');
     await click('Cancel clipboard offer');
     if (JSON.stringify(actions.at(-1)) !== JSON.stringify(['cancel-offer',receiptB]) || clipboardReads!==readsBeforeTyped) throw Error('PNG offer receipt or clipboard isolation');
-    await go('activity');
+    await navigateUI('activity');
     const row = () => [...document.querySelectorAll('.transfer li')].find(x=>x.textContent.includes('Progress sample'));
     transfer = {id:'sending-1', status:'sending', name:'Progress sample'};
     await waitFor(row, 'old daemon sending row');
@@ -730,7 +744,7 @@ addEventListener('load', async () => {
 
     // Startup handoff already proved --quick-share opened the palette. Reopen
     // it explicitly to exercise close, navigation and ordering.
-    await go('devices');
+    await navigateUI('devices');
     await click('Quick palette');
     const initialPalette = await waitFor(() => document.querySelector('.palette'), 'palette reopened explicitly');
     if (!initialPalette.querySelector('#palette-search')) throw Error('palette search missing');
@@ -777,7 +791,7 @@ addEventListener('load', async () => {
     window.confirm = message => { confirms.push(message); return confirmAnswer; };
 
     // Sync controls: grants, watches, dry-run preview and confirmed apply.
-    await go('settings');
+    await navigateUI('settings');
     const syncPanel = await panelBySummary('Sync grants, watches and dry-run');
     await waitFor(() => syncPanel.textContent.includes('No sync grants saved.'), 'sync panel loaded');
     setInput(fieldIn(syncPanel, 'New grant name'), 'docs');
@@ -879,7 +893,7 @@ addEventListener('load', async () => {
     // Keep mode enabled for request review fixture.
     approvalToggle.click();
     if(incomingReads!==0||incomingDecisions.length)throw Error('incoming requests loaded or changed before panel opened');
-    await go('inbox');
+    await navigateUI('inbox');
     const incomingPanel=await panelBySummary('Incoming transfer requests');
     await waitFor(()=>incomingPanel.textContent.includes('9007199254740993 bytes')&&incomingPanel.textContent.includes('Replace policy permits overwriting')&&incomingPanel.textContent.includes('b'.repeat(64)),'exact incoming metadata review');
     await clickIn(incomingPanel,'Review and approve');
@@ -895,7 +909,7 @@ addEventListener('load', async () => {
     if(JSON.stringify(incomingDecisions[2])!==JSON.stringify([incomingFixture.id,'decline']))throw Error('decline supplied unexpected metadata or decision');
 
 
-    await go('settings');
+    await navigateUI('settings');
     const peerPolicyPanel=await panelBySummary('Per-device incoming approval policies');
     if(peerPolicyReads||peerPolicyCalls.length)throw Error('per-device policy auto-loaded or changed');
     await clickIn(peerPolicyPanel,'Load per-device approval policies');
@@ -941,18 +955,18 @@ addEventListener('load', async () => {
     await waitFor(() => notifyCalls.length === 1, 'new inbox item notification');
     if (JSON.stringify(notifyCalls[0]) !== JSON.stringify(['New item received', 'New note from Left (text)'])) throw Error('unexpected notification text: ' + JSON.stringify(notifyCalls[0]));
     await waitFor(() => nativePanel.textContent.includes('Desktop notification requested for New note.'), 'notification status message');
-    await go('inbox');
+    await navigateUI('inbox');
     const noteRow = await waitFor(() => [...document.querySelectorAll('.transfer li')].find(li => li.textContent.includes('New note')), 'new inbox row');
     await clickIn(noteRow, 'Reveal in folder');
     await waitFor(() => revealCalls.includes('inbox/note1'), 'reveal inbox action');
     await waitFor(() => document.body.innerText.includes('Revealed received item in the file manager.'), 'reveal announcement');
-    await go('settings');
+    await navigateUI('settings');
     notifyToggle.click();
     await waitFor(() => localStorage.getItem('device-share-notifications') === '0', 'notification opt-out persisted');
     inboxItems.push({ kind: 'text', path: 'inbox/note2', name: 'Second note' });
-    await go('inbox');
+    await navigateUI('inbox');
     await waitFor(() => [...document.querySelectorAll('.transfer li')].some(li => li.textContent.includes('Second note')), 'second inbox row polled');
-    await go('settings');
+    await navigateUI('settings');
     if (notifyCalls.length !== 1) throw Error('notification sent while opt-in was off');
     const installButton = await waitFor(() => [...nativePanel.querySelectorAll('button')].find(el => el.textContent === 'Install login launch' && isEnabled(el)), 'install login launch');
     confirmAnswer = false;
@@ -1045,7 +1059,7 @@ addEventListener('load', async () => {
     if (history.textContent.includes('raw-daemon-secret')) throw Error('history leaked raw failure');
     history.querySelector('summary').click();
 
-    await go('inbox');
+    await navigateUI('inbox');
     const requests = await panelBySummary('Clipboard file requests');
     if(requestLoads || approvalArgs.length) throw Error('file requests were loaded or acted on automatically');
     await clickIn(requests,'Load file requests');
@@ -1066,7 +1080,7 @@ addEventListener('load', async () => {
     const dismissalKey='a'.repeat(64)+'-'+'b'.repeat(64)+'-0';
     const dismissalDigest='d'.repeat(64);
     inboxItems.push({kind:'file',path:'inbox/dismiss-fixture',name:'Dismiss fixture',transfer_key:dismissalKey,digest:dismissalDigest,sender:'Right'});
-    await go('inbox');
+    await navigateUI('inbox');
     await waitFor(()=>document.body.innerText.includes('Dismiss fixture'),'dismissible exact inbox row');
     await click('Hide inbox record');
     await waitFor(()=>document.body.innerText.includes('No inbox record was hidden.')&&inboxDismissCalls.length===1,'dismissal cancelled');
@@ -1103,7 +1117,7 @@ addEventListener('load', async () => {
     await click('Forward to Right');
     await waitFor(()=>document.body.innerText.includes('Original remains; delivery is not yet confirmed.')&&inboxForwardCalls.length===2,'forward queued');
     if(JSON.stringify(inboxForwardCalls[1])!==JSON.stringify([forwardKey,forwardDigest,'Right','b'.repeat(64)]))throw Error('forward lost exact source and destination pin');
-    await go('inbox');
+    await navigateUI('inbox');
     await waitFor(()=>document.body.innerText.includes('Forward fixture'),'original remains in inbox');
 
     // Scoped draft source: no active system clipboard watcher, no synthetic
@@ -1242,7 +1256,7 @@ addEventListener('load', async () => {
     noOverflow('final');
     if (!document.querySelector('.device-note')?.textContent.includes('Reachability')) throw Error('missing trust/availability distinction');
     // Device home shows new address hints, never adds them to trusted targets.
-    await go('devices');
+    await navigateUI('devices');
     const candidate=await waitFor(()=>[...document.querySelectorAll('.candidate-list li')].find(li=>li.textContent.includes('<Remote Lab>')),'Tailscale candidate auto shown');
     if(!visible(candidate)||document.querySelector('.candidate-list').children.length!==1||document.querySelector('.peer-list').textContent.includes('Remote Lab')||candidate.querySelector('remote'))throw Error('untrusted inventory mixed with saved targets or not deduped');
     const countBefore=actions.length;
@@ -1257,7 +1271,7 @@ addEventListener('load', async () => {
     // Private sharing selection requires an explicit address and valid port.
     disconnected=true;
     await waitFor(()=>document.body.innerText.includes('Sharing engine disconnected.'),'engine disconnected');
-    await go('settings');
+    await navigateUI('settings');
     const networkField=await waitFor(()=>document.querySelector('select[aria-label="Private network address"]'),'networks shown');
     const startPrivate=()=>[...document.querySelectorAll('.network-settings button')].find(b=>b.textContent==='Start sharing');
     await waitFor(()=>networkField.options.length===3,'private interfaces loaded');
@@ -1273,7 +1287,7 @@ addEventListener('load', async () => {
     await clickIn(document.querySelector('.network-settings'),'Start sharing');
     await waitFor(()=>privateStarts.length===2&&document.body.innerText.includes('Private sharing started on 100.64.3.2:49821.'),'exact private launch requested');
     if(privateStarts.some(x=>x!=='100.64.3.2:49821'))throw Error('private launch wrong bind');
-    await go('devices');
+    await navigateUI('devices');
     if(!visible(document.querySelector('.devices'))||visible(document.querySelector('.compose-page'))||visible(document.querySelector('.settings'))||document.querySelector('dialog[open]'))throw Error('home shows unrelated screens');
     noOverflow('device home');
     document.body.dataset.qa = 'pass';

@@ -84,7 +84,7 @@ doesn't, choose a different location. The inbox original is never removed.
 
 ### Pairing and receive permissions
 
-Use **Pair** to open the QR dialog. Scan the other device’s code or choose a QR image. The paste-card and manual address/fingerprint actions are also available; manual fields are only shown when reviewing or deliberately entering them. The preview is untrusted. Compare the complete fingerprint on
+Use **Pair** to open the same temporary private (v3) QR workflow as the Android app. **Show my QR** starts a temporary private listener on the already selected private network. On the other device, scan that QR or choose its image, then explicitly connect, compare both complete fingerprints, review and save each device. Scanning/import alone never connects. The local-only engine cannot create a remote QR; set up a private listener first. Legacy v1/v2 cards route to the manual identity preview; the paste-card and manual address/fingerprint alternatives remain available. Manual fields are shown only when reviewing or deliberately entering them. The preview is untrusted. Compare the complete fingerprint on
 a separate trusted channel, check the confirmation, then save; perform the
 reverse pairing on the other device. QR image and camera inputs are also supported. Separate local one-time offers and private pairing cards complement manual pairing without granting trust automatically.
 

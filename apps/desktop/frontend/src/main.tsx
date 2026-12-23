@@ -6,7 +6,7 @@ import {PairCamera} from './pair-camera';
 import {NativePairCamera} from './native-pair-camera';
 import {IncomingApprovalPanel,IncomingPeerPolicyPanel,type IncomingAPI} from './incoming-approval';
 import {PairOffer, type PairingOffer} from './pair-offer';
-import {PrivatePair, type PrivatePairAPI} from './private-pair';
+import {PrivatePair,isPrivateDraft, type PrivatePairAPI} from './private-pair';
 import {ClipboardHistoryPanel, type ClipboardHistoryView, type ClipboardHistoryClear, type ClipboardHistoryRemoval} from './clipboard-history';
 import {FileRequestsPanel, type FileRequestAPI} from './clipboard-file-requests';
 import {SourceInboxPanel,type SourceInboxAPI} from './clipboard-source-inbox';
@@ -573,7 +573,8 @@ function App(){
  const [message,setMessage]=useState('');const [compose,setCompose]=useState<'files'|'text'|'clipboard'>('files');
  const [panel,setPanel]=useState<'inbox'|'queue'>('queue');const [showPair,setShowPair]=useState(false);
  const [screen,setScreen]=useState<Screen>('devices');
- const [pairMode,setPairMode]=useState<PairMode>('add');
+ const [pairMode,setPairMode]=useState<PairMode>('private');
+ const [privateInitial,setPrivateInitial]=useState('');
  const [toolsOpen,setToolsOpen]=useState(false);
  const [tailscale,setTailscale]=useState<TailscaleInventory>();
  const [candidate,setCandidate]=useState<TailscaleCandidate>();
@@ -748,6 +749,7 @@ function App(){
       if(!selected)return;
       raw=(await import('./qr-image')).readPairingPixels(selected);
     }else raw=image ? await (await import('./qr-image')).readPairingPNG(image) : scanned ?? card;
+    if(isPrivateDraft(raw.trim())){setPrivateInitial(raw.trim());setPairMode('private');setAnnouncement('QR loaded. Review and connect.');return;}
     const v=await bridge().PreviewPairCard(raw);
     setCard(raw);setName(v.name);setAddr(v.address);setPin(v.fingerprint);setVerified(false);setManualDetails(true);
     setAnnouncement('Card preview loaded. No trust has been granted.');
@@ -761,12 +763,12 @@ function App(){
    else await bridge().Send(peer.name,peer.fingerprint,compose==='files'?paths:[],compose==='text'?message:'');
    setPaths([]);setMessage('');navigate('activity');setAnnouncement('Added to the transfer queue.');
  });
- const dismissPair=()=>{setShowPair(false);setCamera(false);setPrivateCamera(false);setVerified(false);setCandidate(undefined);};
+ const dismissPair=()=>{setShowPair(false);setCamera(false);setPrivateCamera(false);setVerified(false);setCandidate(undefined);setPrivateInitial('');};
  const openPair=(discovered?:TailscaleCandidate) => {
-  setCamera(false);setPrivateCamera(false);setVerified(false);setPairMode('add');setCard('');setPin('');
+  setCamera(false);setPrivateCamera(false);setVerified(false);setPairMode(discovered?'add':'private');setPrivateInitial('');setCard('');setPin('');
   setName(discovered?.name||'');setAddr(discovered?.address||'');setCandidate(discovered);setManualDetails(!!discovered);setQrAlternatives(false);setPastePair(false);setShowPair(true);setActionError('');setAnnouncement('');
  };
- const selectPairMode=(mode:PairMode)=>{setCamera(false);setPrivateCamera(false);setVerified(false);setPairMode(mode);};
+ const selectPairMode=(mode:PairMode)=>{setCamera(false);setPrivateCamera(false);setVerified(false);setPrivateInitial('');setPairMode(mode);};
  const chooseDestination=(p:Peer)=>{choosePeer(p);goScreen('share');};
  const pairCandidates=(tailscale?.available&&!connectionError?tailscale.candidates||[]:[]).filter(c=>!peers.some(p=>[p.address,...(p.endpoints||[])].some(address=>[c.address,...(c.alternate_addresses||[])].includes(address)))).filter(c=>c.name.toLowerCase().includes(filter.trim().toLowerCase()));
  const selectedDevices=visiblePeers.length;
@@ -790,7 +792,7 @@ function App(){
  return <div className="app">
   <header><span className="glyph"><ShareMark/></span><div className="app-title"><h1>MeDrop</h1></div>
    <span className={'status '+(data&&!connectionError?'online':'')}>{connectionError?'Disconnected':data?'Connected':'Connecting'}</span>
-   <button className="header-pair primary" disabled={busy||!!connectionError} onClick={()=>openPair()}>＋ Pair</button>
+   <button className="header-pair primary" disabled={busy||!canShare} onClick={()=>openPair()}>＋ Pair</button>
   </header>
   <div className="app-shell">
    <nav className="app-nav" aria-label="Workspace navigation">{(['devices','share','activity','inbox','settings'] as const).map(item=><a key={item} href={'#'+item} aria-current={screen===item||item==='settings'&&screen==='device-controls'?'page':undefined} onClick={e=>{e.preventDefault();goScreen(item)}}><NavIcon name={item}/><span>{screenNames[item]}</span></a>)}</nav>
@@ -809,19 +811,18 @@ function App(){
       <input type="radio" name="peer" checked={peer?.name===p.name} onChange={()=>chooseDestination(p)} onClick={()=>{if(peer?.name===p.name)goScreen('share')}} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();chooseDestination(p)}}}/>
       <PeerAvatar name={p.name}/><span className="peer-label"><strong>{p.name}{favorites.includes(p.name)?' ★':''}</strong><small title={p.address}>Trusted</small></span>
     </label>)}
-    {peers.length>0&&selectedDevices===0&&<p className="muted">No matching devices.</p>}{peers.length===0&&<button className="empty-pair" onClick={()=>openPair()} disabled={busy||!!connectionError}><span aria-hidden="true">＋</span><strong>Pair a device</strong></button>}</fieldset><p className="device-note">Reachability is checked when you send.</p></div>
+    {peers.length>0&&selectedDevices===0&&<p className="muted">No matching devices.</p>}{peers.length===0&&<button className="empty-pair" onClick={()=>openPair()} disabled={busy||!canShare}><span aria-hidden="true">＋</span><strong>Pair a device</strong></button>}</fieldset><p className="device-note">Reachability is checked when you send.</p></div>
     {tailscale?.available&&!connectionError&&<section className="discovered" aria-label="Tailscale devices"><div className="peer-field-title"><strong>Tailscale</strong><small>{pairCandidates.length} unpaired</small></div>{pairCandidates.length?<ul className="candidate-list">{pairCandidates.map(c=><li key={c.address}><PeerAvatar name={c.name}/><span><strong>{c.name}</strong><small>Unverified · {c.address} (suggested)</small></span><button disabled={busy} onClick={()=>openPair(c)}>Pair</button></li>)}</ul>:<p className="muted">No additional devices found.</p>}</section>}
     {peer&&<button className="text-button" onClick={()=>goScreen('device-controls')}>Manage {peer.name}</button>}
    </section>
    {showPair&&<PairingDialog onClose={dismissPair}>
     {boundLocal&&<div className="network-info"><span>Local-only listener. Other devices cannot connect until private sharing is enabled.</span><button onClick={()=>{dismissPair();goScreen('settings')}}>Connection settings</button></div>}
     <div className="switch pair-modes"  role="group" aria-label="Pairing method">
-     <button aria-pressed={pairMode==='add'} onClick={()=>selectPairMode('add')}>Pair with QR</button>
-     <button aria-pressed={pairMode==='show'} onClick={()=>selectPairMode('show')}>Show my code</button>
-     <button aria-pressed={pairMode==='private'} onClick={()=>selectPairMode('private')}>More options</button>
+     <button aria-pressed={pairMode==='private'} onClick={()=>selectPairMode('private')}>Pair with QR</button>
+     <button aria-pressed={pairMode!=='private'} onClick={()=>selectPairMode('add')}>Manual or card</button>
     </div>
     {pairMode==='show'&&<>{boundLocal&&<p className="muted">This code is only reachable on this computer. Enable private sharing for remote pairing.</p>}<PairOffer getAPI={bridge} disabled={busy||!!connectionError} /></>}
-    {pairMode==='private'&&<PrivatePair getAPI={bridge} disabled={busy||!!connectionError} localPin={data?.status.fingerprint||''} cameraOpen={privateCamera} nativeAvailable={nativeAvailable} nativeCamera={privateNativeCamera} onCameraChange={(open,native=false)=>{setPrivateCamera(open);setPrivateNativeCamera(native);if(open){setCamera(false);setVerified(false);}}} onReview={p=>{
+    {pairMode==='private'&&<PrivatePair getAPI={bridge} disabled={busy||!!connectionError||!!boundLocal} localPin={data?.status.fingerprint||''} initialCard={privateInitial} onLegacyCard={raw=>{setPairMode('add');setPrivateInitial('');setPastePair(true);previewCard(undefined,raw)}} cameraOpen={privateCamera} nativeAvailable={nativeAvailable} nativeCamera={privateNativeCamera} onCameraChange={(open,native=false)=>{setPrivateCamera(open);setPrivateNativeCamera(native);if(open){setCamera(false);setVerified(false);}}} onReview={p=>{
       setName(p.name);setAddr(p.address);setPin(p.fingerprint);setCard('');setCamera(false);setVerified(false);setManualDetails(true);setPairMode('add');
     }}/>}
     {pairMode==='add'&&<form className="pair-form" onSubmit={e=>{e.preventDefault();if(!manualDetails||!verified||camera||privateCamera)return;void act(async()=>{await bridge().Pair(name.trim(),addr.trim(),pin.trim());dismissPair();setSelected(name.trim());setSelectedPin(pin.trim().toLowerCase());setName('');setAddr('');setPin('');setCard('');setVerified(false);navigate('devices');setAnnouncement('Peer saved. Pair back on the other device.');})}}>
@@ -852,10 +853,11 @@ function App(){
      <button className="primary" disabled={busy||camera||privateCamera||!!connectionError||!manualDetails||!verified||!/^([0-9a-f]{64})$/i.test(pin.trim())}>Save trusted device</button>
      </div>
     </form>}
+    {pairMode==='add'&&<button className="text-button" onClick={()=>selectPairMode('show')}>Other one-time code</button>}
     {actionError&&<p role="alert" className="error">{actionError}</p>}{announcement&&<p role="status" className="announcement">{announcement}</p>}
     </PairingDialog>}
     <section className="page compose-page" aria-labelledby="share" hidden={screen!=='share'}>
-      <div className="section-title"><div><h2 id="share" tabIndex={-1} ref={screen==='share'?activeHeading:undefined}>Send</h2><p className="muted">{peer?'To '+peer.name:'Choose a trusted device to continue.'}</p></div><div className="switch" role="group" aria-label="Content type">
+      <div className="section-title"><div><h2 id="share" tabIndex={-1} ref={screen==='share'?activeHeading:undefined}>Send</h2>{!peer&&<p className="muted">Choose a trusted device to continue.</p>}</div><div className="switch" role="group" aria-label="Content type">
        <button aria-pressed={compose==='files'} onClick={()=>setCompose('files')}>Files</button><button aria-pressed={compose==='text'} onClick={()=>setCompose('text')}>Text</button><button aria-pressed={compose==='clipboard'} onClick={()=>setCompose('clipboard')}>Clipboard</button>
       </div></div>
       <div className="composer-recipient"><span>{peer?<><PeerAvatar name={peer.name}/><strong>{peer.name}</strong><small>Trusted</small></>:<strong>No device selected</strong>}</span><button onClick={()=>goScreen('devices')}>{peer?'Change device':'Choose device'}</button>{peer&&<button onClick={()=>goScreen('device-controls')}>Device settings</button>}</div>

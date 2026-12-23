@@ -291,7 +291,7 @@ header h1{font-size:1.15rem;font-weight:720}
 .dialog-head h2{font-size:1.45rem}
 .dialog-head p{margin:5px 0 0;line-height:1.45}
 .dialog-head button{flex:none}
-.pair-modes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+.pair-modes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
 .pair-modes button{white-space:normal;padding:8px 4px}
 .pair-form{margin:0;gap:12px}
 .pair-source,.pair-review{display:grid;gap:10px;min-width:0}
@@ -338,3 +338,5 @@ header h1{font-size:1.15rem;font-weight:720}
 .pair-paste{display:grid;gap:8px}
 .pair-source>.actions button{flex:1}
 .pair-source>.text-button{text-align:left}
+
+.primary-pair .pair-choice{display:grid;gap:8px;border:1px solid var(--line);border-radius:12px;padding:12px;min-width:0}.primary-pair .pair-choice h3{font-size:1rem}.primary-pair .pair-choice p{margin:0}.primary-pair .pair-choice>.text-button{text-align:left}.primary-pair .pair-choice .actions button{flex:1}.primary-pair .pair-choice>button.primary{justify-self:start}
