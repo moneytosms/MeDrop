@@ -6,9 +6,9 @@ from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent
 REPO = "https://github.com/moneytosms/MeDrop"
-RELEASE = REPO + "/releases/tag/v0.1.0-preview.2"
-DOWNLOAD = REPO + "/releases/download/v0.1.0-preview.2/MeDrop-0.1.0-preview.2-debug.apk"
-CHECKSUM = REPO + "/releases/download/v0.1.0-preview.2/SHA256SUMS"
+RELEASE = REPO + "/releases/tag/v0.1.0-preview.3"
+DOWNLOAD = REPO + "/releases/download/v0.1.0-preview.3/MeDrop-0.1.0-preview.3-debug.apk"
+CHECKSUM = REPO + "/releases/download/v0.1.0-preview.3/SHA256SUMS"
 
 
 class Page(HTMLParser):
@@ -75,12 +75,12 @@ assert page.images > 0
 assert page.scripts == ["assets/demo.js", "assets/downloads.js"], "expected local scripts only"
 assert all(url in page.links for url in (RELEASE, DOWNLOAD, CHECKSUM)), "preview release or checksum link missing"
 html = (ROOT / "index.html").read_text()
-assert "Preview 2 is on hold." in html and "Historical APK (diagnostics only)" in html and "Do not clear data or uninstall" in html, "Android crash advisory missing"
-assert 'class="button primary download-apk"' not in html, "Android crash advisory must not promote the broken APK"
-package_root = REPO + "/releases/download/v0.1.0-preview.2/"
-cli = ["device-share-0.1.0-preview.2-" + target + (".tar.gz" if target.startswith("linux") else ".zip")
+assert "Preview 3." in html and "tested API 35 emulator candidate" in html, "preview qualification missing"
+assert "Preview 2 is on hold." not in html and 'class="button primary download-apk"' in html, "verified preview3 APK action missing"
+package_root = REPO + "/releases/download/v0.1.0-preview.3/"
+cli = ["device-share-0.1.0-preview.3-" + target + (".tar.gz" if target.startswith("linux") else ".zip")
        for target in ("linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64", "windows-amd64", "windows-arm64")]
-desktop = ["device-share-desktop-0.1.0-preview.2-" + target + ".zip"
+desktop = ["device-share-desktop-0.1.0-preview.3-" + target + ".zip"
            for target in ("linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64", "windows-amd64")]
 packages = {DOWNLOAD, *(package_root + name for name in cli + desktop)}
 assert packages <= set(page.links), "incomplete platform download matrix"

@@ -1,6 +1,6 @@
 # Usage guide
 
-[Project site](https://moneytosms.github.io/MeDrop/) · [Preview release](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.2) · [Testing guide](TESTING.md) · [Release notes](RELEASE-PREVIEW.md)
+[Project site](https://moneytosms.github.io/MeDrop/) · [Preview release](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.3) · [Testing guide](TESTING.md) · [First preview record](RELEASE-PREVIEW.md)
 
 MeDrop sends files, text, links and selected clipboard content to your own
 devices directly over a reachable IP network. No account, hosted relay or
@@ -14,14 +14,8 @@ before relying on any particular feature.
 
 ### Android (8.0 and newer)
 
-**Known issue: the published preview 2 APK crashes on cold launch.** Do not
-download or use it as a working Android app while a fix is being verified.
-If already installed, do not clear data or uninstall as a workaround; keep
-app-private state. The instructions below are for controlled diagnostics on
-disposable profiles only until a verified replacement is published.
-
-The [preview release](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.2)
-is the download location. Download `MeDrop-0.1.0-preview.2-debug.apk` and compare its
+The [preview release](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.3)
+is the download location. Download `MeDrop-0.1.0-preview.3-debug.apk` and compare its
 SHA-256 against `SHA256SUMS`; do not use somebody else's APK mirror.
 A checksum detects a mismatch with the published artifact; it is not
 independent authentication of the publisher.
@@ -41,7 +35,7 @@ Get-FileHash -Algorithm SHA256 C:\path\to\downloaded.apk
 ```
 
 This APK is for sideloading and testing, not a production-signed Play Store
-release. It uses a test/debug signing identity. The tag and app version are `0.1.0-preview.2` (version code 2). A later APK
+release. It uses a test/debug signing identity. The tag and app version are `0.1.0-preview.3` (version code 3). A later APK
 signed with a different identity cannot replace it in-place. Uninstalling
 to switch signatures deletes private app data, including the device identity,
 trust, inbox and queue; export anything you need first. Do not uninstall an
@@ -51,9 +45,12 @@ Open the checked APK on Android and review the system install prompt. If the
 browser or file manager requires permission to install unknown apps, grant
 that source temporary permission only if you intend to install this verified
 APK; revoke the permission after installing. Launch **MeDrop** from the app
-drawer. The already published preview 2 APK uses its historical **Device
-Share** launcher label instead. Both use the unchanged Android package
-identifier `dev.deviceshare.android`.
+drawer. The Android package identifier remains `dev.deviceshare.android`.
+Preview 2 had a confirmed cold-launch crash. This preview includes launch and
+engine-start fixes. The [combined candidate emulator run](https://github.com/moneytosms/MeDrop/actions/runs/51314006122/job/158520186117)
+passed on Android API 35, including cold launch, engine start, stop and restart,
+navigation and safety controls. This does not establish acceptance on the
+originally affected phone or other physical devices.
 
 There is also a build-from-source route in [Android developer instructions](../mobile/README.md).
 Android Studio or adb is **not** required for ordinary APK installation.
@@ -75,7 +72,7 @@ module/toolchain:
 ```sh
 git clone https://github.com/moneytosms/MeDrop.git
 cd MeDrop
-git checkout v0.1.0-preview.2
+git checkout v0.1.0-preview.3
 go build -buildvcs=false -o share ./cmd/share
 go build -buildvcs=false -o shared ./cmd/shared
 ```
@@ -230,7 +227,7 @@ for the complete consent flow.
   removing a terminal queue record. Refer to the recipient's inbox.
 
 The Android share sheet is supported for selected documents and text. Choose
-MeDrop (Device Share in the published preview 2 APK) from another app; this
+MeDrop from another app; this
 prefills a draft with no recipient selected. Select a new trusted recipient,
 inspect the draft and explicitly queue it. **Clear draft** and picker cancellation must not queue anything.
 

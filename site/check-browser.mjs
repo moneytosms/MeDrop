@@ -90,12 +90,12 @@ try {
       viewport:innerWidth, page:document.documentElement.scrollWidth,
       images:[...document.images].every(x=>x.complete&&x.naturalWidth>0),
       nav:[...document.querySelectorAll('a[href^="#"]')].every(a=>document.querySelector(a.hash)),
-      target:document.querySelector('.download-apk').href.endsWith('/releases/download/v0.1.0-preview.2/MeDrop-0.1.0-preview.2-debug.apk') && [...document.querySelectorAll('.hero .primary,.closing .primary')].every(a=>a.hash==='#platforms'),
-      androidAdvisory:document.querySelector('#download-android').textContent.includes('Cold launch crashes') && document.querySelector('.download-apk').textContent.includes('diagnostics only') && !document.querySelector('.download-apk').classList.contains('primary'),
+      target:document.querySelector('.download-apk').href.endsWith('/releases/download/v0.1.0-preview.3/MeDrop-0.1.0-preview.3-debug.apk') && [...document.querySelectorAll('.hero .primary,.closing .primary')].every(a=>a.hash==='#platforms'),
+      androidQualification:document.querySelector('#download-android').textContent.includes('tested API 35 emulator candidate') && document.querySelector('.download-apk').classList.contains('primary'),
       theme:getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(),
       disclaimer:document.querySelector('.disclosure').textContent.toLowerCase().includes('not a stable v1')
     })`);
-    if(layout.page>width||!layout.images||!layout.nav||!layout.target||!layout.androidAdvisory||!layout.disclaimer||layout.theme!==(theme==='dark'?'#101722':'#fbfcfe')) {
+    if(layout.page>width||!layout.images||!layout.nav||!layout.target||!layout.androidQualification||!layout.disclaimer||layout.theme!==(theme==='dark'?'#101722':'#fbfcfe')) {
       throw new Error('Unexpected rendered landing layout '+width+'/'+theme+': '+JSON.stringify(layout));
     }
     const anchor=await js(`document.querySelector('nav a[href="#testing"]').click(); location.hash`);
