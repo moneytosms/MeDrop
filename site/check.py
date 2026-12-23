@@ -75,8 +75,8 @@ assert page.images > 0
 assert page.scripts == ["assets/demo.js", "assets/downloads.js"], "expected local scripts only"
 assert all(url in page.links for url in (RELEASE, DOWNLOAD, CHECKSUM)), "preview release or checksum link missing"
 html = (ROOT / "index.html").read_text()
-assert "Preview 3." in html and "tested API 35 emulator candidate" in html, "preview qualification missing"
-assert "Preview 2 is on hold." not in html and 'class="button primary download-apk"' in html, "verified preview3 APK action missing"
+assert "Preview 3." in html and "inbound crash confirmed." in html and "Use disposable data only." in html and "Do not clear existing app data." in html, "preview qualification missing"
+assert "Preview 2 is on hold." not in html and 'class="button primary download-apk"' in html, "preview3 testing APK action missing"
 package_root = REPO + "/releases/download/v0.1.0-preview.3/"
 cli = ["device-share-0.1.0-preview.3-" + target + (".tar.gz" if target.startswith("linux") else ".zip")
        for target in ("linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64", "windows-amd64", "windows-arm64")]

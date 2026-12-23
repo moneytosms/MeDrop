@@ -35,8 +35,9 @@ Get-FileHash -Algorithm SHA256 C:\path\to\downloaded.apk
 ```
 
 This APK is for sideloading and testing, not a production-signed Play Store
-release. It uses a test/debug signing identity. The tag and app version are `0.1.0-preview.3` (version code 3). A later APK
-signed with a different identity cannot replace it in-place. Uninstalling
+release. It uses a test/debug signing identity. The tag and app version are
+`0.1.0-preview.3` (version code 3). Its signing identity differs from Preview 2,
+so Android cannot update Preview 2 in place with this APK. Uninstalling
 to switch signatures deletes private app data, including the device identity,
 trust, inbox and queue; export anything you need first. Do not uninstall an
 existing installation merely to get around a signature error.
@@ -51,6 +52,13 @@ engine-start fixes. The [combined candidate emulator run](https://github.com/mon
 passed on Android API 35, including cold launch, engine start, stop and restart,
 navigation and safety controls. This does not establish acceptance on the
 originally affected phone or other physical devices.
+
+**Known Android receiving crash:** the exact published APK passed launch,
+pinned pairing and an Android-to-host text transfer in an API 35 x86_64
+emulator. A host-to-Android text transfer reproduced a fatal native crash.
+Do not rely on Android receiving; use disposable data only, and do not clear
+existing app data or uninstall to work around the crash. Physical-device
+acceptance remains pending.
 
 There is also a build-from-source route in [Android developer instructions](../mobile/README.md).
 Android Studio or adb is **not** required for ordinary APK installation.

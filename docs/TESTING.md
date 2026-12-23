@@ -40,6 +40,14 @@ passed cold launch, engine start/stop/restart, navigation and safety controls.
 This is a separate native emulator test, not physical phone acceptance;
 use the final release provenance to identify the exact released APK.
 
+The exact published Preview 3 APK (SHA-256
+`6daf9d8641b354418801fac5b3a46e1599585c503d3fded4cc0065ea12dac023`)
+passed launch, UI pin pairing and a hash-verified Android-to-host text transfer
+in the [API 35 x86_64 emulator diagnostic job](https://github.com/moneytosms/MeDrop/actions/runs/51327531627/job/158566100327). Host-to-Android text receive reproduced a fatal SIGSYS
+(filesystem permission syscall), so inbound transfer acceptance is blocked.
+This is not physical-phone evidence. Do not use important files or clear
+existing app data to work around the crash; use a disposable test profile.
+
 The [sixth candidate](RC-STATUS.md) and [historical evidence log](TEST-EVIDENCE.md)
 preserve earlier exact-revision evidence. They are not substitutes for the
 release tag's checks. The published

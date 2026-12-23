@@ -61,9 +61,18 @@ The APK appears as **MeDrop** in the Android launcher, retaining the original
 package identifier. Preview 2 had a confirmed cold-launch crash; preview 3
 includes launch and engine-start fixes. The [combined candidate emulator run](https://github.com/moneytosms/MeDrop/actions/runs/51314006122/job/158520186117)
 passed on Android API 35; physical acceptance on the affected phone remains
-pending. The APK is debug/test-signed. A changed signing identity
-may prevent in-place upgrade. Uninstalling deletes app-private state; export
-anything important and explicitly re-pair if you choose to reinstall.
+pending.
+
+**Known receive limitation:** the exact published Preview 3 APK passed launch,
+pinned pairing and outbound text in an API 35 x86_64 emulator. Text arriving
+from the host reproduced a fatal native crash. Do not rely on Android
+receiving; use disposable test data only. Physical phones remain unverified.
+Do not clear app data or uninstall as a workaround.
+
+The APK is debug/test-signed. Its signing identity differs from Preview 2, so
+Android cannot update Preview 2 in place with this APK. Uninstalling deletes
+app-private state; export anything important before deciding whether to
+reinstall, then explicitly re-pair.
 
 ## Desktop app
 
