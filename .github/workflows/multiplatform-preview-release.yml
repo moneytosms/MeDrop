@@ -128,8 +128,33 @@ jobs:
     permissions:
       contents: read
 
-  publish:
+  assemble:
     needs: [request, qualify, qualify-cli, qualify-desktop]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/preview-stage
+      - name: Prove the actual complete 17-asset inventory before merge
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          tree=$(git rev-parse HEAD^{tree})
+          bash -n packaging/install.sh
+          python3 -B packaging/preview-release.py assemble "$RUNNER_TEMP/preview-stage" "$RUNNER_TEMP/preview-assets" "$GITHUB_SHA" "$tree" packaging/install.sh
+          python3 -B packaging/preview-release.py verify "$RUNNER_TEMP/preview-assets" "$GITHUB_SHA" "$tree"
+          (cd "$RUNNER_TEMP/preview-assets" && sha256sum --check --strict SHA256SUMS)
+
+  publish:
+    needs: [request, qualify, qualify-cli, qualify-desktop, assemble]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'moneytosms/MeDrop' && needs.request.outputs.publish == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -227,6 +252,8 @@ jobs:
             case "$name" in
               *.apk) type=application/vnd.android.package-archive ;;
               *.json) type=application/json ;;
+              *.zip) type=application/zip ;;
+              *.tar.gz) type=application/gzip ;;
               *) type=text/plain ;;
             esac
             curl --fail-with-body --silent --show-error --request POST \
