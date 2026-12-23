@@ -127,6 +127,15 @@ def verify_process_alive(adb, expected_pid=None):
         detail = ", ".join(names) if names else "native or uncategorized fatal error"
         if locations:
             detail += "; app frames: " + ", ".join(locations)
+        # ART's verifier exception contains static class/method names and DEX
+        # offsets, not app data. Retain only the specific verifier line if it
+        # identifies our exact package class, bounded and printable. Do not
+        # report arbitrary exception messages or other package log entries.
+        for line in crash.splitlines():
+            match = re.search(rb"java\.lang\.VerifyError: (Verifier rejected class dev\.deviceshare\.android\.[^\r\n]{1,2400})", line)
+            if match:
+                detail += "; " + re.sub(rb"[^ -~]", b"?", match.group(1)).decode("ascii")
+                break
         raise RuntimeError(f"Android app crashed: {detail}")
     # `pidof` must return exactly one positive process PID, which must not
     # change across initial launch, all UI checks, and the stability interval.

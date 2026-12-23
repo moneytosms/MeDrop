@@ -222,6 +222,12 @@ class EmulatorSmokeTests(unittest.TestCase):
                     b"pid: 1234, tid: 1234, name: app >>> dev.deviceshare.android <<<"):
             with self.subTest(raw=raw), self.assertRaisesRegex(RuntimeError, "Android app crashed"):
                 native.verify_process_alive(Mock(return_value=raw))
+        verifier = (b"Process: dev.deviceshare.android, PID: 1234\n"
+                    b"java.lang.VerifyError: Verifier rejected class dev.deviceshare.android.MainActivity: method Screen [0x123]\n"
+                    b"java.lang.IllegalStateException: SECRET arbitrary payload")
+        with self.assertRaisesRegex(RuntimeError, r"Verifier rejected class dev\.deviceshare\.android\.MainActivity: method Screen \[0x123\]") as err:
+            native.verify_process_alive(Mock(return_value=verifier))
+        self.assertNotIn("SECRET", str(err.exception))
         with self.assertRaisesRegex(RuntimeError, "restarted"):
             native.verify_process_alive(Mock(side_effect=[b"", b"2222"]), b"1111")
         with self.assertRaisesRegex(RuntimeError, "missing"):

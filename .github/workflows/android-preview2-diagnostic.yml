@@ -3,7 +3,7 @@ on:
   # Temporary PR trigger for reproducing the already reported crash. The
   # final merged workflow will retain only manual diagnosis of the fixed hash.
   pull_request:
-    paths: ['.github/workflows/android-preview2-diagnostic.yml']
+    paths: ['.github/workflows/android-preview2-diagnostic.yml', 'mobile/android/smoke-native-launch.py']
   workflow_dispatch:
 permissions:
   contents: read
