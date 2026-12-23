@@ -222,27 +222,45 @@ class EmulatorSmokeTests(unittest.TestCase):
             ET.SubElement(tree, "node", package=native.PACKAGE, enabled=str(enabled).lower(),
                           clickable="true", bounds="[0,0][100,100]", text=text)
             return ET.tostring(tree)
-        names = ["Connection settings", "Sharing is off", "Connection settings", "127.0.0.1:49821",
-                 "Hide connection settings", "Start sharing", "Sharing is on", "Connection settings",
-                 "127.0.0.1:49821\n" + "a"*64, "Hide connection settings", "Devices", "No trusted devices yet",
+        names = ["Connection settings", "Sharing is off", "Connection settings", "Hide connection settings", "127.0.0.1:49821",
+                 "Hide connection settings", "Connection settings", "Start sharing", "Sharing is on", "__need_down__", "Connection settings", "Hide connection settings",
+                 "127.0.0.1:49821\n" + "a"*64, "Hide connection settings", "Connection settings", "Devices", "No trusted devices yet",
                  "Compose", "Queue transfer", "Transfers", "Nothing queued", "Received", "Your inbox is clear",
                  "Devices", "No trusted devices yet", "Pair a device", "Hide pairing", "Trust verified peer", "Stop", "Sharing is off",
-                 "Start sharing", "Sharing is on", "Connection settings", "127.0.0.1:49821\n" + "a"*64,
-                 "Hide connection settings", "Devices", "No trusted devices yet", "Stop", "Sharing is off"]
+                 "Start sharing", "Sharing is on", "__need_down__", "Connection settings", "Hide connection settings", "127.0.0.1:49821\n" + "a"*64,
+                 "Hide connection settings", "Connection settings", "Devices", "No trusted devices yet", "Stop", "Sharing is off"]
         for changed in (False, True):
             with self.subTest(changed_identity=changed), patch.object(native.time, "sleep"):
                 retry = names
                 if changed:
                     index = max(i for i, n in enumerate(names) if n.startswith("127.0.0.1:49821\n"))
                     retry = names[:index] + ["127.0.0.1:49821\n" + "b"*64] * 10
-                photos = iter(ui(n, n not in {"Queue transfer", "Trust verified peer"}) for n in retry)
-                adb = Mock(side_effect=lambda *a: next(photos) if a[0] == "exec-out" else b"")
+                photos = iter(retry)
+                down_expected = False
+                swipe_count = 0
+                def adb_impl(*args):
+                    nonlocal down_expected, swipe_count
+                    if args[0] == "exec-out":
+                        self.assertFalse(down_expected, "settings below header were never revealed")
+                        value = next(photos)
+                        if value == "__need_down__":
+                            down_expected = True
+                            return (f'<hierarchy><node package="{native.PACKAGE}" scrollable="true" bounds="[0,0][100,100]"/></hierarchy>').encode()
+                        return ui(value, value not in {"Queue transfer", "Trust verified peer"})
+                    if args[:3] == ("shell", "input", "swipe"):
+                        self.assertTrue(down_expected)
+                        self.assertGreater(int(args[4]), int(args[6]), "search for settings below header must scroll down")
+                        swipe_count += 1
+                        down_expected = False
+                    return b""
+                adb = Mock(side_effect=adb_impl)
                 if changed:
                     with self.assertRaisesRegex(RuntimeError, "unchanged local loopback identity after restart") as err:
                         native.verify_app_ui(adb, exercise_engine=True)
                     self.assertNotIn("b" * 64, str(err.exception))
                 else:
                     native.verify_app_ui(adb, exercise_engine=True)
+                self.assertEqual(swipe_count, 2)
                 self.assertEqual(adb.call_args.args, ("shell", "rm", "-f", "--", native.UI_FILE))
 
     def test_native_launch_requires_live_same_process_and_rejects_fatal_records(self):
