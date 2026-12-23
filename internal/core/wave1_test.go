@@ -441,14 +441,23 @@ func TestPublishReceivedConflictPolicies(t *testing.T) {
 	// Replace only when explicitly configured, and never follows symlinks.
 	root, dir, tmp = setup(t, "existing")
 	out, err = publishReceived(root, tmp, "doc.txt", "replace", digest([]byte("incoming")), 8)
-	if err != nil || out.result != "replaced" {
-		t.Fatalf("replace: %+v %v", out, err)
-	}
-	if got, _ := os.ReadFile(filepath.Join(dir, "doc.txt")); string(got) != "incoming" {
-		t.Fatalf("replace did not replace: %q", got)
-	}
-	if out.backupRel == "" {
-		t.Fatal("replace created no backup")
+	if receiveReplaceSupported {
+		if err != nil || out.result != "replaced" {
+			t.Fatalf("replace: %+v %v", out, err)
+		}
+		if got, _ := os.ReadFile(filepath.Join(dir, "doc.txt")); string(got) != "incoming" {
+			t.Fatalf("replace did not replace: %q", got)
+		}
+		if out.backupRel == "" {
+			t.Fatal("replace created no backup")
+		}
+	} else {
+		if !errors.Is(err, errReceiveConflict) {
+			t.Fatalf("unsupported replacement did not fail closed: %+v %v", out, err)
+		}
+		if got, _ := os.ReadFile(filepath.Join(dir, "doc.txt")); string(got) != "existing" {
+			t.Fatalf("unsupported replacement changed the destination: %q", got)
+		}
 	}
 	root, dir, tmp = setup(t, "")
 	outside := filepath.Join(t.TempDir(), "outside.txt")
@@ -489,14 +498,20 @@ func TestReceiveMetadataParsingAndApply(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	if err := root.WriteFile("f", []byte("x"), 0600); err != nil {
+	f, err := root.OpenFile("f", os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	if err != nil {
 		t.Fatal(err)
 	}
-	// Start read-only, so applying metadata changes an observable bit on Windows too.
-	if err := root.Chmod("f", 0400); err != nil {
+	defer f.Close()
+	if _, err := f.Write([]byte("x")); err != nil {
 		t.Fatal(err)
 	}
-	if err := applyStagedMetadata(root, "f", meta, settings); err != nil {
+	// Start read-only, so applying descriptor metadata changes an observable
+	// bit on Windows too. Retain the original handle as in the receive path.
+	if err := f.Chmod(0400); err != nil {
+		t.Fatal(err)
+	}
+	if err := applyStagedMetadata(root, "f", f, meta, settings); err != nil {
 		t.Fatal(err)
 	}
 	info, err := root.Stat("f")

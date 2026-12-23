@@ -146,27 +146,60 @@ func effectiveReceiveMode(meta receiveMetadata, settings receiveSettings) os.Fil
 	return 0600
 }
 
-func applyStagedMetadata(root *os.Root, rel string, meta receiveMetadata, settings receiveSettings) error {
-	if err := root.Chmod(rel, effectiveReceiveMode(meta, settings)); err != nil {
+// stagedPathMatches requires the root-confined name to still describe the
+// regular file we opened, not a symlink or a replacement. The private state
+// directory and existing active-transfer lock remain the ownership boundary.
+func stagedPathMatches(root *os.Root, rel string, expected os.FileInfo) bool {
+	if expected == nil || !expected.Mode().IsRegular() {
+		return false
+	}
+	current, err := root.Lstat(rel)
+	return err == nil && current.Mode().IsRegular() && os.SameFile(expected, current) && expected.Size() == current.Size()
+}
+
+func stagedDescriptorInfo(root *os.Root, rel string, file *os.File) (os.FileInfo, error) {
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !stagedPathMatches(root, rel, info) {
+		return nil, errors.New("staged file changed")
+	}
+	return info, nil
+}
+
+func applyStagedMetadata(root *os.Root, rel string, file *os.File, meta receiveMetadata, settings receiveSettings) error {
+	if _, err := stagedDescriptorInfo(root, rel, file); err != nil {
+		return err
+	}
+	// Apply mode to the already-verified descriptor. Root.Chmod on Linux
+	// can invoke fchmodat2, which Android's app seccomp policy rejects;
+	// File.Chmod uses the supported descriptor operation instead and cannot
+	// chmod a replacement pathname.
+	if err := file.Chmod(effectiveReceiveMode(meta, settings)); err != nil {
 		return err
 	}
 	if settings.preserveTimes && meta.hasMtime {
+		if _, err := stagedDescriptorInfo(root, rel, file); err != nil {
+			return err
+		}
 		if err := root.Chtimes(rel, meta.mtime, meta.mtime); err != nil {
 			return err
 		}
 	}
-	return nil
-}
-
-func copyStagedToExternal(stateRoot *os.Root, stateTemp string, destRoot *os.Root, destTmpRel string, digest []byte, total int64, meta receiveMetadata, settings receiveSettings) error {
-	src, err := stateRoot.Open(stateTemp)
-	if err != nil {
+	if _, err := stagedDescriptorInfo(root, rel, file); err != nil {
 		return err
 	}
-	defer src.Close()
+	return file.Sync()
+}
+
+func copyStagedToExternal(src *os.File, destRoot *os.Root, destTmpRel string, digest []byte, total int64, meta receiveMetadata, settings receiveSettings) error {
 	srcInfo, err := src.Stat()
 	if err != nil || !srcInfo.Mode().IsRegular() || srcInfo.Size() != total {
 		return errors.New("staged file changed")
+	}
+	if _, err = src.Seek(0, io.SeekStart); err != nil {
+		return err
 	}
 	dst, err := destRoot.OpenFile(destTmpRel, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
@@ -318,9 +351,8 @@ func publishRenamed(root *os.Root, tmpRel, targetRel string) (publishOutcome, er
 		if dir != "." {
 			candidateRel = filepath.Join(dir, candidate)
 		}
-		err := root.Link(tmpRel, candidateRel)
+		err := publishReceiveAbsent(root, tmpRel, candidateRel)
 		if err == nil {
-			_ = root.Remove(tmpRel)
 			return true, nil
 		}
 		if errors.Is(err, fs.ErrExist) {
@@ -390,9 +422,8 @@ func publishReceived(root *os.Root, tmpRel, targetRel, policy string, digest []b
 	for attempt := 0; attempt < 16; attempt++ {
 		info, err := root.Lstat(targetRel)
 		if os.IsNotExist(err) {
-			lerr := root.Link(tmpRel, targetRel)
+			lerr := publishReceiveAbsent(root, tmpRel, targetRel)
 			if lerr == nil {
-				_ = root.Remove(tmpRel)
 				return publishOutcome{result: "published", storedRel: targetRel, storedName: filepath.Base(targetRel)}, nil
 			}
 			if errors.Is(lerr, fs.ErrExist) {
@@ -415,7 +446,7 @@ func publishReceived(root *os.Root, tmpRel, targetRel, policy string, digest []b
 		case "skip":
 			return publishOutcome{result: "skipped", storedRel: targetRel, storedName: filepath.Base(targetRel)}, nil
 		case "replace":
-			if !info.Mode().IsRegular() {
+			if !receiveReplaceSupported || !info.Mode().IsRegular() {
 				return publishOutcome{}, errReceiveConflict
 			}
 			backup := ""
@@ -557,6 +588,13 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.mu.Unlock()
+	// Older Android releases have no public atomic no-overwrite rename
+	// primitive for untrusted apps. They can still advertise already
+	// recorded receipts above; reject new receives before staging bytes.
+	if !receivePublicationAvailable() {
+		http.Error(w, "native receiving requires Android 11 or later", http.StatusServiceUnavailable)
+		return
+	}
 	temp := filepath.Join(".partial", fp+"-"+id)
 	digestPath := temp + ".digest"
 	d.mu.Lock()
@@ -617,11 +655,13 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	size := int64(0)
-	if info, e := d.root.Stat(temp); e == nil {
+	var existingStage os.FileInfo
+	if info, e := d.root.Lstat(temp); e == nil {
 		if !info.Mode().IsRegular() || info.Size() > total {
 			http.Error(w, "bad staged file", 409)
 			return
 		}
+		existingStage = info
 		size = info.Size()
 	} else if !os.IsNotExist(e) {
 		http.Error(w, "staging unavailable", 507)
@@ -654,29 +694,44 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	f, e := d.root.OpenFile(temp, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	// Keep one descriptor for append, digest verification and metadata.
+	// A new stage uses an exclusive create; a resumed stage must be the
+	// same regular file observed before opening, never a symlink.
+	flags := os.O_APPEND | os.O_RDWR
+	if existingStage == nil {
+		flags |= os.O_CREATE | os.O_EXCL
+	}
+	f, e := d.root.OpenFile(temp, flags, 0600)
 	if e != nil {
 		http.Error(w, "staging unavailable", 507)
 		return
 	}
+	defer f.Close()
+	initial, e := stagedDescriptorInfo(d.root, temp, f)
+	if e != nil || initial.Size() != size || existingStage != nil && !os.SameFile(existingStage, initial) {
+		http.Error(w, "bad staged file", 409)
+		return
+	}
 	got, e := io.Copy(f, io.LimitReader(approvedIncomingReader{Reader: r.Body, d: d, gate: gate, notice: notice}, total-size))
 	syncErr := f.Sync()
-	c := f.Close()
-	if e != nil || syncErr != nil || c != nil || got != total-size {
+	if e != nil || syncErr != nil || got != total-size {
 		http.Error(w, "incomplete transfer", 422)
 		return
 	}
-	stagedHash, e := d.root.Open(temp)
-	if e != nil {
+	if _, e = f.Seek(0, io.SeekStart); e != nil {
 		http.Error(w, "staged file unavailable", 507)
 		return
 	}
 	hash := sha256.New()
-	hashed, e := io.Copy(hash, stagedHash)
-	stagedHash.Close()
-	if e != nil || hashed != total || subtle.ConstantTimeCompare(sum, hash.Sum(nil)) != 1 {
-		_ = d.root.Remove(temp)
-		_ = d.root.Remove(digestPath)
+	hashed, e := io.Copy(hash, f)
+	verifiedInfo, identityErr := stagedDescriptorInfo(d.root, temp, f)
+	if e != nil || identityErr != nil || hashed != total || verifiedInfo.Size() != total || subtle.ConstantTimeCompare(sum, hash.Sum(nil)) != 1 {
+		// Never remove a substituted pathname on verification failure.
+		if identityErr == nil && os.SameFile(initial, verifiedInfo) {
+			_ = f.Close()
+			_ = d.root.Remove(temp)
+			_ = d.root.Remove(digestPath)
+		}
 		http.Error(w, "transfer failed verification", 422)
 		return
 	}
@@ -694,11 +749,11 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 		tmpDir := filepath.Dir(dst.targetRel)
 		candidate := ".device-share-" + random()
 		publishTmpRel = joinRel(tmpDir, candidate)
-		if e = copyStagedToExternal(d.root, temp, dst.root, publishTmpRel, sum, total, meta, settings); e != nil {
+		if e = copyStagedToExternal(f, dst.root, publishTmpRel, sum, total, meta, settings); e != nil {
 			http.Error(w, "recipient storage unavailable", 507)
 			return
 		}
-	} else if e = applyStagedMetadata(d.root, temp, meta, settings); e != nil {
+	} else if e = applyStagedMetadata(d.root, temp, f, meta, settings); e != nil {
 		http.Error(w, "staging metadata update failed", 507)
 		return
 	}
@@ -707,6 +762,12 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 		if externalPrepared {
 			_ = dst.root.Remove(publishTmpRel)
 		}
+	}
+	// Close the verified descriptor before publication for portability.
+	if e = f.Close(); e != nil {
+		cleanupExternal()
+		http.Error(w, "staging unavailable", 507)
+		return
 	}
 
 	d.mu.Lock()
@@ -750,6 +811,13 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "recipient storage unavailable", 507)
 			return
 		}
+	}
+	// This is a private daemon stage, not a lock against arbitrary external
+	// same-user writers. Still fail closed if its name no longer matches
+	// the descriptor whose bytes and permissions were just verified.
+	if !dst.external && !stagedPathMatches(d.root, temp, verifiedInfo) {
+		http.Error(w, "staged file changed", 409)
+		return
 	}
 	outcome, e := publishReceived(dst.root, publishTmpRel, dst.targetRel, settings.conflictPolicy, sum, total)
 	if e != nil {
