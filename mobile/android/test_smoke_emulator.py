@@ -252,6 +252,20 @@ class EmulatorSmokeTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "oversized"):
             native.verify_process_alive(Mock(return_value=b"X" * (native.MAX_CRASH_BYTES + 1)))
 
+    def test_synthetic_fatal_report_only_includes_exact_app_writer(self):
+        raw = (b"12-23 00:00:00.000 100 100 F AndroidRuntime: FATAL EXCEPTION: main\n"
+               b"12-23 00:00:00.001 100 100 F AndroidRuntime: Process: dev.deviceshare.android, PID: 100\n"
+               b"12-23 00:00:00.002 100 100 F AndroidRuntime: native error synthetic class\n"
+               b"12-23 00:00:00.003 200 200 F AndroidRuntime: unrelated SECRET\n")
+        go_raw = (b"12-23 00:00:00.003 100 100 E Go: panic synthetic Go failure\n"
+                  b"12-23 00:00:00.004 200 200 E Go: unrelated SECRET\n")
+        with patch("builtins.print") as report:
+            native.report_synthetic_crash(raw, go_raw)
+        messages = "\n".join(item.args[0] for item in report.call_args_list)
+        self.assertIn("native error synthetic class", messages)
+        self.assertIn("panic synthetic Go failure", messages)
+        self.assertNotIn("SECRET", messages)
+
     def test_native_launch_rejects_physical_serial_and_wrong_hash_before_adb(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(native.subprocess, "run") as process:
             apk = Path(temp) / "fixture.apk"

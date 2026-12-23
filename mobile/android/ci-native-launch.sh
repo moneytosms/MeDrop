@@ -27,9 +27,8 @@ cleanup() {
     kill "$emu_pid" 2>/dev/null || true
     timeout 10 tail --pid="$emu_pid" -f /dev/null || true
   fi
-  if [[ "$status" != 0 && -f "$ANDROID_AVD_HOME/emulator.log" ]]; then
-    echo "Emulator synthetic host diagnostics:" >&2
-    tail -n 50 "$ANDROID_AVD_HOME/emulator.log" >&2
+  if [[ "$status" != 0 ]]; then
+    echo "Synthetic emulator did not pass native qualification (exit=$status)." >&2
   fi
   rm -rf -- "$ANDROID_AVD_HOME"
 }
@@ -61,5 +60,5 @@ test -z "$attached"
 printf 'no\n' | "$avd" create avd -n "$name" -k "$image"
 "$emulator" -avd "$name" -port 5554 -no-window -noaudio -no-boot-anim -no-snapshot -wipe-data -gpu swiftshader_indirect -accel "$accel" -cores 2 -memory 2048 >"$ANDROID_AVD_HOME/emulator.log" 2>&1 &
 emu_pid=$!
-timeout 1500 python3 mobile/android/smoke-native-launch.py --adb "$adb" --serial "$serial" --avd "$name" --apk "$apk" --sha256 "$sha" --boot-timeout "$boot_timeout"
+timeout 1500 python3 mobile/android/smoke-native-launch.py --adb "$adb" --serial "$serial" --avd "$name" --apk "$apk" --sha256 "$sha" --boot-timeout "$boot_timeout" --synthetic-diagnostic
 

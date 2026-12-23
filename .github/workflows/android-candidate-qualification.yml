@@ -119,6 +119,14 @@ jobs:
           path: ~/.gradle/caches/modules-2
           key: ${{ steps.android-dependencies.outputs.cache-primary-key }}
 
+      - name: Preserve exact unqualified candidate APK for diagnosis only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: unqualified-android-candidate-${{ github.sha }}
+          path: mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 2
+          if-no-files-found: error
+
       # On ordinary PR/main builds and every explicit preview, real launch
       # is mandatory, not an optional skipped check. Manual build-only is
       # still available for diagnosis without publishing.

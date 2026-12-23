@@ -90,22 +90,27 @@ def verify_app_ui(adb, exercise_engine=False):
         adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
 
     try:
+        print("Native smoke stage: confirm initial UI", flush=True)
         find("Connection settings")
         if exercise_engine:
             find("Sharing is off")
             tap("Connection settings")
             find("127.0.0.1:49821", scroll=True)
             tap("Hide connection settings", scroll="up")
+            print("Native smoke stage: start default loopback engine", flush=True)
             tap("Start sharing", scroll=True)
             find("Sharing is on", scroll="up")
+            print("Native smoke stage: engine reports sharing is on", flush=True)
             tap("Connection settings", scroll="up")
             find("verified default loopback status", scroll=True, predicate=lambda n: bool(re.fullmatch(
                 r"127\.0\.0\.1:49821\s+[0-9a-fA-F]{64}", n.get("text", ""))))
+            print("Native smoke stage: loopback engine status verified", flush=True)
             tap("Hide connection settings", scroll="up")
             tap("Devices")
             find("No trusted devices yet", scroll=True)
         # Dock jumps must take the user to the actual section, not merely update
         # a decorative tab. A blank draft must not become sendable by navigating.
+        print("Native smoke stage: dock navigation and blank send/trust controls", flush=True)
         tap("Compose")
         label, send = find("Queue transfer", scroll=True)
         require(label.get("enabled") == "false" or send.get("enabled") == "false",
@@ -129,6 +134,7 @@ def verify_app_ui(adb, exercise_engine=False):
         require(label.get("enabled") == "false" or trust.get("enabled") == "false",
                 "blank pairing draft permitted approval")
         if exercise_engine:
+            print("Native smoke stage: stop engine", flush=True)
             tap("Stop", scroll="up")
             find("Sharing is off", scroll="up")
     finally:
@@ -138,13 +144,44 @@ def verify_app_ui(adb, exercise_engine=False):
             pass  # The disposable AVD is separately torn down by the workflow.
 
 
-def verify_process_alive(adb, expected_pid=None):
+def report_synthetic_crash(crash, go_crash=b""):
+    # logcat -v threadtime emits PID/TID/priority/tag. Find the log writer
+    # of the exact app crash record, then retain only that writer/tag block.
+    # The hosted workflow uses a freshly wiped emulator with no user data.
+    prefix = re.compile(rb"^\d\d-\d\d\s+\d\d:\d\d:\d\d\.\d+\s+(\d+)\s+\d+\s+[A-Z]\s+([^:]+):\s?(.*)$")
+    package = re.compile(rb"(?:Process:\s*" + re.escape(PACKAGE.encode()) + rb"(?:,|\s|$)|>>>\s*" + re.escape(PACKAGE.encode()) + rb"\s*<<<)")
+    rows = [match for line in crash.splitlines() if (match := prefix.match(line))]
+    writers = {(r.group(1), r.group(2)) for r in rows if package.search(r.group(3))}
+    selected = [r.group(3) for r in rows if (r.group(1), r.group(2)) in writers]
+    if selected:
+        text = b"\n".join(selected)[:12000].decode("utf-8", errors="replace")
+        print("Synthetic exact-package fatal record (bounded):\n" + text, flush=True)
+        # Go's Android runtime writes panic/fatal output to main/Go:E, not
+        # necessarily to the crash buffer. Restrict it to app PID identified
+        # in the matching Java/tombstone record; never dump the main buffer.
+        app_pids = set()
+        for r in rows:
+            if (r.group(1), r.group(2)) in writers:
+                if package.search(r.group(3)):
+                    app_pids.update(re.findall(rb"\b[Pp][Ii][Dd]:\s*(\d+)", r.group(3)))
+        go_rows = [match for line in go_crash.splitlines() if (match := prefix.match(line))]
+        go_lines = [r.group(3) for r in go_rows if r.group(1) in app_pids and r.group(2).strip() == b"Go"]
+        if go_lines:
+            text = b"\n".join(go_lines)[:12000].decode("utf-8", errors="replace")
+            print("Synthetic exact-app-PID Go fatal record (bounded):\n" + text, flush=True)
+
+
+def verify_process_alive(adb, expected_pid=None, diagnostic=False):
     # Only the crash buffer of the fresh synthetic emulator is queried. Never
     # print raw logcat or UI content. Detect Java and native fatal records.
-    crash = adb("logcat", "-b", "crash", "-d", "-t", "500")
+    crash = adb("logcat", "-v", "threadtime", "-b", "crash", "-d", "-t", "500")
     require(len(crash) <= MAX_CRASH_BYTES, "oversized crash buffer")
     pattern = rb"(?:Process:\s*" + re.escape(PACKAGE.encode()) + rb"(?:,|\s|$)|>>>\s*" + re.escape(PACKAGE.encode()) + rb"\s*<<<)"
     if re.search(pattern, crash):
+        if diagnostic:
+            go_crash = adb("logcat", "-v", "threadtime", "-b", "main", "-d", "-t", "1000", "-s", "Go:E")
+            require(len(go_crash) <= MAX_CRASH_BYTES, "oversized synthetic Go buffer")
+            report_synthetic_crash(crash, go_crash)
         classes = re.findall(rb"\b(?:java|android|kotlin|dalvik|androidx)\.[A-Za-z0-9_.$]*(?:Exception|Error)\b", crash)
         names = list(dict.fromkeys(item.decode("ascii") for item in classes))[:4]
         frames = re.findall(rb"\bat (dev\.deviceshare\.android\.[A-Za-z0-9_.$]+\([A-Za-z0-9_.$-]+:\d+\))", crash)
@@ -184,6 +221,8 @@ def run(args):
     boot_timeout = getattr(args, "boot_timeout", 180)
     require(90 <= boot_timeout <= 600, "invalid boot timeout")
     slow = boot_timeout > 180
+    diagnostic = getattr(args, "synthetic_diagnostic", False)
+    require(not diagnostic or os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted", "synthetic fatal diagnostics require a hosted runner")
 
     def adb(*parts, timeout=None):
         if timeout is None:
@@ -205,15 +244,20 @@ def run(args):
     require(b"Success" in adb("install", str(args.apk), timeout=180 if slow else 90), "debug APK install failed")
     adb("logcat", "-b", "crash", "-c")
     adb("shell", "wm", "dismiss-keyguard")
+    print("Native smoke stage: cold activity launch", flush=True)
     launched = adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity", timeout=120 if slow else 45)
-    pid = verify_process_alive(adb)
+    pid = verify_process_alive(adb, diagnostic=diagnostic)
+    print("Native smoke stage: cold process alive", flush=True)
     require(b"Status: ok" in launched, "native app launch failed")
     try:
         verify_app_ui(adb, exercise_engine=True)
-    finally:
-        verify_process_alive(adb, pid)
+    except RuntimeError as err:
+        print(f"Native UI assertion failed before final process check: {err}", flush=True)
+        verify_process_alive(adb, pid, diagnostic=diagnostic)
+        raise
+    verify_process_alive(adb, pid, diagnostic=diagnostic)
     time.sleep(3)
-    verify_process_alive(adb, pid)
+    verify_process_alive(adb, pid, diagnostic=diagnostic)
     print(f"PASS: native launch, default loopback engine start/stop, dock navigation, disabled send and trust for blank drafts; APK SHA-256 {args.sha256}")
 
 
@@ -225,6 +269,7 @@ def main():
     parser.add_argument("--apk", type=Path, required=True)
     parser.add_argument("--sha256", required=True)
     parser.add_argument("--boot-timeout", type=int, default=180, help="bounded emulator readiness timeout (90–600 seconds)")
+    parser.add_argument("--synthetic-diagnostic", action="store_true", help="show exact-package crash block on the fresh hosted synthetic emulator only")
     try:
         run(parser.parse_args())
     except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as err:
