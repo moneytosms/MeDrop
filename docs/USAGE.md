@@ -1,6 +1,6 @@
 # Usage guide
 
-[Project site](https://moneytosms.github.io/MeDrop/) · [Preview release](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.3) · [Testing guide](TESTING.md) · [First preview record](RELEASE-PREVIEW.md)
+[Project site](https://moneytosms.github.io/MeDrop/) · [Preview release](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.4) · [Testing guide](TESTING.md) · [First preview record](RELEASE-PREVIEW.md)
 
 MeDrop sends files, text, links and selected clipboard content to your own
 devices directly over a reachable IP network. No account, hosted relay or
@@ -14,8 +14,8 @@ before relying on any particular feature.
 
 ### Android (8.0 and newer)
 
-The [preview release](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.3)
-is the download location. Download `MeDrop-0.1.0-preview.3-debug.apk` and compare its
+The [preview release](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.4)
+is the download location. Download `MeDrop-0.1.0-preview.4-debug.apk` and compare its
 SHA-256 against `SHA256SUMS`; do not use somebody else's APK mirror.
 A checksum detects a mismatch with the published artifact; it is not
 independent authentication of the publisher.
@@ -36,8 +36,9 @@ Get-FileHash -Algorithm SHA256 C:\path\to\downloaded.apk
 
 This APK is for sideloading and testing, not a production-signed Play Store
 release. It uses a test/debug signing identity. The tag and app version are
-`0.1.0-preview.3` (version code 3). Its signing identity differs from Preview 2,
-so Android cannot update Preview 2 in place with this APK. Uninstalling
+`0.1.0-preview.4` (version code 4). An APK signed with a different
+identity cannot update an existing install in place. Compare the certificate
+from the exact release before upgrading. Uninstalling
 to switch signatures deletes private app data, including the device identity,
 trust, inbox and queue; export anything you need first. Do not uninstall an
 existing installation merely to get around a signature error.
@@ -47,18 +48,21 @@ browser or file manager requires permission to install unknown apps, grant
 that source temporary permission only if you intend to install this verified
 APK; revoke the permission after installing. Launch **MeDrop** from the app
 drawer. The Android package identifier remains `dev.deviceshare.android`.
-Preview 2 had a confirmed cold-launch crash. This preview includes launch and
-engine-start fixes. The [combined candidate emulator run](https://github.com/moneytosms/MeDrop/actions/runs/51314006122/job/158520186117)
-passed on Android API 35, including cold launch, engine start, stop and restart,
-navigation and safety controls. This does not establish acceptance on the
-originally affected phone or other physical devices.
+Preview 2 had a confirmed cold-launch crash. Preview 3 added launch and
+engine-start fixes but reproduced a native receive crash. Preview 4's
+[combined API 35 paired emulator gate](https://github.com/moneytosms/MeDrop/actions/runs/51337375245/job/158599625018) verified
+cold launch and restart, mutual verified pairing, text in both directions,
+incoming binary integrity, and explicit copy/paste without automatic
+submission. The same candidate passed [SAF export](https://github.com/moneytosms/MeDrop/actions/runs/51340078061/job/158608807889)
+and [outbound native file selection](https://github.com/moneytosms/MeDrop/actions/runs/51340078061/job/158608808355) in independent API 35
+emulators: exact binary bytes and cancellation/no auto-submission. Physical
+phone acceptance is still unverified; these optional candidate checks are
+not final released APK proof.
 
-**Known Android receiving crash:** the exact published APK passed launch,
-pinned pairing and an Android-to-host text transfer in an API 35 x86_64
-emulator. A host-to-Android text transfer reproduced a fatal native crash.
-Do not rely on Android receiving; use disposable data only, and do not clear
-existing app data or uninstall to work around the crash. Physical-device
-acceptance remains pending.
+**Android minimums:** Android 8+ can install and send; Android 11+ (API 30)
+is required for native receiving. Receiving is unavailable on Android 8–10.
+Explicit overwrite is not supported on Android; use reject, rename, skip or
+compare. Use disposable data, and preserve existing app-private data.
 
 There is also a build-from-source route in [Android developer instructions](../mobile/README.md).
 Android Studio or adb is **not** required for ordinary APK installation.
@@ -80,7 +84,7 @@ module/toolchain:
 ```sh
 git clone https://github.com/moneytosms/MeDrop.git
 cd MeDrop
-git checkout v0.1.0-preview.3
+git checkout v0.1.0-preview.4
 go build -buildvcs=false -o share ./cmd/share
 go build -buildvcs=false -o shared ./cmd/shared
 ```
@@ -247,7 +251,8 @@ manual cleanup controls are described in [Android documentation](../mobile/READM
 
 ### Receive on Android
 
-From the paired computer:
+Use Android 11+ (API 30) for native receiving. Android 8–10 can send but
+cannot receive. On a disposable test device, from the paired computer:
 
 ```sh
 printf 'Preview fixture\n' > preview.txt
@@ -260,9 +265,9 @@ On the phone, refresh and open **Received**. If receiving requires approval,
 review the exact incoming item and explicitly approve or decline. Incoming
 files are held in private app data; use **Save as…** to export to a chosen
 document. For text use the literal preview and explicitly Copy when desired.
-Nothing received is launched automatically. Never approve an overwrite
-during initial tests; default conflict behavior is Reject. Existing bytes
-must not be silently replaced.
+Nothing received is launched automatically. Android does not support explicit
+overwrite; use Reject (default), Rename, Skip or Compare. Existing bytes must
+not be silently replaced.
 
 Receipt archive/restore changes visibility, not the original payload.
 Forwarding creates a separate reviewed transfer; it retains the original.

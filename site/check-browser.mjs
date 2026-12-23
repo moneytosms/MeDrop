@@ -90,8 +90,8 @@ try {
       viewport:innerWidth, page:document.documentElement.scrollWidth,
       images:[...document.images].every(x=>x.complete&&x.naturalWidth>0),
       nav:[...document.querySelectorAll('a[href^="#"]')].every(a=>document.querySelector(a.hash)),
-      target:document.querySelector('.download-apk').href.endsWith('/releases/download/v0.1.0-preview.3/MeDrop-0.1.0-preview.3-debug.apk') && [...document.querySelectorAll('.hero .primary,.closing .primary')].every(a=>a.hash==='#platforms'),
-      androidQualification:document.querySelector('#download-android').textContent.includes('inbound crash confirmed.') && document.querySelector('#download-android').textContent.includes('Use disposable data only.') && document.querySelector('.download-apk').textContent.includes('test APK') && document.querySelector('.download-apk').classList.contains('primary'),
+      target:document.querySelector('.download-apk').href.endsWith('/releases/download/v0.1.0-preview.4/MeDrop-0.1.0-preview.4-debug.apk') && [...document.querySelectorAll('.hero .primary,.closing .primary')].every(a=>a.hash==='#platforms'),
+      androidQualification:document.querySelector('#download-android').textContent.includes('Android 11+ to receive.') && document.querySelector('#download-android').textContent.includes('incoming binary passed on an API 35 emulator.') && document.querySelector('#download-android').textContent.includes('use disposable data only.') && document.querySelector('.download-apk').textContent.includes('test APK') && document.querySelector('.download-apk').classList.contains('primary'),
       theme:getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(),
       disclaimer:document.querySelector('.disclosure').textContent.toLowerCase().includes('not a stable v1')
     })`);

@@ -1,9 +1,9 @@
-# Download MeDrop preview 3
+# Download MeDrop preview 4
 
 [Project site](https://moneytosms.github.io/MeDrop/) ·
-[Release assets](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.3) ·
-[SHA-256 checksums](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.3/SHA256SUMS) ·
-[Release provenance](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.3/release-provenance.json)
+[Release assets](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.4) ·
+[SHA-256 checksums](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/SHA256SUMS) ·
+[Release provenance](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/release-provenance.json)
 
 This is a testing preview, not stable V1 or a production-signed release.
 Use devices you own, private networks and replaceable data. Hosted build
@@ -17,13 +17,13 @@ GUI and all four matching terminal tools (`share`, `shared`, `share-lan`,
 
 | Platform | Desktop app and tools | Terminal only |
 | --- | --- | --- |
-| Android 8+ | [Universal test APK](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.3/MeDrop-0.1.0-preview.3-debug.apk) | Not needed |
-| macOS Apple silicon (ARM64) | [Desktop ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.3/device-share-desktop-0.1.0-preview.3-darwin-arm64.zip) | [Terminal ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.3/device-share-0.1.0-preview.3-darwin-arm64.zip) |
-| macOS Intel (x64) | [Desktop ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.3/device-share-desktop-0.1.0-preview.3-darwin-amd64.zip) | [Terminal ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.3/device-share-0.1.0-preview.3-darwin-amd64.zip) |
-| Windows x64 | [Desktop ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.3/device-share-desktop-0.1.0-preview.3-windows-amd64.zip) | [Terminal ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.3/device-share-0.1.0-preview.3-windows-amd64.zip) |
-| Windows ARM64 | Not packaged | [Terminal ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.3/device-share-0.1.0-preview.3-windows-arm64.zip) |
-| Linux x64 | [Desktop ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.3/device-share-desktop-0.1.0-preview.3-linux-amd64.zip) | [Terminal TAR.GZ](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.3/device-share-0.1.0-preview.3-linux-amd64.tar.gz) |
-| Linux ARM64 | [Desktop ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.3/device-share-desktop-0.1.0-preview.3-linux-arm64.zip) | [Terminal TAR.GZ](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.3/device-share-0.1.0-preview.3-linux-arm64.tar.gz) |
+| Android 8+ (receive 11+) | [Universal test APK](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/MeDrop-0.1.0-preview.4-debug.apk) | Not needed |
+| macOS Apple silicon (ARM64) | [Desktop ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/device-share-desktop-0.1.0-preview.4-darwin-arm64.zip) | [Terminal ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/device-share-0.1.0-preview.4-darwin-arm64.zip) |
+| macOS Intel (x64) | [Desktop ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/device-share-desktop-0.1.0-preview.4-darwin-amd64.zip) | [Terminal ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/device-share-0.1.0-preview.4-darwin-amd64.zip) |
+| Windows x64 | [Desktop ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/device-share-desktop-0.1.0-preview.4-windows-amd64.zip) | [Terminal ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/device-share-0.1.0-preview.4-windows-amd64.zip) |
+| Windows ARM64 | Not packaged | [Terminal ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/device-share-0.1.0-preview.4-windows-arm64.zip) |
+| Linux x64 | [Desktop ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/device-share-desktop-0.1.0-preview.4-linux-amd64.zip) | [Terminal TAR.GZ](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/device-share-0.1.0-preview.4-linux-amd64.tar.gz) |
+| Linux ARM64 | [Desktop ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/device-share-desktop-0.1.0-preview.4-linux-arm64.zip) | [Terminal TAR.GZ](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/device-share-0.1.0-preview.4-linux-arm64.tar.gz) |
 
 On macOS, choose Apple silicon or Intel in About This Mac; on Windows, look
 under Settings → System → About for the system type; on Linux, `uname -m`
@@ -57,22 +57,27 @@ not bypass OS signature or certificate warnings.
 ## Android installation
 
 Follow the [Android setup and upgrade notes](USAGE.md#android-80-and-newer).
-The APK appears as **MeDrop** in the Android launcher, retaining the original
-package identifier. Preview 2 had a confirmed cold-launch crash; preview 3
-includes launch and engine-start fixes. The [combined candidate emulator run](https://github.com/moneytosms/MeDrop/actions/runs/51314006122/job/158520186117)
-passed on Android API 35; physical acceptance on the affected phone remains
-pending.
+The APK appears as **MeDrop** in the launcher with the same Android package
+identifier. Android 8+ can install and send, but native receiving requires
+Android 11+ (API 30). Explicit overwrite is not available on Android;
+use reject, rename, skip or compare.
 
-**Known receive limitation:** the exact published Preview 3 APK passed launch,
-pinned pairing and outbound text in an API 35 x86_64 emulator. Text arriving
-from the host reproduced a fatal native crash. Do not rely on Android
-receiving; use disposable test data only. Physical phones remain unverified.
-Do not clear app data or uninstall as a workaround.
+Preview 3 had a confirmed [native receive crash](https://github.com/moneytosms/MeDrop/actions/runs/51327531627/job/158566100327).
+The [combined Preview 4 API 35 paired emulator gate](https://github.com/moneytosms/MeDrop/actions/runs/51337375245/job/158599625018)
+passed launch/restart, mutual pairing, both directions of text transfer, and
+incoming binary integrity, including explicit copy/paste without automatic
+submission. This is emulator evidence, not physical phone acceptance.
+The same combined candidate passed [SAF export](https://github.com/moneytosms/MeDrop/actions/runs/51340078061/job/158608807889)
+and [outbound file picker](https://github.com/moneytosms/MeDrop/actions/runs/51340078061/job/158608808355) in independent API 35 emulators,
+verifying exact bytes and cancellation/no automatic submission. These are
+optional candidate tests, not proof of the same flows on the final APK or a
+physical phone. Use disposable test data only; do not clear existing app data
+to work around issues.
 
-The APK is debug/test-signed. Its signing identity differs from Preview 2, so
-Android cannot update Preview 2 in place with this APK. Uninstalling deletes
-app-private state; export anything important before deciding whether to
-reinstall, then explicitly re-pair.
+The APK is debug/test-signed. A different signing identity prevents an
+in-place update; compare the exact test certificate before upgrading.
+Uninstalling deletes app-private state. Preserve your identity, trust, inbox
+and queue, and do not uninstall merely to get around a signature error.
 
 ## Desktop app
 
@@ -121,7 +126,7 @@ On Linux or macOS with the supported CPU, download the release-pinned script
 to a user-owned directory:
 
 ```sh
-curl -fL --proto '=https' https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.3/install.sh -o install.sh
+curl -fL --proto '=https' https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/install.sh -o install.sh
 ```
 
 Read the script and compare its digest (`sha256sum install.sh` on Linux or
@@ -138,7 +143,7 @@ existing files or links rather than overwriting them; use a fresh absolute
 directory in that case:
 
 ```sh
-sh install.sh --bin-dir "$HOME/.local/bin/medrop-preview3"
+sh install.sh --bin-dir "$HOME/.local/bin/medrop-preview4"
 ```
 
 No sudo, PATH edits, state/trust changes, daemon launch or startup registration.
