@@ -1265,17 +1265,7 @@ func (d *daemon) send(ctx context.Context, j Job, p Peer, progress *transferProg
 	t := &http.Transport{TLSClientConfig: cfg, DialContext: d.routePolicy.Dialer(4 * time.Second), TLSHandshakeTimeout: 6 * time.Second, ResponseHeaderTimeout: 30 * time.Second}
 	defer t.CloseIdleConnections()
 	c := &http.Client{Transport: t, Timeout: 50 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	outcomes := make([]FileResult, 0, len(j.Files))
-	for i, x := range j.Files {
-		progress.preparing()
-		result, e := sendFile(ctx, c, p, j, i, x, progress)
-		if e != nil {
-			return nil, e
-		}
-		progress.acknowledge(x.Size)
-		outcomes = append(outcomes, FileResult{Name: x.Name, Outcome: result.Outcome, StoredAs: result.StoredAs})
-	}
-	return outcomes, nil
+	return sendPreparedFiles(ctx, c, p, j, progress)
 }
 
 // contextReader lets queue pause or shutdown interrupt the source digest
@@ -1311,34 +1301,23 @@ func receiverOutcome(h http.Header, fallback string) sendResult {
 }
 
 func sendFile(ctx context.Context, c *http.Client, p Peer, j Job, i int, x File, progress *transferProgress) (sendResult, error) {
-	info, e := os.Lstat(x.Path)
+	source, e := prepareSendSourceWith(ctx, x, os.Open, false)
 	if e != nil {
 		return sendResult{}, e
 	}
-	if !info.Mode().IsRegular() || info.Size() != x.Size || x.Digest != "" && strconv.FormatInt(info.ModTime().UnixNano(), 10) != x.Digest {
-		return sendResult{}, errors.New("source changed since queueing")
+	defer source.file.Close()
+	return sendHashedFile(ctx, c, p, j, i, x, source, progress)
+}
+
+func sendPreparedFile(ctx context.Context, c *http.Client, p Peer, j Job, i int, x File, source *preparedSendSource, progress *transferProgress) (sendResult, error) {
+	if err := source.recheck(ctx, x); err != nil {
+		return sendResult{}, err
 	}
-	f, e := os.Open(x.Path)
-	if e != nil {
-		return sendResult{}, e
-	}
-	defer f.Close()
-	actual, e := f.Stat()
-	if e != nil || !os.SameFile(info, actual) {
-		return sendResult{}, errors.New("source replaced")
-	}
-	h := sha256.New()
-	n, e := io.Copy(h, contextReader{ctx: ctx, Reader: io.LimitReader(f, x.Size)})
-	if e != nil {
-		return sendResult{}, e
-	}
-	if n != x.Size {
-		return sendResult{}, errors.New("source truncated during verification")
-	}
-	sum := hex.EncodeToString(h.Sum(nil))
-	if x.ExpectedSHA256 != "" && sum != x.ExpectedSHA256 {
-		return sendResult{}, errors.New("snapshotted bytes changed since queueing")
-	}
+	return sendHashedFile(ctx, c, p, j, i, x, source, progress)
+}
+
+func sendHashedFile(ctx context.Context, c *http.Client, p Peer, j Job, i int, x File, source *preparedSendSource, progress *transferProgress) (sendResult, error) {
+	f, info, sum := source.file, source.info, source.sum
 	endpoint := peerURL(p.Address, "/peer/v1/"+j.ID+"-"+strconv.Itoa(i))
 	mtimeHeader := strconv.FormatInt(info.ModTime().UnixNano(), 10)
 	modeHeader := strconv.FormatUint(uint64(info.Mode().Perm()), 8)
