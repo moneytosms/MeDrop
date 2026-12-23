@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "environment": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "python": "3.12.16",
+  "daemon_sha256": "42029d3a26658275699ddf0f332fd8bded9536d7f996166f5af94f444c70f0da",
+  "transport": "two isolated authenticated IPv4 loopback daemons",
+  "files": 100,
+  "bytes_per_file": 4096,
+  "logical_bytes": 409600,
+  "fixture_manifest_sha256": "4c50a78abfe8b19dff84ccfd2b1b73cb4298d6d6ddffa6f00b7d931b12a7efa9",
+  "enqueue_ms": 4.537079,
+  "observed_sender_completion_ms": 1726.30834,
+  "logical_completion_mib_per_second": 0.22627765327253183,
+  "all_receipts_independently_verified": true,
+  "method": "One native directory queue operation from local control POST to observed sender completion, including queue scheduling and 500 ms polling. Fixture generation, receipt enumeration and independent disk hashes excluded. No wire, physical throughput, or peak memory claim."
+}
