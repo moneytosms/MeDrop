@@ -1,9 +1,13 @@
 {
   "$schema": "https://wails.io/schemas/config.v2.json",
-  "name": "Device Share",
+  "name": "MeDrop",
   "outputfilename": "device-share-desktop",
   "frontend:install": "npm ci",
   "frontend:build": "npm run build",
   "frontend:dev:watcher": "npm run dev",
-  "frontend:dev:serverUrl": "auto"
+  "frontend:dev:serverUrl": "auto",
+  "info": {
+    "companyName": "MeDrop contributors",
+    "productName": "MeDrop"
+  }
 }

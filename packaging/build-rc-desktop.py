@@ -20,6 +20,7 @@ GO = "1.26.12"
 NODE = "24.23.0"
 NPM = "11.21.3"
 WAILS = "v2.10.2"
+PREVIEW_VERSIONS = ("0.1.0-preview.2", "0.1.0-preview.3")
 MAX_FILE = 256 << 20
 
 # Share exact source pin and platform executable header checks with CLI staging.
@@ -31,9 +32,9 @@ _spec.loader.exec_module(cli)
 def output_files(target):
     system = target.split("-")[0]
     if system == "darwin":
-        return ("Device Share.app/Contents/MacOS/device-share-desktop",
-                "Device Share.app/Contents/Info.plist",
-                "Device Share.app/Contents/Resources/iconfile.icns")
+        return ("MeDrop.app/Contents/MacOS/device-share-desktop",
+                "MeDrop.app/Contents/Info.plist",
+                "MeDrop.app/Contents/Resources/iconfile.icns")
     return ("device-share-desktop.exe" if system == "windows" else "device-share-desktop",)
 
 
@@ -62,13 +63,16 @@ def inspect_bundle(directory, target):
     with exe.open("rb") as stream:
         cli.check_binary(stream.read(4122), target)
     if target.startswith("darwin-"):
-        plist = directory / "Device Share.app/Contents/Info.plist"
+        plist = directory / "MeDrop.app/Contents/Info.plist"
         if plist.stat().st_size > 65536:
             raise ValueError("oversized app Info.plist")
         info = plistlib.loads(plist.read_bytes())
-        if info.get("CFBundleExecutable") != exe.name or info.get("CFBundlePackageType") != "APPL" or info.get("CFBundleIconFile") != "iconfile":
+        expected_metadata = {"CFBundleExecutable": exe.name, "CFBundlePackageType": "APPL",
+                             "CFBundleIconFile": "iconfile", "CFBundleName": "MeDrop",
+                             "CFBundleDisplayName": "MeDrop", "CFBundleIdentifier": "com.wails.Device Share"}
+        if any(info.get(key) != value for key, value in expected_metadata.items()):
             raise ValueError("unexpected app bundle metadata")
-        icon = directory / "Device Share.app/Contents/Resources/iconfile.icns"
+        icon = directory / "MeDrop.app/Contents/Resources/iconfile.icns"
         with icon.open("rb") as stream:
             if stream.read(4) != b"icns":
                 raise ValueError("invalid ICNS app icon")
@@ -77,7 +81,7 @@ def inspect_bundle(directory, target):
 
 def stage_bundle(directory, target, stage, commit, tree, versions, version=None, companion=None, companion_loopback=False):
     exe = inspect_bundle(directory, target)
-    if version is not None and version != "0.1.0-preview.2":
+    if version is not None and version not in PREVIEW_VERSIONS:
         raise ValueError("unsupported named preview version")
     stem = f"device-share-desktop-{version or ('rc-' + commit)}-{target}"
     archive = stage / (stem + ".zip")
@@ -173,7 +177,7 @@ def build(commit, target, stage, version=None):
         versions["cc"] = tool_version(["cc", "--version"], env).splitlines()[0]
     elif system == "darwin":
         versions["xcode"] = tool_version(["xcodebuild", "-version"], env)
-    if version is not None and version != "0.1.0-preview.2":
+    if version is not None and version not in PREVIEW_VERSIONS:
         raise ValueError("unsupported named preview version")
     stage.mkdir(mode=0o700, parents=False, exist_ok=False)
     with tempfile.TemporaryDirectory(prefix="wails-cli-") as tools:
@@ -227,7 +231,7 @@ def main():
     parser.add_argument("commit")
     parser.add_argument("target", choices=cli.TARGETS)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--version", choices=("0.1.0-preview.2",), help="explicit named preview bundles matching CLI")
+    parser.add_argument("--version", choices=PREVIEW_VERSIONS, help="explicit named preview bundles matching CLI")
     args = parser.parse_args()
     build(args.commit, args.target, args.output, args.version)
 

@@ -130,7 +130,9 @@ def main():
         print("No GTK display; run the tray launcher within your desktop session.", file=sys.stderr)
         return 2
 
-    tray = indicator.Indicator.new("device-share", "document-send", indicator.IndicatorCategory.APPLICATION_STATUS)
+    icon = Path(__file__).resolve().parent.parent / "build/appicon.png"
+    tray = indicator.Indicator.new("device-share", str(icon) if icon.is_file() else "document-send", indicator.IndicatorCategory.APPLICATION_STATUS)
+    tray.set_title("MeDrop")
     tray.set_status(indicator.IndicatorStatus.ACTIVE)
     menu = Gtk.Menu()
     error_row = Gtk.MenuItem(label="")

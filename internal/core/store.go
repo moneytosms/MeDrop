@@ -16,8 +16,6 @@ import (
 	"strconv"
 	"sync"
 	"time"
-
-	_ "modernc.org/sqlite"
 )
 
 // The SQLite metadata database is the canonical persistent store. Legacy
@@ -74,13 +72,17 @@ type sqliteStore struct {
 	cache *storeCache
 }
 
-func metadataDSN(path string) string {
+func portableMetadataDSN(path string) string {
 	q := url.Values{}
 	q.Add("_pragma", "busy_timeout(5000)")
 	q.Add("_pragma", "journal_mode(WAL)")
 	q.Add("_pragma", "synchronous(FULL)")
 	q.Add("_pragma", "foreign_keys(ON)")
 	q.Set("_txlock", "immediate")
+	return metadataFileURI(path, q)
+}
+
+func metadataFileURI(path string, q url.Values) string {
 	uriPath := filepath.ToSlash(path)
 	// SQLite expects file:///C:/..., not file://C:/..., which it reads
 	// as a URI with the invalid authority C:. Leave UNC paths intact.
@@ -115,7 +117,7 @@ func openStore(dir string) (*sqliteStore, error) {
 	if err = os.Chmod(path, 0600); err != nil {
 		return nil, fmt.Errorf("protect metadata store: %w", err)
 	}
-	sqlDB, err := sql.Open("sqlite", metadataDSN(path))
+	sqlDB, err := sql.Open(metadataDriver, metadataDSN(path))
 	if err != nil {
 		return nil, fmt.Errorf("open metadata store: %w", err)
 	}

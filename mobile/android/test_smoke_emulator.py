@@ -226,11 +226,24 @@ class EmulatorSmokeTests(unittest.TestCase):
                  "Hide connection settings", "Start sharing", "Sharing is on", "Connection settings",
                  "127.0.0.1:49821\n" + "a"*64, "Hide connection settings", "Devices", "No trusted devices yet",
                  "Compose", "Queue transfer", "Transfers", "Nothing queued", "Received", "Your inbox is clear",
-                 "Devices", "No trusted devices yet", "Pair a device", "Hide pairing", "Trust verified peer", "Stop", "Sharing is off"]
-        photos = iter(ui(n, n not in {"Queue transfer", "Trust verified peer"}) for n in names)
-        adb = Mock(side_effect=lambda *a: next(photos) if a[0] == "exec-out" else b"")
-        native.verify_app_ui(adb, exercise_engine=True)
-        self.assertEqual(adb.call_args.args, ("shell", "rm", "-f", "--", native.UI_FILE))
+                 "Devices", "No trusted devices yet", "Pair a device", "Hide pairing", "Trust verified peer", "Stop", "Sharing is off",
+                 "Start sharing", "Sharing is on", "Connection settings", "127.0.0.1:49821\n" + "a"*64,
+                 "Hide connection settings", "Devices", "No trusted devices yet", "Stop", "Sharing is off"]
+        for changed in (False, True):
+            with self.subTest(changed_identity=changed), patch.object(native.time, "sleep"):
+                retry = names
+                if changed:
+                    index = max(i for i, n in enumerate(names) if n.startswith("127.0.0.1:49821\n"))
+                    retry = names[:index] + ["127.0.0.1:49821\n" + "b"*64] * 10
+                photos = iter(ui(n, n not in {"Queue transfer", "Trust verified peer"}) for n in retry)
+                adb = Mock(side_effect=lambda *a: next(photos) if a[0] == "exec-out" else b"")
+                if changed:
+                    with self.assertRaisesRegex(RuntimeError, "unchanged local loopback identity after restart") as err:
+                        native.verify_app_ui(adb, exercise_engine=True)
+                    self.assertNotIn("b" * 64, str(err.exception))
+                else:
+                    native.verify_app_ui(adb, exercise_engine=True)
+                self.assertEqual(adb.call_args.args, ("shell", "rm", "-f", "--", native.UI_FILE))
 
     def test_native_launch_requires_live_same_process_and_rejects_fatal_records(self):
         adb = Mock(side_effect=[b"unrelated crash", b"1234\n"])

@@ -102,8 +102,9 @@ def verify_app_ui(adb, exercise_engine=False):
             find("Sharing is on", scroll="up")
             print("Native smoke stage: engine reports sharing is on", flush=True)
             tap("Connection settings", scroll="up")
-            find("verified default loopback status", scroll=True, predicate=lambda n: bool(re.fullmatch(
+            status_node, _ = find("verified default loopback status", scroll=True, predicate=lambda n: bool(re.fullmatch(
                 r"127\.0\.0\.1:49821\s+[0-9a-fA-F]{64}", n.get("text", ""))))
+            first_status = status_node.get("text", "")
             print("Native smoke stage: loopback engine status verified", flush=True)
             tap("Hide connection settings", scroll="up")
             tap("Devices")
@@ -137,6 +138,18 @@ def verify_app_ui(adb, exercise_engine=False):
             print("Native smoke stage: stop engine", flush=True)
             tap("Stop", scroll="up")
             find("Sharing is off", scroll="up")
+            print("Native smoke stage: restart existing local engine/database", flush=True)
+            tap("Start sharing", scroll=True)
+            find("Sharing is on", scroll="up")
+            tap("Connection settings", scroll="up")
+            find("unchanged local loopback identity after restart", scroll=True,
+                 predicate=lambda n: n.get("text", "") == first_status)
+            tap("Hide connection settings", scroll="up")
+            tap("Devices")
+            find("No trusted devices yet", scroll=True)
+            tap("Stop", scroll="up")
+            find("Sharing is off", scroll="up")
+            print("Native smoke stage: existing local engine/database restarted safely", flush=True)
     finally:
         try:
             adb("shell", "rm", "-f", "--", UI_FILE)
@@ -258,7 +271,7 @@ def run(args):
     verify_process_alive(adb, pid, diagnostic=diagnostic)
     time.sleep(3)
     verify_process_alive(adb, pid, diagnostic=diagnostic)
-    print(f"PASS: native launch, default loopback engine start/stop, dock navigation, disabled send and trust for blank drafts; APK SHA-256 {args.sha256}")
+    print(f"PASS: native launch, default loopback engine start/stop/restart, dock navigation, disabled send and trust for blank drafts; APK SHA-256 {args.sha256}")
 
 
 def main():

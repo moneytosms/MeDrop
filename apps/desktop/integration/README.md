@@ -1,13 +1,13 @@
 # Optional file-manager and keyboard handoff
 
 No system files, default file associations, global hotkeys, or login items are
-changed by Device Share for these integrations. Configure only the mechanisms
+changed by MeDrop for these integrations. Configure only the mechanisms
 you want in your own graphical user session.
 
 The desktop executable accepts an explicit selection:
 
 ```sh
-"/absolute/path/to/device-share" --share-selection -- "/local/file.txt" "/local/folder"
+"/absolute/path/to/device-share-desktop" --share-selection -- "/local/file.txt" "/local/folder"
 ```
 
 Use `--state "/absolute/state"` before `--share-selection` if your daemon uses
@@ -51,7 +51,7 @@ Create a shortcut to your trusted installed desktop executable, with
 `--share-selection --` appended outside the quoted executable path in the
 shortcut's Target. Place a copy of that shortcut in the current user's
 SendTo folder (open `shell:sendto` in Explorer); selection through
-**Send to** supplies the file/folder paths as arguments. Device Share does
+**Send to** supplies the file/folder paths as arguments. MeDrop does
 not modify Explorer or the registry.
 
 For a keyboard launcher, create a separate shortcut with `--quick-share`
@@ -65,12 +65,12 @@ actual installed app bundle's executable path (not an arbitrary app or
 received file), for example:
 
 ```sh
-exec "/Applications/Device Share.app/Contents/MacOS/device-share" --share-selection -- "$@"
+exec "/Applications/MeDrop.app/Contents/MacOS/device-share-desktop" --share-selection -- "$@"
 ```
 
 For a separate quick-palette keyboard action, use the same fixed executable
 with `--quick-share` and assign your own keyboard shortcut to the action in
-System Settings. Device Share does not register a system-wide shortcut
+System Settings. MeDrop does not register a system-wide shortcut
 itself, modify Finder extensions, or bypass platform permission prompts.
 
 ## Uninstall and validation
