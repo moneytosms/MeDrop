@@ -406,8 +406,8 @@ class MainActivity : ComponentActivity() {
         val bytes = result.optLong("removed_bytes")
         when {
             removed == 0 -> "No staged files needed clearing."
-            removed == 1 -> "Removed 1 staged folder (${formatBytes(bytes)})."
-            else -> "Removed $removed staged folders (${formatBytes(bytes)})."
+            removed == 1 -> "Removed 1 staged folder (${DisplayBytes.format(bytes)})."
+            else -> "Removed $removed staged folders (${DisplayBytes.format(bytes)})."
         }
     } catch (_: Exception) {
         "Staged files were checked."
