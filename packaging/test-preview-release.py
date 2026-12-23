@@ -53,7 +53,7 @@ class ReleaseFixture(unittest.TestCase):
         (android / release.APK).write_bytes(b"synthetic APK")
         (android / release.ANDROID_REPORT).write_text("synthetic checks")
         status = self.root / "native.txt"
-        status.write_text(release.android.NATIVE_STATUS[1])
+        status.write_text(release.android.NATIVE_REQUIRED)
         release.android.stage(android, release.TAG, COMMIT, "c" * 64, status)
 
     def assemble(self):
@@ -67,6 +67,16 @@ class ReleaseFixture(unittest.TestCase):
         release.notes(self.dest, COMMIT, TREE, "moneytosms/MeDrop", "123", output)
         self.assertIn("debug APK", output.read_text())
         self.assertIn("Windows ARM64 is cross-compiled", output.read_text())
+
+    def test_skipped_native_runtime_blocks_release(self):
+        stage = self.downloads / f"android-preview-{COMMIT}"
+        record = stage / release.ANDROID_PROV
+        data = json.loads(record.read_text())
+        data["native_launch"] = release.android.NATIVE_STATUS[1]
+        record.write_text(json.dumps(data))
+        (stage / release.android.SUMS).write_text(release.android.expected_checksum_text(stage, release.TAG))
+        with self.assertRaisesRegex(ValueError, "requires successful actual native"):
+            self.assemble()
 
     def test_missing_target_blocks_release(self):
         stage = self.downloads / f"desktop-{COMMIT}-linux-arm64"

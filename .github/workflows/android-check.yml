@@ -24,13 +24,13 @@ on:
         type: string
         required: true
       native_launch:
-        description: 'Check native emulator launch when hosted KVM is available'
+        description: 'Require native emulator launch for a preview'
         type: boolean
         default: true
   workflow_dispatch:
     inputs:
       native_launch:
-        description: 'Run optional native launch and blank-pairing acceptance on a fresh emulator'
+        description: 'Run native launch and blank-pairing acceptance on a fresh emulator'
         type: boolean
         default: false
 
@@ -45,14 +45,14 @@ permissions:
 jobs:
   debug-apk:
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ inputs.native_launch && 45 || 25 }}
+    timeout-minutes: 55
     env:
       GO_MOBILE_REV: v0.0.0-20261210021432-8278c22f72ca
       NDK_REV: 27.2.12479018
       GRADLE_REV: 8.11.1
       GRADLE_SHA256: f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6
       GOTELEMETRY: "off"
-      ORG_GRADLE_PROJECT_deviceShareVersionCode: ${{ inputs.preview_tag == 'v0.1.0-preview.2' && '2' || '1' }}
+      ORG_GRADLE_PROJECT_deviceShareVersionCode: ${{ inputs.preview_tag == 'v0.1.0-preview.3' && '3' || inputs.preview_tag == 'v0.1.0-preview.2' && '2' || '1' }}
       ORG_GRADLE_PROJECT_deviceShareVersionName: ${{ inputs.preview_tag != '' && inputs.preview_tag || '0.1-dev' }}
     steps:
       - uses: actions/checkout@v4
@@ -69,7 +69,7 @@ jobs:
           PREVIEW_TAG: ${{ inputs.preview_tag }}
         run: |
           set -euo pipefail
-          case "$PREVIEW_TAG" in v0.1.0-preview.1|v0.1.0-preview.2) ;; *) exit 1 ;; esac
+          case "$PREVIEW_TAG" in v0.1.0-preview.1|v0.1.0-preview.2|v0.1.0-preview.3) ;; *) exit 1 ;; esac
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           go vet ./...
           go test ./...
@@ -118,6 +118,11 @@ jobs:
           printf '%s\n' "$RUNNER_TEMP/go-mobile-bin" >> "$GITHUB_PATH"
       - name: Check Go Mobile bindings
         run: go test ./mobile/bindings
+      - name: Verify native SQLite metadata driver compatibility
+        shell: bash
+        env:
+          CGO_ENABLED: '1'
+        run: go test -tags metadata_native_sqlite ./internal/core ./mobile/bindings
       - name: Verify Android clipboard PNG byte guards
         shell: bash
         run: |
@@ -160,57 +165,23 @@ jobs:
           path: ~/.gradle/caches/modules-2
           key: ${{ steps.android-dependencies.outputs.cache-primary-key }}
 
-      - name: Run optional native Android launch smoke
-        if: inputs.native_launch
-        timeout-minutes: 15
+      # On ordinary PR/main builds and every explicit preview, real launch
+      # is mandatory, not an optional skipped check. Manual build-only is
+      # still available for diagnosis without publishing.
+      - name: Require native Android launch smoke
+        if: inputs.preview_tag != '' || inputs.native_launch || github.event_name == 'pull_request' || github.event_name == 'push'
+        timeout-minutes: 35
         shell: bash
         env:
           PREVIEW_TAG: ${{ inputs.preview_tag }}
         run: |
           set -euo pipefail
-          export LC_ALL=C.UTF-8
-          export ANDROID_AVD_HOME
-          ANDROID_AVD_HOME=$(mktemp -d "${RUNNER_TEMP:?}/device-share-avd.XXXXXX")
-          export ANDROID_USER_HOME="$ANDROID_AVD_HOME/user"
-          mkdir -p "$ANDROID_USER_HOME"
-          unset ANDROID_SERIAL ADB_SERVER_SOCKET ANDROID_ADB_SERVER_ADDRESS ANDROID_ADB_SERVER_PORT
-          adb="$ANDROID_HOME/platform-tools/adb"
-          emulator="$ANDROID_HOME/emulator/emulator"
-          sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          avd="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
-          serial=emulator-5554
-          name=device-share-native-launch-api35
-          image='system-images;android-35;google_apis;x86_64'
-          cleanup() {
-            if [[ -n ${emu_pid:-} ]]; then
-              kill "$emu_pid" 2>/dev/null || true
-              timeout 10 tail --pid="$emu_pid" -f /dev/null || true
-            fi
-            rm -rf -- "$ANDROID_AVD_HOME"
-          }
-          trap cleanup EXIT
-          test "$RUNNER_ENVIRONMENT" = github-hosted
-          if [[ ! -c /dev/kvm || ! -r /dev/kvm || ! -w /dev/kvm ]]; then
-            echo "Native smoke needs a hosted runner with readable and writable KVM." >&2
-            if [[ -n "$PREVIEW_TAG" ]]; then
-              echo 'Not run: hosted KVM unavailable; native launch and physical Android tests remain pending.' > "$RUNNER_TEMP/preview-native-status.txt"
-              exit 0
-            fi
-            exit 1
-          fi
-          "$sdk" --sdk_root="$ANDROID_HOME" --install emulator platform-tools "$image" </dev/null
-          "$emulator" -accel-check
-          attached=$(timeout 10 "$adb" devices | awk 'NR>1 && NF')
-          test -z "$attached"
-          printf 'no\n' | "$avd" create avd -n "$name" -k "$image"
-          "$emulator" -avd "$name" -port 5554 -no-window -noaudio -no-snapshot -wipe-data -gpu swiftshader_indirect >"$ANDROID_AVD_HOME/emulator.log" 2>&1 &
-          emu_pid=$!
           apk=mobile/android/app/build/outputs/apk/debug/app-debug.apk
           sha=$(sha256sum "$apk" | cut -d' ' -f1)
-          timeout 240 python3 mobile/android/smoke-native-launch.py --adb "$adb" --serial "$serial" --avd "$name" --apk "$apk" --sha256 "$sha"
+          bash mobile/android/ci-native-launch.sh "$apk" "$sha"
 
           if [[ -n "$PREVIEW_TAG" ]]; then
-            echo 'Passed: API 35 fresh hosted emulator launch, navigation, disabled empty send and blank pairing trust smoke (not paired transfer or real-device testing).' > "$RUNNER_TEMP/preview-native-status.txt"
+            echo 'Passed: API 35 x86_64 fresh hosted emulator launch, stable process, default loopback engine start/stop/restart, no trusted devices, navigation and disabled empty send/blank trust smoke (not paired transfer or real-device testing).' > "$RUNNER_TEMP/preview-native-status.txt"
           fi
 
       - name: Stage checked Android preview APK and provenance
@@ -220,9 +191,8 @@ jobs:
           PREVIEW_TAG: ${{ inputs.preview_tag }}
         run: |
           set -euo pipefail
-          if [[ ! -f "$RUNNER_TEMP/preview-native-status.txt" ]]; then
-            echo 'Not run: hosted emulator launch smoke disabled; physical Android tests remain pending.' > "$RUNNER_TEMP/preview-native-status.txt"
-          fi
+          # A missing/skipped/failed native test must never qualify a new APK.
+          grep -Fx 'Passed: API 35 x86_64 fresh hosted emulator launch, stable process, default loopback engine start/stop/restart, no trusted devices, navigation and disabled empty send/blank trust smoke (not paired transfer or real-device testing).' "$RUNNER_TEMP/preview-native-status.txt"
           ./mobile/android/stage-preview.sh "$PREVIEW_TAG" "$GITHUB_SHA" \
             mobile/android/app/build/outputs/apk/debug/app-debug.apk \
             "$RUNNER_TEMP/preview-native-status.txt" "$RUNNER_TEMP/android-preview"

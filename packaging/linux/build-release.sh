@@ -33,7 +33,7 @@ export CGO_ENABLED=0 GOOS=linux GOARCH="$arch" GOWORK=off GOENV=off GOFLAGS=
 export GOAMD64=v1 GOARM64=v8.0
 # No local checkout timestamps, source paths, or mutable module metadata.
 for cmd in share shared share-lan share-pair; do
-    if [ "$cmd" = share ] && [ "$version" = 0.1.0-preview.2 ]; then
+    if [ "$cmd" = share ] && { [ "$version" = 0.1.0-preview.2 ] || [ "$version" = 0.1.0-preview.3 ]; }; then
         go build -mod=readonly -trimpath -buildvcs=false "-ldflags=-X main.releaseVersion=$version" -o "$bundle/bin/$cmd" "./cmd/$cmd"
     else
         go build -mod=readonly -trimpath -buildvcs=false -o "$bundle/bin/$cmd" "./cmd/$cmd"
