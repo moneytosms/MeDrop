@@ -55,6 +55,15 @@ for abi in arm64-v8a armeabi-v7a x86 x86_64; do
     exit 1
   fi
   echo "$abi: Android native SQLite dependency and build metadata verified."
+  # API30's public Bionic atomic no-replace rename is dynamically gated.
+  symbols=$(readelf --dyn-syms -W "$tmp/libgojni.so")
+  grep -Fq android_get_device_api_level <<<"$symbols"
+  grep -Fq dlsym <<<"$symbols"
+  if grep -Eq 'UND.*renameat2' <<<"$symbols"; then
+    echo "$abi: direct renameat2 reference could prevent old Android startup" >&2
+    exit 1
+  fi
+  echo "$abi: API-gated Bionic no-replace publication metadata verified."
   readelf -lW "$tmp/libgojni.so" | awk -v abi="$abi" '
     $1=="LOAD" { n++; if ($NF!="0x4000") bad=1 }
     END { if (!n || bad) exit 1; printf "%s: %d ELF LOAD segments aligned to 16 KiB\n", abi, n }

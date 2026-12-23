@@ -16,7 +16,7 @@ pinned Go toolchain. The staging helper validates exact member names, ordinary
 files (no links), bounded uncompressed member sizes, executable format and CPU
 architecture, and sidecar digest. When the runner OS and CPU match the target
 it extracts only the just-built `share` executable into a temporary directory
-and runs `share version`. The explicitly named preview.2 and preview.3 forms additionally check that
+and runs `share version`. The explicitly named preview.2, preview.3 and preview.4 forms additionally check that
 the binary reports the exact release version. Windows ARM64 remains a
 cross-build on a Windows x64 host, while the other five jobs use matching
 native runners. For cross-builds `SOURCE.json` reports the native

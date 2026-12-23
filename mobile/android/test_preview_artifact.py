@@ -74,6 +74,42 @@ class PreviewInventoryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "requires successful actual native"):
             preview.verify(self.out, tag, SHA)
 
+    def test_preview4_requires_exact_paired_runtime_evidence(self):
+        tag = "v0.1.0-preview.4"
+        new, code = preview.VERSIONS[tag]
+        (self.out / preview.APK).rename(self.out / new)
+        self.native.write_text(preview.NATIVE_REQUIRED)
+        paired_file = Path(self.scratch.name) / "paired.json"
+        proof = {"schema": 1, "apk_sha256": preview.digest(self.out / new),
+                 **dict.fromkeys(preview.PAIRED_REQUIRED_FLAGS, True), **preview.PAIRED_REQUIRED_DIGESTS,
+                 "saf_export_sha256": None, "small_file_from_android_sha256": None,
+                 "persisted_jobs": 1, "persisted_inbox": 2}
+        with self.assertRaisesRegex(ValueError, "requires actual paired emulator evidence"):
+            preview.stage(self.out, tag, SHA, "b" * 64, self.native)
+        paired_file.write_text('{"schema":1,"schema":1}')
+        with self.assertRaisesRegex(ValueError, "Duplicate paired emulator evidence field"):
+            preview.stage(self.out, tag, SHA, "b" * 64, self.native, paired_file)
+        for key, bad in (("schema", True), ("lifecycle_restart", False), ("loopback_only", False), ("one_sided_no_trust", False),
+                         ("explicit_mutual_pin", False), ("explicit_copy", False), ("clipboard_paste_no_submission", False),
+                         ("stable_process", False), ("persisted_no_extra_jobs", False), ("persisted_jobs", True), ("persisted_jobs", 2), ("persisted_inbox", 3), ("apk_sha256", "0" * 64), ("text_android_to_host_sha256", "0" * 64),
+                         ("text_host_to_android_sha256", "0" * 64), ("small_file_to_android_sha256", "0" * 64),
+                         ("saf_export_sha256", "0" * 64), ("small_file_from_android_sha256", "0" * 64), ("unrequested_field", True)):
+            with self.subTest(key=key):
+                paired_file.write_text(json.dumps({**proof, key: bad}))
+                with self.assertRaises(ValueError):
+                    preview.stage(self.out, tag, SHA, "b" * 64, self.native, paired_file)
+        paired_file.write_text(json.dumps(proof))
+        preview.stage(self.out, tag, SHA, "b" * 64, self.native, paired_file)
+        preview.verify(self.out, tag, SHA)
+        data = json.loads((self.out / preview.PROVENANCE).read_text())
+        self.assertEqual((data["version_code"], data["version_name"]), (4, "0.1.0-preview.4"))
+        self.assertEqual(data["paired_transfer"], proof)
+        data["paired_transfer"]["one_sided_no_trust"] = False
+        (self.out / preview.PROVENANCE).write_text(json.dumps(data))
+        (self.out / preview.SUMS).write_text(preview.expected_checksum_text(self.out, tag))
+        with self.assertRaises(ValueError):
+            preview.verify(self.out, tag, SHA)
+
     def test_native_status_not_fabricated(self):
         self.native.write_text("Unqualified real phone pass")
         with self.assertRaises(ValueError):

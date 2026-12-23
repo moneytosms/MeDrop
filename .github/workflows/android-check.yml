@@ -45,14 +45,14 @@ permissions:
 jobs:
   debug-apk:
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    timeout-minutes: 70
     env:
       GO_MOBILE_REV: v0.0.0-20261210021432-8278c22f72ca
       NDK_REV: 27.2.12479018
       GRADLE_REV: 8.11.1
       GRADLE_SHA256: f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6
       GOTELEMETRY: "off"
-      ORG_GRADLE_PROJECT_deviceShareVersionCode: ${{ inputs.preview_tag == 'v0.1.0-preview.3' && '3' || inputs.preview_tag == 'v0.1.0-preview.2' && '2' || '1' }}
+      ORG_GRADLE_PROJECT_deviceShareVersionCode: ${{ inputs.preview_tag == 'v0.1.0-preview.4' && '4' || inputs.preview_tag == 'v0.1.0-preview.3' && '3' || inputs.preview_tag == 'v0.1.0-preview.2' && '2' || '1' }}
       ORG_GRADLE_PROJECT_deviceShareVersionName: ${{ inputs.preview_tag != '' && inputs.preview_tag || '0.1-dev' }}
     steps:
       - uses: actions/checkout@v4
@@ -69,7 +69,7 @@ jobs:
           PREVIEW_TAG: ${{ inputs.preview_tag }}
         run: |
           set -euo pipefail
-          case "$PREVIEW_TAG" in v0.1.0-preview.1|v0.1.0-preview.2|v0.1.0-preview.3) ;; *) exit 1 ;; esac
+          case "$PREVIEW_TAG" in v0.1.0-preview.1|v0.1.0-preview.2|v0.1.0-preview.3|v0.1.0-preview.4) ;; *) exit 1 ;; esac
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           go vet ./...
           go test ./...
@@ -83,6 +83,7 @@ jobs:
           go build -buildvcs=false -o "$bin/shared" ./cmd/shared
           SMOKE_CLI="$bin/share" SMOKE_DAEMON="$bin/shared" PYTHONDONTWRITEBYTECODE=1 \
             python3 -m unittest discover -v -s mobile/android -p 'test_smoke_emulator.py'
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -v -s mobile/android -p 'test_smoke_native_paired.py'
 
       - name: Select build toolchains
         shell: bash
@@ -122,7 +123,7 @@ jobs:
         shell: bash
         env:
           CGO_ENABLED: '1'
-        run: go test -tags metadata_native_sqlite ./internal/core ./mobile/bindings
+        run: go test -tags 'metadata_native_sqlite metadata_android_publish' ./internal/core ./mobile/bindings
       - name: Verify Android clipboard PNG byte guards
         shell: bash
         run: |
@@ -133,6 +134,16 @@ jobs:
             mobile/android/app/src/main/java/dev/deviceshare/android/ClipboardImageIntegrity.java \
             mobile/android/ClipboardImageIntegrityHostTest.java
           java -cp "$out" dev.deviceshare.android.ClipboardImageIntegrityHostTest
+      - name: Verify Android receive capability safety choices
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$(mktemp -d "${RUNNER_TEMP:?}/android-receive-capability-host.XXXXXX")"
+          trap 'rm -rf -- "$out"' EXIT
+          javac --release 17 -d "$out" \
+            mobile/android/app/src/main/java/dev/deviceshare/android/AndroidReceiveCapability.java \
+            mobile/android/AndroidReceiveCapabilityHostTest.java
+          java -cp "$out" dev.deviceshare.android.AndroidReceiveCapabilityHostTest
       # Restore only dependency downloads, never generated APKs, AARs, user
       # settings, credentials, or build outputs. Main seeds exact-input caches.
       - name: Restore Gradle dependency downloads
@@ -168,9 +179,9 @@ jobs:
       # On ordinary PR/main builds and every explicit preview, real launch
       # is mandatory, not an optional skipped check. Manual build-only is
       # still available for diagnosis without publishing.
-      - name: Require native Android launch smoke
+      - name: Require native Android launch and paired transfer smoke
         if: inputs.preview_tag != '' || inputs.native_launch || github.event_name == 'pull_request' || github.event_name == 'push'
-        timeout-minutes: 35
+        timeout-minutes: 45
         shell: bash
         env:
           PREVIEW_TAG: ${{ inputs.preview_tag }}
@@ -178,7 +189,13 @@ jobs:
           set -euo pipefail
           apk=mobile/android/app/build/outputs/apk/debug/app-debug.apk
           sha=$(sha256sum "$apk" | cut -d' ' -f1)
-          bash mobile/android/ci-native-launch.sh "$apk" "$sha"
+          # Reuse one fresh emulator for original launch and real paired transfers.
+          # Historical tags retain their previous evidence contract.
+          if [[ -z "$PREVIEW_TAG" || "$PREVIEW_TAG" == v0.1.0-preview.4 ]]; then
+            bash mobile/android/ci-native-paired.sh "$apk" "$sha" "$RUNNER_TEMP/paired-evidence.json"
+          else
+            bash mobile/android/ci-native-launch.sh "$apk" "$sha"
+          fi
 
           if [[ -n "$PREVIEW_TAG" ]]; then
             echo 'Passed: API 35 x86_64 fresh hosted emulator launch, stable process, default loopback engine start/stop/restart, no trusted devices, navigation and disabled empty send/blank trust smoke (not paired transfer or real-device testing).' > "$RUNNER_TEMP/preview-native-status.txt"
@@ -193,9 +210,13 @@ jobs:
           set -euo pipefail
           # A missing/skipped/failed native test must never qualify a new APK.
           grep -Fx 'Passed: API 35 x86_64 fresh hosted emulator launch, stable process, default loopback engine start/stop/restart, no trusted devices, navigation and disabled empty send/blank trust smoke (not paired transfer or real-device testing).' "$RUNNER_TEMP/preview-native-status.txt"
-          ./mobile/android/stage-preview.sh "$PREVIEW_TAG" "$GITHUB_SHA" \
-            mobile/android/app/build/outputs/apk/debug/app-debug.apk \
-            "$RUNNER_TEMP/preview-native-status.txt" "$RUNNER_TEMP/android-preview"
+          args=("$PREVIEW_TAG" "$GITHUB_SHA" mobile/android/app/build/outputs/apk/debug/app-debug.apk
+                "$RUNNER_TEMP/preview-native-status.txt" "$RUNNER_TEMP/android-preview")
+          if [[ "$PREVIEW_TAG" == v0.1.0-preview.4 ]]; then
+            test -f "$RUNNER_TEMP/paired-evidence.json" && test ! -L "$RUNNER_TEMP/paired-evidence.json"
+            args+=("$RUNNER_TEMP/paired-evidence.json")
+          fi
+          ./mobile/android/stage-preview.sh "${args[@]}"
       - name: Retain verified Android preview files
         if: inputs.preview_tag != ''
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

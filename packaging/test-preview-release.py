@@ -54,7 +54,13 @@ class ReleaseFixture(unittest.TestCase):
         (android / release.ANDROID_REPORT).write_text("synthetic checks")
         status = self.root / "native.txt"
         status.write_text(release.android.NATIVE_REQUIRED)
-        release.android.stage(android, release.TAG, COMMIT, "c" * 64, status)
+        evidence = self.root / "paired.json"
+        proof = {"schema": 1, "apk_sha256": release.android.digest(android / release.APK),
+                 **dict.fromkeys(release.android.PAIRED_REQUIRED_FLAGS, True), **release.android.PAIRED_REQUIRED_DIGESTS,
+                 "saf_export_sha256": None, "small_file_from_android_sha256": None,
+                 "persisted_jobs": 1, "persisted_inbox": 2}
+        evidence.write_text(json.dumps(proof))
+        release.android.stage(android, release.TAG, COMMIT, "c" * 64, status, evidence)
 
     def assemble(self):
         release.assemble(self.downloads, self.dest, COMMIT, TREE, self.installer)
@@ -76,6 +82,16 @@ class ReleaseFixture(unittest.TestCase):
         record.write_text(json.dumps(data))
         (stage / release.android.SUMS).write_text(release.android.expected_checksum_text(stage, release.TAG))
         with self.assertRaisesRegex(ValueError, "requires successful actual native"):
+            self.assemble()
+
+    def test_paired_safety_or_inbound_failure_blocks_release(self):
+        stage = self.downloads / f"android-preview-{COMMIT}"
+        record = stage / release.ANDROID_PROV
+        data = json.loads(record.read_text())
+        data["paired_transfer"]["text_host_to_android_sha256"] = "a" * 64
+        record.write_text(json.dumps(data))
+        (stage / release.android.SUMS).write_text(release.android.expected_checksum_text(stage, release.TAG))
+        with self.assertRaisesRegex(ValueError, "synthetic payload digest mismatch"):
             self.assemble()
 
     def test_missing_target_blocks_release(self):

@@ -40,7 +40,7 @@ def main():
             for cmd in COMMANDS:
                 name = cmd + suffix
                 binary = tmp / name
-                flags = [f"-ldflags=-X main.releaseVersion={args.version}"] if cmd == "share" and args.version in ("0.1.0-preview.2", "0.1.0-preview.3") else []
+                flags = [f"-ldflags=-X main.releaseVersion={args.version}"] if cmd == "share" and args.version in ("0.1.0-preview.2", "0.1.0-preview.3", "0.1.0-preview.4") else []
                 subprocess.run(["go", "build", "-mod=readonly", "-trimpath", "-buildvcs=false",
                                 *flags, "-o", binary, "./cmd/" + cmd], cwd=ROOT, env=env, check=True)
                 modules.append(subprocess.check_output(["go", "version", "-m", name], cwd=tmp))
