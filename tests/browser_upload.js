@@ -17,7 +17,7 @@ const hardTimeout = setTimeout(() => finish(Error(`Browser timed out: ${stage}`)
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 function finish(error) {
   clearTimeout(hardTimeout);
-  if (error) console.error(error);
+  if (error) console.error(`Browser stage: ${stage}`, error);
   browser.kill('SIGKILL');
   process.exit(error ? 1 : 0);
 }
@@ -80,10 +80,23 @@ async function eventually(fn) {
   }
   stage = 'find file input';
   await call('Page.navigate', { url: target });
+  await eventually(async () => {
+    const { result } = await call('Runtime.evaluate', {
+      expression: "document.readyState === 'complete' && !!document.querySelector('input[type=file]')",
+      returnByValue: true
+    });
+    return result.value;
+  });
   const nodeId = await eventually(async () => {
-    const { root } = await call('DOM.getDocument');
-    const input = await call('DOM.querySelector', { nodeId: root.nodeId, selector: 'input[type=file]' });
-    return input.nodeId;
+    try {
+      const { root } = await call('DOM.getDocument');
+      const input = await call('DOM.querySelector', { nodeId: root.nodeId, selector: 'input[type=file]' });
+      return input.nodeId;
+    } catch (error) {
+      // During navigation Chromium can invalidate the just-returned node ID.
+      if (error.message.includes('Could not find node with given id')) return false;
+      throw error;
+    }
   });
   stage = 'verify narrow layout and allowed styling';
   const { result: layout } = await call('Runtime.evaluate', {
