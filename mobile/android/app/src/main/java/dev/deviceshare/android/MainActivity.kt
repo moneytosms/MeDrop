@@ -18,34 +18,21 @@ import android.system.Os
 import android.system.OsConstants
 import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import bindings.Bindings
@@ -128,13 +115,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         readShare(intent)
-        setContent { MaterialTheme(colorScheme = if (androidx.compose.foundation.isSystemInDarkTheme()) darkColorScheme(primary = Color(0xFFABC7FF), surface = Color(0xFF101827),
-            background = Color(0xFF101827), primaryContainer = Color(0xFF203B66),
-            onPrimaryContainer = Color(0xFFE1EBFF))
-            else lightColorScheme(primary = Color(0xFF1858AA), surface = Color(0xFFF5F8FD),
-                background = Color(0xFFF5F8FD), primaryContainer = Color(0xFFE5EFFF),
-                onPrimaryContainer = Color(0xFF172F52), surfaceVariant = Color(0xFFEAF0F8))) { Surface(Modifier.fillMaxSize()) { Screen() } } }
+        setContent {
+            DeviceShareTheme {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { Screen() }
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -416,6 +403,7 @@ class MainActivity : ComponentActivity() {
         "Staged files were checked."
     }
 
+    @OptIn(ExperimentalLayoutApi::class)
     @Composable
     private fun Screen() {
         val scope = rememberCoroutineScope()
@@ -834,20 +822,25 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment=Alignment.TopCenter) {
-        Column(Modifier.widthIn(max=640.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=18.dp, vertical=12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        val scroll = rememberScrollState()
+        val anchors = remember { ShareAnchors() }
+        fun jump(section: ShareSection) {
+            val target = anchors.target(section, scroll.value) ?: return
+            scope.launch { scroll.animateScrollTo(target) }
+        }
+        Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.weight(1f).fillMaxWidth().then(anchors.viewport()), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().verticalScroll(scroll)
+            .padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             ShareHeader(listening)
-            if (serviceError.isNotBlank()) Text(serviceError, color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-            if (notice.isNotBlank()) Text(notice,
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-            TextButton(onClick={settingsOpen=!settingsOpen}) {
+            if (serviceError.isNotBlank()) ShareNotice(serviceError, error = true)
+            if (notice.isNotBlank()) ShareNotice(notice)
+            TextButton(onClick={settingsOpen=!settingsOpen}, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text(if (settingsOpen) "Hide connection settings" else "Connection settings")
             }
             if (settingsOpen) {
-            OutlinedTextField(name, {name=it}, label={Text("This device’s name")}, singleLine=true)
-            OutlinedTextField(listen, {listen=it}, label={Text("Listen address")}, singleLine=true)
+            OutlinedTextField(name, {name=it}, label={Text("This device’s name")}, singleLine=true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(listen, {listen=it}, label={Text("Listen address")}, singleLine=true, modifier = Modifier.fillMaxWidth())
             Text("Loopback is private to this phone. Enter the phone’s private LAN or VPN address and port to receive from another device. Android can stop background transfers. Reopen the app to restart them.")
             Row(Modifier.fillMaxWidth().toggleable(value = advertise, role = Role.Checkbox, onValueChange = {
                     advertise = it
@@ -881,8 +874,8 @@ class MainActivity : ComponentActivity() {
                     AppSettings.setBootStart(this@MainActivity, true)
                 }) { Text("Enable at boot") } },
                 dismissButton = { TextButton(onClick = { bootConsent = false }) { Text("Cancel") } })
-            Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-                if (!listening) Button(enabled=!busy, onClick={ perform {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (!listening) Button(modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled=!busy, onClick={ perform {
                     AppSettings.setListen(this@MainActivity, listen.trim())
                     AppSettings.setName(this@MainActivity, name.trim())
                     AppSettings.setAdvertise(this@MainActivity, advertise)
@@ -910,12 +903,12 @@ class MainActivity : ComponentActivity() {
                 Text(status)
                 TextButton(onClick={ clipboard.setPrimaryClip(ClipData.newPlainText("Device address and fingerprint",status)) }) { Text("Copy pairing details") }
             }
-            if (listening) {
+            if (listening && settingsOpen) {
                 HorizontalDivider()
                 SectionHeading("Receiving settings", "Saved by the shared engine. Android can only receive into this app’s private storage; SAF folders are not supported.")
                 if (configError.isNotBlank()) Text(configError, color = MaterialTheme.colorScheme.error)
                 Text("When a file with the same name already exists", style = MaterialTheme.typography.titleSmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (policy in listOf("reject" to "Reject", "rename" to "Rename", "overwrite" to "Overwrite")) {
                         FilterChip(
                             selected = conflictPolicy == policy.first,
@@ -988,77 +981,263 @@ class MainActivity : ComponentActivity() {
                 TextButton(enabled = !busy, onClick = { perform { loadConfig() } }) { Text("Reload receiving settings") }
                 HorizontalDivider()
             }
-            SectionHeading("Your devices", "Trusted devices can receive queued transfers. Reachability is checked when sending.")
-            if (trustedPeers.isEmpty()) {
-                Card(Modifier.fillMaxWidth(), colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.primaryContainer)) {
-                    Text(if (listening) "No trusted devices yet. Find nearby devices or verify a pairing card below."
-                        else "Start sharing, then choose or pair a destination.", Modifier.padding(16.dp))
-                }
-            }
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val columns = if (maxWidth < 340.dp) 1 else 2
-                Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                    for (batch in trustedPeers.chunked(columns)) {
-                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                            for (saved in batch) {
-                                val target = saved.getString("name")
-                                DeviceTile(target, destinationTrusted && target == destination, !busy && listening, Modifier.weight(1f)) {
-                                    recipient = Recipient(target, saved.getString("fingerprint"))
+            SectionHeading("Your devices", "Choose a trusted destination. Reachability is checked when sending.", anchors.anchor(ShareSection.Devices))
+            ShareCard {
+                if (trustedPeers.isEmpty()) {
+                    DeviceStageEmpty(listening)
+                } else {
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+                        val columns = if (maxWidth.value / scale < 300f) 1 else if (maxWidth.value / scale >= 520f) 3 else 2
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            for (batch in trustedPeers.chunked(columns)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    for (saved in batch) {
+                                        val target = saved.getString("name")
+                                        val pin = saved.getString("fingerprint")
+                                        DeviceTile(target, destinationTrusted && target == destination && pin == destinationPin,
+                                            !busy && listening, Modifier.weight(1f)) {
+                                            recipient = Recipient(target, pin)
+                                        }
+                                    }
+                                    repeat(columns - batch.size) { Spacer(Modifier.weight(1f)) }
                                 }
                             }
-                            repeat(columns - batch.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }
             }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick={
+                candidates = emptyList()
+                searchNumber++
+                lan.start({ candidates = it }, { notice = it })
+            }) { Text("Find nearby devices") }
+            OutlinedButton(onClick={
+                invalidateCard()
+                if (pairingOpen) {
+                    closePrivatePairing?.invoke()
+                    privatePairOpen = false
+                }
+                pairingOpen = !pairingOpen
+            }) { Text(if (pairingOpen) "Hide pairing" else "Pair a device") }
+            }
+            if (candidates.isNotEmpty()) SectionHeading("Nearby · not verified", "Select a hint to review its pairing details. Discovery never grants trust.")
+            for (candidate in candidates.take(12)) {
+                TextButton(onClick={
+                    invalidateCard()
+                    closePrivatePairing?.invoke()
+                    privatePairOpen = false
+                    peer = candidate.label
+                    pairingOpen = true
+                    address = candidate.address
+                    fingerprint = ""
+                    pinConfirmed = false
+                }) { Text(incomingLiteral(candidate.label) + " · " + incomingLiteral(candidate.address)) }
+            }
+            if (pairingOpen) {
+            TextButton(enabled = !busy && !readingQr && pendingQr == null && pendingPrivatePng == null &&
+                readyPrivatePng == null && listening && privatePairResumed,
+                onClick = {
+                    if (privatePairOpen) closePrivatePairing?.invoke()
+                    invalidateCard()
+                    scannerOpen = false
+                    privatePairOpen = !privatePairOpen
+                }) { Text(if (privatePairOpen) "Back to manual pairing" else "Use a private one-time card") }
+            if (privatePairOpen) {
+                session?.let { active ->
+                    key(active) {
+                        PrivatePairingPanel(
+                            engine = active,
+                            initialDraft = privateSeed,
+                            isCurrent = {
+                                privatePairResumed && privatePairOpen && pairingOpen &&
+                                    TransferService.sessions.value === active
+                            },
+                            registerCleanup = { closePrivatePairing = it },
+                            onReview = { reviewName, reviewAddress, reviewPin ->
+                                invalidateCard()
+                                pairCardText = ""
+                                peer = reviewName
+                                address = reviewAddress
+                                fingerprint = reviewPin
+                                allowFiles = false
+                                allowText = false
+                                allowClipboard = false
+                                privatePairOpen = false
+                            },
+                        )
+                        SideEffect { if (privateSeed.isNotEmpty()) privateSeed = "" }
+                    }
+                }
+            } else {
+            TextButton(enabled = !busy && !readingQr && pendingQr == null && pendingPrivatePng == null &&
+                readyPrivatePng == null && listening && privatePairResumed && !scannerOpen, onClick = {
+                val active = TransferService.sessions.value ?: return@TextButton
+                invalidateCard()
+                notice = ""
+                pendingPrivatePng = PrivateImageRequest(active, cardRevision)
+                try {
+                    choosePairQr.launch("image/png")
+                } catch (_: android.content.ActivityNotFoundException) {
+                    pendingPrivatePng = null
+                    notice = "No image picker is available. Paste the private pairing card text instead."
+                }
+            }) { Text("Choose private QR PNG") }
+            TextButton(enabled=!busy && !readingQr && pendingQr == null && pendingPrivatePng == null &&
+                readyPrivatePng == null, onClick={
+                invalidateCard()
+                pairCardText = ""
+                peer = ""
+                address = ""
+                fingerprint = ""
+                notice = ""
+                pendingQr = cardRevision
+                try {
+                    choosePairQr.launch("image/png")
+                } catch (_: android.content.ActivityNotFoundException) {
+                    pendingQr = null
+                    notice = "No image picker is available. Paste the pairing card text instead."
+                }
+            }) { Text(if (readingQr) "Reading QR image…" else "Choose QR image") }
+            TextButton(enabled = !busy && !readingQr && pendingQr == null && pendingPrivatePng == null &&
+                readyPrivatePng == null, onClick = {
+                if (scannerOpen) {
+                    scannerOpen = false
+                } else {
+                    invalidateCard()
+                    notice = ""
+                    scannerOpen = true
+                }
+            }) { Text(if (scannerOpen) "Close camera scanner" else "Scan QR with camera") }
+            if (scannerOpen) {
+                QrScannerPanel(
+                    onDecoded = { text ->
+                        scannerOpen = false
+                        val revision = cardRevision
+                        perform {
+                            val preview = withContext(Dispatchers.IO) { JSONObject(Bindings.inspectPairCard(text.trim())) }
+                            if (pairingOpen && cardRevision == revision) {
+                                pairCardText = text
+                                cardPreview = preview
+                                pinConfirmed = false
+                                notice = "Scanned card read locally. Compare the full fingerprint before trusting."
+                            }
+                        }
+                    },
+                    onError = { notice = it },
+                    onCancel = { scannerOpen = false },
+                )
+            }
+            OutlinedTextField(pairCardText, { invalidateCard(); pairCardText = it.take(1024) },
+                label = { Text("Pairing card text (optional)") })
+            TextButton(enabled=!busy && pairCardText.isNotBlank(), onClick={
+                invalidateCard()
+                val revision = cardRevision
+                val card = pairCardText
+                perform {
+                    val preview = withContext(Dispatchers.IO) { JSONObject(Bindings.inspectPairCard(card.trim())) }
+                    if (pairingOpen && cardRevision == revision) cardPreview = preview
+                }
+            }) { Text("Preview card") }
+            cardPreview?.let { card ->
+                Text("Unverified pairing card")
+                Text(card.getString("name") + " · " + card.getString("address"))
+                Text(card.getString("fingerprint"))
+                TextButton(onClick={
+                    peer = card.getString("name")
+                    address = card.getString("address")
+                    fingerprint = card.getString("fingerprint")
+                    pinConfirmed = false
+                    scannerOpen = false
+                    cardPreview = null
+                }) { Text("Use these details") }
+            }
+            OutlinedTextField(peer,{invalidateCard(); peer=it},label={Text("Peer name")},singleLine=true)
+            OutlinedTextField(address,{invalidateCard(); address=it},label={Text("Peer host and port")},singleLine=true)
+            OutlinedTextField(fingerprint,{invalidateCard(); fingerprint=it},label={Text("Verified full fingerprint")})
+            Text("Let this new peer send", style=MaterialTheme.typography.titleSmall)
+            FlowRow(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                FilterChip(allowFiles,{allowFiles=!allowFiles; pinConfirmed=false},label={Text("Files")}, modifier=Modifier.heightIn(min=48.dp))
+                FilterChip(allowText,{allowText=!allowText; pinConfirmed=false},label={Text("Text")}, modifier=Modifier.heightIn(min=48.dp))
+                FilterChip(allowClipboard,{allowClipboard=!allowClipboard; pinConfirmed=false},label={Text("Clipboard")}, modifier=Modifier.heightIn(min=48.dp))
+            }
+            trustedPeers.firstOrNull { it.optString("name") == peer.trim() }?.let { saved ->
+                val granted = saved.optJSONObject("permissions")
+                val labels = listOf("files" to "Files", "text" to "Text", "clipboard" to "Clipboard")
+                    .filter { (key, _) -> granted?.optBoolean(key) ?: true }.joinToString { it.second }
+                Text("Currently trusted fingerprint: ${saved.optString("fingerprint")}")
+                Text("Currently allowed to send: ${labels.ifEmpty { "Nothing" }}")
+            }
+            Row(Modifier.fillMaxWidth().toggleable(value = pinConfirmed, enabled = !readingQr && pendingQr == null && !scannerOpen,
+                    role = Role.Checkbox, onValueChange = { pinConfirmed = it }), verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked=pinConfirmed, enabled=!readingQr && pendingQr == null && !scannerOpen, onCheckedChange=null)
+                Text("I compared the full fingerprint with the other device through a trusted channel.",
+                    modifier = Modifier.padding(start = 8.dp))
+            }
+            Button(enabled=!busy && !readingQr && pendingQr == null && !scannerOpen && listening && pinConfirmed && peer.isNotBlank() && peer.trim() !in peers && address.isNotBlank() && fingerprint.trim().matches(Regex("[0-9a-fA-F]{64}")),
+                onClick={perform {
+                    val permissions = JSONObject().put("files",allowFiles).put("text",allowText).put("clipboard",allowClipboard)
+                    call("peers",JSONObject().put("name",peer.trim()).put("address",address.trim()).put("fingerprint",fingerprint.trim()).put("permissions",permissions).put("require_new",true))
+                    pinConfirmed = false
+                    refresh()
+                }}) { Text("Trust verified peer") }
+            if (peer.trim() in peers) Text("This alias is already trusted. Select its trusted tile, then use Permissions to edit it.")
+            }
+            }
+            SectionHeading("Send", "Choose files, paste text or type a link. Nothing is sent until you queue it.", anchors.anchor(ShareSection.Send))
+            ShareCard {
+                DraftDestination(if (destinationTrusted) destination else null)
+                OutlinedTextField(sharedText,{sharedText=it}, modifier=Modifier.fillMaxWidth(), label={Text("Text or link")})
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick={pick.launch(arrayOf("*/*"))}, modifier = Modifier.heightIn(min = 48.dp)) {Text("Choose files")}
+                    OutlinedButton(onClick={ sharedText=clipboard.primaryClip?.getItemAt(0)?.text?.toString()?.take(16_384).orEmpty() },
+                        modifier = Modifier.heightIn(min = 48.dp)) {Text("Paste clipboard")}
+                }
+                if(sharedUris.isNotEmpty()) DraftFileCount(sharedUris.size)
+                Button(modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled=!busy && listening && destinationTrusted && (sharedText.isNotBlank() || sharedUris.isNotEmpty()),onClick={
+                    val chosen = recipient
+                    val revision = shareRevision
+                    val docs = sharedUris
+                    val msg = sharedText
+                    perform {
+                        val selected = requireNotNull(chosen) { "Select a trusted destination" }
+                        require(selected.pin.isNotEmpty() && trustedPeers.any {
+                            it.optString("name") == selected.name && it.optString("fingerprint") == selected.pin
+                        }) { "Select a trusted destination" }
+                        val target = selected.name
+                        val pin = selected.pin
+                        if (docs.isNotEmpty()) {
+                            val names = withContext(Dispatchers.IO) { stageDocuments(docs) }
+                            call("send",JSONObject().put("peer",target).put("target_fingerprint",pin).put("kind","file").put("paths",JSONArray(names)))
+                            if (shareRevision == revision && sharedUris == docs) sharedUris = emptyList()
+                        }
+                        if (msg.isNotBlank()) {
+                            call("send",JSONObject().put("peer",target).put("target_fingerprint",pin).put("kind","text").put("text",msg))
+                            if (shareRevision == revision && sharedText == msg) sharedText = ""
+                        }
+                        if (shareRevision == revision) {
+                            notice = "Queued for $target"
+                            if (sharedUris.isEmpty() && sharedText.isBlank()) discardExternalIntent()
+                        }
+                        refresh()
+                    }
+                }) { Text("Queue transfer") }
+                if (sharedText.isNotBlank() || sharedUris.isNotEmpty()) {
+                    TextButton(enabled = !busy, onClick = {
+                        shareRevision++
+                        sharedUris = emptyList()
+                        sharedText = ""
+                        recipient = null
+                        // Avoid reviving a canceled external draft on activity recreation.
+                        discardExternalIntent()
+                        notice = "Draft cleared"
+                    }) { Text("Clear draft") }
+                }
+            }
             PeerBookPanel(session, foreground && privatePairResumed && listening, busy || exporting || pendingExport != null || savingPNG)
             MultiSendPanel(session, foreground && privatePairResumed && listening, busy || exporting || pendingExport != null || savingPNG)
-            SectionHeading("Send", if (destinationTrusted) "Destination: $destination" else "Select a trusted device to queue a transfer.")
-            OutlinedTextField(sharedText,{sharedText=it}, modifier=Modifier.fillMaxWidth(), label={Text("Text or link")})
-            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick={pick.launch(arrayOf("*/*"))}) {Text("Choose files")}
-                TextButton(onClick={ sharedText=clipboard.primaryClip?.getItemAt(0)?.text?.toString()?.take(16_384).orEmpty() }) {Text("Paste clipboard")}
-            }
-            if(sharedUris.isNotEmpty()) Text("${sharedUris.size} documents selected")
-            Button(enabled=!busy && listening && destinationTrusted && (sharedText.isNotBlank() || sharedUris.isNotEmpty()),onClick={
-                val chosen = recipient
-                val revision = shareRevision
-                val docs = sharedUris
-                val msg = sharedText
-                perform {
-                    val selected = requireNotNull(chosen) { "Select a trusted destination" }
-                    require(selected.pin.isNotEmpty() && trustedPeers.any {
-                        it.optString("name") == selected.name && it.optString("fingerprint") == selected.pin
-                    }) { "Select a trusted destination" }
-                    val target = selected.name
-                    val pin = selected.pin
-                    if (docs.isNotEmpty()) {
-                        val names = withContext(Dispatchers.IO) { stageDocuments(docs) }
-                        call("send",JSONObject().put("peer",target).put("target_fingerprint",pin).put("kind","file").put("paths",JSONArray(names)))
-                        if (shareRevision == revision && sharedUris == docs) sharedUris = emptyList()
-                    }
-                    if (msg.isNotBlank()) {
-                        call("send",JSONObject().put("peer",target).put("target_fingerprint",pin).put("kind","text").put("text",msg))
-                        if (shareRevision == revision && sharedText == msg) sharedText = ""
-                    }
-                    if (shareRevision == revision) {
-                        notice = "Queued for $target"
-                        if (sharedUris.isEmpty() && sharedText.isBlank()) discardExternalIntent()
-                    }
-                    refresh()
-                }
-            }) { Text("Queue transfer") }
-            if (sharedText.isNotBlank() || sharedUris.isNotEmpty()) {
-                TextButton(enabled = !busy, onClick = {
-                    shareRevision++
-                    sharedUris = emptyList()
-                    sharedText = ""
-                    recipient = null
-                    // Avoid reviving a canceled external draft on activity recreation.
-                    discardExternalIntent()
-                    notice = "Draft cleared"
-                }) { Text("Clear draft") }
-            }
+            TextButton(onClick = { jump(ShareSection.Clipboard) }) { Text("More clipboard tools") }
             if (destinationTrusted && listening) {
                 TextButton(onClick = {
                     clipboardOpen = !clipboardOpen
@@ -1352,182 +1531,6 @@ class MainActivity : ComponentActivity() {
                     }) {Text("Remove trust")}},
                     dismissButton={TextButton(onClick={revokeTarget=null}) {Text("Cancel")}})
             }
-            TextButton(onClick={
-                candidates = emptyList()
-                searchNumber++
-                lan.start({ candidates = it }, { notice = it })
-            }) { Text("Find nearby devices") }
-            if (candidates.isNotEmpty()) Text("Nearby · not verified")
-            for (candidate in candidates.take(12)) {
-                TextButton(onClick={
-                    invalidateCard()
-                    closePrivatePairing?.invoke()
-                    privatePairOpen = false
-                    peer = candidate.label
-                    pairingOpen = true
-                    address = candidate.address
-                    fingerprint = ""
-                    pinConfirmed = false
-                }) { Text(candidate.label + " · " + candidate.address) }
-            }
-            TextButton(onClick={
-                invalidateCard()
-                if (pairingOpen) {
-                    closePrivatePairing?.invoke()
-                    privatePairOpen = false
-                }
-                pairingOpen = !pairingOpen
-            }) { Text(if (pairingOpen) "Hide pairing" else "Pair a device") }
-            if (pairingOpen) {
-            TextButton(enabled = !busy && !readingQr && pendingQr == null && pendingPrivatePng == null &&
-                readyPrivatePng == null && listening && privatePairResumed,
-                onClick = {
-                    if (privatePairOpen) closePrivatePairing?.invoke()
-                    invalidateCard()
-                    scannerOpen = false
-                    privatePairOpen = !privatePairOpen
-                }) { Text(if (privatePairOpen) "Back to manual pairing" else "Use a private one-time card") }
-            if (privatePairOpen) {
-                session?.let { active ->
-                    key(active) {
-                        PrivatePairingPanel(
-                            engine = active,
-                            initialDraft = privateSeed,
-                            isCurrent = {
-                                privatePairResumed && privatePairOpen && pairingOpen &&
-                                    TransferService.sessions.value === active
-                            },
-                            registerCleanup = { closePrivatePairing = it },
-                            onReview = { reviewName, reviewAddress, reviewPin ->
-                                invalidateCard()
-                                pairCardText = ""
-                                peer = reviewName
-                                address = reviewAddress
-                                fingerprint = reviewPin
-                                allowFiles = false
-                                allowText = false
-                                allowClipboard = false
-                                privatePairOpen = false
-                            },
-                        )
-                        SideEffect { if (privateSeed.isNotEmpty()) privateSeed = "" }
-                    }
-                }
-            } else {
-            TextButton(enabled = !busy && !readingQr && pendingQr == null && pendingPrivatePng == null &&
-                readyPrivatePng == null && listening && privatePairResumed && !scannerOpen, onClick = {
-                val active = TransferService.sessions.value ?: return@TextButton
-                invalidateCard()
-                notice = ""
-                pendingPrivatePng = PrivateImageRequest(active, cardRevision)
-                try {
-                    choosePairQr.launch("image/png")
-                } catch (_: android.content.ActivityNotFoundException) {
-                    pendingPrivatePng = null
-                    notice = "No image picker is available. Paste the private pairing card text instead."
-                }
-            }) { Text("Choose private QR PNG") }
-            TextButton(enabled=!busy && !readingQr && pendingQr == null && pendingPrivatePng == null &&
-                readyPrivatePng == null, onClick={
-                invalidateCard()
-                pairCardText = ""
-                peer = ""
-                address = ""
-                fingerprint = ""
-                notice = ""
-                pendingQr = cardRevision
-                try {
-                    choosePairQr.launch("image/png")
-                } catch (_: android.content.ActivityNotFoundException) {
-                    pendingQr = null
-                    notice = "No image picker is available. Paste the pairing card text instead."
-                }
-            }) { Text(if (readingQr) "Reading QR image…" else "Choose QR image") }
-            TextButton(enabled = !busy && !readingQr && pendingQr == null && pendingPrivatePng == null &&
-                readyPrivatePng == null, onClick = {
-                if (scannerOpen) {
-                    scannerOpen = false
-                } else {
-                    invalidateCard()
-                    notice = ""
-                    scannerOpen = true
-                }
-            }) { Text(if (scannerOpen) "Close camera scanner" else "Scan QR with camera") }
-            if (scannerOpen) {
-                QrScannerPanel(
-                    onDecoded = { text ->
-                        scannerOpen = false
-                        val revision = cardRevision
-                        perform {
-                            val preview = withContext(Dispatchers.IO) { JSONObject(Bindings.inspectPairCard(text.trim())) }
-                            if (pairingOpen && cardRevision == revision) {
-                                pairCardText = text
-                                cardPreview = preview
-                                pinConfirmed = false
-                                notice = "Scanned card read locally. Compare the full fingerprint before trusting."
-                            }
-                        }
-                    },
-                    onError = { notice = it },
-                    onCancel = { scannerOpen = false },
-                )
-            }
-            OutlinedTextField(pairCardText, { invalidateCard(); pairCardText = it.take(1024) },
-                label = { Text("Pairing card text (optional)") })
-            TextButton(enabled=!busy && pairCardText.isNotBlank(), onClick={
-                invalidateCard()
-                val revision = cardRevision
-                val card = pairCardText
-                perform {
-                    val preview = withContext(Dispatchers.IO) { JSONObject(Bindings.inspectPairCard(card.trim())) }
-                    if (pairingOpen && cardRevision == revision) cardPreview = preview
-                }
-            }) { Text("Preview card") }
-            cardPreview?.let { card ->
-                Text("Unverified pairing card")
-                Text(card.getString("name") + " · " + card.getString("address"))
-                Text(card.getString("fingerprint"))
-                TextButton(onClick={
-                    peer = card.getString("name")
-                    address = card.getString("address")
-                    fingerprint = card.getString("fingerprint")
-                    pinConfirmed = false
-                    scannerOpen = false
-                    cardPreview = null
-                }) { Text("Use these details") }
-            }
-            OutlinedTextField(peer,{invalidateCard(); peer=it},label={Text("Peer name")},singleLine=true)
-            OutlinedTextField(address,{invalidateCard(); address=it},label={Text("Peer host and port")},singleLine=true)
-            OutlinedTextField(fingerprint,{invalidateCard(); fingerprint=it},label={Text("Verified full fingerprint")})
-            Text("Let this new peer send", style=MaterialTheme.typography.titleSmall)
-            Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-                FilterChip(allowFiles,{allowFiles=!allowFiles; pinConfirmed=false},label={Text("Files")}, modifier=Modifier.heightIn(min=48.dp))
-                FilterChip(allowText,{allowText=!allowText; pinConfirmed=false},label={Text("Text")}, modifier=Modifier.heightIn(min=48.dp))
-                FilterChip(allowClipboard,{allowClipboard=!allowClipboard; pinConfirmed=false},label={Text("Clipboard")}, modifier=Modifier.heightIn(min=48.dp))
-            }
-            trustedPeers.firstOrNull { it.optString("name") == peer.trim() }?.let { saved ->
-                val granted = saved.optJSONObject("permissions")
-                val labels = listOf("files" to "Files", "text" to "Text", "clipboard" to "Clipboard")
-                    .filter { (key, _) -> granted?.optBoolean(key) ?: true }.joinToString { it.second }
-                Text("Currently trusted fingerprint: ${saved.optString("fingerprint")}")
-                Text("Currently allowed to send: ${labels.ifEmpty { "Nothing" }}")
-            }
-            Row(Modifier.fillMaxWidth().toggleable(value = pinConfirmed, enabled = !readingQr && pendingQr == null && !scannerOpen,
-                    role = Role.Checkbox, onValueChange = { pinConfirmed = it }), verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked=pinConfirmed, enabled=!readingQr && pendingQr == null && !scannerOpen, onCheckedChange=null)
-                Text("I compared the full fingerprint with the other device through a trusted channel.",
-                    modifier = Modifier.padding(start = 8.dp))
-            }
-            Button(enabled=!busy && !readingQr && pendingQr == null && !scannerOpen && listening && pinConfirmed && peer.isNotBlank() && peer.trim() !in peers && address.isNotBlank() && fingerprint.trim().matches(Regex("[0-9a-fA-F]{64}")),
-                onClick={perform {
-                    val permissions = JSONObject().put("files",allowFiles).put("text",allowText).put("clipboard",allowClipboard)
-                    call("peers",JSONObject().put("name",peer.trim()).put("address",address.trim()).put("fingerprint",fingerprint.trim()).put("permissions",permissions).put("require_new",true))
-                    pinConfirmed = false
-                    refresh()
-                }}) { Text("Trust verified peer") }
-            if (peer.trim() in peers) Text("This alias is already trusted. Use Permissions above to edit it.")
-            }
-            }
             HorizontalDivider()
             if (Build.VERSION.SDK_INT >= 33 &&
                 checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -1535,10 +1538,8 @@ class MainActivity : ComponentActivity() {
                     Text("Enable transfer notifications")
                 }
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Queue", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).semantics { heading() })
-                TextButton(enabled = !busy && listening, onClick = { cleanupConfirm = true }) { Text("Clear staged files") }
-            }
+            SectionHeading("Queue", "Track queued work and verified receipts.", anchors.anchor(ShareSection.Queue))
+            TextButton(enabled = !busy && listening, onClick = { cleanupConfirm = true }) { Text("Clear staged files") }
             Text("Delivered staged copies are removed automatically. Queued, active and retryable transfers keep their files; recent picker results are left alone.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (cleanupConfirm) {
@@ -1556,7 +1557,9 @@ class MainActivity : ComponentActivity() {
                     }) { Text("Clear staged files") } },
                     dismissButton = { TextButton(onClick = { cleanupConfirm = false }) { Text("Cancel") } })
             }
+            if (queue.isEmpty()) EmptyRecord("Nothing queued", "Your outgoing transfers will appear here.")
             for (job in queue.take(30)) {
+                ShareCard {
                 val stage=job.optString("status")
                 val stateLabel = when (stage) {
                     "queued" -> "Queued"
@@ -1567,12 +1570,12 @@ class MainActivity : ComponentActivity() {
                     "cancelled" -> "Cancelled"
                     else -> stage
                 }
-                Text(job.optString("peer") + " · " + stateLabel)
+                RecordHeader(job.optString("peer"), stateLabel, job.optString("kind").ifBlank { "Transfer" })
                 job.optString("error").takeIf { it.isNotBlank() }?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
                 if (stage == "sending") TransferProgress(job.optJSONObject("progress"))
-                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                     if(stage == "sending" || stage == "queued" || stage == "paused")
                         TextButton(enabled=!busy && listening,onClick={perform{ queueAction(job,"cancel"); refresh() }}) { Text("Cancel") }
                     if(stage == "failed" || stage == "cancelled")
@@ -1584,13 +1587,9 @@ class MainActivity : ComponentActivity() {
                     TextButton(enabled=!busy && listening,onClick={perform{ queueAction(job,"pause"); refresh() }}) { Text("Pause") }
                 if(stage == "paused")
                     TextButton(enabled=!busy && listening,onClick={perform{ queueAction(job,"resume"); refresh() }}) { Text("Resume") }
+                }
             }
-            ClipboardSourceInboxPanel(session, foreground && privatePairResumed && listening, busy || exporting || pendingExport != null || savingPNG)
-            ClipboardRequestSenderPanel(session, foreground && privatePairResumed && listening, busy || exporting || pendingExport != null || savingPNG)
-            ClipboardReferencePanel(session, foreground && privatePairResumed && listening, busy || exporting || pendingExport != null || savingPNG,
-                if (destinationTrusted) destination else "", if (destinationTrusted) destinationPin else "")
-            ClipboardHistoryPanel(session, foreground && privatePairResumed && listening, busy || exporting || pendingExport != null || savingPNG)
-            Text("Inbox",style=MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+            SectionHeading("Inbox", "Review incoming items and manage saved receipts.", anchors.anchor(ShareSection.Inbox))
             IncomingApprovalPanel(session, foreground && privatePairResumed && listening, busy)
             InboxArchivePanel(session, foreground && privatePairResumed && listening,
                 busy || exporting || pendingExport != null || savingPNG || awaitingPNG || readyPNG != null,
@@ -1601,9 +1600,11 @@ class MainActivity : ComponentActivity() {
                         catch (_: Exception) { notice = "Receipt restored. Refresh Inbox to see it." }
                     }
                 })
+            if (inbox.isEmpty()) EmptyRecord("Your inbox is clear", "Verified received items will appear here.")
             for (item in inbox.take(30)) {
-                Text(item.optString("name") + " · " + item.optLong("size") + " bytes")
-                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                ShareCard {
+                RecordHeader(item.optString("name"), "Received", formatBytes(item.optLong("size")))
+                FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                     TextButton(enabled = !busy && !exporting && pendingExport == null &&
                         !awaitingPNG && readyPNG == null && !savingPNG, onClick = {
                         if (!busy && !exporting && pendingExport == null &&
@@ -1647,7 +1648,22 @@ class MainActivity : ComponentActivity() {
                             catch (_: Exception) { notice = "Forward queued. Refresh Transfers to inspect delivery. Transfer ID: $id" }
                         }
                     })
+                }
             }
+            HorizontalDivider()
+            SectionHeading("Clipboard tools", "Review offers, requests and saved clipboard history.", anchors.anchor(ShareSection.Clipboard))
+            ClipboardSourceInboxPanel(session, foreground && privatePairResumed && listening, busy || exporting || pendingExport != null || savingPNG)
+            ClipboardRequestSenderPanel(session, foreground && privatePairResumed && listening, busy || exporting || pendingExport != null || savingPNG)
+            ClipboardReferencePanel(session, foreground && privatePairResumed && listening, busy || exporting || pendingExport != null || savingPNG,
+                if (destinationTrusted) destination else "", if (destinationTrusted) destinationPin else "")
+            ClipboardHistoryPanel(session, foreground && privatePairResumed && listening, busy || exporting || pendingExport != null || savingPNG)
+
+        }
+        }
+        if (WindowInsets.ime.getBottom(LocalDensity.current) == 0) {
+            val latestStatus = serviceError.ifBlank { notice }
+            if (latestStatus.isNotBlank()) ShareStatusPreview(latestStatus, serviceError.isNotBlank()) { jump(ShareSection.Devices) }
+            ShareDock(onJump = ::jump)
         }
         }
     }
@@ -1687,36 +1703,6 @@ private fun TransferProgress(progress: JSONObject?) {
     }
 }
 
-@Composable
-private fun ShareHeader(listening: Boolean) {
-    val accent = MaterialTheme.colorScheme.primary
-    Surface(Modifier.fillMaxWidth(), shape=RoundedCornerShape(25.dp),
-        color=MaterialTheme.colorScheme.primaryContainer) {
-        Box {
-            Canvas(Modifier.matchParentSize()) {
-                val point = Offset(size.width * 0.87f, size.height * 0.42f)
-                for (radius in listOf(0.36f, 0.54f, 0.72f)) {
-                    drawCircle(accent.copy(alpha=0.15f), size.height * radius, point, style=Stroke(1.dp.toPx()))
-                }
-            }
-            Column(Modifier.padding(20.dp), verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                Text("DEVICE SHARE", style=MaterialTheme.typography.labelMedium, color=accent)
-                Text("Share nearby", style=MaterialTheme.typography.headlineMedium,
-                    color=MaterialTheme.colorScheme.onPrimaryContainer)
-                Text(if (listening) "Sharing is on" else "Sharing is off", color=MaterialTheme.colorScheme.onPrimaryContainer)
-            }
-        }
-    }
-}
-
-@Composable
-private fun SectionHeading(title: String, detail: String) {
-    Column(verticalArrangement=Arrangement.spacedBy(3.dp)) {
-        Text(title, style=MaterialTheme.typography.titleLarge, modifier=Modifier.semantics { heading() })
-        Text(detail, style=MaterialTheme.typography.bodySmall, color=MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
 /** Only app-private paths are writable by this engine on Android; SAF URIs are not filesystem paths. */
 private fun receivingDirError(value: String, filesDir: File): String? {
     if (value.isBlank()) return null
@@ -1740,26 +1726,4 @@ private fun formatBytes(bytes: Long): String {
         unit++
     }
     return String.format(Locale.US, "%.1f %s", value, units[unit])
-}
-
-@Composable
-private fun DeviceTile(name: String, selected: Boolean, enabled: Boolean, modifier: Modifier, onSelect: () -> Unit) {
-    val scheme = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(18.dp)
-    Surface(modifier.clip(shape).selectable(selected=selected, enabled=enabled, role=Role.RadioButton, onClick=onSelect)
-            .semantics { stateDescription = if (selected) "Selected, trusted device" else "Not selected, trusted device" },
-        shape=shape, color=if (selected) scheme.primaryContainer else scheme.surfaceVariant) {
-        Column(Modifier.padding(12.dp), horizontalAlignment=Alignment.CenterHorizontally,
-            verticalArrangement=Arrangement.spacedBy(5.dp)) {
-            Surface(shape=CircleShape, color=scheme.surface) {
-                Box(Modifier.size(38.dp), contentAlignment=Alignment.Center) {
-                    Text(name.trim().take(1).uppercase(), style=MaterialTheme.typography.titleMedium,
-                        color=scheme.primary, modifier=Modifier.clearAndSetSemantics {})
-                }
-            }
-            Text(name, maxLines=2, overflow=TextOverflow.Ellipsis, textAlign=TextAlign.Center,
-                style=MaterialTheme.typography.titleSmall)
-            Text(if (selected) "Selected · trusted" else "Trusted", style=MaterialTheme.typography.labelSmall)
-        }
-    }
 }

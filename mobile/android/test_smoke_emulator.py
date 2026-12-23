@@ -189,18 +189,25 @@ class EmulatorSmokeTests(unittest.TestCase):
             return (f'<hierarchy><node package="{package}" enabled="{str(enabled).lower()}" '
                     f'clickable="true" bounds="[0,0][100,100]" text="{label}"/></hierarchy>').encode()
 
-        for approved in (False, True):
-            with self.subTest(unexpected_enabling=approved):
-                photos = iter([ui("Connection settings"), ui("Pair a device"), ui("Hide pairing"),
-                               ui("Trust verified peer", enabled=approved)])
+        for send_enabled, approved in ((False, False), (False, True), (True, False)):
+            with self.subTest(unexpected_send=send_enabled, unexpected_enabling=approved):
+                photos = iter([
+                    ui("Connection settings"), ui("Compose"), ui("Queue transfer", enabled=send_enabled),
+                    ui("Transfers"), ui("Nothing queued"), ui("Received"), ui("Your inbox is clear"),
+                    ui("Devices"), ui("Connection settings"), ui("Pair a device"), ui("Hide pairing"),
+                    ui("Trust verified peer", enabled=approved),
+                ])
                 adb = Mock(side_effect=lambda *a: next(photos) if a[0] == "exec-out" else b"")
-                if approved:
+                if send_enabled:
+                    with self.assertRaisesRegex(RuntimeError, "empty unpaired draft unexpectedly enabled sending"):
+                        native.verify_app_ui(adb)
+                elif approved:
                     with self.assertRaisesRegex(RuntimeError, "blank pairing draft permitted approval"):
                         native.verify_app_ui(adb)
                 else:
                     native.verify_app_ui(adb)
                 gestures = [item.args for item in adb.call_args_list if item.args[:2] == ("shell", "input")]
-                self.assertEqual(gestures, [("shell", "input", "tap", "50", "50")])
+                self.assertEqual(gestures, [("shell", "input", "tap", "50", "50")] * (1 if send_enabled else 5))
                 self.assertEqual(adb.call_args.args, ("shell", "rm", "-f", "--", native.UI_FILE))
         self.assertIsNone(native.find_control(native.parse_ui(ui("Pair a device", package="synthetic.other")),
                                               "Pair a device"))

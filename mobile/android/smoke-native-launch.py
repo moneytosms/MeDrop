@@ -56,7 +56,7 @@ def find_control(tree, label):
 
 def verify_app_ui(adb):
     def find(label, scroll=False):
-        for _ in range(5):
+        for _ in range(10):
             adb("shell", "uiautomator", "dump", UI_FILE)
             raw = adb("exec-out", "head", "-c", str(MAX_UI_BYTES + 1), UI_FILE)
             tree = parse_ui(raw)
@@ -75,7 +75,26 @@ def verify_app_ui(adb):
         # Do not emit the hierarchy or app text.
         raise RuntimeError(f"expected Android UI control was not observed: {label}")
 
+    def tap(label, scroll=False):
+        _, button = find(label, scroll=scroll)
+        require(button.get("enabled") == "true" and button.get("clickable") == "true",
+                f"{label} was not actionable")
+        x1, y1, x2, y2 = bounds(button)
+        adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+
     try:
+        find("Connection settings")
+        # Dock jumps must take the user to the actual section, not merely update
+        # a decorative tab. A blank draft must not become sendable by navigating.
+        tap("Compose")
+        label, send = find("Queue transfer", scroll=True)
+        require(label.get("enabled") == "false" or send.get("enabled") == "false",
+                "empty unpaired draft unexpectedly enabled sending")
+        tap("Transfers")
+        find("Nothing queued")
+        tap("Received")
+        find("Your inbox is clear")
+        tap("Devices")
         find("Connection settings")
         _, button = find("Pair a device", scroll=True)
         require(button.get("enabled") == "true" and button.get("clickable") == "true",
@@ -123,7 +142,7 @@ def run(args):
     launched = adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity", timeout=30)
     require(b"Status: ok" in launched, "native app launch failed")
     verify_app_ui(adb)
-    print(f"PASS: native launch and disabled trust for blank pairing draft; APK SHA-256 {args.sha256}")
+    print(f"PASS: native launch, dock navigation, disabled send and trust for blank drafts; APK SHA-256 {args.sha256}")
 
 
 def main():
