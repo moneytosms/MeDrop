@@ -33,9 +33,15 @@ cold-launch crash. Preview 3 includes the launch and engine-start fixes;
 Physical acceptance on the originally affected phone remains pending. Package
 identifiers and terminal commands remain unchanged.
 
+**Android preview 3 receive limitation:** the exact published APK launched,
+paired and sent text from Android to a host in an [API 35 x86_64 emulator](https://github.com/moneytosms/MeDrop/actions/runs/51327531627/job/158566100327).
+Receiving text from the host reproduced a fatal native crash. Physical phones
+remain unverified. Use disposable test data only; do not clear existing app
+data or uninstall as a workaround.
+
 | Platform | App and tools | Terminal only |
 | --- | --- | --- |
-| Android 8+ | [Universal APK](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.3/MeDrop-0.1.0-preview.3-debug.apk) | Not needed on Android |
+| Android 8+ | [Universal test APK](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.3/MeDrop-0.1.0-preview.3-debug.apk) | Not needed on Android |
 | macOS | [ARM64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.3/device-share-desktop-0.1.0-preview.3-darwin-arm64.zip) · [x64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.3/device-share-desktop-0.1.0-preview.3-darwin-amd64.zip) | [ARM64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.3/device-share-0.1.0-preview.3-darwin-arm64.zip) · [x64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.3/device-share-0.1.0-preview.3-darwin-amd64.zip) |
 | Windows | [x64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.3/device-share-desktop-0.1.0-preview.3-windows-amd64.zip) | [x64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.3/device-share-0.1.0-preview.3-windows-amd64.zip) · [ARM64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.3/device-share-0.1.0-preview.3-windows-arm64.zip) |
 | Linux | [x64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.3/device-share-desktop-0.1.0-preview.3-linux-amd64.zip) · [ARM64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.3/device-share-desktop-0.1.0-preview.3-linux-arm64.zip) | [x64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.3/device-share-0.1.0-preview.3-linux-amd64.tar.gz) · [ARM64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.3/device-share-0.1.0-preview.3-linux-arm64.tar.gz) |
