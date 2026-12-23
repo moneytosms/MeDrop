@@ -28,7 +28,7 @@ and Linux use the single executable. Unexpected sibling output, cached data,
 links/reparse points and unrelated bundle members fail. The final archive
 preserves executable modes and contains only app output, desktop usage notes,
 license and security docs. The manual commit-RC form does not include the
-daemon/CLI. The explicitly named preview.2 and preview.3 forms also package their four matching
+daemon/CLI. The explicitly named preview.2, preview.3 and preview.4 forms also package their four matching
 source-built CLI executables in `bin/`, verifies executable architecture and
 runs `share version` natively. Start the daemon explicitly; no startup or
 OS service is registered. Separate [CLI packages](RC-CLI.md) remain available.

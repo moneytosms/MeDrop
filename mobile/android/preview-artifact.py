@@ -12,7 +12,8 @@ PROVENANCE = "android-preview-provenance.json"
 REPORT = "android-preview-verification.txt"
 SUMS = "SHA256SUMS"
 VERSIONS = {TAG: (APK, 1), "v0.1.0-preview.2": ("MeDrop-0.1.0-preview.2-debug.apk", 2),
-            "v0.1.0-preview.3": ("MeDrop-0.1.0-preview.3-debug.apk", 3)}
+            "v0.1.0-preview.3": ("MeDrop-0.1.0-preview.3-debug.apk", 3),
+            "v0.1.0-preview.4": ("MeDrop-0.1.0-preview.4-debug.apk", 4)}
 PAYLOADS = (APK, PROVENANCE, REPORT)
 
 def payloads(tag):
@@ -29,6 +30,43 @@ NATIVE_STATUS = (
 def require(condition, reason):
     if not condition:
         raise ValueError(reason)
+
+
+
+PAIRED_REQUIRED_FLAGS = {
+    "lifecycle_restart", "loopback_only", "verified_loopback_bind", "host_forward_loopback_only",
+    "one_sided_no_trust", "explicit_mutual_pin", "explicit_copy", "clipboard_paste_no_submission", "stable_process", "persisted_no_extra_jobs",
+}
+PAIRED_REQUIRED_DIGESTS = {
+    "text_android_to_host_sha256": "4583a6a2fd2e17d86dd84eb705a37404ec192a4602d13919f0ba3d85d1218864",
+    "text_host_to_android_sha256": "83985ae59a870c4fb7e686bffe27dfddf41ee655fb38863ccaa406a125791b3e",
+    "small_file_to_android_sha256": "02edb75d3daaef8bab768e445ef094d3b601d0941de5e9720e851a42f4781866",
+}
+
+
+def unique_evidence_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        require(key not in result, "Duplicate paired emulator evidence field")
+        result[key] = value
+    return result
+
+
+def validate_paired_evidence(proof, apk_sha):
+    require(isinstance(proof, dict), "Preview.4 requires actual paired emulator evidence")
+    require(type(proof.get("schema")) is int and proof.get("schema") == 1 and proof.get("apk_sha256") == apk_sha,
+            "Paired emulator evidence does not identify the exact staged APK")
+    require(all(proof.get(key) is True for key in PAIRED_REQUIRED_FLAGS),
+            "Paired emulator evidence missing an actual mandatory safety/runtime check")
+    require(all(proof.get(key) == value for key, value in PAIRED_REQUIRED_DIGESTS.items()),
+            "Paired emulator synthetic payload digest mismatch")
+    require(proof.get("saf_export_sha256") is None, "Unexpected SAF evidence; not enabled in exact release gate")
+    require(proof.get("small_file_from_android_sha256") is None, "Unexpected outbound file evidence; not enabled in exact release gate")
+    require(type(proof.get("persisted_jobs")) is int and proof["persisted_jobs"] == 1
+            and type(proof.get("persisted_inbox")) is int and proof["persisted_inbox"] == 2,
+            "Persisted paired queue and inbox count mismatch")
+    expected = {"schema", "apk_sha256", "saf_export_sha256", "small_file_from_android_sha256", "persisted_jobs", "persisted_inbox"} | PAIRED_REQUIRED_FLAGS | set(PAIRED_REQUIRED_DIGESTS)
+    require(set(proof) == expected, "Unexpected/incomplete paired emulator evidence fields")
 
 
 def digest(path):
@@ -49,15 +87,15 @@ def expected_checksum_text(root, tag=TAG):
     return "".join(f"{digest(root / name)}  {name}\n" for name in payloads(tag))
 
 
-def stage(root, tag, sha, cert, native_file):
+def stage(root, tag, sha, cert, native_file, paired_file=None):
     validate_request(tag, sha)
     require(re.fullmatch(r"[0-9a-fA-F]{64}", cert), "Invalid signing certificate digest")
     apk, version_code = VERSIONS[tag]
     require(set(p.name for p in root.iterdir()) == {apk, REPORT}, "Unexpected staging file")
     native = native_file.read_text(encoding="utf-8").strip()
     require(native in NATIVE_STATUS, "Unexpected native test result")
-    if tag == "v0.1.0-preview.3":
-        require(native == NATIVE_REQUIRED, "Preview.3 requires successful actual native runtime qualification")
+    if tag in ("v0.1.0-preview.3", "v0.1.0-preview.4"):
+        require(native == NATIVE_REQUIRED, "Preview requires successful actual native runtime qualification")
     data = {
         "schema": 1,
         "source_commit": sha,
@@ -75,6 +113,14 @@ def stage(root, tag, sha, cert, native_file):
         "native_launch": native,
         "physical_devices": "Not verified",
     }
+    if tag == "v0.1.0-preview.4":
+        require(paired_file is not None and paired_file.is_file() and not paired_file.is_symlink() and paired_file.stat().st_size <= 16384,
+                "Preview.4 requires actual paired emulator evidence")
+        proof = json.loads(paired_file.read_text(encoding="utf-8"), object_pairs_hook=unique_evidence_fields)
+        validate_paired_evidence(proof, data["apk_sha256"])
+        data["paired_transfer"] = proof
+    else:
+        require(paired_file is None, "Unexpected paired evidence for historical preview")
     (root / PROVENANCE).write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     (root / SUMS).write_text(expected_checksum_text(root, tag), encoding="utf-8")
     verify(root, tag, sha)
@@ -87,7 +133,7 @@ def verify(root, tag, sha):
     require(set(p.name for p in root.iterdir()) == set(files) | {SUMS}, "Unexpected release asset set")
     for name in (*files, SUMS):
         digest(root / name)  # rejects symlinks and missing paths
-    data = json.loads((root / PROVENANCE).read_text(encoding="utf-8"))
+    data = json.loads((root / PROVENANCE).read_text(encoding="utf-8"), object_pairs_hook=unique_evidence_fields)
     expected = {
         "schema": 1,
         "source_commit": sha,
@@ -107,9 +153,13 @@ def verify(root, tag, sha):
         require(data.get(key) == value, f"Unexpected provenance field: {key}")
     require(re.fullmatch(r"[0-9a-f]{64}", data.get("certificate_sha256", "")), "Invalid signing certificate digest")
     require(data.get("native_launch") in NATIVE_STATUS, "Unexpected native test result")
-    if tag == "v0.1.0-preview.3":
-        require(data["native_launch"] == NATIVE_REQUIRED, "Preview.3 requires successful actual native runtime qualification")
-    require(set(data) == set(expected) | {"certificate_sha256", "native_launch"}, "Unexpected provenance keys")
+    if tag in ("v0.1.0-preview.3", "v0.1.0-preview.4"):
+        require(data["native_launch"] == NATIVE_REQUIRED, "Preview requires successful actual native runtime qualification")
+    extra = {"certificate_sha256", "native_launch"}
+    if tag == "v0.1.0-preview.4":
+        validate_paired_evidence(data.get("paired_transfer"), data["apk_sha256"])
+        extra.add("paired_transfer")
+    require(set(data) == set(expected) | extra, "Unexpected provenance keys")
     require((root / SUMS).read_text(encoding="utf-8") == expected_checksum_text(root, tag), "Checksum inventory mismatch")
     print(f"Verified preview asset inventory for {sha}: {data['apk_sha256']}")
 
@@ -118,7 +168,7 @@ def release_notes(root, tag, sha, repo, run_id, destination):
     verify(root, tag, sha)
     require(repo.lower() == "moneytosms/medrop", "Unexpected release repository")
     require(re.fullmatch(r"[0-9]+", run_id), "Invalid workflow run ID")
-    data = json.loads((root / PROVENANCE).read_text(encoding="utf-8"))
+    data = json.loads((root / PROVENANCE).read_text(encoding="utf-8"), object_pairs_hook=unique_evidence_fields)
     content = f"""# First Android preview
 
 This is a **debug-signed testing APK**, not a production-signed stable V1.
@@ -162,9 +212,9 @@ Store distribution is claimed.
 
 
 def main():
-    if len(sys.argv) == 7 and sys.argv[1] == "stage":
-        _, _, root, tag, sha, cert, native = sys.argv
-        stage(Path(root), tag, sha, cert, Path(native))
+    if len(sys.argv) in (7, 8) and sys.argv[1] == "stage":
+        _, _, root, tag, sha, cert, native, *paired = sys.argv
+        stage(Path(root), tag, sha, cert, Path(native), Path(paired[0]) if paired else None)
     elif len(sys.argv) == 5 and sys.argv[1] == "verify":
         _, _, root, tag, sha = sys.argv
         verify(Path(root), tag, sha)
@@ -172,7 +222,7 @@ def main():
         _, _, root, tag, sha, repo, run_id, destination = sys.argv
         release_notes(Path(root), tag, sha, repo, run_id, Path(destination))
     else:
-        raise SystemExit("usage: preview-artifact.py stage DIR TAG SHA CERT STATUS | verify DIR TAG SHA | notes DIR TAG SHA REPO RUN_ID DEST")
+        raise SystemExit("usage: preview-artifact.py stage DIR TAG SHA CERT STATUS [PAIRED_EVIDENCE] | verify DIR TAG SHA | notes DIR TAG SHA REPO RUN_ID DEST")
 
 
 if __name__ == "__main__":

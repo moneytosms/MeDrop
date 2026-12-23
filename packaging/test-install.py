@@ -14,7 +14,7 @@ import warnings
 from zipfile import ZipFile, ZipInfo
 
 INSTALLER = Path(__file__).resolve().with_name("install.sh")
-VERSION = "0.1.0-preview.3"
+VERSION = "0.1.0-preview.4"
 COMMANDS = ("share", "shared", "share-lan", "share-pair")
 
 
@@ -48,7 +48,7 @@ args=sys.argv[1:]
 assert args[0]=='-q'
 assert args[args.index('--proto')+1]=='=https'
 assert args[args.index('--proto-redir')+1]=='=https'
-assert args[-1].startswith('https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.3/')
+assert args[-1].startswith('https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/')
 name=args[-1].rsplit('/',1)[-1]
 with open(os.environ['TEST_CURL_LOG'],'a') as log: log.write(name+'\\n')
 shutil.copyfile(pathlib.Path(os.environ['TEST_ASSETS'])/name, args[args.index('--output')+1])
