@@ -45,7 +45,21 @@ internal fun isPrivatePairEndpoint(endpoint: String): Boolean {
         if (host.count { it == '.' } != 3 || host.any { it !in "0123456789." }) return false
     }
     if ((port.toIntOrNull() ?: 0) !in 1..65535 || host.length > 64) return false
-    return runCatching { isPrivateNetworkAddress(InetAddress.getByName(host)) }.getOrDefault(false)
+    return runCatching {
+        val address = if (':' in host) {
+            // The previously checked colon-containing IPv6 literal is never a DNS name.
+            InetAddress.getByName(host)
+        } else {
+            val parts = host.split('.')
+            val bytes = parts.map {
+                val n = it.toIntOrNull() ?: return@runCatching false
+                if (n !in 0..255 || it != n.toString()) return@runCatching false
+                n.toByte()
+            }.toByteArray()
+            InetAddress.getByAddress(bytes)
+        }
+        isPrivateNetworkAddress(address)
+    }.getOrDefault(false)
 }
 
 /** No wildcard or public listener starts via a stale saved setting or quick action. */

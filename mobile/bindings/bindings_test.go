@@ -125,6 +125,66 @@ func TestInspectPairCard(t *testing.T) {
 	}
 }
 
+func TestUniversalAndroidPairingPreview(t *testing.T) {
+	identity := paircard.Card{Name: "fixture", Address: "192.168.1.20:49821", Fingerprint: strings.Repeat("ab", 32)}
+	const code = "ABCDE-FGHJK"
+	expiry := time.Now().Add(time.Minute).Truncate(time.Second).UTC()
+	v1, err := paircard.Encode(identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v2, err := paircard.EncodeOffer(paircard.OfferCard{Identity: identity, Code: code, ExpiresAt: expiry})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v3, err := paircard.EncodeRemoteOffer(paircard.RemoteOfferCard{Identity: identity, ClaimAddress: "192.168.1.20:49822", Code: code, ExpiresAt: expiry})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		wire, kind string
+		expires    bool
+	}{
+		{v1, "identity", false}, {v2, "local_offer_identity", true}, {v3, "private_offer", true},
+	} {
+		got, err := InspectAndroidPairingCard(tc.wire)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]string
+		if err := json.Unmarshal([]byte(got), &fields); err != nil {
+			t.Fatal(err)
+		}
+		if fields["kind"] != tc.kind || fields["name"] != identity.Name || fields["address"] != identity.Address ||
+			fields["fingerprint"] != identity.Fingerprint || strings.Contains(got, code) || fields["code"] != "" || fields["claim_addr"] != "" {
+			t.Fatal("unexpected Android pairing identity preview or leaked pairing secret")
+		}
+		wantFields := 4
+		if tc.expires {
+			wantFields++
+			if fields["expires_at"] != expiry.Format(time.RFC3339) {
+				t.Fatal("expiry not preserved")
+			}
+		}
+		if len(fields) != wantFields {
+			t.Fatal("unexpected fields in identity preview")
+		}
+	}
+	expired, err := paircard.EncodeOffer(paircard.OfferCard{Identity: identity, Code: code, ExpiresAt: time.Now().Add(-time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expiredRemote, err := paircard.EncodeRemoteOffer(paircard.RemoteOfferCard{Identity: identity, ClaimAddress: "192.168.1.20:49822", Code: code, ExpiresAt: time.Now().Add(-time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, wire := range []string{"https://example.org", expired, expiredRemote} {
+		if got, err := InspectAndroidPairingCard(wire); got != "" || err == nil {
+			t.Fatal("unrelated or expired QR accepted")
+		}
+	}
+}
+
 // Android may destroy the service independently of the Activity. Starting a
 // new binding session over the same private data must not create a new identity
 // or forget known devices and work queued for an unavailable peer.

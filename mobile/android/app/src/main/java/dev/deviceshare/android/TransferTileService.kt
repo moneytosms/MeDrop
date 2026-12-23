@@ -54,6 +54,11 @@ class TransferTileService : TileService() {
             stopService(Intent(this, TransferService::class.java))
             return
         }
+        if (!isSafeSharingEndpoint(AppSettings.listen(this))) {
+            Toast.makeText(this, "Choose a private network or loopback address in MeDrop settings.",
+                Toast.LENGTH_LONG).show()
+            return
+        }
         val start = Intent(this, TransferService::class.java)
             .setAction(TransferService.START)
             .putExtra("listen", AppSettings.listen(this))

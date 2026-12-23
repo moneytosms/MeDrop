@@ -49,14 +49,16 @@ class TransferService : Service() {
     private fun start(intent: Intent): Int {
         val listen = (intent.getStringExtra("listen") ?: AppSettings.listen(this)).trim()
         val name = intent.getStringExtra("name")?.trim().orEmpty().ifEmpty { AppSettings.name(this) }
-        if (listen.isEmpty()) {
-            errors.value = "Enter a listen address and port."
-            stopSelf()
-            return START_NOT_STICKY
-        }
         if (owned != null) {
             // A repeated start must not replace the live engine or its queue.
             if (intent.hasExtra("advertise")) configureAdvertising(intent.getBooleanExtra("advertise", false))
+            return START_NOT_STICKY
+        }
+        // Guard all entry points (including Quick Settings and opt-in boot).
+        // Old saved wildcard/public values must not silently restart a listener.
+        if (!isSafeSharingEndpoint(listen)) {
+            errors.value = "Choose a loopback or private network address in MeDrop settings."
+            stopSelf()
             return START_NOT_STICKY
         }
         AppSettings.setListen(this, listen)
