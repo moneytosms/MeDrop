@@ -7,6 +7,14 @@ This package owns the native daemon, control API, authenticated peer transport, 
 - A send is queued for the fingerprint chosen at enqueue, not merely the peer display name. Resume offsets survive restart and are scoped to sender identity, job/index and fixed manifest metadata. No destination is published until the whole-file digest matches.
 - Incoming paths stay under the private state root. Files are published through a no-replace hard link. Changing filesystem semantics or destination handling needs new fail-closed tests.
 - Keep private state local; owner-only mode on POSIX is not a Windows ACL policy. The code does not include unattended remote filesystem browse, read, delete, execution, or public discovery.
+- Completed inbox receipts are append-only; hiding or restoring one changes only
+  visibility. The receipt index preserves first-position key/path conflicts,
+  including legacy duplicates and hidden records. Receive appends a single
+  SQLite row using the existing FULL-durability transaction after a verified
+  publication, and updates its cache only after commit. Under the daemon lock,
+  any persisted mutation not immediately followed by a full snapshot save must invalidate
+  `receiptStoreReady` so the next receipt persists pending state through the
+  full snapshot. Do not skip durability or acknowledgement checks to batch files.
 
 Run `go test -race -timeout 45s ./internal/core`. Tests run paired daemons on loopback, validate queue persistence/fallback, and simulate interrupted receipt before resuming with a reconstructed receiver.
 

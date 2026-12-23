@@ -144,6 +144,8 @@ type daemon struct {
 	mu                      sync.Mutex
 	storeMu                 sync.Mutex
 	store                   *sqliteStore
+	receiptStoreReady       bool         // protected by mu; true only after a successful full snapshot save
+	receipts                receiptIndex // protected by mu; immutable receipt identity/path positions
 	dir                     string
 	data                    db
 	cert                    tls.Certificate
@@ -187,6 +189,9 @@ func atomic(path string, b []byte) error {
 	return os.Rename(f.Name(), path)
 }
 func (d *daemon) save() error {
+	// Any failed snapshot may leave other in-memory changes pending. A receipt
+	// must not bypass their persistence until a full snapshot succeeds again.
+	d.receiptStoreReady = false
 	d.storeMu.Lock()
 	if d.store == nil {
 		st, err := openStore(d.dir)
@@ -205,7 +210,9 @@ func (d *daemon) save() error {
 	}
 	st := d.store
 	d.storeMu.Unlock()
-	return st.save(d.data)
+	err := st.save(d.data)
+	d.receiptStoreReady = err == nil
+	return err
 }
 func (d *daemon) peerByFingerprint(fp string) (Peer, bool) {
 	d.mu.Lock()
@@ -1094,6 +1101,7 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 						d.removeSpool(v.ID)
 					}
 					d.data.Queue = append(d.data.Queue[:i], d.data.Queue[i+1:]...)
+					d.receiptStoreReady = false // eviction may return without a snapshot save
 					break
 				}
 			}
@@ -1159,6 +1167,7 @@ func (d *daemon) workLane(ctx context.Context, smallOnly bool) {
 			p = Peer{}
 		}
 		d.data.Queue[idx].Status = "sending"
+		d.receiptStoreReady = false // reservation is not immediately persisted
 		d.data.Queue[idx].networkRetryEligible = false
 		runCtx, finish := context.WithCancel(ctx)
 		d.jobCancels[j.ID] = finish
