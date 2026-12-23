@@ -18,8 +18,8 @@ devices you already own. No mandatory account, cloud relay or network provider.
 
 ![Device-first desktop workspace with synthetic device and transfer fixtures](site/assets/desktop-preview.webp)
 
-<sub>Earlier desktop frontend preview (before the branding update) rendered from
-the actual app with sample device data. Not a capture of an installed native desktop session.</sub>
+<sub>Desktop frontend rendered from the MeDrop-branded source with sample device data.
+Not a capture of the published preview 2 package or an installed native desktop session.</sub>
 
 ## Download the testing preview
 
