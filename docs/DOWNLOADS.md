@@ -1,13 +1,16 @@
-# Download MeDrop preview 4
+# Download MeDrop preview 5
 
 [Project site](https://moneytosms.github.io/MeDrop/) ·
-[Release assets](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.4) ·
-[SHA-256 checksums](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/SHA256SUMS) ·
-[Release provenance](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/release-provenance.json)
+[Release assets](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.5) ·
+[SHA-256 checksums](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.5/SHA256SUMS) ·
+[Release provenance](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.5/release-provenance.json)
 
 This is a testing preview, not stable V1 or a production-signed release.
-Use devices you own, private networks and replaceable data. Hosted build
-checks do not establish real native installation or physical device behavior.
+Use devices you own, private networks and replaceable data. The
+[release workflow](https://github.com/moneytosms/MeDrop/actions/runs/51390761330) qualified all 12 packages.
+Hosted builds and emulators do not establish physical-device acceptance.
+These immutable packages come from source `c662299`; later main performance
+changes are not included.
 
 ## Choose your platform
 
@@ -17,13 +20,13 @@ GUI and all four matching terminal tools (`share`, `shared`, `share-lan`,
 
 | Platform | Desktop app and tools | Terminal only |
 | --- | --- | --- |
-| Android 8+ (receive 11+) | [Universal test APK](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/MeDrop-0.1.0-preview.4-debug.apk) | Not needed |
-| macOS Apple silicon (ARM64) | [Desktop ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/device-share-desktop-0.1.0-preview.4-darwin-arm64.zip) | [Terminal ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/device-share-0.1.0-preview.4-darwin-arm64.zip) |
-| macOS Intel (x64) | [Desktop ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/device-share-desktop-0.1.0-preview.4-darwin-amd64.zip) | [Terminal ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/device-share-0.1.0-preview.4-darwin-amd64.zip) |
-| Windows x64 | [Desktop ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/device-share-desktop-0.1.0-preview.4-windows-amd64.zip) | [Terminal ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/device-share-0.1.0-preview.4-windows-amd64.zip) |
-| Windows ARM64 | Not packaged | [Terminal ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/device-share-0.1.0-preview.4-windows-arm64.zip) |
-| Linux x64 | [Desktop ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/device-share-desktop-0.1.0-preview.4-linux-amd64.zip) | [Terminal TAR.GZ](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/device-share-0.1.0-preview.4-linux-amd64.tar.gz) |
-| Linux ARM64 | [Desktop ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/device-share-desktop-0.1.0-preview.4-linux-arm64.zip) | [Terminal TAR.GZ](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/device-share-0.1.0-preview.4-linux-arm64.tar.gz) |
+| Android 8+ (receive 11+) | [Universal test APK](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.5/MeDrop-0.1.0-preview.5-debug.apk) | Not needed |
+| macOS Apple silicon (ARM64) | [Desktop ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.5/device-share-desktop-0.1.0-preview.5-darwin-arm64.zip) | [Terminal ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.5/device-share-0.1.0-preview.5-darwin-arm64.zip) |
+| macOS Intel (x64) | [Desktop ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.5/device-share-desktop-0.1.0-preview.5-darwin-amd64.zip) | [Terminal ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.5/device-share-0.1.0-preview.5-darwin-amd64.zip) |
+| Windows x64 | [Desktop ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.5/device-share-desktop-0.1.0-preview.5-windows-amd64.zip) | [Terminal ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.5/device-share-0.1.0-preview.5-windows-amd64.zip) |
+| Windows ARM64 | Not packaged | [Terminal ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.5/device-share-0.1.0-preview.5-windows-arm64.zip) |
+| Linux x64 | [Desktop ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.5/device-share-desktop-0.1.0-preview.5-linux-amd64.zip) | [Terminal TAR.GZ](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.5/device-share-0.1.0-preview.5-linux-amd64.tar.gz) |
+| Linux ARM64 | [Desktop ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.5/device-share-desktop-0.1.0-preview.5-linux-arm64.zip) | [Terminal TAR.GZ](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.5/device-share-0.1.0-preview.5-linux-arm64.tar.gz) |
 
 On macOS, choose Apple silicon or Intel in About This Mac; on Windows, look
 under Settings → System → About for the system type; on Linux, `uname -m`
@@ -62,63 +65,73 @@ identifier. Android 8+ can install and send, but native receiving requires
 Android 11+ (API 30). Explicit overwrite is not available on Android;
 use reject, rename, skip or compare.
 
-Preview 3 had a confirmed [native receive crash](https://github.com/moneytosms/MeDrop/actions/runs/51327531627/job/158566100327).
-The [combined Preview 4 API 35 paired emulator gate](https://github.com/moneytosms/MeDrop/actions/runs/51337375245/job/158599625018)
-passed launch/restart, mutual pairing, both directions of text transfer, and
-incoming binary integrity, including explicit copy/paste without automatic
-submission. This is emulator evidence, not physical phone acceptance.
-The same combined candidate passed [SAF export](https://github.com/moneytosms/MeDrop/actions/runs/51340078061/job/158608807889)
-and [outbound file picker](https://github.com/moneytosms/MeDrop/actions/runs/51340078061/job/158608808355) in independent API 35 emulators,
-verifying exact bytes and cancellation/no automatic submission. These are
-optional candidate tests, not proof of the same flows on the final APK or a
-physical phone. Use disposable test data only; do not clear existing app data
-to work around issues.
+The [exact published APK gate](https://github.com/moneytosms/MeDrop/actions/runs/51390761330/job/158784848040)
+passed on API 35: private QR lifecycle, mutual pairing, bidirectional text
+and binary transfer, clipboard safety, system Save As and outbound picker
+cancellation/selection. The [APK-bound proof](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.5/android-preview-provenance.json)
+and [verification report](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.5/android-preview-verification.txt)
+record the actual package. Physical phone acceptance remains pending.
+Preview 4's [earlier paired proof](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/android-preview-provenance.json)
+is separate. Use disposable data only.
 
-The APK is debug/test-signed. A different signing identity prevents an
-in-place update; compare the exact test certificate before upgrading.
-Uninstalling deletes app-private state. Preserve your identity, trust, inbox
-and queue, and do not uninstall merely to get around a signature error.
+The APK has debug/test signing and version `0.1.0-preview.5` (code 5).
+Its exact SHA-256 is
+`7f631d7aafbea09566b1ddffb5dba1bea9546e8afd604048f08869ddbc9200ac`.
+The signing certificate SHA-256 is
+`fbc3cd9d4f7c9e1863bc715a17f15a4136540dea88b6441c7e6d1057b0d86bdc`,
+which differs from Preview 4; an in-place update is not possible.
+Uninstalling deletes private identity, trust, inbox and queue data. Export
+important received files first and do not uninstall an everyday app merely
+to work around a signature error.
+
 
 ## Desktop app
 
 Extract the verified ZIP to a fresh user-owned directory. The package is
 portable rather than an OS installer. Its `bin` directory contains the
-matching terminal tools. The GUI must connect to the running daemon.
+matching terminal tools. Keep `bin` beside the GUI. Use Connection settings
+to start the bundled daemon after an explicit confirmation, or connect to one
+you already started with the same state.
 
-- **macOS:** open the extracted `MeDrop.app` after starting the bundled daemon.
-  Maintainer production
-  signing/notarization has not been completed; do not treat toolchain ad-hoc
+- **macOS:** open the extracted `MeDrop.app` with `bin` in the same parent.
+  Maintainer production signing/notarization has not been completed; do not treat toolchain ad-hoc
   signing as a trusted release signature.
-- **Linux:** execute `device-share-desktop` from the extracted package after
-  starting the daemon. Install the distro's GTK 3 and WebKitGTK 4.1 runtime
+- **Linux:** execute `device-share-desktop` from the extracted package. Install
+  the distro's GTK 3 and WebKitGTK 4.1 runtime
   using normal OS package management if required (names vary, e.g. Ubuntu
   24.04 `libgtk-3-0t64` and `libwebkit2gtk-4.1-0`). No dependencies are
   installed by the archive itself.
-- **Windows:** open `device-share-desktop.exe` after starting the bundled
-  `bin\shared.exe`. Microsoft Edge WebView2 Runtime is required. The
+- **Windows:** open `device-share-desktop.exe`, keeping the matching
+  `bin\shared.exe` in the package. Microsoft Edge WebView2 Runtime is required. The
   preview is not Authenticode-signed by the maintainer; Windows ARM64
   desktop is not included.
 
-Neither extraction nor starting the GUI automatically starts the daemon,
-registers startup, or opens a network listener.
+Extraction and GUI launch do not start a daemon, register startup, or open
+network listeners automatically.
 
-Start from the extracted package root on Linux or macOS:
+1. In MeDrop open **Settings → Connection**. Choose the assigned private
+   network address, leave port `49821` unless using a custom configuration,
+   and choose **Start sharing**. Confirm the executable and exact endpoint.
+2. Use **Start local only** if testing only on that computer. If an engine is
+   already running, finish active transfers and stop it explicitly before
+   changing the listen address:
 
-```sh
-./bin/shared --name "Test peer" --listen 127.0.0.1:47101
-```
+   ```sh
+   ./bin/share daemon stop
+   ```
 
-On Windows, from PowerShell in the extracted package root:
+   For a nondefault state add `--state /absolute/path` before `daemon stop`.
+   Windows use `.\bin\share.exe` and PowerShell paths.
 
-```powershell
-.\bin\shared.exe --name "Test peer" --listen 127.0.0.1:47101
-```
+You can also launch the daemon yourself, e.g. from the extracted package
+root with `./bin/shared --name laptop --listen 192.168.1.20:49821` (replace
+the example IP with your own actual private address). On Windows use
+`.\bin\shared.exe`. The GUI must select the same state directory, using
+`--state` if different from the default. For a custom non-packaged daemon
+pass the explicit `--daemon /absolute/path/to/shared` executable to the GUI.
 
-Loopback permits only local testing. For real transfers, deliberately select
-the specific private IP on each device, and verify fingerprints both ways.
-Open the native GUI using the same state directory; if the daemon was started
-with a nondefault `--state`, pass that to the desktop executable as well.
-See [desktop launch details](../apps/desktop/README.md) and [two-device setup](USAGE.md#2-put-two-devices-on-the-same-private-route).
+See [two-device setup](USAGE.md#2-put-two-devices-on-the-same-private-route)
+and [desktop launch details](../apps/desktop/README.md) for alternatives.
 
 ## Terminal installer
 
@@ -126,7 +139,7 @@ On Linux or macOS with the supported CPU, download the release-pinned script
 to a user-owned directory:
 
 ```sh
-curl -fL --proto '=https' https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/install.sh -o install.sh
+curl -fL --proto '=https' https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.5/install.sh -o install.sh
 ```
 
 Read the script and compare its digest (`sha256sum install.sh` on Linux or
@@ -143,7 +156,7 @@ existing files or links rather than overwriting them; use a fresh absolute
 directory in that case:
 
 ```sh
-sh install.sh --bin-dir "$HOME/.local/bin/medrop-preview4"
+sh install.sh --bin-dir "$HOME/.local/bin/medrop-preview5"
 ```
 
 No sudo, PATH edits, state/trust changes, daemon launch or startup registration.
