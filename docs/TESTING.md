@@ -91,7 +91,7 @@ begin as **NOT RUN** for physical acceptance.
 
 | Test | Action | Expected |
 |---|---|---|
-| 01 Install/launch | Compare APK hash; install once on fresh profile; open Device Share. | App launches; no peers, no payload queued and blank trust controls disabled. |
+| 01 Install/launch | Compare APK hash; install once on fresh profile; open MeDrop (Device Share in preview 2). | App launches; no peers, no payload queued and blank trust controls disabled. |
 | 02 Layout | System light/dark, portrait, landscape and enlarged text. Navigate Devices, Compose, Transfers, Received; open keyboard. | Readable names, status and destination; controls reachable; no silent selection change or draft loss. |
 | 03 Manual pair | Confirm both full fingerprints on independent displays; first cancel the draft, then pair both ways. | Cancel grants no trust; selected permissions and exact peer are preserved. |
 | 04 Untrusted routing | Discovery without trusting; try a normal send to an unpaired alias. | No trust or content delivery induced by discovery. |

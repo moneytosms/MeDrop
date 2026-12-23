@@ -44,9 +44,10 @@ existing installation merely to get around a signature error.
 Open the checked APK on Android and review the system install prompt. If the
 browser or file manager requires permission to install unknown apps, grant
 that source temporary permission only if you intend to install this verified
-APK; revoke the permission after installing. Launch **Device Share** from
-the app drawer. The stable package identifier is
-`dev.deviceshare.android` (the display name and repo working name differ).
+APK; revoke the permission after installing. Launch **MeDrop** from the app
+drawer. The already published preview 2 APK uses its historical **Device
+Share** launcher label instead. Both use the unchanged Android package
+identifier `dev.deviceshare.android`.
 
 There is also a build-from-source route in [Android developer instructions](../mobile/README.md).
 Android Studio or adb is **not** required for ordinary APK installation.
@@ -223,9 +224,9 @@ for the complete consent flow.
   removing a terminal queue record. Refer to the recipient's inbox.
 
 The Android share sheet is supported for selected documents and text. Choose
-Device Share from another app; this prefills a draft with no recipient
-selected. Select a new trusted recipient, inspect the draft and explicitly
-queue it. **Clear draft** and picker cancellation must not queue anything.
+MeDrop (Device Share in the published preview 2 APK) from another app; this
+prefills a draft with no recipient selected. Select a new trusted recipient,
+inspect the draft and explicitly queue it. **Clear draft** and picker cancellation must not queue anything.
 
 For offline recipients, queued file documents are staged in private app
 storage rather than relying indefinitely on the picker grant. Both engines

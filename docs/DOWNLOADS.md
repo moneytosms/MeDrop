@@ -57,9 +57,11 @@ not bypass OS signature or certificate warnings.
 ## Android installation
 
 Follow the [Android setup and upgrade notes](USAGE.md#android-80-and-newer).
-The APK is debug/test-signed. A changed signing identity may prevent in-place
-upgrade. Uninstalling deletes app-private state; export anything important
-and explicitly re-pair if you choose to reinstall.
+The preview 2 APK appears as **Device Share** in the Android launcher.
+MeDrop is the app name going forward, retaining the original package
+identifier. The APK is debug/test-signed. A changed signing identity
+may prevent in-place upgrade. Uninstalling deletes app-private state; export
+anything important and explicitly re-pair if you choose to reinstall.
 
 ## Desktop app
 
@@ -67,9 +69,11 @@ Extract the verified ZIP to a fresh user-owned directory. The package is
 portable rather than an OS installer. Its `bin` directory contains the
 matching terminal tools. The GUI must connect to the running daemon.
 
-- **macOS:** open the extracted `Device Share.app` after starting the bundled
-  daemon. Maintainer production signing/notarization has not been completed;
-  do not treat toolchain ad-hoc signing as a trusted release signature.
+- **macOS:** open the extracted `Device Share.app` from preview 2 after
+  starting the bundled daemon. The branding update uses `MeDrop.app`; the published
+  preview 2 package has not been renamed. Maintainer production
+  signing/notarization has not been completed; do not treat toolchain ad-hoc
+  signing as a trusted release signature.
 - **Linux:** execute `device-share-desktop` from the extracted package after
   starting the daemon. Install the distro's GTK 3 and WebKitGTK 4.1 runtime
   using normal OS package management if required (names vary, e.g. Ubuntu
