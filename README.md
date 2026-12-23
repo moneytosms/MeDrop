@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="site/assets/mark.svg" width="72" height="72" alt="">
+
 # MeDrop
 
 **Anything, anywhere, between your devices.**
@@ -16,8 +18,8 @@ devices you already own. No mandatory account, cloud relay or network provider.
 
 ![Device-first desktop workspace with synthetic device and transfer fixtures](site/assets/desktop-preview.webp)
 
-<sub>Desktop frontend preview rendered from the actual app with sample device
-data. Not a capture of an installed native desktop session.</sub>
+<sub>Desktop frontend rendered from the MeDrop-branded source with sample device data.
+Not a capture of the published preview 2 package or an installed native desktop session.</sub>
 
 ## Download the testing preview
 
@@ -25,6 +27,9 @@ data. Not a capture of an installed native desktop session.</sub>
 Use [release assets](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.2) and verify [SHA-256](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.2/SHA256SUMS).
 Android is test/debug-signed; desktop packages are not production-signed or
 notarized. Physical device and native installation acceptance remain pending.
+The published preview 2 launcher still uses the old **Device Share** label.
+MeDrop is the app name going forward; package identifiers and terminal
+commands remain unchanged.
 
 | Platform | App and tools | Terminal only |
 | --- | --- | --- |
