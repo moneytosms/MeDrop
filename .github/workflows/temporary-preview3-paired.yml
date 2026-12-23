@@ -1,4 +1,4 @@
-name: Disposable exact candidate Android paired qualification
+name: Disposable exact candidate Android receive outcome diagnostic
 on:
   push:
     branches: [friday/temporary-preview3-paired]
@@ -6,20 +6,16 @@ on:
       - '.github/workflows/temporary-preview3-paired.yml'
 permissions:
   contents: read
+  actions: read
 jobs:
-  paired-candidate:
+  receive-diagnostic:
     if: github.repository == 'moneytosms/MeDrop' && github.ref == 'refs/heads/friday/temporary-preview3-paired'
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    timeout-minutes: 40
     env:
-      GO_MOBILE_REV: v0.0.0-20261210021432-8278c22f72ca
-      NDK_REV: 27.2.12479018
-      GRADLE_REV: 8.11.1
-      GRADLE_SHA256: f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6
       GOTELEMETRY: "off"
-      ORG_GRADLE_PROJECT_deviceShareVersionCode: '4'
-      ORG_GRADLE_PROJECT_deviceShareVersionName: 'v0.1.0-preview.4'
       CANDIDATE_SOURCE: 62d9a0136b4af61f7af058911c44214e1ae49a95
+      EXPECTED_SHA: bcdcc72fbe288f1194298476079096d7614f709e7ef7f20618950db53e37d1cc
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,102 +25,21 @@ jobs:
         with:
           go-version: '1.26.12'
           cache: false
-      - name: Exact candidate source and Go suite
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51329898587
+          github-token: ${{ github.token }}
+          name: unqualified-android-paired-candidate-62d9a0136b4af61f7af058911c44214e1ae49a95
+          path: ${{ runner.temp }}/paired-candidate
+      - name: Verify exact retained APK and source
+        shell: bash
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$CANDIDATE_SOURCE"
-          go vet ./...
-          go test ./...
-      - name: Select build toolchains
-        shell: bash
-        run: |
-          set -euo pipefail
-          : "${JAVA_HOME_17_X64:?Runner must provide JDK 17}"
-          : "${ANDROID_HOME:?Runner must provide an Android SDK}"
-          test -x "$JAVA_HOME_17_X64/bin/javac"
-          export JAVA_HOME="$JAVA_HOME_17_X64"
-          export PATH="$JAVA_HOME/bin:$PATH"
-          printf 'JAVA_HOME=%s\n' "$JAVA_HOME" >> "$GITHUB_ENV"
-          printf '%s\n' "$JAVA_HOME/bin" >> "$GITHUB_PATH"
-          sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          if [[ ! -x "$sdk" ]]; then
-            sdk=$(command -v sdkmanager) || {
-              echo "Android SDK command-line tools are unavailable" >&2
-              exit 1
-            }
-          fi
-          "$sdk" --sdk_root="$ANDROID_HOME" --install 'platforms;android-35' \
-            'build-tools;35.0.0' "ndk;$NDK_REV" </dev/null
-          printf 'ANDROID_NDK_HOME=%s\n' "$ANDROID_HOME/ndk/$NDK_REV" >> "$GITHUB_ENV"
-          printf 'ANDROID_NDK_ROOT=%s\n' "$ANDROID_HOME/ndk/$NDK_REV" >> "$GITHUB_ENV"
-          archive="$RUNNER_TEMP/gradle-$GRADLE_REV-bin.zip"
-          curl --fail --silent --show-error --location --retry 2 \
-            --output "$archive" "https://downloads.gradle.org/distributions/gradle-$GRADLE_REV-bin.zip"
-          printf '%s  %s\n' "$GRADLE_SHA256" "$archive" | sha256sum --check
-          unzip -q "$archive" -d "$RUNNER_TEMP"
-          printf '%s\n' "$RUNNER_TEMP/gradle-$GRADLE_REV/bin" >> "$GITHUB_PATH"
-          mkdir -p "$RUNNER_TEMP/go-mobile-bin"
-          GOBIN="$RUNNER_TEMP/go-mobile-bin" go install "golang.org/x/mobile/cmd/gomobile@$GO_MOBILE_REV"
-          GOBIN="$RUNNER_TEMP/go-mobile-bin" go install "golang.org/x/mobile/cmd/gobind@$GO_MOBILE_REV"
-          printf '%s\n' "$RUNNER_TEMP/go-mobile-bin" >> "$GITHUB_PATH"
-      - name: Check Go Mobile bindings
-        run: go test ./mobile/bindings
-      - name: Verify native SQLite metadata driver compatibility
-        shell: bash
-        env:
-          CGO_ENABLED: '1'
-        run: go test -tags metadata_native_sqlite ./internal/core ./mobile/bindings
-      - name: Verify Android clipboard PNG byte guards
-        shell: bash
-        run: |
-          set -euo pipefail
-          out="$(mktemp -d "${RUNNER_TEMP:?}/android-clipboard-host.XXXXXX")"
-          trap 'rm -rf -- "$out"' EXIT
-          javac --release 17 -d "$out" \
-            mobile/android/app/src/main/java/dev/deviceshare/android/ClipboardImageIntegrity.java \
-            mobile/android/ClipboardImageIntegrityHostTest.java
-          java -cp "$out" dev.deviceshare.android.ClipboardImageIntegrityHostTest
-      # Restore only dependency downloads, never generated APKs, AARs, user
-      # settings, credentials, or build outputs. Main seeds exact-input caches.
-      - name: Restore Gradle dependency downloads
-        id: android-dependencies
-        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
-        with:
-          path: ~/.gradle/caches/modules-2
-          key: android-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.GRADLE_REV }}-${{ hashFiles('mobile/android/**/*.gradle.kts', 'mobile/android/gradle.properties', 'mobile/android/gradle/**/*.toml') }}
-
-      - name: Build and verify a local debug APK
-        shell: bash
-        run: |
-          set -euo pipefail
-          ./mobile/build-android.sh
-          ./mobile/android/verify-apk.sh mobile/android/app/build/outputs/apk/debug/app-debug.apk
-
-      - name: Verify Android QR host decoder with legacy and private cards
-        shell: bash
-        run: |
-          set -euo pipefail
-          jar=$(find "$HOME/.gradle/caches/modules-2/files-2.1/com.google.zxing/core/3.5.4" \
-            -name core-3.5.4.jar -type f -print -quit)
-          test -n "$jar"
-          ./mobile/android/check-qr-host.sh "$jar"
-
-      - name: Stage exact unqualified APK and source
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir "$RUNNER_TEMP/paired-candidate"
-          cp mobile/android/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/paired-candidate/candidate.apk"
-          printf '%s\n' "$CANDIDATE_SOURCE" > "$RUNNER_TEMP/paired-candidate/SOURCE"
-          (cd "$RUNNER_TEMP/paired-candidate" && sha256sum candidate.apk > SHA256SUMS)
-          cat "$RUNNER_TEMP/paired-candidate/SHA256SUMS"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: unqualified-android-paired-candidate-${{ env.CANDIDATE_SOURCE }}
-          path: ${{ runner.temp }}/paired-candidate/
-          retention-days: 2
-          if-no-files-found: error
-      - name: Install exact improved native harness and paired diagnostics after build
+          cd "$RUNNER_TEMP/paired-candidate"
+          test "$(cat SOURCE)" = "$CANDIDATE_SOURCE"
+          printf '%s  candidate.apk\n' "$EXPECTED_SHA" | sha256sum --check --strict
+      - name: Install exact improved harness and synthetic-only diagnostic host error reporting
         shell: bash
         run: |
           set -euo pipefail
@@ -793,16 +708,67 @@ jobs:
                           args.proof["explicit_mutual_pin"]=True
                           args.proof["text_android_to_host_sha256"]=hashlib.sha256(TO_HOST).hexdigest()
                           print("PASS Android-to-host native text SHA256 "+args.proof["text_android_to_host_sha256"],flush=True)
-                          cli("text","Android",TO_GUEST.decode())
-                          def guest_file(name,payload):
-                              native.verify_process_alive(adb,pid,diagnostic=True)
-                              raw=adb("exec-out","run-as",PACKAGE,"find","files/engine/inbox","-maxdepth","3","-type","f")
-                              path=validated_receipt_path(raw,name,host_pin)
-                              if path is None: return None
-                              value=adb("exec-out","run-as",PACKAGE,"head","-c",str(len(payload)+1),path)
-                              return value if value==payload else None
-                          host.require_equal(TO_GUEST,host.eventually(lambda:guest_file("text.txt",TO_GUEST),
-                                            "host text not received exactly in Android inbox",timeout=60))
+                          def wait_guest_receipt(job,name,payload):
+                              job_id=job.get("id","")
+                              require(re.fullmatch(r"[0-9a-f]{64}",job_id) is not None,"invalid synthetic host job ID")
+                              require(job.get("target_fingerprint")==guest_pin and job.get("peer")=="Android",
+                                      "host job did not use exact pinned guest")
+                              require(name in ("text.txt",INCOMING_FILE),"unexpected synthetic receive name")
+                              expected=f"files/engine/inbox/{host_pin}/{job_id}-0/{name}"
+                              prior=None
+                              def observe():
+                                  nonlocal prior
+                                  native.verify_process_alive(adb,pid,diagnostic=True)
+                                  jobs=[j for j in cli("queue") if j.get("id")==job_id]
+                                  require(len(jobs)==1,"synthetic host queue job missing")
+                                  current=jobs[0]
+                                  status=current.get("status","")
+                                  require(status in {"queued","sending","failed","complete","cancelled","paused"},
+                                          "unexpected host job status")
+                                  raw_error=current.get("error","")
+                                  match=re.fullmatch(r"receiver (?:PUT )?status \d{3}(?: \([a-z ]{1,64}\))?",raw_error)
+                                  error=match.group() if match else ("waiting for recipient approval" if raw_error=="waiting for recipient approval"
+                                            else "other transport error (redacted)" if raw_error else "none")
+                                  try:
+                                      actual=adb("exec-out","run-as",PACKAGE,"head","-c",str(len(payload)+1),expected)
+                                      direct=hashlib.sha256(actual).hexdigest()
+                                      direct_match=actual==payload
+                                  except RuntimeError:
+                                      direct="missing"; direct_match=False
+                                  inbox_raw=adb("exec-out","run-as",PACKAGE,"find","files/engine/inbox","-type","f")
+                                  partial_raw=adb("exec-out","run-as",PACKAGE,"find","files/engine/.partial","-type","f")
+                                  paths=inbox_raw.decode().splitlines()
+                                  partial=partial_raw.decode().splitlines()
+                                  record=(status,error,current.get("attempts"),len(paths),len(partial),
+                                          expected in paths,direct)
+                                  if record!=prior:
+                                      print(f"Synthetic receiver diagnostic: status={status}; error={error}; attempts={current.get('attempts')}; "
+                                            f"inbox_files={len(paths)}; stage_files={len(partial)}; exact_inbox_path_listed={expected in paths}; "
+                                            f"direct_exact_receipt_sha256={direct}",flush=True)
+                                      prior=record
+                                  if direct_match:
+                                      require(validated_receipt_path(inbox_raw,name,host_pin)==expected,"receipt listing did not match exact pinned host job")
+                                      if status=="complete": return actual
+                                  return None
+                              try:
+                                  return host.eventually(observe,f"host {name} not received exactly in Android inbox",timeout=60)
+                              except RuntimeError:
+                                  # Bounded synthetic-only SELinux diagnostic; never
+                                  # reveal raw log lines, file names, or user contents.
+                                  try:
+                                      logs=adb("logcat","-v","threadtime","-b","all","-d","-t","2500")
+                                      require(len(logs)<=native.MAX_CRASH_BYTES,"diagnostic log exceeded bound")
+                                      denials=[line for line in logs.splitlines() if re.search(rb"avc: denied \{\s*link\s*\}",line)
+                                               and b"untrusted_app" in line]
+                                      print(f"Synthetic SELinux link denials in bounded fresh AVD log: {len(denials)}",flush=True)
+                                  except (RuntimeError,subprocess.SubprocessError):
+                                      print("Synthetic SELinux denial log unavailable",flush=True)
+                                  raise
+          
+                          require(adb("exec-out","run-as",PACKAGE,"id").startswith(b"uid="),
+                                  "synthetic Android run-as unavailable")
+                          text_job=cli("text","Android",TO_GUEST.decode())
+                          host.require_equal(TO_GUEST,wait_guest_receipt(text_job,"text.txt",TO_GUEST))
                           ui.tap("Devices")
                           ui.tap("Refresh","up")
                           ui.tap("Received")
@@ -829,9 +795,8 @@ jobs:
                           # native engine, verify actual received bytes and receipt.
                           incoming=Path(temp)/INCOMING_FILE
                           incoming.write_bytes(INCOMING_BYTES)
-                          cli("send","Android",str(incoming))
-                          host.require_equal(INCOMING_BYTES,host.eventually(lambda:guest_file(INCOMING_FILE,INCOMING_BYTES),
-                                            "host binary not received exactly in Android inbox",timeout=60))
+                          file_job=cli("send","Android",str(incoming))
+                          host.require_equal(INCOMING_BYTES,wait_guest_receipt(file_job,INCOMING_FILE,INCOMING_BYTES))
                           ui.tap("Devices")
                           ui.tap("Refresh","up")
                           ui.tap("Received")
@@ -1117,19 +1082,35 @@ jobs:
           if __name__=="__main__":
               unittest.main()
           TEST
+          python3 - <<'HOST_PATCH'
+          from pathlib import Path
+          p=Path("internal/core/core.go")
+          s=p.read_text()
+          old='return sendResult{}, fmt.Errorf("receiver status %d", res.StatusCode)'
+          new='''body, _ := io.ReadAll(io.LimitReader(res.Body, 256))
+          		message := strings.TrimSpace(string(body))
+          		switch message {
+          		case "staging unavailable", "staging metadata update failed", "recipient storage unavailable", "publish failed", "bad staged file", "staged file changed", "transfer failed verification", "incomplete transfer", "unavailable or existing destination", "peer permission denied", "revoked", "incoming authorization invalidated", "transfer cancelled", "conflicting transfer", "inbox full", "receiving directory unavailable", "resume metadata storage failed":
+          			return sendResult{}, fmt.Errorf("receiver PUT status %d (%s)", res.StatusCode, message)
+          		default:
+          			return sendResult{}, fmt.Errorf("receiver PUT status %d", res.StatusCode)
+          		}'''
+          assert s.count(old)==1, "diagnostic host error formatting source changed"
+          p.write_text(s.replace(old,new))
+          HOST_PATCH
+          gofmt -w internal/core/core.go
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -v -s mobile/android -p test_smoke_native_paired.py
-      - name: Mandatory actual paired native text and binary candidate proof
+      - name: Diagnose exact hosted Android inbound transfer
         timeout-minutes: 35
         shell: bash
         run: |
           set -euo pipefail
           apk="$RUNNER_TEMP/paired-candidate/candidate.apk"
-          sha=$(sha256sum "$apk" | cut -d' ' -f1)
-          bash mobile/android/ci-native-paired.sh "$apk" "$sha" "$RUNNER_TEMP/paired-candidate/evidence.json"
-          cat "$RUNNER_TEMP/paired-candidate/evidence.json"
+          bash mobile/android/ci-native-paired.sh "$apk" "$EXPECTED_SHA" "$RUNNER_TEMP/paired-candidate/retry-evidence.json"
+          cat "$RUNNER_TEMP/paired-candidate/retry-evidence.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: paired-evidence-${{ env.CANDIDATE_SOURCE }}
-          path: ${{ runner.temp }}/paired-candidate/evidence.json
+          name: diagnostic-retry-evidence-${{ env.CANDIDATE_SOURCE }}
+          path: ${{ runner.temp }}/paired-candidate/retry-evidence.json
           retention-days: 7
           if-no-files-found: error
