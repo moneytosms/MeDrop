@@ -53,8 +53,11 @@ engine-start fixes but reproduced a native receive crash. Preview 4's
 [combined API 35 paired emulator gate](https://github.com/moneytosms/MeDrop/actions/runs/51337375245/job/158599625018) verified
 cold launch and restart, mutual verified pairing, text in both directions,
 incoming binary integrity, and explicit copy/paste without automatic
-submission. Physical phone acceptance, outbound native file selection and
-SAF export remain unverified.
+submission. The same candidate passed [SAF export](https://github.com/moneytosms/MeDrop/actions/runs/51340078061/job/158608807889)
+and [outbound native file selection](https://github.com/moneytosms/MeDrop/actions/runs/51340078061/job/158608808355) in independent API 35
+emulators: exact binary bytes and cancellation/no auto-submission. Physical
+phone acceptance is still unverified; these optional candidate checks are
+not final released APK proof.
 
 **Android minimums:** Android 8+ can install and send; Android 11+ (API 30)
 is required for native receiving. Receiving is unavailable on Android 8–10.

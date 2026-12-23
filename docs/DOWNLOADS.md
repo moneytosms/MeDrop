@@ -67,8 +67,12 @@ The [combined Preview 4 API 35 paired emulator gate](https://github.com/moneytos
 passed launch/restart, mutual pairing, both directions of text transfer, and
 incoming binary integrity, including explicit copy/paste without automatic
 submission. This is emulator evidence, not physical phone acceptance.
-The outbound file picker and SAF export remain unverified. Use disposable
-test data only; do not clear existing app data to work around issues.
+The same combined candidate passed [SAF export](https://github.com/moneytosms/MeDrop/actions/runs/51340078061/job/158608807889)
+and [outbound file picker](https://github.com/moneytosms/MeDrop/actions/runs/51340078061/job/158608808355) in independent API 35 emulators,
+verifying exact bytes and cancellation/no automatic submission. These are
+optional candidate tests, not proof of the same flows on the final APK or a
+physical phone. Use disposable test data only; do not clear existing app data
+to work around issues.
 
 The APK is debug/test-signed. A different signing identity prevents an
 in-place update; compare the exact test certificate before upgrading.

@@ -30,8 +30,10 @@ notarized. Physical device and native installation acceptance remain pending.
 Preview 4 includes the Android launch, engine-start and inbound publication
 fixes. The [combined API 35 emulator gate](https://github.com/moneytosms/MeDrop/actions/runs/51337375245/job/158599625018) verified mutual pairing,
 both directions of text transfer, incoming binary bytes and explicit clipboard
-copy/paste without auto-submission. Physical phone acceptance and the outbound
-file-picker/SAF flow remain unverified.
+copy/paste without auto-submission. The same candidate also passed [SAF export](https://github.com/moneytosms/MeDrop/actions/runs/51340078061/job/158608807889)
+and [outbound file picker](https://github.com/moneytosms/MeDrop/actions/runs/51340078061/job/158608808355) in fresh API 35 emulators, with byte-exact
+binary transfers. Physical phone acceptance remains unverified; these
+optional checks do not establish acceptance of the final published APK.
 
 **Android support:** Android 8+ can install and send; native receiving
 requires Android 11+ (API 30). Explicit overwrite is not supported on Android.

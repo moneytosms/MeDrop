@@ -51,8 +51,12 @@ passed cold launch, engine restart and stable process, mutual pin-verified
 pairing with one-sided trust rejection, loopback and both directions of text,
 exact incoming 4099-byte binary, and explicit clipboard copy/paste with no
 automatic submit. This is emulator evidence, not physical device acceptance
-or confirmation of every file workflow. Outbound picker and SAF export
-remain separate unverified paths. Android 8+ can install/send; native
+or confirmation of every file workflow. Separate fresh API 35 emulator tests
+on the same candidate passed [SAF export](https://github.com/moneytosms/MeDrop/actions/runs/51340078061/job/158608807889)
+(exact received/exported 4099-byte binary digest) and [outbound file picker](https://github.com/moneytosms/MeDrop/actions/runs/51340078061/job/158608808355)
+(exact sent 2050-byte binary digest), including cancellation/no auto-submit
+safeguards. These optional candidate tests are not proof on the final released
+APK. Android 8+ can install/send; native
 receiving requires Android 11+ (API 30), and Android explicit overwrite is
 unsupported. Use disposable test data and preserve existing app-private state.
 
