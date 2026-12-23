@@ -269,3 +269,133 @@ Daemon SHA-256: `74f86af20650aa13c1ba4efd7f99366a1e5884fede5eedbe0a010684a061027
 These are small synthetic loopback observations with polling and the artificial
 gate, not physical throughput, p95, competitive results or the 10,000-file case.
 The later test-harness and documentation additions do not change product code.
+
+## Device-first UI checkpoint (Dec 23, exact `d9d424d`)
+
+The measured application source was main commit
+[`d9d424d40e45cccb8c9bcbc563d59dbe85694171`](https://github.com/moneytosms/MeDrop/commit/d9d424d40e45cccb8c9bcbc563d59dbe85694171)
+(tree `41dd287df1d93c9c14b15e191e81a831bdab186a`), with no code changes.
+Go 1.26.12, Python 3.12.16, Linux x86-64 kernel 6.18.64/glibc 2.41,
+AMD EPYC 7763 virtual CPU model, nine visible logical CPUs, 4.9 GiB tmpfs
+for both synthetic source and destination. This was a shared cloud host, not
+a dedicated or measured network/disk testbed. Other development activity was
+present; results are not target-device results. Build in a separate temporary
+directory without changing an existing daemon or trust store:
+
+```sh
+git checkout --detach d9d424d40e45cccb8c9bcbc563d59dbe85694171
+bin_dir=$(mktemp -d)
+go build -buildvcs=false -trimpath -o "$bin_dir/shared" ./cmd/shared
+go build -buildvcs=false -trimpath -o "$bin_dir/share" ./cmd/share
+python3 benchmarks/loopback.py --daemon "$bin_dir/shared" --cli "$bin_dir/share" \
+  --mib 1 16 100 --repeat 3 --small-files 32
+for count in 100 500 1000; do
+  python3 benchmarks/small_corpus.py --daemon "$bin_dir/shared" \
+    --count "$count" --file-bytes 4096 --timeout 180
+done
+```
+
+The exact executable SHA-256 digests in the observed run were:
+
+- `shared`: `42029d3a26658275699ddf0f332fd8bded9536d7f996166f5af94f444c70f0da`
+- `share`: `f8a7843e74d7da6d07049ea644514e06b73dce9caf9796e64f6afe57ec498be6`
+
+[Raw repeated loopback results](benchmarks/loopback-linux-amd64-main-d9d424d.json)
+include the binary and per-trial fixture manifest hashes. Every expected file
+in all 15 timed samples matched its independently computed SHA-256. The
+interval includes a fresh CLI invocation, queue scheduling, transfer,
+receiver publication and inbox polling, but not the separate hash check.
+
+| Workload | Median enqueue | Median arrival | Observed arrival range |
+| --- | ---: | ---: | ---: |
+| 1 KiB file | 21.6 ms | 480 ms | 435–542 ms |
+| 1 MiB file | 14.8 ms | 453 ms | 408–470 ms |
+| 16 MiB file | 17.3 ms | 372 ms | 218–756 ms |
+| 100 MiB file | 17.0 ms | 1.610 s | 1.146–1.669 s |
+| Folder with 32 × 4 KiB files | 28.0 ms | 452 ms | 318–749 ms |
+
+At 100 MiB this is 62.1 MiB/s (65.1 decimal MB/s, 521 Mb/s) logical
+queue-to-inbox goodput, computed as 100 MiB divided by median observed arrival
+seconds, **not** sustained network throughput. The observed range corresponds
+to 59.9–87.3 MiB/s. The variable queue delay helps explain why the 16 MiB
+median happened to be shorter than 1 MiB. Three samples do not justify a p95.
+Authenticated, private loopback transfer; no real LAN/VPN, Android or competitor
+measurements. Peak process RSS for this run was 21,544 KiB sender (21.0 MiB)
+and 22,024 KiB receiver (21.5 MiB); not whole-system, idle or physical-device
+memory. CPU and retransmissions were not measured in this run.
+
+Single, independent, deterministic directory runs measured the existing
+sender-completion harness (500 ms polling; fixture generation, enumeration and
+independent digest verification excluded). Each run used fresh daemons/state.
+
+| Workload | Observed completion | Files/s | Logical MiB/s | Raw record |
+| --- | ---: | ---: | ---: | --- |
+| 100 × 4 KiB | 1.726 s | 57.9 | 0.226 | [100](benchmarks/small-corpus-100-linux-amd64-main-d9d424d.json) |
+| 500 × 4 KiB | 3.197 s | 156.4 | 0.611 | [500](benchmarks/small-corpus-500-linux-amd64-main-d9d424d.json) |
+| 1,000 × 4 KiB | 9.319 s | 107.3 | 0.419 | [1,000](benchmarks/small-corpus-1000-linux-amd64-main-d9d424d.json) |
+
+All 1,600 files in these independent corpus runs passed exact receipt-count,
+identity and SHA-256 verification. The raw JSON records each fixture manifest
+hash. The differences between these single measurements are not a measured
+scaling curve. The full 10,000-file case remains untested here.
+
+### Prioritized performance work (proposals, not shipped changes)
+
+1. **Dispatch responsiveness.** Both outgoing lanes currently wait on a fixed
+   500 ms tick (`internal/core/core.go`, `workLane`). Replace ready-job polling
+   delay with coalesced event-driven wakeups on enqueue/retry/resume and next
+   due-time scheduling. Preserve deadlines, bounded concurrency, explicit
+   priority, per-pinned-identity exclusion and durable state. Measure local
+   queue acknowledgement and time-to-first-byte separately from verified
+   arrival; target under 50 ms warm CLI and under 200 ms small trusted LAN
+   message delivery under suitable conditions. Use at least 30 samples and
+   report median, p95 and failures; a local enqueue is never a delivery.
+2. **Many small files.** The send loop performs sequential HEAD/PUT per item.
+   The receiver scans existing inbox entries and commits metadata per receipt;
+   `buildStoreCache` rebuilds and marshals the entire in-memory inbox/queue
+   before diffing each save (`internal/core/store.go`). This implies increasing
+   cumulative metadata work as the inbox grows. Profile then introduce indexed
+   duplicate/identity lookup, incremental receipt insert/update and paginated
+   local inbox polling. Study bounded manifest batches and per-file pipelines
+   with stable item identities, exact ACKs and controlled resources. Aim for at
+   least 2× the same-testbed 1,000/10,000-file completion rate, not an extrapolation
+   of this run. Retain FULL durability, per-item staged verification, crash
+   recovery, explicit approvals, no unintended overwrite or duplicates, and
+   safe cancellation; batch a commit only if no acknowledgement precedes it.
+3. **Bulk transfer.** Today `sendFile` pre-reads the entire source hash for a
+   fixed resumable manifest, then re-reads for transmission; the receiver
+   syncs staged data, re-reads the stage for verification, and applies metadata
+   before publication. External destinations can require another verified
+   copy. These are intentional safety boundaries. Profile time spent hashing,
+   transferring, fsyncing and publishing before changing any of them. Explore
+   adaptive buffers, per-block strong hash/verified resume plus final whole-file
+   verification in a versioned transport, and carefully reviewed destination
+   staging. Any skipped re-read requires an equivalent on-disk integrity
+   guarantee and corruption/path-substitution tests; keep old peers compatible.
+   Optional compression is only useful for compressible content, not already
+   compressed media. Measure paired authenticated/durable 1 GiB transfers,
+   baseline link capacity, CPU and peak RSS; target the SPEC's approximately
+   90% of a measured appropriate LAN baseline and memory independent of file
+   size, rather than a fixed MB/s marketing claim.
+4. **Connection and UX.** Reuse approved pinned connections with bounded idle
+   expiry and safe invalidation on trust/network changes; use cached route
+   evidence and verified fallback rather than expensive routine probes. Show
+   compact Preparing / Sending / Verifying / Queued states, resumed bytes,
+   current transfer rate and ETA only when known, and verified receipt only
+   after durable completion. Where supported, expose direct/relayed route
+   evidence in optional diagnostics, not extra default settings walls. Keep
+   LAN discovery separate from trust and use the same core across all surfaces.
+
+A matched competitor comparison needs the same devices, route, incompressible
+and compressible files, encryption and verification settings, receiver storage
+and durability policy, and separated setup/acceptance, transfer and verified
+completion times. Run each randomized case repeatedly under comparable load,
+record CPU/RSS, baseline link goodput and network mode, and include failures.
+Do not equate a bare copy or transport-only timing with MeDrop's verified
+publication. The cloud test did not install or start an OpenSSH server or
+other external tools. For follow-up comparisons, official references include
+[LocalSend releases](https://github.com/localsend/localsend/releases) (transfer
+performance improvements), [Croc](https://github.com/schollz/croc) (direct /
+relay modes), [rsync](https://rsync.samba.org/ftp/rsync/rsync.html) (delta transfer)
+and [Tailscale connection types](https://tailscale.com/docs/reference/connection-types)
+(direct versus relayed routes). No direct throughput ranking is established.

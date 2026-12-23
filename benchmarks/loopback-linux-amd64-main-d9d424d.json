@@ -1,0 +1,198 @@
+{
+  "environment": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "python": "3.12.16",
+  "transport": "isolated loopback, TLS",
+  "samples": [
+    {
+      "case": "1 MiB",
+      "trial": 1,
+      "files": 1,
+      "bytes": 1048576,
+      "cli_enqueue_ms": 14.787661,
+      "observed_arrival_ms": 453.413987,
+      "verified": true,
+      "fixture_manifest_sha256": "05092ffa311238c48818033d92660f6fe13e8c3b502d2b6c1f4a789f63c183f1"
+    },
+    {
+      "case": "1 MiB",
+      "trial": 2,
+      "files": 1,
+      "bytes": 1048576,
+      "cli_enqueue_ms": 18.418614,
+      "observed_arrival_ms": 408.134932,
+      "verified": true,
+      "fixture_manifest_sha256": "f2283d057f8502b1350efbbb4b42071a4339cc4fcb075f42ba0b5df6a26fea78"
+    },
+    {
+      "case": "1 MiB",
+      "trial": 3,
+      "files": 1,
+      "bytes": 1048576,
+      "cli_enqueue_ms": 10.660844,
+      "observed_arrival_ms": 470.410969,
+      "verified": true,
+      "fixture_manifest_sha256": "b67472b90917c5f2bb16437d32f81bb8095b081ba5ca3f6959fe01330497980b"
+    },
+    {
+      "case": "16 MiB",
+      "trial": 1,
+      "files": 1,
+      "bytes": 16777216,
+      "cli_enqueue_ms": 226.229926,
+      "observed_arrival_ms": 755.959452,
+      "verified": true,
+      "fixture_manifest_sha256": "41114f91ccedf90e2585f3ae07993a423e5389af6994a0cfcbe5d6a36b8dda3a"
+    },
+    {
+      "case": "16 MiB",
+      "trial": 2,
+      "files": 1,
+      "bytes": 16777216,
+      "cli_enqueue_ms": 11.739549,
+      "observed_arrival_ms": 217.505152,
+      "verified": true,
+      "fixture_manifest_sha256": "6f06b7b58ac5b91fcf1e94b32ff44d2a0cae43eca24754fc1c891e9a56ebd1e3"
+    },
+    {
+      "case": "16 MiB",
+      "trial": 3,
+      "files": 1,
+      "bytes": 16777216,
+      "cli_enqueue_ms": 17.339006,
+      "observed_arrival_ms": 372.146744,
+      "verified": true,
+      "fixture_manifest_sha256": "4b7593b6ab6000ad15744fe98a45d3f5b56a7637e580b27d43261642783e4534"
+    },
+    {
+      "case": "100 MiB",
+      "trial": 1,
+      "files": 1,
+      "bytes": 104857600,
+      "cli_enqueue_ms": 16.977067,
+      "observed_arrival_ms": 1145.719172,
+      "verified": true,
+      "fixture_manifest_sha256": "02f7e682e6495f75fc03be134cb25026c815a57af36624534256143eabbe5d94"
+    },
+    {
+      "case": "100 MiB",
+      "trial": 2,
+      "files": 1,
+      "bytes": 104857600,
+      "cli_enqueue_ms": 15.916043,
+      "observed_arrival_ms": 1610.419207,
+      "verified": true,
+      "fixture_manifest_sha256": "f3702f77845d116963314ae3a8372f36cf0d525a29de82bdcdd43d359874b3a3"
+    },
+    {
+      "case": "100 MiB",
+      "trial": 3,
+      "files": 1,
+      "bytes": 104857600,
+      "cli_enqueue_ms": 25.936668,
+      "observed_arrival_ms": 1669.376197,
+      "verified": true,
+      "fixture_manifest_sha256": "b6c1a5fd054d882538fd5522eab6fdbacc74c39d032bdc556764bdcad9b5a29a"
+    },
+    {
+      "case": "1 KiB file",
+      "trial": 1,
+      "files": 1,
+      "bytes": 1024,
+      "cli_enqueue_ms": 14.571578,
+      "observed_arrival_ms": 434.583952,
+      "verified": true,
+      "fixture_manifest_sha256": "5973296b7ee63998d850a6ec2aac695cbe3dd73d8c442665d795c97d1cd9ab7c"
+    },
+    {
+      "case": "1 KiB file",
+      "trial": 2,
+      "files": 1,
+      "bytes": 1024,
+      "cli_enqueue_ms": 21.555923,
+      "observed_arrival_ms": 479.782542,
+      "verified": true,
+      "fixture_manifest_sha256": "42303d35197181da5709e2575e39c9d37b92b900d3e6ec0011740278d0c6e13e"
+    },
+    {
+      "case": "1 KiB file",
+      "trial": 3,
+      "files": 1,
+      "bytes": 1024,
+      "cli_enqueue_ms": 22.121714,
+      "observed_arrival_ms": 542.156422,
+      "verified": true,
+      "fixture_manifest_sha256": "a428416740e4a06ed891a8b07a054b8cca5a2a64cae72031faff068ba011a9cd"
+    },
+    {
+      "case": "folder with 4 KiB files",
+      "trial": 1,
+      "files": 32,
+      "bytes": 131072,
+      "cli_enqueue_ms": 27.964997,
+      "observed_arrival_ms": 748.507512,
+      "verified": true,
+      "fixture_manifest_sha256": "6c9bf409f116b4653bf9ff16b6e463f8ceb7d1c23290d70c3accc93694fee585"
+    },
+    {
+      "case": "folder with 4 KiB files",
+      "trial": 2,
+      "files": 32,
+      "bytes": 131072,
+      "cli_enqueue_ms": 61.650279,
+      "observed_arrival_ms": 452.39689,
+      "verified": true,
+      "fixture_manifest_sha256": "8bada5fb2a1a71bb13fff02dc598e36a64ec5c9c6d061acaed22560e625781e9"
+    },
+    {
+      "case": "folder with 4 KiB files",
+      "trial": 3,
+      "files": 32,
+      "bytes": 131072,
+      "cli_enqueue_ms": 21.001438,
+      "observed_arrival_ms": 318.016192,
+      "verified": true,
+      "fixture_manifest_sha256": "bba247c6dbde9664e785af602ce4d8ff74e25f1db2e704f189d1ec4383acaef6"
+    }
+  ],
+  "summary": {
+    "1 MiB": {
+      "samples": 3,
+      "median_ms": 453.413987,
+      "min_ms": 408.134932,
+      "max_ms": 470.410969
+    },
+    "16 MiB": {
+      "samples": 3,
+      "median_ms": 372.146744,
+      "min_ms": 217.505152,
+      "max_ms": 755.959452
+    },
+    "100 MiB": {
+      "samples": 3,
+      "median_ms": 1610.419207,
+      "min_ms": 1145.719172,
+      "max_ms": 1669.376197
+    },
+    "1 KiB file": {
+      "samples": 3,
+      "median_ms": 479.782542,
+      "min_ms": 434.583952,
+      "max_ms": 542.156422
+    },
+    "folder with 4 KiB files": {
+      "samples": 3,
+      "median_ms": 452.39689,
+      "min_ms": 318.016192,
+      "max_ms": 748.507512
+    }
+  },
+  "executables_sha256": {
+    "cli": "f8a7843e74d7da6d07049ea644514e06b73dce9caf9796e64f6afe57ec498be6",
+    "daemon": "42029d3a26658275699ddf0f332fd8bded9536d7f996166f5af94f444c70f0da"
+  },
+  "daemon_peak_rss_kib": {
+    "sender": 21544,
+    "receiver": 22024
+  },
+  "method": "Arrival includes queue scheduling, CLI polling/launch and local disk. Source fixture generation and independent digest check are not timed."
+}
