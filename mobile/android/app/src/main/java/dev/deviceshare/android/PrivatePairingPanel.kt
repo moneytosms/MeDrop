@@ -36,6 +36,7 @@ private fun readPrivateIdentity(json: JSONObject, deadline: Instant) =
 internal fun PrivatePairingPanel(
     engine: Session,
     initialDraft: String,
+    initialPreview: String? = null,
     isCurrent: () -> Boolean,
     registerCleanup: ((() -> Unit)?) -> Unit,
     onReview: (String, String, String) -> Unit,
@@ -48,13 +49,21 @@ internal fun PrivatePairingPanel(
     var busy by remember { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
     var message by remember {
-        mutableStateOf(if (initialDraft.isNotBlank()) "Private card read locally. Select Inspect to review it." else "")
+        mutableStateOf(if (initialPreview != null) "Card read locally."
+            else if (initialDraft.isNotBlank()) "Private card read locally. Select Inspect to review it." else "")
     }
     var draft by remember { mutableStateOf(initialDraft) }
-    var pasteOpen by remember { mutableStateOf(initialDraft.isNotBlank()) }
+    var pasteOpen by remember { mutableStateOf(initialDraft.isNotBlank() && initialPreview == null) }
     var revealCard by remember { mutableStateOf(false) }
     var localPin by remember(engine) { mutableStateOf("") }
-    var preview by remember { mutableStateOf<PrivateIdentity?>(null) }
+    var preview by remember { mutableStateOf(initialPreview?.let { raw ->
+        runCatching {
+            val value = JSONObject(raw)
+            require(value.optString("kind") == "private_offer" && initialDraft.isNotBlank())
+            readPrivateIdentity(value, Instant.parse(value.getString("expires_at")))
+                .takeIf { Instant.now().isBefore(it.deadline) }
+        }.getOrNull()
+    }) }
     var offer by remember { mutableStateOf<PrivateOffer?>(null) }
     var result by remember { mutableStateOf<PrivateIdentity?>(null) }
 

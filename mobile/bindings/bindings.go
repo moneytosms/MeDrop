@@ -215,6 +215,36 @@ func InspectPairCard(text string) (string, error) {
 	return string(data), err
 }
 
+// InspectAndroidPairingCard routes supported QR versions to a local review.
+// It never returns a pairing code, connects, redeems an offer, or trusts a
+// peer. The v2 local-only offer is identity review only; v3 is the supported
+// remote private pairing protocol.
+func InspectAndroidPairingCard(text string) (string, error) {
+	type preview struct {
+		Kind string `json:"kind"`
+		paircard.Card
+		ExpiresAt string `json:"expires_at,omitempty"`
+	}
+	var out preview
+	if card, err := paircard.Parse(text); err == nil {
+		out = preview{Kind: "identity", Card: card}
+	} else if offer, err := paircard.ParseOffer(text); err == nil {
+		if !time.Now().Before(offer.ExpiresAt) {
+			return "", errors.New("pairing card expired")
+		}
+		out = preview{Kind: "local_offer_identity", Card: offer.Identity, ExpiresAt: offer.ExpiresAt.Format(time.RFC3339)}
+	} else if offer, err := paircard.ParseRemoteOffer(text); err == nil {
+		if !time.Now().Before(offer.ExpiresAt) {
+			return "", errors.New("pairing card expired")
+		}
+		out = preview{Kind: "private_offer", Card: offer.Identity, ExpiresAt: offer.ExpiresAt.Format(time.RFC3339)}
+	} else {
+		return "", errors.New("invalid pairing card")
+	}
+	data, err := json.Marshal(out)
+	return string(data), err
+}
+
 // clipboardCall binds the UI's selected identity; only these typed operations
 // can reach the clipboard routes through this bridge.
 func (s *Session) clipboardCall(operation, peer, pin, text string) (string, error) {

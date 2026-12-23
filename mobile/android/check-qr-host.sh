@@ -34,3 +34,8 @@ go run ./mobile/android/testdata/qrregression "$d"
 for image in "$d"/regression-*.png; do
     java -Djava.awt.headless=true -cp "$d:$jar" dev.deviceshare.android.PairQrImageHostTest "$image" "${image%.png}.txt"
 done
+
+# Check the exact presenter used to label verified Android inbox receipts.
+javac --release 17 -d "$d" mobile/android/DisplayBytesHostTest.java \
+    mobile/android/app/src/main/java/dev/deviceshare/android/DisplayBytes.java
+java -cp "$d" dev.deviceshare.android.DisplayBytesHostTest

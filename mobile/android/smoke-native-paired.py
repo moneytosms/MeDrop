@@ -13,6 +13,7 @@ import sqlite3
 import subprocess
 import tempfile
 import time
+from urllib.parse import parse_qs, urlsplit
 
 def load(name, path):
     spec = importlib.util.spec_from_file_location(name, path)
@@ -250,9 +251,128 @@ class UI:
             button=self.saf_find(("Open","OPEN","Select"),optional=True)
             if button is not None: self.point(button)
 
+def private_card_claim_port(raw, expected_endpoint, expected_pin):
+    """Inspect only the fresh synthetic card in memory. Never emit its secret."""
+    require(len(raw) <= 1024, "synthetic private pairing card too long")
+    try:
+        uri=urlsplit(raw)
+        values=parse_qs(uri.query, strict_parsing=True, keep_blank_values=True)
+        required={"v","name","addr","sha256","code","exp","claim_addr"}
+        require(uri.scheme=="deviceshare" and uri.netloc=="pair" and not uri.path and not uri.fragment and
+                set(values)==required and all(len(v)==1 for v in values.values()), "invalid synthetic private card")
+        require(values["v"]==["3"] and values["addr"]==[expected_endpoint] and values["sha256"]==[expected_pin],
+                "private card does not match the selected listener and identity")
+        host_part, raw_port=values["claim_addr"][0].rsplit(":",1)
+        port=int(raw_port)
+        require(host_part==expected_endpoint.rsplit(":",1)[0] and 1<=port<=65535 and port!=49821,
+                "temporary claim listener is not confined to selected private address")
+        return port
+    except (ValueError, TypeError, KeyError):
+        raise RuntimeError("invalid synthetic private pairing data") from None
+
+
+def verify_private_network_pairing(adb, ui, proposed, pid):
+    """Activate only an address assigned to the disposable guest, prove QR lease closes on Back."""
+    assigned_raw=adb("shell","ip","-4","addr","show").decode()
+    assigned={str(ipaddress.IPv4Address(x)) for x in re.findall(r"\binet (\d+\.\d+\.\d+\.\d+)/",assigned_raw)}
+    endpoint=next((x for x in proposed if x.endswith(":49821") and x.rsplit(":",1)[0] in assigned
+                   and ipaddress.IPv4Address(x.rsplit(":",1)[0]).is_private
+                   and not ipaddress.IPv4Address(x.rsplit(":",1)[0]).is_loopback),None)
+    require(endpoint is not None,"no assigned private IPv4 option in the fresh emulator")
+    ip=endpoint.rsplit(":",1)[0]
+    def probe(address,port=49821):
+        require(address==ip or address=="127.0.0.1","non-fixture probe prohibited")
+        require(type(port) is int and 1<=port<=65535,"invalid fixture port")
+        return adb("shell",f"if toybox nc -z -w 1 {address} {port} >/dev/null 2>&1; then echo open; else echo closed; fi").strip()
+    ui.tap("Receive on Wi-Fi or VPN","down")
+    ui.tap("Start on "+endpoint)
+    ui.find("Sharing is on")
+    ui.tap("Settings")
+    current,_=ui.find("exact assigned private listener and identity","down",predicate=lambda n:
+        re.fullmatch(re.escape(endpoint)+r"\s+[0-9a-fA-F]{64}",n.get("text","")) is not None)
+    pin=current.get("text").split()[-1].lower()
+    require(probe(ip)==b"open" and probe("127.0.0.1")==b"closed","private bind is not confined to its selected address")
+    ui.tap("Devices")
+    ui.find("No trusted devices yet")
+    ui.tap("Pair a device")
+    ui.find("Scan QR")
+    ui.tap("Pair with a private QR")
+    ui.find("Show my one-time QR")
+    require(native.find_control(ui.tree(),"One-time private pairing QR code") is None,
+            "private QR created without explicit user action")
+    ui.tap("Show my one-time QR")
+    ui.find("One-time private pairing QR code","down")
+    ui.tap("Show card text","down")
+    card,_=ui.find("fresh synthetic card text","down",predicate=lambda n:
+        n.get("class")=="android.widget.EditText" and n.get("text","").startswith("deviceshare://pair?"))
+    claim_port=private_card_claim_port(card.get("text",""),endpoint,pin)
+    require(probe(ip,claim_port)==b"open" and probe("127.0.0.1",claim_port)==b"closed",
+            "temporary QR claim socket is not confined to its private address")
+    # Back closes the review/lease; don't reveal the code in screenshots or logs.
+    ui.tap("Back")
+    ui.find("No trusted devices yet")
+    host.eventually(lambda:probe(ip,claim_port)==b"closed","private QR listener survived Back",timeout=20)
+    require(probe(ip)==b"open","closing pairing interrupted the transfer listener")
+    ui.tap("Stop")
+    ui.find("Sharing is off")
+    host.eventually(lambda:probe(ip)==b"closed","private listener survived Stop",timeout=20)
+    verify_stopped_synthetic_metadata(adb,0,0,expected_peers=0)
+    native.verify_process_alive(adb,pid,diagnostic=True)
+    ui.tap("Settings")
+    ui.tap("Use loopback only","down")
+    ui.find("127.0.0.1:49821","up")
+    ui.tap("Devices")
+    ui.find("Sharing is off")
+    print("PASS actual selected private listener, explicit QR claim listener, Back cancellation, zero trust/jobs/inbox, loopback restored",flush=True)
+    return pin
+
+
+def capture_dark_and_scaled_ui(adb, ui, pid):
+    """Only the disposable synthetic runner; restore both system settings before transport tests."""
+    if not os.environ.get("MEDROP_UI_SCREENSHOTS"):
+        return
+    try:
+        original_scale=adb("shell","settings","get","system","font_scale").decode().strip()
+        original_mode=adb("shell","cmd","uimode","night").decode().strip()
+    except RuntimeError:
+        print("Dark/scaled screenshot setup unavailable on this AVD",flush=True)
+        return
+    mode=re.search(r"Night mode:\s*(yes|no|auto|custom)\b", original_mode)
+    if not mode or not re.fullmatch(r"(?:null|\d+(?:\.\d+)?)",original_scale):
+        print("Dark/scaled screenshot setup unsupported by this AVD",flush=True)
+        return
+    try:
+        adb("shell","cmd","uimode","night","yes")
+        adb("shell","settings","put","system","font_scale","1.3")
+        time.sleep(1.5)
+        require("Night mode: yes" in adb("shell","cmd","uimode","night").decode() and
+                adb("shell","settings","get","system","font_scale").decode().strip()=="1.3",
+                "dark/scaled configuration did not apply")
+        ui.find("Sharing is off")
+        ui.find("Pair a device","down")
+        native.capture_ui(adb,"12-dark-scaled-devices")
+        ui.tap("Compose")
+        ui.disabled("Send")  # fixed CTA must remain reachable at larger text
+        native.capture_ui(adb,"13-dark-scaled-send")
+        ui.tap("Devices")
+        ui.tap("Pair a device","down")
+        ui.find("Scan QR","down")
+        native.capture_ui(adb,"14-dark-scaled-pair")
+    finally:
+        if original_scale=="null": adb("shell","settings","delete","system","font_scale")
+        else: adb("shell","settings","put","system","font_scale",original_scale)
+        adb("shell","cmd","uimode","night",mode.group(1))
+        time.sleep(1.5)
+    ui.tap("Devices")
+    ui.find("Sharing is off")
+    native.verify_process_alive(adb,pid,diagnostic=True)
+    print("PASS synthetic dark theme and 1.3x text Send/Pair reachability; restored settings",flush=True)
+
+
 def exercise(adb,args):
     ui=UI(adb)
     pid=native.verify_process_alive(adb)
+    capture_dark_and_scaled_ui(adb,ui,pid)
     print("Paired smoke: initial app and default listener",flush=True)
     ui.find("Sharing is off","up")
     ui.tap("Receive on Wi-Fi or VPN","down")
@@ -272,6 +392,7 @@ def exercise(adb,args):
     ui.tap("Cancel")
     ui.find("Sharing is off")
     print("PASS private network choices, explicit cancellation did not start sharing", flush=True)
+    private_pin=verify_private_network_pairing(adb,ui,proposed,pid)
     ui.tap("Settings")
     ui.find("127.0.0.1:49821","down")
     ui.tap("Devices")
@@ -279,6 +400,7 @@ def exercise(adb,args):
     ui.find("Sharing is on","up")
     ui.tap("Settings")
     guest_pin=ui.status()
+    require(guest_pin==private_pin,"identity changed when restoring loopback")
     # Independent socket probe only against the disposable emulator's own
     # assigned RFC1918 IPv4 endpoints. No scans, public hosts, or real LAN.
     try:
@@ -339,12 +461,13 @@ def exercise(adb,args):
                 ui.enter("Peer host and port",host_endpoint)
                 ui.enter("Verified full fingerprint",host_pin)
                 ui.disabled("Trust verified peer","down")
-                ui.tap("I compared the full fingerprint with the other device through a trusted channel.","up")
+                ui.tap("I verified the full fingerprint through a trusted channel.","up")
                 ui.tap("Trust verified peer","down")
                 ui.find(host.HOST_PEER,"down")
                 native.capture_ui(adb, "08-paired-devices")
                 ui.tap(host.HOST_PEER,"down")
-                ui.find("Trusted · delivery not yet confirmed","down")
+                ui.find("Trusted · delivery not yet confirmed")
+                ui.disabled("Send")  # sticky CTA is visible before any scroll
                 native.capture_ui(adb, "09-focused-send")
                 ui.enter("Text or link",TO_HOST.decode())
                 ui.tap("Send","down")
@@ -430,9 +553,10 @@ def exercise(adb,args):
                 file_job=cli("send","Android",str(incoming))
                 host.require_equal(INCOMING_BYTES,wait_guest_receipt(file_job,INCOMING_FILE,INCOMING_BYTES))
                 ui.tap("Devices")
-                ui.tap("Refresh","up")
+                ui.tap("Refresh devices")
                 ui.tap("Received")
-                ui.find(INCOMING_FILE,"down")
+                ui.find(INCOMING_FILE)
+                ui.find("Received · 4.0 KiB")  # actual 4099-byte receipt, not 4.0 MB
                 native.capture_ui(adb, "10-received-file")
                 args.proof["small_file_to_android_sha256"]=hashlib.sha256(INCOMING_BYTES).hexdigest()
                 print("PASS host-to-Android binary receipt SHA256 "+args.proof["small_file_to_android_sha256"],flush=True)
@@ -516,19 +640,21 @@ def exercise(adb,args):
             finally:
                 adb("forward","--remove",f"tcp:{forwarded}")
 
-def inspect_synthetic_metadata(database, expected_jobs, expected_inbox):
+def inspect_synthetic_metadata(database, expected_jobs, expected_inbox, expected_peers=None):
     """Inspect only counts/status in the disposable synthetic DB snapshot."""
     with closing(sqlite3.connect(database.resolve().as_uri()+"?mode=ro",uri=True)) as db:
         db.execute("PRAGMA query_only=ON")
         require(db.execute("PRAGMA quick_check").fetchall()==[("ok",)],"synthetic metadata snapshot failed integrity check")
         jobs,completed=db.execute("SELECT COUNT(*), COALESCE(SUM(status='complete'),0) FROM jobs").fetchone()
         inbox=db.execute("SELECT COUNT(*) FROM inbox").fetchone()[0]
+        peers=db.execute("SELECT COUNT(*) FROM peers").fetchone()[0] if expected_peers is not None else None
+    require(expected_peers is None or peers==expected_peers,"unexpected trusted peer from synthetic QR flow")
     require(jobs==expected_jobs and completed==expected_jobs,"unexpected retained Android queue job")
     require(inbox==expected_inbox,"unexpected retained Android inbox count")
     return jobs,inbox
 
 
-def verify_stopped_synthetic_metadata(adb, expected_jobs, expected_inbox):
+def verify_stopped_synthetic_metadata(adb, expected_jobs, expected_inbox, expected_peers=None):
     """Copy stable post-stop SQLite DB and optional WAL, never credentials."""
     base="files/engine/metadata.db"
     limit=4*1024*1024
@@ -560,7 +686,7 @@ def verify_stopped_synthetic_metadata(adb, expected_jobs, expected_inbox):
         database.write_bytes(data)
         if wal:
             Path(str(database)+"-wal").write_bytes(wal)
-        return inspect_synthetic_metadata(database,expected_jobs,expected_inbox)
+        return inspect_synthetic_metadata(database,expected_jobs,expected_inbox,expected_peers)
 
 
 def validate_evidence(proof, *, original_lifecycle, saf, outbound_file):

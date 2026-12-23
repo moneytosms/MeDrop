@@ -48,9 +48,11 @@ Nearby group. Tap a paired device to enter its focused send screen. **Compose**,
 connection and receiving settings. A file shared from another app returns to
 the device picker without a preselected recipient.
 
-**Pair a device** opens a dedicated method chooser. On a private Wi-Fi or VPN
-listener, use the time-limited private QR flow first. Manual addresses and
-existing QR/card imports remain available. Pairing reviews are cleared when
+**Pair a device** opens a dedicated method chooser. **Scan QR** recognizes
+both identity QR formats and the time-limited private QR. A legacy local-only
+offer previews the identity but cannot be redeemed remotely. On a private
+Wi-Fi or VPN listener, **Pair with a private QR** can display a new temporary
+QR. Manual addresses and saved card imports remain available. Pairing reviews are cleared when
 leaving the pairing screen, and closing a private QR flow cancels its listener.
 Trust still requires independent full-fingerprint comparison on both devices.
 
@@ -149,8 +151,8 @@ channel, then explicitly confirm and tap **Trust verified peer**.
 A private pairing card differs from a standard device QR. On both devices,
 start sharing on an explicit reachable private address. On Android open
 **Pair a device → Pair with a private QR**. Tap **Show my one-time QR** on the
-issuing device, then **Scan private pairing QR** on the receiving phone; a local
-preview appears. To import a saved private QR PNG, use the advanced import route.
+issuing device, then **Scan QR** on the receiving phone; a local
+preview appears. The private pairing screen also supports **Scan private pairing QR**. To import a saved private QR PNG, use the advanced import route.
 Keep cards off public channels and use them before their deadline.
 
 Importing or scanning alone does not connect or trust a peer. For imported or
@@ -215,7 +217,7 @@ Android Files, BitmapFactory, CameraX, Compose, or Activity recreation.
 
 ### One-time clipboard text and PNG
 
-Choose a trusted device and open **One-time clipboard sharing**. To offer
+Choose a trusted device and open **More actions → One-time clipboard sharing**. To offer
 text, type or explicitly paste it into the composer, choose **Offer composer
 text** and confirm the named recipient. This does not queue a transfer or
 offer any selected documents. Only that device can retrieve the current
@@ -278,7 +280,7 @@ and advertising off and start networking on a private address only when needed.
 | --- | --- |
 | Launch | Open **Pair a device → Enter details or import QR** with blank fields. **Trust verified peer** stays disabled and no peer is added. |
 | Private QR draft | Cancel **Choose private QR PNG**, then import a fresh synthetic card. It fills only a draft. Use **Inspect card without connecting**, then cancel without connecting. Peer records, queue, and inbox stay unchanged. Repeat separately with **Scan private pairing QR** if testing camera; leaving the app stops scanning. |
-| PNG preview and cancel | Separately pair the two test devices by comparing their full fingerprints and enable Clipboard for the chosen peer. On the peer, offer a synthetic PNG with `share clip offer-png PHONE_ALIAS ./fixture.png` and note its byte length and SHA-256. On Android, select that peer, open **One-time clipboard sharing**, then **Preview offered PNG or text**. The verified dimensions and size appear, but no file is saved. Tap **Save PNG…**, then cancel the picker. No new file, queue or inbox entry should appear. |
+| PNG preview and cancel | Separately pair the two test devices by comparing their full fingerprints and enable Clipboard for the chosen peer. On the peer, offer a synthetic PNG with `share clip offer-png PHONE_ALIAS ./fixture.png` and note its byte length and SHA-256. On Android, select that peer, open **More actions → One-time clipboard sharing**, then **Preview offered PNG or text**. The verified dimensions and size appear, but no file is saved. Tap **Save PNG…**, then cancel the picker. No new file, queue or inbox entry should appear. |
 | Explicit local save | Make a fresh PNG offer, preview it, and save to a new test filename in local Downloads. Compare the exported SHA-256 to the fixture. For collision coverage, repeat with a disposable same-name sentinel and never approve replacement. Confirm the sentinel's digest is unchanged. If the provider instead creates a numbered sibling, compare the sibling to the fixture. |
 | Stale picker | With a fresh offer and **Save PNG…** open, rotate the phone and verify the Activity actually recreated; otherwise mark this check not run. Complete the picker under a new test name. No PNG bytes should be written and no success should appear. The provider may leave an empty document; record it separately. A fresh offer in the foreground should still save normally. |
 

@@ -28,6 +28,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -72,7 +73,9 @@ internal fun DeviceShareTheme(content: @Composable () -> Unit) {
 /** Independent navigation destinations. Only the four ordinary workflows are in the dock. */
 internal enum class ShareSection(val label: String) {
     Devices("Devices"), Send("Compose"), Queue("Transfers"), Inbox("Received"),
-    Settings("Settings"), ReceivingSettings("Receiving settings"), Pair("Pair"), Clipboard("Clipboard"), Offer("Offer"), PeerSettings("Peer settings"), Tools("Tools");
+    Settings("Settings"), ReceivingSettings("Receiving settings"), Pair("Pair"), Clipboard("Clipboard"), Offer("Offer"),
+    PeerSettings("Peer settings"), Tools("Tools"), TransferTools("Transfer tools"), InboxTools("Inbox tools"),
+    SendTools("Send tools");
     companion object {
         val mainPages = listOf(Devices, Send, Queue, Inbox)
     }
@@ -138,6 +141,37 @@ private fun DockIcon(section: ShareSection) {
                 line(.18f,.86f,.82f,.86f); line(.82f,.86f,.82f,.55f)
             }
             else -> Unit
+        }
+    }
+}
+
+@Composable
+internal fun ListScreenHeading(title: String, onRefresh: (() -> Unit)?, action: String, onAction: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f).semantics { heading() })
+        TextButton(enabled = onRefresh != null, onClick = { onRefresh?.invoke() },
+            contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Refresh") }
+        TextButton(onClick = onAction, contentPadding = PaddingValues(horizontal = 6.dp)) { Text(action) }
+    }
+}
+
+@Composable
+internal fun RefreshDevicesButton(onClick: () -> Unit) {
+    val ink = MaterialTheme.colorScheme.primary
+    IconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = "Refresh devices" }) {
+        Canvas(Modifier.size(24.dp).clearAndSetSemantics {}) {
+            val stroke = 1.8.dp.toPx()
+            val diameter = size.minDimension * .72f
+            val inset = (size.minDimension - diameter) / 2
+            drawArc(ink, startAngle = 35f, sweepAngle = 290f, useCenter = false,
+                topLeft = Offset(inset, inset), size = Size(diameter, diameter),
+                style = Stroke(stroke, cap = StrokeCap.Round))
+            val x = inset + diameter
+            val y = inset + diameter * .18f
+            drawLine(ink, Offset(x - diameter*.28f, y), Offset(x, y), strokeWidth = stroke, cap = StrokeCap.Round)
+            drawLine(ink, Offset(x, y - diameter*.28f), Offset(x, y), strokeWidth = stroke, cap = StrokeCap.Round)
         }
     }
 }
@@ -224,7 +258,7 @@ internal fun DeviceStageEmpty(listening: Boolean) {
     val scheme = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(Modifier.size(164.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(128.dp), contentAlignment = Alignment.Center) {
             Canvas(Modifier.matchParentSize().clearAndSetSemantics {}) {
                 for (r in listOf(.25f, .37f, .48f)) {
                     drawCircle(scheme.primary.copy(alpha = .20f), size.minDimension*r, style = Stroke(1.dp.toPx()))
@@ -236,8 +270,6 @@ internal fun DeviceStageEmpty(listening: Boolean) {
         }
         Text(if (listening) "No trusted devices yet" else "Your devices appear here",
             style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-        Text(if (listening) "Pair once to start sending." else "Pair a device to get started.",
-            style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, textAlign = TextAlign.Center)
     }
 }
 
@@ -289,19 +321,24 @@ internal fun DeviceTile(name: String, selected: Boolean, enabled: Boolean, modif
 }
 
 @Composable
-internal fun DraftDestination(name: String?) {
+internal fun DraftDestination(name: String?, onChange: (() -> Unit)? = null) {
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Surface(color = colors.primaryContainer, shape = CircleShape, modifier = Modifier.size(44.dp)) {
-            Box(contentAlignment = Alignment.Center) { DeviceGlyph(colors.primary, Modifier.size(24.dp)) }
+        if (onChange == null) {
+            Surface(color = colors.primaryContainer, shape = CircleShape, modifier = Modifier.size(44.dp)) {
+                Box(contentAlignment = Alignment.Center) { DeviceGlyph(colors.primary, Modifier.size(24.dp)) }
+            }
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text("DESTINATION", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+            Text("TO", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
             Text(name?.let(::displayLiteral) ?: "Select a trusted device", style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold)
-            Text(if (name == null) "No recipient is selected." else "Trusted · delivery not yet confirmed",
+            if (name != null) Text("Trusted · delivery not yet confirmed",
                 style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        }
+        if (onChange != null) TextButton(onClick = onChange, contentPadding = PaddingValues(horizontal = 6.dp)) {
+            Text(if (name == null) "Choose" else "Change")
         }
     }
     HorizontalDivider(color = colors.outlineVariant)

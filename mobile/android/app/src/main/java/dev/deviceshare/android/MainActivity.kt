@@ -25,6 +25,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -37,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import bindings.Bindings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -52,7 +54,6 @@ import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
 import java.time.Instant
-import java.util.Locale
 import java.util.UUID
 
 class MainActivity : ComponentActivity() {
@@ -122,6 +123,12 @@ class MainActivity : ComponentActivity() {
         readShare(intent)
         setContent {
             DeviceShareTheme {
+                val dark = isSystemInDarkTheme()
+                SideEffect {
+                    val insets = WindowCompat.getInsetsController(window, window.decorView)
+                    insets.isAppearanceLightStatusBars = !dark
+                    insets.isAppearanceLightNavigationBars = !dark
+                }
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { Screen() }
             }
         }
@@ -447,6 +454,7 @@ class MainActivity : ComponentActivity() {
         var pendingPrivatePng by mutableStateOf<PrivateImageRequest?>(null)
         var readyPrivatePng by mutableStateOf<PrivateImageSelection?>(null)
         var privateSeed by mutableStateOf("")
+        var privateSeedPreview by mutableStateOf<String?>(null)
         var readingQr by mutableStateOf(false)
         var candidates by mutableStateOf<List<LanCandidate>>(emptyList())
         var searchNumber by mutableIntStateOf(0)
@@ -475,6 +483,13 @@ class MainActivity : ComponentActivity() {
 
         fun navigate(next: ShareSection) {
             if (next == page) return
+            // Acknowledged success belongs to the previous workflow. Keep
+            // errors visible until explicitly dismissed, including async failures.
+            if (notice == "Copied" || notice == "Draft cleared" ||
+                notice.startsWith("Queued for ") || notice.startsWith("Device paired on this phone.") ||
+                notice.startsWith("Saved verified ") || notice.startsWith("Inbox receipt restored.") ||
+                notice.startsWith("Inbox record archived.")) notice = ""
+            if (next != ShareSection.TransferTools) cleanupConfirm = false
             if (pairingOpen && next != ShareSection.Pair) {
                 closePrivatePairing?.invoke()
                 invalidateCard()
@@ -489,6 +504,9 @@ class MainActivity : ComponentActivity() {
             }
             if (next == ShareSection.Pair) pairingOpen = true
             if (next != ShareSection.Offer) {
+                // Returning quickly to the same pinned peer must not revive
+                // an old asynchronous offer/preview completion.
+                if (page == ShareSection.Offer) clipboardUiEpoch++
                 clipboardOpen = false
                 clipboardSaveJob?.cancel()
                 clipboardConsent = null
@@ -517,6 +535,7 @@ class MainActivity : ComponentActivity() {
             cardRevision++
             readyPrivatePng = null
             privateSeed = ""
+            privateSeedPreview = null
             cardPreview = null
             pinConfirmed = false
         }
@@ -963,8 +982,10 @@ class MainActivity : ComponentActivity() {
         val listening = controls.session != null
         val topLevel = page in ShareSection.mainPages
         fun goBack() = navigate(when (page) {
-            ShareSection.Offer, ShareSection.PeerSettings -> ShareSection.Send
+            ShareSection.Offer, ShareSection.PeerSettings, ShareSection.SendTools -> ShareSection.Send
             ShareSection.ReceivingSettings -> ShareSection.Settings
+            ShareSection.InboxTools -> ShareSection.Inbox
+            ShareSection.TransferTools -> ShareSection.Queue
             else -> ShareSection.Devices
         })
         BackHandler(enabled = page != ShareSection.Devices) { goBack() }
@@ -997,8 +1018,11 @@ class MainActivity : ComponentActivity() {
                             ShareSection.Devices -> DevicesSection(controls)
                             ShareSection.Pair -> PairSection(controls)
                             ShareSection.Send -> SendSection(controls)
+                            ShareSection.SendTools -> SendToolsSection(controls)
                             ShareSection.Queue -> QueueSection(controls)
                             ShareSection.Inbox -> InboxSection(controls)
+                            ShareSection.InboxTools -> InboxToolsSection(controls)
+                            ShareSection.TransferTools -> TransferToolsSection(controls)
                             ShareSection.Clipboard -> ClipboardSection(controls)
                             ShareSection.Offer -> ClipboardOfferSection(controls)
                             ShareSection.PeerSettings -> PeerSettingsSection(controls)
@@ -1010,6 +1034,15 @@ class MainActivity : ComponentActivity() {
                 }
             }
             if (notice.isNotBlank()) ShareStatusPreview(notice, false, onDismiss = { notice = "" })
+            if (page == ShareSection.Send) {
+                Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxWidth()) {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Box(Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+                            SendAction(controls)
+                        }
+                    }
+                }
+            }
             if (WindowInsets.ime.getBottom(LocalDensity.current) == 0) {
                 ShareDock(page, onJump = { navigate(it) })
             }
@@ -1040,7 +1073,8 @@ class MainActivity : ComponentActivity() {
                 }
             },
             confirmButton = {
-                TextButton(onClick = { networkDialog = false; navigate(ShareSection.Settings) }) { Text("Settings") }
+                if (listening) TextButton(enabled = !busy, onClick = { stopSharing() }) { Text("Stop sharing first") }
+                else TextButton(onClick = { networkDialog = false; navigate(ShareSection.Settings) }) { Text("Settings") }
             },
             dismissButton = { TextButton(onClick = { networkDialog = false }) { Text("Cancel") } })
     }
@@ -1067,7 +1101,13 @@ class MainActivity : ComponentActivity() {
         OutlinedTextField(listen, {listen=it}, enabled = !listening, label={Text("Listen address")}, singleLine=true, modifier = Modifier.fillMaxWidth())
         Text("Loopback is this phone only. Use a private Wi-Fi or VPN address to receive on your network.",
             style = MaterialTheme.typography.bodySmall)
-        OutlinedButton(enabled = !listening && !busy, onClick = { chooseNetwork() }) { Text("Choose network address") }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(enabled = !listening && !busy, onClick = { chooseNetwork() }) { Text("Choose network address") }
+            TextButton(enabled = !listening && !busy, onClick = {
+                listen = "127.0.0.1:49821"
+                advertise = false
+            }) { Text("Use loopback only") }
+        }
         Row(Modifier.fillMaxWidth().toggleable(value = advertise, role = Role.Checkbox, onValueChange = {
                 advertise = it
                 AppSettings.setAdvertise(this@MainActivity, it)
@@ -1206,8 +1246,11 @@ class MainActivity : ComponentActivity() {
         val listening = controls.session != null
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Your devices", style = MaterialTheme.typography.headlineMedium)
-            TextButton(onClick = { findNearby() }) { Text("Find nearby devices") }
+            Text("Your devices", modifier = Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium)
+            RefreshDevicesButton {
+                findNearby()
+                if (listening && !busy) perform { refresh() }
+            }
         }
         if (trustedPeers.isEmpty()) {
             DeviceStageEmpty(listening)
@@ -1249,7 +1292,7 @@ class MainActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton(onClick = { perform { refresh() } }, enabled = !busy) { Text("Refresh") }
+                TextButton(onClick = { chooseNetwork() }, enabled = !busy) { Text("Network") }
                 TextButton(onClick = { stopSharing() }, enabled = !busy) { Text("Stop") }
             }
         }
@@ -1285,25 +1328,30 @@ class MainActivity : ComponentActivity() {
         val session = controls.session
         val listening = session != null
         SectionHeading("Pair a device", "Verify once, then send anytime.")
+        if (!privatePairOpen && !manualPairOpen && scannerOpen) {
+            PairingQrScanner()
+            return
+        }
         if (!privatePairOpen && !manualPairOpen) {
-            if (!listening) {
-                Button(onClick = { chooseNetwork() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Receive on Wi-Fi or VPN") }
-                OutlinedButton(onClick = { startSharing() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Start sharing") }
-            } else if (!isPrivatePairEndpoint(status.substringBefore('\n'))) {
-                ShareNotice("Sharing is currently limited to this phone. Choose a private network to pair by QR.")
-                OutlinedButton(onClick = { chooseNetwork() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("Choose network address") }
-                TextButton(onClick = { stopSharing() }, enabled = !busy) { Text("Stop sharing to change network") }
+            if (!listening || !isPrivatePairEndpoint(status.substringBefore('\n'))) {
+                Text("Private QR needs a Wi-Fi or VPN address.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Button(enabled = listening && privatePairResumed && isPrivatePairEndpoint(status.substringBefore('\n')) && !busy,
-                onClick = { invalidateCard(); privatePairOpen = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+            Button(enabled = !busy && !readingQr && pendingQr == null && pendingPrivatePng == null,
+                onClick = { invalidateCard(); scannerOpen = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+                Text("Scan QR")
+            }
+            OutlinedButton(enabled = !busy && privatePairResumed, onClick = {
+                if (listening && isPrivatePairEndpoint(status.substringBefore('\n'))) {
+                    invalidateCard(); privatePairOpen = true
+                } else chooseNetwork()
+            }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
                 Text("Pair with a private QR")
             }
             OutlinedButton(onClick = { manualPairOpen = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                 Text("Enter details or import QR")
             }
             if (listening) TextButton(onClick = { navigate(ShareSection.Settings) }) { Text("My address and fingerprint") }
-            Text("On Android, Tailscale peers can be added using their private QR, IP or MagicDNS name.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             return
         }
         TextButton(onClick = {
@@ -1322,6 +1370,7 @@ class MainActivity : ComponentActivity() {
                     PrivatePairingPanel(
                         engine = active,
                         initialDraft = privateSeed,
+                        initialPreview = privateSeedPreview,
                         isCurrent = {
                             privatePairResumed && privatePairOpen && pairingOpen &&
                                 TransferService.sessions.value === active
@@ -1340,7 +1389,10 @@ class MainActivity : ComponentActivity() {
                             manualPairOpen = true
                         },
                     )
-                    SideEffect { if (privateSeed.isNotEmpty()) privateSeed = "" }
+                    SideEffect {
+                        if (privateSeed.isNotEmpty()) privateSeed = ""
+                        if (privateSeedPreview != null) privateSeedPreview = null
+                    }
                 }
             }
         } else {
@@ -1351,6 +1403,51 @@ class MainActivity : ComponentActivity() {
             if (legacyImportOpen) LegacyPairImport(controls)
             if (!scannerOpen) ManualPairForm(controls)
         }
+    }
+
+    /** Both supported card formats enter the same explicit review routes. The
+     * universal scanner only inspects data locally; neither branch trusts or
+     * connects to the scanned device. */
+    @Composable
+    private fun ScreenState.PairingQrScanner() {
+        TextButton(onClick = { invalidateCard(); scannerOpen = false }) { Text("Pairing methods") }
+        QrScannerPanel(onDecoded = { raw ->
+            scannerOpen = false
+            val revision = cardRevision
+            perform {
+                val card = raw.trim()
+                val preview = withContext(Dispatchers.IO) { runCatching {
+                    JSONObject(Bindings.inspectAndroidPairingCard(card))
+                }.getOrNull() }
+                if (!pairingOpen || cardRevision != revision || !foreground || !privatePairResumed) return@perform
+                val kind = preview?.optString("kind")
+                when (kind) {
+                    "identity", "local_offer_identity" -> {
+                        pairCardText = ""
+                        cardPreview = preview
+                        pinConfirmed = false
+                        manualPairOpen = true
+                        legacyImportOpen = true
+                        notice = if (kind == "local_offer_identity")
+                            "Local-only card. Compare both fingerprints manually."
+                            else "Card read locally. Verify the fingerprint."
+                    }
+                    "private_offer" -> {
+                        if (TransferService.sessions.value == null || !isPrivatePairEndpoint(status.substringBefore('\n'))) {
+                            notice = "Start on a private network, then scan the private QR again."
+                        } else {
+                            // Preserve the secret only in this foreground draft.
+                            privateSeed = card
+                            privateSeedPreview = preview?.toString()
+                            privatePairOpen = true
+                            manualPairOpen = false
+                            legacyImportOpen = false
+                        }
+                    }
+                    else -> notice = "Invalid or expired pairing QR."
+                }
+            }
+        }, onError = { notice = it }, onCancel = { scannerOpen = false })
     }
 
     @Composable
@@ -1447,8 +1544,16 @@ class MainActivity : ComponentActivity() {
     private fun ScreenState.ManualPairForm(controls: ScreenControls) {
         val listening = controls.session != null
         val peers = controls.peers
+        if (!listening) {
+            Text("Start sharing before confirming this device.", style = MaterialTheme.typography.bodySmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(enabled = !busy, onClick = { startSharing() }) { Text("Start sharing") }
+                TextButton(enabled = !busy, onClick = { chooseNetwork() }) { Text("Choose network") }
+            }
+        }
         OutlinedTextField(peer,{invalidateCard(); peer=it},modifier=Modifier.fillMaxWidth(),label={Text("Peer name")},singleLine=true)
-        OutlinedTextField(address,{invalidateCard(); address=it},modifier=Modifier.fillMaxWidth(),label={Text("Peer host and port")},singleLine=true)
+        OutlinedTextField(address,{invalidateCard(); address=it},modifier=Modifier.fillMaxWidth(),
+            label={Text("Peer host and port")}, placeholder = { Text("IP or MagicDNS + port") }, singleLine=true)
         OutlinedTextField(fingerprint,{invalidateCard(); fingerprint=it},modifier=Modifier.fillMaxWidth(),label={Text("Verified full fingerprint")})
         Text("Let this new peer send", style=MaterialTheme.typography.titleSmall)
         FlowRow(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
@@ -1466,7 +1571,7 @@ class MainActivity : ComponentActivity() {
         Row(Modifier.fillMaxWidth().toggleable(value = pinConfirmed, enabled = !readingQr && pendingQr == null && !scannerOpen,
                 role = Role.Checkbox, onValueChange = { pinConfirmed = it }), verticalAlignment = Alignment.CenterVertically) {
             Checkbox(checked=pinConfirmed, enabled=!readingQr && pendingQr == null && !scannerOpen, onCheckedChange=null)
-            Text("I compared the full fingerprint with the other device through a trusted channel.",
+            Text("I verified the full fingerprint through a trusted channel.",
                 modifier = Modifier.padding(start = 8.dp))
         }
         Button(modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
@@ -1502,18 +1607,54 @@ class MainActivity : ComponentActivity() {
         val pick = controls.pick
         SectionHeading("New transfer", "")
         ShareCard {
-            DraftDestination(if (destinationTrusted) destination else null)
-            TextButton(onClick = { navigate(ShareSection.Devices) }) {
-                Text(if (destinationTrusted) "Change device" else "Choose device")
-            }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick={pick.launch(arrayOf("*/*"))}, modifier = Modifier.heightIn(min = 48.dp)) {Text("Choose files")}
-                OutlinedButton(onClick={ sharedText=clipboard.primaryClip?.getItemAt(0)?.text?.toString()?.take(16_384).orEmpty() },
-                    modifier = Modifier.heightIn(min = 48.dp)) {Text("Paste clipboard")}
+            DraftDestination(if (destinationTrusted) destination else null,
+                onChange = { navigate(ShareSection.Devices) })
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(onClick={pick.launch(arrayOf("*/*"))},
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)) { Text("Choose files") }
+                FilledTonalButton(onClick={
+                    sharedText=clipboard.primaryClip?.getItemAt(0)?.text?.toString()?.take(16_384).orEmpty()
+                }, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)) { Text("Paste clipboard") }
             }
             if(sharedUris.isNotEmpty()) DraftFileCount(sharedUris.size)
             OutlinedTextField(sharedText,{sharedText=it}, modifier=Modifier.fillMaxWidth(), label={Text("Text or link")})
-            Button(modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled=!busy && listening && destinationTrusted && (sharedText.isNotBlank() || sharedUris.isNotEmpty()),onClick={
+            if (sharedText.isNotBlank() || sharedUris.isNotEmpty()) {
+                TextButton(enabled = !busy, onClick = {
+                    shareRevision++
+                    sharedUris = emptyList()
+                    sharedText = ""
+                    recipient = null
+                    // Avoid reviving a canceled external draft on activity recreation.
+                    discardExternalIntent()
+                    notice = "Draft cleared"
+                }) { Text("Clear draft") }
+            }
+        }
+        TextButton(onClick = { navigate(ShareSection.SendTools) }) { Text("More actions") }
+    }
+
+    @Composable
+    private fun ScreenState.SendToolsSection(controls: ScreenControls) {
+        SectionHeading("More actions", "")
+        if (controls.destinationTrusted && controls.session != null) {
+            OutlinedButton(onClick = { navigate(ShareSection.Offer) }, modifier = Modifier.fillMaxWidth()) {
+                Text("One-time clipboard sharing")
+            }
+            TextButton(onClick = { navigate(ShareSection.PeerSettings) }) { Text("Device permissions") }
+        }
+        TextButton(onClick = { navigate(ShareSection.Tools) }) { Text("Send to multiple devices") }
+        TextButton(onClick = { navigate(ShareSection.Clipboard) }) { Text("More clipboard tools") }
+    }
+
+    /** Keep the explicit pinned send action in the viewport, even on a narrow
+     * portrait display or while the editor scrolls. */
+    @Composable
+    private fun ScreenState.SendAction(controls: ScreenControls) {
+        val listening = controls.session != null
+        val destinationTrusted = controls.destinationTrusted
+        Button(modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled=!busy && listening && destinationTrusted && (sharedText.isNotBlank() || sharedUris.isNotEmpty()),onClick={
                 val chosen = recipient
                 val revision = shareRevision
                 val docs = sharedUris
@@ -1541,24 +1682,6 @@ class MainActivity : ComponentActivity() {
                     refresh()
                 }
             }) { Text("Send") }
-            if (sharedText.isNotBlank() || sharedUris.isNotEmpty()) {
-                TextButton(enabled = !busy, onClick = {
-                    shareRevision++
-                    sharedUris = emptyList()
-                    sharedText = ""
-                    recipient = null
-                    // Avoid reviving a canceled external draft on activity recreation.
-                    discardExternalIntent()
-                    notice = "Draft cleared"
-                }) { Text("Clear draft") }
-            }
-        }
-        if (destinationTrusted && listening) {
-            OutlinedButton(onClick = { navigate(ShareSection.Offer) }, modifier = Modifier.fillMaxWidth()) { Text("One-time clipboard sharing") }
-            TextButton(onClick = { navigate(ShareSection.PeerSettings) }) { Text("Device permissions") }
-        }
-        TextButton(onClick = { navigate(ShareSection.Tools) }) { Text("Send to multiple devices") }
-        TextButton(onClick = { navigate(ShareSection.Clipboard) }) { Text("More clipboard tools") }
     }
 
     @OptIn(ExperimentalLayoutApi::class)
@@ -1876,29 +1999,9 @@ class MainActivity : ComponentActivity() {
     private fun ScreenState.QueueSection(controls: ScreenControls) {
         val listening = controls.session != null
         val askNotifications = controls.askNotifications
-        SectionHeading("Transfers", "")
-        if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            TextButton(onClick={ askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS) }) {
-                Text("Enable transfer notifications")
-            }
-        }
-        TextButton(enabled = !busy && listening, onClick = { cleanupConfirm = true }) { Text("Clear staged files") }
-        if (cleanupConfirm) {
-            AlertDialog(onDismissRequest = { cleanupConfirm = false },
-                title = { Text("Clear staged files?") },
-                text = { Text("This removes app-private staged copies of files whose transfers already completed. Pending, active and retryable transfers keep their copies. Recently staged files are left for a short grace period.") },
-                confirmButton = { TextButton(enabled = !busy && listening, onClick = {
-                    cleanupConfirm = false
-                    perform {
-                        val currentQueue = list(call("queue"))
-                        queue = currentQueue.asReversed()
-                        val result = withContext(Dispatchers.IO) { stagedCleanup(currentQueue, true) }
-                        notice = describeCleanup(result)
-                    }
-                }) { Text("Clear staged files") } },
-                dismissButton = { TextButton(onClick = { cleanupConfirm = false }) { Text("Cancel") } })
-        }
+        ListScreenHeading("Transfers",
+            onRefresh = if (listening && !busy) ({ perform { refresh() } }) else null,
+            action = "Tools", onAction = { navigate(ShareSection.TransferTools) })
         if (queue.isEmpty()) EmptyRecord("Nothing queued", "Your outgoing transfers will appear here.")
         for (job in queue.take(30)) {
             ShareCard {
@@ -1933,6 +2036,35 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @Composable
+    private fun ScreenState.TransferToolsSection(controls: ScreenControls) {
+        val listening = controls.session != null
+        val askNotifications = controls.askNotifications
+        SectionHeading("Transfer tools", "")
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            TextButton(onClick={ askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS) }) {
+                Text("Enable transfer notifications")
+            }
+        }
+        TextButton(enabled = !busy && listening, onClick = { cleanupConfirm = true }) { Text("Clear staged files") }
+        if (cleanupConfirm) {
+            AlertDialog(onDismissRequest = { cleanupConfirm = false },
+                title = { Text("Clear staged files?") },
+                text = { Text("This removes app-private staged copies of files whose transfers already completed. Pending, active and retryable transfers keep their copies. Recently staged files are left for a short grace period.") },
+                confirmButton = { TextButton(enabled = !busy && listening, onClick = {
+                    cleanupConfirm = false
+                    perform {
+                        val currentQueue = list(call("queue"))
+                        queue = currentQueue.asReversed()
+                        val result = withContext(Dispatchers.IO) { stagedCleanup(currentQueue, true) }
+                        notice = describeCleanup(result)
+                    }
+                }) { Text("Clear staged files") } },
+                dismissButton = { TextButton(onClick = { cleanupConfirm = false }) { Text("Cancel") } })
+        }
+    }
+
     @OptIn(ExperimentalLayoutApi::class)
     @Composable
     private fun ScreenState.InboxSection(controls: ScreenControls) {
@@ -1944,24 +2076,15 @@ class MainActivity : ComponentActivity() {
         var awaitingPNG by controls.awaitingPNGState
         var pendingExport by controls.pendingExportState
         val export = controls.export
-        SectionHeading("Inbox", if (AndroidReceiveCapability.supportsNativeReceive(Build.VERSION.SDK_INT))
-            ""
-            else "Receiving is unavailable on this Android version.")
-        TextButton(enabled = !busy && listening, onClick = { perform { refresh() } }) { Text("Refresh") }
-        IncomingApprovalPanel(session, foreground && privatePairResumed && listening, busy)
-        InboxArchivePanel(session, foreground && privatePairResumed && listening,
-            busy || exporting || pendingExport != null || savingPNG || awaitingPNG || readyPNG != null,
-            onRestored = {
-                notice = "Inbox receipt restored. Saved bytes unchanged."
-                if (!busy) perform {
-                    try { refresh() } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                    catch (_: Exception) { notice = "Receipt restored. Refresh Inbox to see it." }
-                }
-            })
+        ListScreenHeading("Inbox",
+            onRefresh = if (listening && !busy) ({ perform { refresh() } }) else null,
+            action = "Manage", onAction = { navigate(ShareSection.InboxTools) })
+        if (!AndroidReceiveCapability.supportsNativeReceive(Build.VERSION.SDK_INT))
+            ShareNotice(AndroidReceiveCapability.UNSUPPORTED_VERSION)
         if (inbox.isEmpty()) EmptyRecord("Your inbox is clear", "Verified received items will appear here.")
         for (item in inbox.take(30)) {
             ShareCard {
-            RecordHeader(item.optString("name"), "Received", formatBytes(item.optLong("size")))
+            RecordHeader(item.optString("name"), "Received", DisplayBytes.format(item.optLong("size")))
             FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 TextButton(enabled = !busy && !exporting && pendingExport == null &&
                     !awaitingPNG && readyPNG == null && !savingPNG, onClick = {
@@ -2008,6 +2131,26 @@ class MainActivity : ComponentActivity() {
                 })
             }
         }
+        TextButton(onClick = { navigate(ShareSection.Clipboard) }) { Text("Clipboard tools") }
+    }
+
+    @Composable
+    private fun ScreenState.InboxToolsSection(controls: ScreenControls) {
+        val session = controls.session
+        val listening = session != null
+        val awaitingPNG = controls.awaitingPNGState.value
+        val pendingExport = controls.pendingExportState.value
+        SectionHeading("Inbox tools", "")
+        IncomingApprovalPanel(session, foreground && privatePairResumed && listening, busy)
+        InboxArchivePanel(session, foreground && privatePairResumed && listening,
+            busy || exporting || pendingExport != null || savingPNG || awaitingPNG || readyPNG != null,
+            onRestored = {
+                notice = "Inbox receipt restored. Saved bytes unchanged."
+                if (!busy) perform {
+                    try { refresh() } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (_: Exception) { notice = "Receipt restored. Refresh Inbox to see it." }
+                }
+            })
         TextButton(onClick = { navigate(ShareSection.Clipboard) }) { Text("Clipboard tools") }
     }
 
@@ -2084,16 +2227,4 @@ private fun receivingDirError(value: String, filesDir: File): String? {
     if (candidate != root && !candidate.path.startsWith(root.path + File.separator))
         return "Android can only receive into this app’s private storage (${root.path}). SAF folders are not supported."
     return null
-}
-
-private fun formatBytes(bytes: Long): String {
-    if (bytes < 1024) return "$bytes B"
-    val units = listOf("KB", "MB", "GB")
-    var value = bytes.toDouble()
-    var unit = 0
-    while (value >= 1024 && unit < units.size - 1) {
-        value /= 1024
-        unit++
-    }
-    return String.format(Locale.US, "%.1f %s", value, units[unit])
 }

@@ -17,6 +17,22 @@ def node(parent,package=paired.PACKAGE,text="",clickable=False,enabled=True,scro
         "scrollable":str(scrollable).lower(),"bounds":"[10,10][100,100]"})
 
 class PairedSmokeTests(unittest.TestCase):
+    def test_private_card_claim_stays_on_exact_selected_address(self):
+        from urllib.parse import urlencode
+        endpoint="10.0.2.15:49821"
+        pin="a"*64
+        values={"v":"3","name":"synthetic","addr":endpoint,"sha256":pin,
+                "code":"not-a-real-pairing-code","exp":"42","claim_addr":"10.0.2.15:12345"}
+        def wire(fields): return "deviceshare://pair?"+urlencode(fields)
+        self.assertEqual(paired.private_card_claim_port(wire(values),endpoint,pin),12345)
+        for wrong in ("127.0.0.1:12345","8.8.8.8:12345","10.0.2.15:0","10.0.2.15:49821",
+                      "10.0.2.16:12345","10.0.2.15:65536"):
+            with self.subTest(wrong=wrong), self.assertRaises(RuntimeError) as err:
+                paired.private_card_claim_port(wire(dict(values, claim_addr=wrong)),endpoint,pin)
+            self.assertNotIn(values["code"],str(err.exception))
+        with self.assertRaises(RuntimeError):
+            paired.private_card_claim_port(wire(values),endpoint,"b"*64)
+
     def test_fixture_paths_pin_and_name(self):
         pin="a"*64
         prefix=f"files/engine/inbox/{pin}/"+"b"*64+"-0/"
@@ -90,6 +106,19 @@ class PairedSmokeTests(unittest.TestCase):
                 paired.inspect_synthetic_metadata(path,1,2)
             with self.assertRaises(RuntimeError):
                 paired.inspect_synthetic_metadata(path,2,2)
+
+    def test_stopped_private_qr_snapshot_rejects_implicit_trust(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)/"metadata.db"
+            with sqlite3.connect(path) as db:
+                db.execute("CREATE TABLE jobs(id TEXT PRIMARY KEY, status TEXT)")
+                db.execute("CREATE TABLE inbox(id TEXT PRIMARY KEY)")
+                db.execute("CREATE TABLE peers(name TEXT PRIMARY KEY)")
+            self.assertEqual(paired.inspect_synthetic_metadata(path,0,0,0),(0,0))
+            with sqlite3.connect(path) as db:
+                db.execute("INSERT INTO peers VALUES ('unexpected')")
+            with self.assertRaisesRegex(RuntimeError,"unexpected trusted peer"):
+                paired.inspect_synthetic_metadata(path,0,0,0)
 
     def test_stopped_synthetic_sqlite_snapshot_reads_wal(self):
         with tempfile.TemporaryDirectory() as temp:
