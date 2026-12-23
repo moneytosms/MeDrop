@@ -1,6 +1,6 @@
 # Desktop client
 
-A Wails v2 app with a React frontend. It controls the same daemon as the CLI. It presents trusted devices, fingerprint pairing, native file/folder selection, drag and drop, manual text/clipboard sharing, the transfer queue, and incoming records. The window is not a receiver process; closing it does not stop daemon transfers. The device stage distinguishes saved trust from reachability; choose a device, review the selected destination and send from the adjacent composer. The navigation jumps to sharing, activity or settings without resetting drafts. Advanced device controls follow activity rather than interrupting ordinary sharing.
+A Wails v2 app with a React frontend. It controls the same daemon as the CLI. It presents trusted devices, fingerprint pairing, native file/folder selection, drag and drop, manual text/clipboard sharing, the transfer queue, and incoming records. The window is not a receiver process; closing it does not stop daemon transfers. The Devices screen distinguishes saved trust from reachability. Select a trusted device to open a focused Send screen. Activity, Inbox and Settings are separate views, and clipboard tools and device permissions open on purpose. Pair opens a QR-first dialog rather than expanding the home screen. Drafts remain local until an explicit Send.
 
 ## Branding
 
@@ -17,7 +17,7 @@ wails doctor
 wails build
 ```
 
-Start the daemon as documented at repository root first. If it uses a nondefault state directory, pass the same `--state /absolute/path` to the desktop executable after launch from a terminal. Both default to the user config directory's `device-share` child. Fingerprints must be independently verified before saving a peer, and both ends must pair.
+Start sharing from Settings if MeDrop has a configured or matching packaged daemon. For custom or externally managed daemons, follow the repository root guide and pass the same `--state /absolute/path` to the desktop executable. Both default to the user config directory's `device-share` child. Fingerprints must be independently verified before saving a peer, and both ends must pair.
 
 ## Validation
 
@@ -41,7 +41,25 @@ Queue entries expose applicable Cancel, Retry and Prioritize operations. Select 
 
 Use `--quick-share` to open a compact window focused on device search. An OS launcher may bind this command; the desktop application does not automatically register a global shortcut, start the daemon, or read the clipboard until you choose the clipboard action. The optional resident tray supports explicit native shortcut registration on Windows/macOS.
 
-For optional in-app launch, run the desktop executable with `--daemon /absolute/path/to/shared` and the desired `--state`. Only use a trusted executable you installed. This adds a confirmed **Start local daemon** action when disconnected, binding the daemon to loopback only. It does not start automatically, install a service, or open a LAN port. To accept connections from other devices, start the daemon separately with an explicitly chosen private listen address.
+**Connection:** Keep the release archive extracted together (including `bin/shared`
+or `bin/shared.exe` on Windows). MeDrop discovers this packaged companion, or
+you can launch with `--daemon /absolute/path/to/shared` and the desired
+`--state`. It never starts anything automatically. **Start local only**
+keeps the peer listener on loopback. To receive from another device, open
+Settings, select a currently assigned private IP (LAN or VPN), choose a
+port (49821 is the suggested default), and choose **Start sharing**. The
+native confirmation shows the exact address and executable. An already
+running engine is not stopped or rebound: stop it explicitly with
+`share daemon stop` using its state directory, then start from Settings.
+No service is installed and no public or wildcard listening address is offered.
+
+The Devices screen automatically displays unpaired Tailscale address hints
+when the local daemon can obtain its local Tailscale inventory. This does
+not probe devices, confirm they run MeDrop, add trust, or mark them online.
+A hint uses the suggested port 49821. The target must explicitly start
+MeDrop sharing on the selected endpoint, and both peers must verify the
+full fingerprints. A QR can provide a different receiver port. Other VPNs
+continue to work through direct address or QR pairing.
 
 ### Optional tray launchers
 
@@ -66,9 +84,7 @@ doesn't, choose a different location. The inbox original is never removed.
 
 ### Pairing and receive permissions
 
-Use **Pair** to enter a device's address and full certificate fingerprint
-manually, or paste the text from an existing pairing card and click **Preview
-pairing card**. The preview is untrusted. Compare the complete fingerprint on
+Use **Pair** to open the QR dialog. Scan the other device’s code or choose a QR image. The paste-card and manual address/fingerprint actions are also available; manual fields are only shown when reviewing or deliberately entering them. The preview is untrusted. Compare the complete fingerprint on
 a separate trusted channel, check the confirmation, then save; perform the
 reverse pairing on the other device. QR image and camera inputs are also supported. Separate local one-time offers and private pairing cards complement manual pairing without granting trust automatically.
 

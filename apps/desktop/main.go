@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/wailsapp/wails/v2"
@@ -65,7 +66,13 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	app := &App{state: *state, quick: *quick || *selection, daemon: *daemon, startupPaths: paths, openInbox: *openInbox}
+	daemonPath := *daemon
+	if daemonPath == "" {
+		if self, err := os.Executable(); err == nil {
+			daemonPath = bundledDaemonPath(self, runtime.GOOS)
+		}
+	}
+	app := &App{state: *state, quick: *quick || *selection, daemon: daemonPath, startupPaths: paths, openInbox: *openInbox}
 	width, height := 980, 700
 	if app.quick {
 		width, height = 650, 560

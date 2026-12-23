@@ -1352,3 +1352,98 @@ func TestForwardInboxExactPinnedReviewAndReceipt(t *testing.T) {
 		}
 	}
 }
+
+func TestPrivateListenerReviewRequiresExactAssignedAddress(t *testing.T) {
+	a := &App{state: t.TempDir(), daemon: filepath.Join(t.TempDir(), "shared")}
+	choices := []PrivateInterface{{Name: "test", Address: "100.64.20.3", VPN: true}, {Name: "test", Address: "10.0.0.2"}, {Name: "test6", Address: "fd00::2"}}
+	inventory := func() ([]PrivateInterface, error) { return choices, nil }
+	confirms, launches := 0, 0
+	confirm := func(bind string) (bool, error) { confirms++; return false, nil }
+	launch := func(bind string, exact bool) error {
+		launches++
+		if !exact || bind != "100.64.20.3:49821" {
+			t.Fatalf("unexpected private bind: %q", bind)
+		}
+		return nil
+	}
+	for _, address := range []string{"0.0.0.0:49821", "127.0.0.1:49821", "8.8.8.8:49821", "10.0.0.99:49821", "100.64.20.3:0", "host:49821", "[::]:49821", "[fe80::2%eth0]:49821"} {
+		if _, err := a.reviewStartPrivateDaemon(address, confirm, inventory, launch); err == nil {
+			t.Fatalf("unsafe address accepted: %q", address)
+		}
+	}
+	if confirms != 0 || launches != 0 {
+		t.Fatal("invalid address triggered an action")
+	}
+	if started, err := a.reviewStartPrivateDaemon("100.64.20.3:49821", confirm, inventory, launch); err != nil || started || confirms != 1 || launches != 0 {
+		t.Fatal("cancelled review launched")
+	}
+	drop := func(bind string) (bool, error) { choices = nil; return true, nil }
+	if _, err := a.reviewStartPrivateDaemon("100.64.20.3:49821", drop, inventory, launch); err == nil || launches != 0 {
+		t.Fatal("stale interface launched")
+	}
+	choices = []PrivateInterface{{Address: "100.64.20.3", VPN: true}}
+	accept := func(bind string) (bool, error) { return bind == "100.64.20.3:49821", nil }
+	if started, err := a.reviewStartPrivateDaemon("100.64.20.3:49821", accept, inventory, launch); err != nil || !started || launches != 1 {
+		t.Fatalf("approved exact launch: %v, %v", started, err)
+	}
+}
+func TestTailscaleInventoryReadOnly(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.Method != "GET" || r.URL.Path != "/v1/discovery/tailscale" || r.Header.Get("Authorization") != "Bearer desktop-fixture-token" {
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		w.Write([]byte(`{"available":true,"candidates":[{"name":"lab","address":"100.64.0.3:49821","alternate_addresses":["[fd00::1]:49821"]}],"message":"address hint"}`))
+	}))
+	defer server.Close()
+	a := daemonFixture(t, strings.TrimPrefix(server.URL, "http://"))
+	result, err := a.TailscaleCandidates()
+	if err != nil || !result.Available || len(result.Candidates) != 1 || result.Candidates[0].Address != "100.64.0.3:49821" || calls != 1 {
+		t.Fatalf("inventory: %+v %v calls=%d", result, err, calls)
+	}
+}
+
+func TestBundledDaemonPathRequiresCompletePackage(t *testing.T) {
+	for _, platform := range []string{"linux", "darwin", "windows"} {
+		t.Run(platform, func(t *testing.T) {
+			root := t.TempDir()
+			self, suffix := filepath.Join(root, "device-share-desktop"), ""
+			if platform == "darwin" {
+				self = filepath.Join(root, "MeDrop.app", "Contents", "MacOS", "device-share-desktop")
+			}
+			if platform == "windows" {
+				suffix = ".exe"
+				self += suffix
+			}
+			if err := os.MkdirAll(filepath.Dir(self), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(self, []byte("fixture"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(filepath.Join(root, "bin"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			candidate := filepath.Join(root, "bin", "shared"+suffix)
+			if err := os.WriteFile(candidate, []byte("fixture"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if got := bundledDaemonPath(self, platform); got != "" {
+				t.Fatalf("incomplete package proposed daemon: %s", got)
+			}
+			for _, name := range []string{"DESKTOP-README.md", "SECURITY.md"} {
+				if err := os.WriteFile(filepath.Join(root, name), []byte("fixture"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			exact, err := filepath.EvalSymlinks(candidate)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := bundledDaemonPath(self, platform); got != exact {
+				t.Fatalf("package path %q != %q", got, exact)
+			}
+		})
+	}
+}

@@ -32,6 +32,19 @@ func (a *App) RemoveClipboardHistoryEntry(key string) (DesktopClipboardHistoryRe
 	})
 }
 
+// StartPrivateDaemon requires a fresh native confirmation of the exact
+// local endpoint and configured executable before opening any peer listener.
+func (a *App) StartPrivateDaemon(address string) (bool, error) {
+	return a.reviewStartPrivateDaemon(address, func(bind string) (bool, error) {
+		answer, err := runtime.MessageDialog(a.ctx, runtime.MessageDialogOptions{
+			Type: runtime.QuestionDialog, Title: "Start private sharing?",
+			Message: fmt.Sprintf("Listen for MeDrop connections only on %s?\nExecutable: %s\nOnly paired devices may transfer. This engine may keep running when the window closes.", bind, strconv.QuoteToASCII(a.daemon)),
+			Buttons: []string{"No", "Yes"}, DefaultButton: "No", CancelButton: "No",
+		})
+		return answer == "Yes", err
+	}, a.PrivateInterfaces, a.startDaemonAt)
+}
+
 func (a *App) ChooseFiles() ([]string, error) {
 	return runtime.OpenMultipleFilesDialog(a.ctx, runtime.OpenDialogOptions{Title: "Choose files to share"})
 }
