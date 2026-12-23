@@ -17,12 +17,14 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -504,8 +506,57 @@ func parseShareSelection(enabled bool, args []string) ([]string, error) {
 	return paths, nil
 }
 
+// Discover only the matching companion directory of a complete extracted
+// desktop package. Nothing is executed here; launch remains an explicit action.
+func bundledDaemonPath(self, platform string) string {
+	if !filepath.IsAbs(self) {
+		return ""
+	}
+	path, err := filepath.EvalSymlinks(self)
+	if err != nil {
+		return ""
+	}
+	root := filepath.Dir(path)
+	if platform == "darwin" {
+		if filepath.Base(root) != "MacOS" || filepath.Base(filepath.Dir(root)) != "Contents" || filepath.Base(filepath.Dir(filepath.Dir(root))) != "MeDrop.app" {
+			return ""
+		}
+		root = filepath.Dir(filepath.Dir(filepath.Dir(root)))
+	}
+	for _, name := range []string{"DESKTOP-README.md", "SECURITY.md"} {
+		info, err := os.Lstat(filepath.Join(root, name))
+		if err != nil || !info.Mode().IsRegular() {
+			return ""
+		}
+	}
+	bin := filepath.Join(root, "bin")
+	info, err := os.Lstat(bin)
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return ""
+	}
+	name := "shared"
+	if platform == "windows" {
+		name += ".exe"
+	}
+	candidate := filepath.Join(bin, name)
+	info, err = os.Lstat(candidate)
+	if err != nil || !info.Mode().IsRegular() || platform != "windows" && info.Mode().Perm()&0111 == 0 {
+		return ""
+	}
+	return candidate
+}
+func (a *App) DaemonExecutable() string {
+	if !a.CanStartDaemon() {
+		return ""
+	}
+	return a.daemon
+}
+
 func (a *App) CanStartDaemon() bool { return a.state != "" && filepath.IsAbs(a.daemon) }
 func (a *App) StartLocalDaemon() error {
+	return a.startDaemonAt("127.0.0.1:0", false)
+}
+func (a *App) startDaemonAt(listen string, exact bool) error {
 	a.startMu.Lock()
 	defer a.startMu.Unlock()
 	if !a.CanStartDaemon() {
@@ -520,13 +571,21 @@ func (a *App) StartLocalDaemon() error {
 	err = a.request(ctx, http.MethodGet, "status", nil, &status)
 	cancel()
 	if err == nil {
+		if exact {
+			return errors.New("An engine is already running. Stop it explicitly before changing the listener.")
+		}
 		return nil
+	}
+	if exact {
+		if _, err := validatedPrivateListen(listen, a.PrivateInterfaces); err != nil {
+			return err
+		}
 	}
 	info, err := os.Stat(a.daemon)
 	if err != nil || !info.Mode().IsRegular() {
 		return errors.New("configured daemon executable is unavailable")
 	}
-	cmd := exec.Command(a.daemon, "--state", state, "--listen", "127.0.0.1:0")
+	cmd := exec.Command(a.daemon, "--state", state, "--listen", listen)
 	if err := cmd.Start(); err != nil {
 		return errors.New("could not start the configured daemon")
 	}
@@ -540,6 +599,14 @@ func (a *App) StartLocalDaemon() error {
 		select {
 		case <-ticker.C:
 			if a.request(ctx, http.MethodGet, "status", nil, &status) == nil {
+				if exact {
+					var active struct {
+						Address string `json:"address"`
+					}
+					if json.Unmarshal(status, &active) != nil || active.Address != listen {
+						return errors.New("The active engine did not confirm the selected address. Do not assume private sharing is enabled.")
+					}
+				}
 				return nil
 			}
 		case <-done:
@@ -548,6 +615,129 @@ func (a *App) StartLocalDaemon() error {
 			return errors.New("daemon startup was not confirmed; use Retry before trying to start it again")
 		}
 	}
+}
+
+// Tailscale candidates are address hints only, never trusted identities.
+type TailscaleCandidate struct {
+	Name               string   `json:"name"`
+	Address            string   `json:"address"`
+	AlternateAddresses []string `json:"alternate_addresses,omitempty"`
+}
+type TailscaleInventory struct {
+	Available  bool                 `json:"available"`
+	Candidates []TailscaleCandidate `json:"candidates"`
+	Message    string               `json:"message"`
+}
+
+func (a *App) TailscaleCandidates() (TailscaleInventory, error) {
+	view := TailscaleInventory{Candidates: []TailscaleCandidate{}}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := a.request(ctx, http.MethodGet, "discovery/tailscale", nil, &view)
+	if err != nil {
+		return TailscaleInventory{}, err
+	}
+	return view, nil
+}
+
+type PrivateInterface struct {
+	Name    string `json:"name"`
+	Address string `json:"address"`
+	VPN     bool   `json:"vpn"`
+}
+
+var meshPrefix = netip.MustParsePrefix("100.64.0.0/10")
+
+func privateAddress(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	return addr.IsValid() && addr.Zone() == "" && !addr.IsLoopback() && (addr.IsPrivate() || meshPrefix.Contains(addr))
+}
+
+// Select only IPs actually assigned to a live local interface; no wildcard,
+// public, link-local, multicast, DNS, or remembered remote address.
+func (a *App) PrivateInterfaces() ([]PrivateInterface, error) {
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		return nil, errors.New("Local interfaces unavailable.")
+	}
+	out := []PrivateInterface{}
+	seen := map[netip.Addr]bool{}
+	for _, iface := range interfaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addresses, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, raw := range addresses {
+			prefix, err := netip.ParsePrefix(raw.String())
+			if err != nil {
+				continue
+			}
+			ip := prefix.Addr().Unmap()
+			if !privateAddress(ip) || seen[ip] {
+				continue
+			}
+			seen[ip] = true
+			out = append(out, PrivateInterface{Name: iface.Name, Address: ip.String(), VPN: meshPrefix.Contains(ip)})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].VPN != out[j].VPN {
+			return out[i].VPN
+		}
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return out[i].Address < out[j].Address
+	})
+	return out, nil
+}
+func validatedPrivateListen(raw string, interfaces func() ([]PrivateInterface, error)) (string, error) {
+	host, port, err := net.SplitHostPort(raw)
+	if err != nil {
+		return "", errors.New("Select a private network address and port.")
+	}
+	addr, err := netip.ParseAddr(host)
+	if err != nil || !privateAddress(addr) {
+		return "", errors.New("Private sharing requires a specific assigned private address.")
+	}
+	n, err := strconv.ParseUint(port, 10, 16)
+	if err != nil || n == 0 {
+		return "", errors.New("Select a port from 1 to 65535.")
+	}
+	chosen := addr.Unmap().String()
+	choices, err := interfaces()
+	if err != nil {
+		return "", err
+	}
+	for _, choice := range choices {
+		if choice.Address == chosen {
+			return net.JoinHostPort(chosen, strconv.FormatUint(n, 10)), nil
+		}
+	}
+	return "", errors.New("The selected private address is no longer assigned. Refresh network choices.")
+}
+func (a *App) reviewStartPrivateDaemon(address string, confirm func(string) (bool, error), interfaces func() ([]PrivateInterface, error), launch func(string, bool) error) (bool, error) {
+	if !a.CanStartDaemon() {
+		return false, errors.New("Configure the trusted daemon executable before starting sharing.")
+	}
+	bind, err := validatedPrivateListen(address, interfaces)
+	if err != nil {
+		return false, err
+	}
+	approved, err := confirm(bind)
+	if err != nil || !approved {
+		return false, err
+	}
+	if _, err = validatedPrivateListen(bind, interfaces); err != nil {
+		return false, err
+	}
+	if err = launch(bind, true); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 type PeerBookView struct {

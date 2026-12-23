@@ -107,7 +107,14 @@ jobs:
           done
           test -s "$d/card.png" && test -s "$d/card.txt" || { cat "$d/daemon.log" "$d/export.log" >&2; exit 1; }
           go run ./mobile/android/testdata/privateqr "$d"
-          REQUIRE_PAIRING_FIXTURES=1 PAIR_CARD_PNG="$d/card.png" PAIR_CARD_TEXT="$d/card.txt" PRIVATE_PAIR_PNG="$d/private.png" PRIVATE_PAIR_TEXT="$d/private.txt" bash apps/desktop/frontend/tests/run-browser-smoke.sh
+          DESKTOP_SCREENSHOTS_DIR="$RUNNER_TEMP/desktop-ux-screenshots" REQUIRE_PAIRING_FIXTURES=1 PAIR_CARD_PNG="$d/card.png" PAIR_CARD_TEXT="$d/card.txt" PRIVATE_PAIR_PNG="$d/private.png" PRIVATE_PAIR_TEXT="$d/private.txt" bash apps/desktop/frontend/tests/run-browser-smoke.sh
+      - name: Upload synthetic desktop UI screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-ux-screenshots
+          path: ${{ runner.temp }}/desktop-ux-screenshots
+          if-no-files-found: ignore
   portable-native:
     strategy:
       fail-fast: false
