@@ -10,7 +10,7 @@ const root = dirname(fileURLToPath(import.meta.url));
 const chrome = process.argv[2];
 if (!chrome) throw new Error('Usage: node site/check-browser.mjs /path/to/chrome');
 const profile = await mkdtemp(join(tmpdir(), 'medrop-site-browser-'));
-const mime = { '.html':'text/html; charset=utf-8', '.css':'text/css; charset=utf-8', '.svg':'image/svg+xml', '.png':'image/png', '.webp':'image/webp' };
+const mime = { '.html':'text/html; charset=utf-8', '.css':'text/css; charset=utf-8', '.js':'application/javascript; charset=utf-8', '.svg':'image/svg+xml', '.png':'image/png', '.webp':'image/webp' };
 const server = createServer(async (req,res) => {
   try {
     const route = new URL(req.url, 'http://localhost').pathname;
@@ -90,7 +90,7 @@ try {
       viewport:innerWidth, page:document.documentElement.scrollWidth,
       images:[...document.images].every(x=>x.complete&&x.naturalWidth>0),
       nav:[...document.querySelectorAll('a[href^="#"]')].every(a=>document.querySelector(a.hash)),
-      target:[...document.querySelectorAll('.primary')].every(a=>a.href.endsWith('/releases/download/v0.1.0-preview.1/MeDrop-0.1.0-preview.1-debug.apk')),
+      target:document.querySelector('.download-apk').href.endsWith('/releases/download/v0.1.0-preview.2/MeDrop-0.1.0-preview.2-debug.apk') && [...document.querySelectorAll('.hero .primary,.closing .primary')].every(a=>a.hash==='#platforms'),
       theme:getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(),
       disclaimer:document.querySelector('.disclosure').textContent.toLowerCase().includes('not a stable v1')
     })`);

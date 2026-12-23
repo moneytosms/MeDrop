@@ -1,6 +1,6 @@
 # Usage guide
 
-[Project site](https://moneytosms.github.io/MeDrop/) · [Android preview release](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.1) · [Testing guide](TESTING.md) · [Release notes](RELEASE-PREVIEW.md)
+[Project site](https://moneytosms.github.io/MeDrop/) · [Preview release](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.2) · [Testing guide](TESTING.md) · [Release notes](RELEASE-PREVIEW.md)
 
 MeDrop sends files, text, links and selected clipboard content to your own
 devices directly over a reachable IP network. No account, hosted relay or
@@ -14,8 +14,8 @@ before relying on any particular feature.
 
 ### Android (8.0 and newer)
 
-The [first preview release](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.1)
-is the download location once published. Download `MeDrop-0.1.0-preview.1-debug.apk` and compare its
+The [preview release](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.2)
+is the download location. Download `MeDrop-0.1.0-preview.2-debug.apk` and compare its
 SHA-256 against `SHA256SUMS`; do not use somebody else's APK mirror.
 A checksum detects a mismatch with the published artifact; it is not
 independent authentication of the publisher.
@@ -35,7 +35,7 @@ Get-FileHash -Algorithm SHA256 C:\path\to\downloaded.apk
 ```
 
 This APK is for sideloading and testing, not a production-signed Play Store
-release. It uses a test/debug signing identity. The tag and app version are `0.1.0-preview.1` (version code 1). A later APK
+release. It uses a test/debug signing identity. The tag and app version are `0.1.0-preview.2` (version code 2). A later APK
 signed with a different identity cannot replace it in-place. Uninstalling
 to switch signatures deletes private app data, including the device identity,
 trust, inbox and queue; export anything you need first. Do not uninstall an
@@ -53,15 +53,22 @@ Android Studio or adb is **not** required for ordinary APK installation.
 
 ### Desktop, terminal and headless peers
 
-Android is the packaged preview target here; other clients are available
-from the same source, not promised as signed installers. On macOS, Linux
-or Windows with the Go toolchain (Go 1.25 or later, matching the release
-module/toolchain), clone and check out the preview tag after it is published:
+Download the matching [desktop or terminal package](DOWNLOADS.md), or use
+the Linux/macOS terminal installer. Desktop ZIPs bundle the GUI and matching
+terminal tools; terminal-only archives are smaller and do not include a GUI.
+Windows ARM64 has the terminal package only. These are unsigned portable test
+builds, rather than platform-native installers. The desktop app requires its
+matching running daemon; start `shared` manually from the package's `bin`
+directory before opening the native GUI. The package installation and runtime
+dependency notes are in the [download guide](DOWNLOADS.md).
+
+To build from source instead, use Go 1.25 or later, matching the release
+module/toolchain:
 
 ```sh
 git clone https://github.com/moneytosms/MeDrop.git
 cd MeDrop
-git checkout v0.1.0-preview.1
+git checkout v0.1.0-preview.2
 go build -buildvcs=false -o share ./cmd/share
 go build -buildvcs=false -o shared ./cmd/shared
 ```
@@ -71,6 +78,11 @@ On Windows, use `-o share.exe` and `-o shared.exe` and run them with
 for the native desktop app are in [Desktop build and launch](../apps/desktop/README.md).
 
 ## 2. Put two devices on the same private route
+
+Examples below use source-built `./share` and `./shared`. If you installed
+using curl, run `share` and `shared` on PATH; if you extracted an archive,
+use `./bin/share` and `./bin/shared` from its package root. On Windows use
+PowerShell paths and the `.exe` suffix.
 
 You need either the same trusted home/LAN network or an owned routed private
 VPN. WireGuard, Tailscale and other IP routes are transport, not trust.
