@@ -562,25 +562,17 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 	transferKey := fp + "-" + id
 	notice := incomingNotice{Peer: p.Name, Fingerprint: fp, TransferKey: transferKey, Name: string(name), Relative: relative, Kind: kind, Digest: hex.EncodeToString(sum), Size: total, Mtime: r.Header.Get("X-Mtime"), Mode: r.Header.Get("X-Mode"), ConflictPolicy: settings.conflictPolicy, ReceivingDirectory: settings.configuredDir, PreserveTimes: settings.preserveTimes, PreservePermissions: settings.preservePermissions}
 	d.mu.Lock()
-	for _, item := range d.data.Inbox {
-		if item.TransferKey == transferKey {
-			same := sameTransferItem(item, transferKey, sum, total, kind)
-			available := same && d.storedItemAvailable(item, total)
-			d.mu.Unlock()
-			if available {
-				setReceiveResult(w, "complete", "")
-				w.Header().Set("X-Complete", "1")
-				w.WriteHeader(200)
-				return
-			}
+	if item, sameKey, conflict := d.receipts.firstConflict(d.data.Inbox, transferKey, dst.targetRel, !dst.external); conflict {
+		available := sameKey && sameTransferItem(item, transferKey, sum, total, kind) && d.storedItemAvailable(item, total)
+		d.mu.Unlock()
+		if available {
+			setReceiveResult(w, "complete", "")
+			w.Header().Set("X-Complete", "1")
+			w.WriteHeader(200)
+		} else {
 			http.Error(w, "existing or conflicting completed transfer", 409)
-			return
 		}
-		if !dst.external && item.Path == dst.targetRel {
-			d.mu.Unlock()
-			http.Error(w, "existing or conflicting completed transfer", 409)
-			return
-		}
+		return
 	}
 	if len(d.data.Inbox) >= 10000 {
 		d.mu.Unlock()
@@ -783,23 +775,15 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "revoked", 403)
 		return
 	}
-	for _, it := range d.data.Inbox {
-		if it.TransferKey == transferKey {
-			if sameTransferItem(it, transferKey, sum, total, kind) {
-				cleanupExternal()
-				setReceiveResult(w, "complete", "")
-				w.WriteHeader(200)
-			} else {
-				cleanupExternal()
-				http.Error(w, "conflicting transfer", 409)
-			}
-			return
-		}
-		if !dst.external && it.Path == dst.targetRel {
-			cleanupExternal()
+	if item, sameKey, conflict := d.receipts.firstConflict(d.data.Inbox, transferKey, dst.targetRel, !dst.external); conflict {
+		cleanupExternal()
+		if sameKey && sameTransferItem(item, transferKey, sum, total, kind) {
+			setReceiveResult(w, "complete", "")
+			w.WriteHeader(200)
+		} else {
 			http.Error(w, "conflicting transfer", 409)
-			return
 		}
+		return
 	}
 	if len(d.data.Inbox) >= 10000 {
 		cleanupExternal()
@@ -840,9 +824,8 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(200)
 		return
 	}
-	d.data.Inbox = append(d.data.Inbox, Item{TransferKey: transferKey, Digest: hex.EncodeToString(sum), Name: string(name), Path: dst.itemPath(outcome.storedRel), Kind: kind, Size: got, Sender: p.Name, Received: time.Now()})
-	if e = d.save(); e != nil {
-		d.data.Inbox = d.data.Inbox[:len(d.data.Inbox)-1]
+	item := Item{TransferKey: transferKey, Digest: hex.EncodeToString(sum), Name: string(name), Path: dst.itemPath(outcome.storedRel), Kind: kind, Size: got, Sender: p.Name, Received: time.Now()}
+	if e = d.appendReceiptLocked(item); e != nil {
 		if outcome.result == "replaced" {
 			if outcome.backupRel != "" {
 				_ = dst.root.Rename(outcome.backupRel, outcome.storedRel)
