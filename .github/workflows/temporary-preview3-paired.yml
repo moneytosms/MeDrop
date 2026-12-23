@@ -1,4 +1,4 @@
-name: Disposable combined Android receive capability qualification
+name: Disposable combined exact APK paired retry
 on:
   push:
     branches: [friday/temporary-preview3-paired]
@@ -6,22 +6,19 @@ on:
       - '.github/workflows/temporary-preview3-paired.yml'
 permissions:
   contents: read
+  actions: read
 jobs:
-  paired-candidate:
+  paired-retry:
     if: github.repository == 'moneytosms/MeDrop' && github.ref == 'refs/heads/friday/temporary-preview3-paired'
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    timeout-minutes: 35
     env:
-      GO_MOBILE_REV: v0.0.0-20261210021432-8278c22f72ca
-      NDK_REV: 27.2.12479018
-      GRADLE_REV: 8.11.1
-      GRADLE_SHA256: f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6
       GOTELEMETRY: "off"
-      ORG_GRADLE_PROJECT_deviceShareVersionCode: '4'
-      ORG_GRADLE_PROJECT_deviceShareVersionName: 'v0.1.0-preview.4'
       CORE_SOURCE: 87545c08876adf040d8770fcf3b3ca5823f2b061
       UI_SOURCE: 1500130c6fd126ba1d9afd6c58d5c701e2926db3
       CANDIDATE_TREE: 0f84d41ce3371f5e3a324129345de078d1412e1d
+      CANDIDATE_SOURCE: 0c1c9d6936fe713a83fba153c587a4cc6593e728
+      EXPECTED_SHA: 8d8291a1ddbc4142fec51df3b47c84d6607ae226754e1036f427d92c83586101
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,7 +29,14 @@ jobs:
         with:
           go-version: '1.26.12'
           cache: false
-      - name: Exact candidate source and Go suite
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51334699262
+          github-token: ${{ github.token }}
+          name: unqualified-android-paired-candidate-0f84d41ce3371f5e3a324129345de078d1412e1d
+          path: ${{ runner.temp }}/paired-candidate
+      - name: Verify exact retained APK and recreate same combined host source
+        shell: bash
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$CORE_SOURCE"
@@ -41,105 +45,13 @@ jobs:
           git -c user.name='Disposable Qualification' -c user.email='qualification@users.noreply.github.com' merge --no-commit --no-ff "$UI_SOURCE"
           test "$(git write-tree)" = "$CANDIDATE_TREE"
           GIT_AUTHOR_DATE=2026-12-23T12:40:00Z GIT_COMMITTER_DATE=2026-12-23T12:40:00Z git -c user.name='Disposable Qualification' -c user.email='qualification@users.noreply.github.com' commit -m 'Disposable combined Android qualification'
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SOURCE"
           test "$(git rev-parse HEAD^{tree})" = "$CANDIDATE_TREE"
-          test -z "$(git status --porcelain)"
-          go vet ./...
-          go test ./...
-      - name: Select build toolchains
-        shell: bash
-        run: |
-          set -euo pipefail
-          : "${JAVA_HOME_17_X64:?Runner must provide JDK 17}"
-          : "${ANDROID_HOME:?Runner must provide an Android SDK}"
-          test -x "$JAVA_HOME_17_X64/bin/javac"
-          export JAVA_HOME="$JAVA_HOME_17_X64"
-          export PATH="$JAVA_HOME/bin:$PATH"
-          printf 'JAVA_HOME=%s\n' "$JAVA_HOME" >> "$GITHUB_ENV"
-          printf '%s\n' "$JAVA_HOME/bin" >> "$GITHUB_PATH"
-          sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          if [[ ! -x "$sdk" ]]; then
-            sdk=$(command -v sdkmanager) || {
-              echo "Android SDK command-line tools are unavailable" >&2
-              exit 1
-            }
-          fi
-          "$sdk" --sdk_root="$ANDROID_HOME" --install 'platforms;android-35' \
-            'build-tools;35.0.0' "ndk;$NDK_REV" </dev/null
-          printf 'ANDROID_NDK_HOME=%s\n' "$ANDROID_HOME/ndk/$NDK_REV" >> "$GITHUB_ENV"
-          printf 'ANDROID_NDK_ROOT=%s\n' "$ANDROID_HOME/ndk/$NDK_REV" >> "$GITHUB_ENV"
-          archive="$RUNNER_TEMP/gradle-$GRADLE_REV-bin.zip"
-          curl --fail --silent --show-error --location --retry 2 \
-            --output "$archive" "https://downloads.gradle.org/distributions/gradle-$GRADLE_REV-bin.zip"
-          printf '%s  %s\n' "$GRADLE_SHA256" "$archive" | sha256sum --check
-          unzip -q "$archive" -d "$RUNNER_TEMP"
-          printf '%s\n' "$RUNNER_TEMP/gradle-$GRADLE_REV/bin" >> "$GITHUB_PATH"
-          mkdir -p "$RUNNER_TEMP/go-mobile-bin"
-          GOBIN="$RUNNER_TEMP/go-mobile-bin" go install "golang.org/x/mobile/cmd/gomobile@$GO_MOBILE_REV"
-          GOBIN="$RUNNER_TEMP/go-mobile-bin" go install "golang.org/x/mobile/cmd/gobind@$GO_MOBILE_REV"
-          printf '%s\n' "$RUNNER_TEMP/go-mobile-bin" >> "$GITHUB_PATH"
-      - name: Check Go Mobile bindings
-        run: go test ./mobile/bindings
-      - name: Verify native SQLite metadata driver compatibility
-        shell: bash
-        env:
-          CGO_ENABLED: '1'
-        run: go test -tags 'metadata_native_sqlite metadata_android_publish' ./internal/core ./mobile/bindings
-      - name: Verify Android clipboard PNG byte guards
-        shell: bash
-        run: |
-          set -euo pipefail
-          out="$(mktemp -d "${RUNNER_TEMP:?}/android-clipboard-host.XXXXXX")"
-          trap 'rm -rf -- "$out"' EXIT
-          javac --release 17 -d "$out" \
-            mobile/android/app/src/main/java/dev/deviceshare/android/ClipboardImageIntegrity.java \
-            mobile/android/ClipboardImageIntegrityHostTest.java
-          java -cp "$out" dev.deviceshare.android.ClipboardImageIntegrityHostTest
-          javac --release 17 -d "$out" mobile/android/app/src/main/java/dev/deviceshare/android/AndroidReceiveCapability.java mobile/android/AndroidReceiveCapabilityHostTest.java
-          java -cp "$out" dev.deviceshare.android.AndroidReceiveCapabilityHostTest
-      # Restore only dependency downloads, never generated APKs, AARs, user
-      # settings, credentials, or build outputs. Main seeds exact-input caches.
-      - name: Restore Gradle dependency downloads
-        id: android-dependencies
-        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
-        with:
-          path: ~/.gradle/caches/modules-2
-          key: android-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.GRADLE_REV }}-${{ hashFiles('mobile/android/**/*.gradle.kts', 'mobile/android/gradle.properties', 'mobile/android/gradle/**/*.toml') }}
-
-      - name: Build and verify a local debug APK
-        shell: bash
-        run: |
-          set -euo pipefail
-          ./mobile/build-android.sh
-          ./mobile/android/verify-apk.sh mobile/android/app/build/outputs/apk/debug/app-debug.apk
-
-      - name: Verify Android QR host decoder with legacy and private cards
-        shell: bash
-        run: |
-          set -euo pipefail
-          jar=$(find "$HOME/.gradle/caches/modules-2/files-2.1/com.google.zxing/core/3.5.4" \
-            -name core-3.5.4.jar -type f -print -quit)
-          test -n "$jar"
-          ./mobile/android/check-qr-host.sh "$jar"
-
-      - name: Stage exact unqualified APK and source
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir "$RUNNER_TEMP/paired-candidate"
-          cp mobile/android/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/paired-candidate/candidate.apk"
-          test "$(git rev-parse HEAD^{tree})" = "$CANDIDATE_TREE"
-          git rev-parse HEAD > "$RUNNER_TEMP/paired-candidate/SOURCE"
-          printf '%s\n' "$CANDIDATE_TREE" > "$RUNNER_TEMP/paired-candidate/SOURCE_TREE"
-          printf 'core %s\nui %s\n' "$CORE_SOURCE" "$UI_SOURCE" > "$RUNNER_TEMP/paired-candidate/SOURCE_REFS"
-          (cd "$RUNNER_TEMP/paired-candidate" && sha256sum candidate.apk > SHA256SUMS)
-          cat "$RUNNER_TEMP/paired-candidate/SHA256SUMS"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: unqualified-android-paired-candidate-${{ env.CANDIDATE_TREE }}
-          path: ${{ runner.temp }}/paired-candidate/
-          retention-days: 2
-          if-no-files-found: error
-      - name: Install exact improved native harness and paired diagnostics after build
+          cd "$RUNNER_TEMP/paired-candidate"
+          test "$(cat SOURCE)" = "$CANDIDATE_SOURCE"
+          test "$(cat SOURCE_TREE)" = "$CANDIDATE_TREE"
+          printf '%s  candidate.apk\n' "$EXPECTED_SHA" | sha256sum --check --strict
+      - name: Install exact improved harness and overlay-aware paired fixtures
         shell: bash
         run: |
           set -euo pipefail
@@ -829,16 +741,18 @@ jobs:
                                   match=re.fullmatch(r"receiver (?:PUT )?status \d{3}(?: \([a-z ]{1,64}\))?",raw_error)
                                   error=match.group() if match else ("waiting for recipient approval" if raw_error=="waiting for recipient approval"
                                             else "other transport error (redacted)" if raw_error else "none")
-                                  try:
-                                      actual=adb("exec-out","run-as",PACKAGE,"head","-c",str(len(payload)+1),expected)
-                                      direct=hashlib.sha256(actual).hexdigest()
-                                      direct_match=actual==payload
-                                  except RuntimeError:
-                                      direct="missing"; direct_match=False
                                   inbox_raw=adb("exec-out","run-as",PACKAGE,"find","files/engine/inbox","-type","f")
                                   partial_raw=adb("exec-out","run-as",PACKAGE,"find","files/engine/.partial","-type","f")
                                   paths=inbox_raw.decode().splitlines()
                                   partial=partial_raw.decode().splitlines()
+                                  direct="missing"; direct_match=False
+                                  if expected in paths:
+                                      try:
+                                          actual=adb("exec-out","run-as",PACKAGE,"head","-c",str(len(payload)+1),expected)
+                                          direct=hashlib.sha256(actual).hexdigest()
+                                          direct_match=actual==payload
+                                      except RuntimeError:
+                                          direct="unreadable"
                                   record=(status,error,current.get("attempts"),len(paths),len(partial),
                                           expected in paths,direct)
                                   if record!=prior:
@@ -869,30 +783,11 @@ jobs:
                                   "synthetic Android run-as unavailable")
                           text_job=cli("text","Android",TO_GUEST.decode())
                           host.require_equal(TO_GUEST,wait_guest_receipt(text_job,"text.txt",TO_GUEST))
-                          ui.tap("Devices")
-                          ui.tap("Refresh","up")
-                          ui.tap("Received")
-                          ui.find("text.txt","down")
-                          ui.tap("Copy","down")
-                          host.eventually(lambda: any(n.get("package")==PACKAGE and n.get("text")=="Copied" for n in ui.tree().iter("node")),
-                                          "explicit Copy confirmation missing",timeout=30)
-                          # Prove Copy actually placed the exact received bytes on
-                          # Android's clipboard through the existing foreground Paste
-                          # clipboard control; do not read arbitrary system clipboard.
-                          ui.tap("Compose")
-                          ui.tap("Paste clipboard","down")
-                          ui.find("exact copied synthetic text","up",predicate=lambda n:
-                                  n.get("class")=="android.widget.EditText" and n.get("text")==TO_GUEST.decode())
-                          require(len(cli("inbox"))==1,"clipboard paste submitted a transfer")
-                          ui.tap("Clear draft","down")
-                          ui.disabled("Queue transfer","up")
                           args.proof["text_host_to_android_sha256"]=hashlib.sha256(TO_GUEST).hexdigest()
-                          args.proof["explicit_copy"]=True
-                          args.proof["clipboard_paste_no_submission"]=True
                           print("PASS host-to-Android native text SHA256 "+args.proof["text_host_to_android_sha256"],flush=True)
           
-                          # Send an ordinary non-executable binary through the same
-                          # native engine, verify actual received bytes and receipt.
+                          # Complete the second actual native transport before any
+                          # transient system clipboard UI can interfere with locators.
                           incoming=Path(temp)/INCOMING_FILE
                           incoming.write_bytes(INCOMING_BYTES)
                           file_job=cli("send","Android",str(incoming))
@@ -903,8 +798,32 @@ jobs:
                           ui.find(INCOMING_FILE,"down")
                           args.proof["small_file_to_android_sha256"]=hashlib.sha256(INCOMING_BYTES).hexdigest()
                           print("PASS host-to-Android binary receipt SHA256 "+args.proof["small_file_to_android_sha256"],flush=True)
+          
+                          # This text receipt has one Copy action (binary does not).
+                          ui.find("text.txt","down")
+                          ui.tap("Copy","down")
+                          host.eventually(lambda: any(n.get("package")==PACKAGE and n.get("text")=="Copied" for n in ui.tree().iter("node")),
+                                          "explicit Copy confirmation missing",timeout=30)
+                          # Android 13+ clipboard preview may own the accessibility
+                          # window or cover the dock for a few seconds. Wait instead
+                          # of tapping through a system overlay.
+                          time.sleep(6)
+                          native.verify_process_alive(adb,pid,diagnostic=True)
+                          ui.tap("Compose")
+                          ui.find("Text or link","down")
+                          ui.tap("Paste clipboard","down")
+                          ui.find("exact copied synthetic text","up",predicate=lambda n:
+                                  n.get("class")=="android.widget.EditText" and n.get("text")==TO_GUEST.decode())
+                          require(len(cli("inbox"))==1,"clipboard paste submitted a transfer")
+                          ui.tap("Clear draft","down")
+                          ui.disabled("Queue transfer","up")
+                          args.proof["explicit_copy"]=True
+                          args.proof["clipboard_paste_no_submission"]=True
+                          print("PASS explicit Android Copy/Paste exact text and no auto submission",flush=True)
+          
                           if args.saf:
-                              # Explicit Android SAF export to local Downloads only.
+                              ui.tap("Received")
+                              ui.find(INCOMING_FILE,"down")
                               ui.tap_card_action(INCOMING_FILE,"Save as…")
                               ui.saf_export(INCOMING_FILE,INCOMING_BYTES)
                               args.proof["saf_export_sha256"]=hashlib.sha256(INCOMING_BYTES).hexdigest()
@@ -1035,7 +954,7 @@ jobs:
           test ! -e "$evidence"
           flags=("$@")
           for flag in "${flags[@]}"; do
-            case "$flag" in --saf|--outbound-file) ;; *) exit 2 ;; esac
+            case "$flag" in --saf|--outbound-file|--paired-only) ;; *) exit 2 ;; esac
           done
           printf '%s  %s\n' "$sha" "$apk" | sha256sum --check --strict
           export LC_ALL=C.UTF-8
@@ -1183,18 +1102,17 @@ jobs:
               unittest.main()
           TEST
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -v -s mobile/android -p test_smoke_native_paired.py
-      - name: Mandatory actual paired native text and binary candidate proof
-        timeout-minutes: 35
+      - name: Mandatory retained exact combined APK paired proof
+        timeout-minutes: 30
         shell: bash
         run: |
           set -euo pipefail
           apk="$RUNNER_TEMP/paired-candidate/candidate.apk"
-          sha=$(sha256sum "$apk" | cut -d' ' -f1)
-          bash mobile/android/ci-native-paired.sh "$apk" "$sha" "$RUNNER_TEMP/paired-candidate/evidence.json"
-          cat "$RUNNER_TEMP/paired-candidate/evidence.json"
+          bash mobile/android/ci-native-paired.sh "$apk" "$EXPECTED_SHA" "$RUNNER_TEMP/paired-candidate/paired-retry-evidence.json"
+          cat "$RUNNER_TEMP/paired-candidate/paired-retry-evidence.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: paired-evidence-${{ env.CANDIDATE_TREE }}
-          path: ${{ runner.temp }}/paired-candidate/evidence.json
+          name: combined-paired-retry-evidence
+          path: ${{ runner.temp }}/paired-candidate/paired-retry-evidence.json
           retention-days: 7
           if-no-files-found: error
