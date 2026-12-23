@@ -1,0 +1,330 @@
+name: Disposable exact preview3 paired-transfer diagnostic
+on:
+  push:
+    branches: [friday/temporary-preview3-paired]
+    paths:
+      - '.github/workflows/temporary-preview3-paired.yml'
+permissions:
+  contents: read
+jobs:
+  paired-android:
+    if: github.repository == 'moneytosms/MeDrop' && github.ref == 'refs/heads/friday/temporary-preview3-paired'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GOTELEMETRY: "off"
+      EXPECTED_SHA: 6daf9d8641b354418801fac5b3a46e1599585c503d3fded4cc0065ea12dac023
+      RELEASE_SOURCE: becaada10d972fc835a5cd595c86baeda495ed3c
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: v0.1.0-preview.3
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Download and hash published exact APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RELEASE_SOURCE"
+          apk="$RUNNER_TEMP/MeDrop-0.1.0-preview.3-debug.apk"
+          curl --fail --silent --show-error --location --retry 2 --output "$apk"             https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.3/MeDrop-0.1.0-preview.3-debug.apk
+          printf '%s  %s\n' "$EXPECTED_SHA" "$apk" | sha256sum --check --strict
+          printf 'PREVIEW_APK=%s\n' "$apk" >> "$GITHUB_ENV"
+      - name: Build host synthetic fixture from released source
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/medrop-paired-host"
+          mkdir "$bin"
+          go build -buildvcs=false -o "$bin/share" ./cmd/share
+          go build -buildvcs=false -o "$bin/shared" ./cmd/shared
+          printf 'HOST_CLI=%s\nHOST_DAEMON=%s\n' "$bin/share" "$bin/shared" >> "$GITHUB_ENV"
+      - name: Execute exact APK paired diagnostic on fresh disposable AVD
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DIAGNOSTIC_SCRIPT="$RUNNER_TEMP/medrop-paired.py"
+          cat > "$DIAGNOSTIC_SCRIPT" <<'PY'
+          #!/usr/bin/env python3
+          """Disposable hosted AVD only; pair through UI, verify synthetic text both ways."""
+          import argparse
+          import hashlib
+          import importlib.util
+          import ipaddress
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+          import tempfile
+          import time
+
+          def load(name, path):
+              spec = importlib.util.spec_from_file_location(name, path)
+              module = importlib.util.module_from_spec(spec)
+              spec.loader.exec_module(module)
+              return module
+
+          native = load("native", "mobile/android/smoke-native-launch.py")
+          host = load("host", "mobile/android/smoke-emulator.py")
+          require = native.require
+          PACKAGE = native.PACKAGE
+          TO_HOST = b"MeDrop synthetic guest-to-host 7f31"
+          TO_GUEST = b"MeDrop synthetic host-to-guest c209"
+
+          class UI:
+              def __init__(self, adb):
+                  self.adb = adb
+              def tree(self):
+                  self.adb("shell", "uiautomator", "dump", native.UI_FILE)
+                  return native.parse_ui(self.adb("exec-out", "head", "-c", str(native.MAX_UI_BYTES+1), native.UI_FILE))
+              def find(self, label, direction=None, predicate=None):
+                  for _ in range(16 if direction else 8):
+                      tree = self.tree()
+                      if predicate:
+                          nodes = [n for n in tree.iter("node") if n.get("package")==PACKAGE and predicate(n)]
+                          require(len(nodes)<=1, f"ambiguous {label}")
+                          match = (nodes[0], nodes[0]) if nodes else None
+                      else:
+                          match = native.find_control(tree, label)
+                      if match:
+                          return match
+                      if direction:
+                          containers = [n for n in tree.iter("node") if n.get("package")==PACKAGE and n.get("scrollable")=="true"]
+                          require(len(containers)==1, f"scroll container missing for {label}")
+                          a,b,c,d = native.bounds(containers[0])
+                          x=str((a+c)//2); top=str((3*b+d)//4); bot=str((b+3*d)//4)
+                          first,last=(top,bot) if direction=="up" else (bot,top)
+                          self.adb("shell","input","swipe",x,first,x,last,"350")
+                      time.sleep(.25)
+                  raise RuntimeError(f"missing {label}")
+              def point(self,node):
+                  a,b,c,d=native.bounds(node)
+                  self.adb("shell","input","tap",str((a+c)//2),str((b+d)//2))
+              def tap(self,label,direction=None):
+                  _,target=self.find(label,direction)
+                  require(target.get("enabled")=="true" and target.get("clickable")=="true", f"inactive {label}")
+                  self.point(target)
+              def disabled(self,label,direction=None):
+                  node,target=self.find(label,direction)
+                  require(node.get("enabled")=="false" or target.get("enabled")=="false", f"{label} enabled before consent")
+              def enter(self,label,value):
+                  require(re.fullmatch(r"[a-zA-Z0-9 .:-]+",value), "unsafe synthetic input")
+                  node,target=self.find(label,"down")
+                  self.point(target if target.get("clickable")=="true" else node)
+                  self.adb("shell","input","text",value.replace(" ","%s"))
+                  host.eventually(lambda: any(n.get("package")==PACKAGE and n.get("class")=="android.widget.EditText" and value in n.get("text","") for n in self.tree().iter("node")),
+                                  f"entered {label} did not match the synthetic value",timeout=20)
+                  # Only dismiss a visible keyboard; never navigate away on a hidden IME.
+                  ime=self.adb("shell","dumpsys","input_method")
+                  if b"mInputShown=true" in ime or b"mIsInputViewShown=true" in ime:
+                      self.adb("shell","input","keyevent","KEYCODE_BACK")
+                  time.sleep(.5)
+              def status(self):
+                  node,_=self.find("default loopback fingerprint","down",
+                                   lambda n: re.fullmatch(r"127\.0\.0\.1:49821\s+[0-9a-fA-F]{64}",n.get("text","")) is not None)
+                  return node.get("text").split()[-1].lower()
+
+          def exercise(adb,args):
+              ui=UI(adb)
+              pid=native.verify_process_alive(adb)
+              print("Paired smoke: initial app and default listener",flush=True)
+              ui.find("Sharing is off")
+              ui.tap("Connection settings")
+              ui.find("127.0.0.1:49821","down")
+              ui.tap("Hide connection settings","up")
+              ui.tap("Start sharing","down")
+              ui.find("Sharing is on","up")
+              ui.tap("Connection settings","down")
+              guest_pin=ui.status()
+              # Independent socket probe only against the disposable emulator's own
+              # assigned RFC1918 IPv4 endpoints. No scans, public hosts, or real LAN.
+              try:
+                  interfaces=adb("shell","ip","-4","addr","show").decode()
+                  ips=[str(ipaddress.IPv4Address(x)) for x in re.findall(r"\binet (\d+\.\d+\.\d+\.\d+)/",interfaces)]
+                  ips=[x for x in ips if any(ipaddress.IPv4Address(x) in ipaddress.IPv4Network(net)
+                        for net in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16"))]
+                  def probe(address):
+                      require(address=="127.0.0.1" or address in ips,"non-fixture probe prohibited")
+                      return adb("shell",f"if toybox nc -z -w 1 {address} 49821 >/dev/null 2>&1; then echo open; else echo closed; fi").strip()
+                  supported=probe("127.0.0.1")==b"open"
+              except (RuntimeError,ValueError,subprocess.SubprocessError):
+                  supported=False
+                  ips=[]
+              if supported and ips:
+                  require(all(probe(address)==b"closed" for address in ips),"unexpected off-loopback listener")
+                  print("PASS actual guest loopback socket reachable; all assigned private IPv4 endpoints refused TCP",flush=True)
+              else:
+                  print("Socket probe unsupported by emulator shell; engine-reported bind address checked only",flush=True)
+              ui.tap("Hide connection settings","up")
+              ui.tap("Devices")
+              ui.find("No trusted devices yet","down")
+              with tempfile.TemporaryDirectory(prefix="medrop-paired-ci-") as temp:
+                  state=Path(temp)/"host"
+                  with host.host_daemon(str(args.daemon.resolve()),state):
+                      def cli(*parts):
+                          return json.loads(host.output(str(args.cli.resolve()),"--state",str(state),*parts))
+                      local=cli("status")
+                      host_pin=host.fingerprint(local["fingerprint"])
+                      host_endpoint=host.alias_for(local["address"])
+                      require(host_pin!=guest_pin,"distinct identities required")
+                      require(not cli("peers") and not cli("inbox"),"host not fresh")
+                      forwarded=adb("forward","--no-rebind","tcp:0","tcp:49821").decode().strip()
+                      require(re.fullmatch(r"[0-9]{1,5}",forwarded) and 0<int(forwarded)<65536,"bad loopback forward")
+                      listeners=host.output("ss","-H","-ltn").decode().splitlines()
+                      forwarded_listeners=[line.split()[3] for line in listeners
+                                           if len(line.split())>=5 and line.split()[3].endswith(":"+forwarded)]
+                      require(forwarded_listeners and all(x.rsplit(":",1)[0] in ("127.0.0.1","[::1]") for x in forwarded_listeners),
+                              "ADB forward did not bind only loopback")
+                      try:
+                          cli("pair","Android",f"127.0.0.1:{forwarded}",guest_pin)
+                          peers=cli("peers")
+                          require(len(peers)==1 and peers[0]["fingerprint"]==guest_pin,"host did not pin exact guest")
+                          ui.find("No trusted devices yet", "up")
+                          # The sender may connect, but no receiver trusts it solely due to loopback.
+                          ui.tap("Compose")
+                          ui.disabled("Queue transfer","down")
+                          ui.tap("Devices")
+                          print("Paired smoke: one-sided host trust did not trust Android peer",flush=True)
+                          ui.tap("Pair a device","down")
+                          ui.enter("Peer name",host.HOST_PEER)
+                          ui.enter("Peer host and port",host_endpoint)
+                          ui.enter("Verified full fingerprint",host_pin)
+                          ui.disabled("Trust verified peer","down")
+                          ui.tap("I compared the full fingerprint with the other device through a trusted channel.","up")
+                          ui.tap("Trust verified peer","down")
+                          ui.tap("Devices")
+                          ui.tap("Hide pairing","down")
+                          ui.tap("Devices")
+                          ui.tap(host.HOST_PEER,"down")
+                          ui.tap("Compose")
+                          ui.find("Trusted · delivery not yet confirmed","down")
+                          ui.enter("Text or link",TO_HOST.decode())
+                          ui.tap("Queue transfer","down")
+                          receipt=host.eventually(lambda: (cli("inbox") or [None])[0],
+                                                 "Android text never reached host",timeout=60)
+                          require(len(cli("inbox"))==1 and receipt["sender"]=="Android" and receipt["kind"]=="text","unexpected host receipt")
+                          stored=(state/receipt["path"]).resolve()
+                          require(stored.is_relative_to(state/"inbox"),"unsafe host receipt path")
+                          host.require_equal(TO_HOST,stored.read_bytes())
+                          print("PASS Android-to-host native text SHA256 "+hashlib.sha256(TO_HOST).hexdigest(),flush=True)
+                          cli("text","Android",TO_GUEST.decode())
+                          def guest_file():
+                              raw=adb("exec-out","run-as",PACKAGE,"find","files/engine/inbox","-maxdepth","3","-type","f")
+                              names=raw.decode().splitlines()
+                              if not names: return None
+                              require(len(names)==1 and re.fullmatch(r"files/engine/inbox/"+host_pin+r"/[0-9a-f]{64}-0/text\.txt",names[0]),"unexpected synthetic inbox path")
+                              value=adb("exec-out","run-as",PACKAGE,"head","-c","257",names[0])
+                              return value if value==TO_GUEST else None
+                          host.require_equal(TO_GUEST,host.eventually(guest_file,"host text not received exactly in Android inbox",timeout=60))
+                          ui.tap("Devices")
+                          ui.tap("Refresh","up")
+                          ui.tap("Received")
+                          ui.find("text.txt","down")
+                          ui.tap("Copy","down")
+                          host.eventually(lambda: any(n.get("package")==PACKAGE and n.get("text")=="Copied" for n in ui.tree().iter("node")),
+                                          "explicit Copy confirmation missing",timeout=30)
+                          print("PASS host-to-Android native text SHA256 "+hashlib.sha256(TO_GUEST).hexdigest(),flush=True)
+                          ui.tap("Devices")
+                          ui.tap("Stop","up")
+                          ui.find("Sharing is off","up")
+                          native.verify_process_alive(adb,pid,diagnostic=True)
+                          print("PASS default loopback bind addresses and ADB loopback forward, explicit independent fingerprint trust, transfer both ways, verified inbox bytes, explicit Copy and stable process",flush=True)
+                      finally:
+                          adb("forward","--remove",f"tcp:{forwarded}")
+
+          def main():
+              parser=argparse.ArgumentParser(description=__doc__)
+              parser.add_argument("--adb",required=True); parser.add_argument("--serial",required=True)
+              parser.add_argument("--avd",required=True); parser.add_argument("--apk",type=Path,required=True)
+              parser.add_argument("--sha256",required=True)
+              parser.add_argument("--cli",type=Path,required=True); parser.add_argument("--daemon",type=Path,required=True)
+              parser.add_argument("--boot-timeout",type=int,default=180)
+              args=parser.parse_args(); args.synthetic_diagnostic=True
+              require(os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted","requires disposable hosted runner")
+              # Reuse published source's exact artifact/AVD/install/process gates and
+              # substitute paired verification for its blank-screen-only callback.
+              native.verify_app_ui=lambda adb,exercise_engine: exercise(adb,args)
+              import builtins
+              def print_native(*parts, **kwargs):
+                  if not (parts and str(parts[0]).startswith("PASS: native launch,")):
+                      builtins.print(*parts, **kwargs)
+              native.print=print_native
+              native.run(args)
+              print("PASS exact published APK paired synthetic smoke SHA256 "+args.sha256,flush=True)
+          if __name__=="__main__":
+              try: main()
+              except (RuntimeError,OSError,ValueError,subprocess.SubprocessError) as error:
+                  # Never print arbitrary subprocess output or screen data.
+                  raise SystemExit(str(error) if isinstance(error,RuntimeError) else type(error).__name__)
+          PY
+          cat > "$RUNNER_TEMP/medrop-paired-avd.sh" <<'BASH'
+          #!/usr/bin/env bash
+          # Used only on fresh GitHub-hosted emulators; never a local phone.
+          set -euo pipefail
+          if [[ $# != 2 || ! -f $1 || ! $2 =~ ^[0-9a-f]{64}$ ]]; then
+            echo 'usage: ci-native-launch.sh APK EXPECTED_SHA256' >&2
+            exit 2
+          fi
+          apk=$1
+          sha=$2
+          printf '%s  %s\n' "$sha" "$apk" | sha256sum --check --strict
+          export LC_ALL=C.UTF-8
+          export ANDROID_AVD_HOME
+          ANDROID_AVD_HOME=$(mktemp -d "${RUNNER_TEMP:?}/device-share-avd.XXXXXX")
+          export ANDROID_USER_HOME="$ANDROID_AVD_HOME/user"
+          mkdir -p "$ANDROID_USER_HOME"
+          unset ANDROID_SERIAL ADB_SERVER_SOCKET ANDROID_ADB_SERVER_ADDRESS ANDROID_ADB_SERVER_PORT
+          adb="$ANDROID_HOME/platform-tools/adb"
+          emulator="$ANDROID_HOME/emulator/emulator"
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          avd="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
+          serial=emulator-5554
+          name=medrop-paired-preview3-api35
+          image='system-images;android-35;google_apis;x86_64'
+          cleanup() {
+            status=$?
+            if [[ -n ${emu_pid:-} ]]; then
+              kill "$emu_pid" 2>/dev/null || true
+              timeout 10 tail --pid="$emu_pid" -f /dev/null || true
+            fi
+            if [[ "$status" != 0 ]]; then
+              echo "Synthetic emulator did not pass native qualification (exit=$status)." >&2
+            fi
+            rm -rf -- "$ANDROID_AVD_HOME"
+          }
+          trap cleanup EXIT
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          # GitHub-hosted Linux supports hardware-accelerated Android, but
+          # /dev/kvm may initially lack runner access. Apply the documented
+          # udev rule only to this ephemeral hosted runner, never a user machine.
+          # https://github.blog/changelog/2024-04-02-github-actions-hardware-accelerated-android-virtualization-now-available/
+          if [[ -c /dev/kvm && ( ! -r /dev/kvm || ! -w /dev/kvm ) ]]; then
+            echo 'KVM device present; enabling documented runner access'
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+            sudo udevadm settle --timeout=10
+          fi
+          "$sdk" --sdk_root="$ANDROID_HOME" --install emulator platform-tools "$image" </dev/null
+          accel=off
+          boot_timeout=600
+          if [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]] && "$emulator" -accel-check; then
+            accel=on
+            boot_timeout=180
+          else
+            echo 'Hardware acceleration unavailable; trying bounded software emulation, not skipping runtime verification.'
+          fi
+          echo "Android emulator acceleration=$accel, boot timeout=$boot_timeout seconds"
+          attached=$(timeout 10 "$adb" devices | awk 'NR>1 && NF')
+          test -z "$attached"
+          printf 'no\n' | "$avd" create avd -n "$name" -k "$image"
+          "$emulator" -avd "$name" -port 5554 -no-window -noaudio -no-boot-anim -no-snapshot -wipe-data -gpu swiftshader_indirect -accel "$accel" -cores 2 -memory 2048 >"$ANDROID_AVD_HOME/emulator.log" 2>&1 &
+          emu_pid=$!
+          timeout 1500 python3 "$DIAGNOSTIC_SCRIPT" --adb "$adb" --serial "$serial" --avd "$name" --apk "$apk" --sha256 "$sha" --boot-timeout "$boot_timeout" --cli "$HOST_CLI" --daemon "$HOST_DAEMON"
+
+          BASH
+          bash "$RUNNER_TEMP/medrop-paired-avd.sh" "$PREVIEW_APK" "$EXPECTED_SHA"
