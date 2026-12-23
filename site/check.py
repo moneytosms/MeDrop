@@ -18,6 +18,9 @@ class Page(HTMLParser):
         self.links = []
         self.assets = []
         self.images = 0
+        self.scripts = []
+        self.inside_script = False
+        self.words = 0
 
     def handle_starttag(self, tag, attributes):
         attrs = dict(attributes)
@@ -29,14 +32,27 @@ class Page(HTMLParser):
             href = attrs.get("href", "")
             assert href, "empty or missing link"
             self.links.append(href)
-        if tag in ("img", "link"):
-            self.assets.append(attrs.get("src" if tag == "img" else "href", ""))
+        if tag in ("img", "link", "script"):
+            self.assets.append(attrs.get("href" if tag == "link" else "src", ""))
+        assert not any(name.startswith("on") for name in attrs), "inline event handler"
+        if tag == "script":
+            assert attrs.get("src") == "assets/demo.js" and "defer" in attrs, "unexpected script"
+            self.scripts.append(attrs["src"])
+            self.inside_script = True
         if tag == "img":
             assert "alt" in attrs, "image without alternative text"
             self.images += 1
-        assert tag not in ("script", "iframe", "embed", "object", "form"), (
+        assert tag not in ("iframe", "embed", "object", "form"), (
             f"unexpected active/embedded content {tag}"
         )
+
+    def handle_endtag(self, tag):
+        if tag == "script":
+            self.inside_script = False
+
+    def handle_data(self, data):
+        assert not self.inside_script or not data.strip(), "inline script body"
+        self.words += len(data.split())
 
 
 page = Page()
@@ -44,6 +60,8 @@ page.feed((ROOT / "index.html").read_text())
 for href in page.links:
     if href.startswith("#"):
         assert href[1:] in page.ids, f"broken anchor {href}"
+    elif href == "assets/desktop-preview.webp":
+        assert (ROOT / href).is_file(), "missing full-size screenshot"
     else:
         url = urlsplit(href)
         assert url.scheme == "https" and url.netloc == "github.com", f"unexpected external link {href}"
@@ -54,7 +72,8 @@ for path in page.assets:
     asset = (ROOT / path).resolve()
     assert asset.is_relative_to(ROOT / "assets") and asset.is_file(), f"missing local file {path}"
 assert page.images > 0
+assert page.scripts == ["assets/demo.js"], "expected only local sample demo script"
 assert all(url in page.links for url in (RELEASE, DOWNLOAD, CHECKSUM)), "preview release or checksum link missing"
 for path in ("docs/USAGE.md", "docs/TESTING.md", "docs/RELEASE-PREVIEW.md"):
     assert f"{REPO}/blob/main/{path}" in page.links, f"missing guide {path}"
-print(f"Landing page: {len(page.links)} safe links, {len(page.ids)} unique IDs, {len(page.assets)} local asset references passed.")
+print(f"Landing page: {len(page.links)} safe links, {len(page.ids)} unique IDs, {len(page.assets)} local asset references passed; {page.words} visible words.")
