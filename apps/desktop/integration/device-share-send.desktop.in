@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Send with Device Share
+Name=Send with MeDrop
 Comment=Review local selected files before sharing with a trusted device
 Exec="@ABSOLUTE_EXECUTABLE@" --share-selection -- %F
 Terminal=false

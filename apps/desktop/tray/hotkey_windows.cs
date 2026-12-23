@@ -29,11 +29,11 @@ public sealed class DeviceShareQuickHotkey : NativeWindow, IDisposable
         // CTRL+ALT or CTRL+SHIFT, Space or F8–F11. F12 is debugger-reserved.
         if ((modifiers != 0x0003 && modifiers != 0x0006) ||
             (key != 0x20 && (key < 0x77 || key > 0x7A)))
-            throw new ArgumentException("Unsupported Device Share shortcut.");
+            throw new ArgumentException("Unsupported MeDrop shortcut.");
         this.modifiers = modifiers;
         this.key = key;
         var parameter = new CreateParams();
-        parameter.Caption = "Device Share registered shortcut";
+        parameter.Caption = "MeDrop registered shortcut";
         parameter.Parent = new IntPtr(-3); // HWND_MESSAGE
         CreateHandle(parameter);
         if (!RegisterHotKey(Handle, ID, modifiers | MOD_NOREPEAT, key))
@@ -56,7 +56,7 @@ public sealed class DeviceShareQuickHotkey : NativeWindow, IDisposable
                 if (handler != null)
                 {
                     try { handler(this, EventArgs.Empty); }
-                    catch { MessageBox.Show("Could not open Quick Share.", "Device Share"); }
+                    catch { MessageBox.Show("Could not open Quick Share.", "MeDrop"); }
                 }
                 return;
             }

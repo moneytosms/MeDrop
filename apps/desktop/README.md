@@ -2,6 +2,10 @@
 
 A Wails v2 app with a React frontend. It controls the same daemon as the CLI. It presents trusted devices, fingerprint pairing, native file/folder selection, drag and drop, manual text/clipboard sharing, the transfer queue, and incoming records. The window is not a receiver process; closing it does not stop daemon transfers. The device stage distinguishes saved trust from reachability; choose a device, review the selected destination and send from the adjacent composer. The navigation jumps to sharing, activity or settings without resetting drafts. Advanced device controls follow activity rather than interrupting ordinary sharing.
 
+## Branding
+
+The public application and macOS bundle are named MeDrop (`MeDrop.app`). The installed executable remains `device-share-desktop`; protocol, local state paths, prior OS identities and autostart ownership markers remain unchanged. Existing user-created shortcuts may need to be updated to the new bundle location, but this change does not migrate or delete data. The same site mark is used in the window and native app icons. If the canonical mark changes, copy `site/assets/mark.svg` to `apps/desktop/frontend/public/mark.svg` and regenerate `apps/desktop/build/appicon.png` at 1024 × 1024 from that SVG using Inkscape; Wails generates Windows and macOS icon formats from the PNG. The exact package check rejects a stale display name or bundle layout.
+
 ## Build
 
 Requires Go 1.25+, Node 22.12+ and the [Wails v2 platform prerequisites](https://wails.io/docs/gettingstarted/installation). Linux needs GTK 3 and WebKitGTK development packages; on 4.1 systems use the Wails `webkit2_41` build tag. Use the pinned CLI:
@@ -135,7 +139,7 @@ until Connect; both paths still require manual fingerprint trust.
 
 The camera remains optional: WebView support and permissions vary, and the
 pinned Wails Linux frontend does not expose a media-specific permission
-hook. No global camera-permission grant is added by Device Share; when
+hook. No global camera-permission grant is added by MeDrop; when
 camera access fails, use the native PNG picker or paste the printed card
 text. Installed picker and camera behavior must still be checked on each
 target OS.
@@ -143,7 +147,7 @@ target OS.
 On Linux, an optional **Scan pairing QR with native camera** action is
 available when a compatible distro-installed ZBar scanner exists at
 `/usr/bin/zbarcam` and a local X11/XWayland display is available. It is
-not bundled or downloaded by Device Share; use your OS package manager
+not bundled or downloaded by MeDrop; use your OS package manager
 to install the scanner if wanted. The action asks for confirmation in a
 native dialog, displays the scanner's local preview on the default
 `/dev/video0`, and reads at most one bounded QR result in memory.

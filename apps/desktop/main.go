@@ -13,10 +13,14 @@ import (
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v2/pkg/options/linux"
 )
 
 //go:embed all:frontend/dist
 var assets embed.FS
+
+//go:embed build/appicon.png
+var appIcon []byte
 
 func main() {
 	state := flag.String("state", defaultState(), "daemon state directory")
@@ -67,8 +71,9 @@ func main() {
 		width, height = 650, 560
 	}
 	if err := wails.Run(&options.App{
-		Title: "Device Share", Width: width, Height: height, MinWidth: 620, MinHeight: 490,
+		Title: "MeDrop", Width: width, Height: height, MinWidth: 620, MinHeight: 490,
 		AssetServer: &assetserver.Options{Assets: assets},
+		Linux:       &linux.Options{Icon: appIcon, WebviewGpuPolicy: linux.WebviewGpuPolicyNever},
 		OnStartup:   app.startup, OnShutdown: func(_ context.Context) { app.stopNativeQR() }, Bind: []interface{}{app},
 		DragAndDrop: &options.DragAndDrop{EnableFileDrop: true, DisableWebViewDrop: true},
 	}); err != nil {

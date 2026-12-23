@@ -75,8 +75,8 @@ private final class Tray: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        status.button?.title = "Share"
-        status.button?.toolTip = "Device Share"
+        status.button?.title = "MeDrop"
+        status.button?.toolTip = "MeDrop"
         let menu = NSMenu()
         menu.autoenablesItems = false
         for row in [statusRow, transfersRow, incomingRow] {
@@ -244,7 +244,7 @@ private final class Tray: NSObject, NSApplicationDelegate {
             try process.run()
             children.append(process)
         } catch {
-            showError("Could not open Device Share: \(error.localizedDescription)")
+            showError("Could not open MeDrop: \(error.localizedDescription)")
         }
     }
 

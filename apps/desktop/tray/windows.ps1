@@ -14,7 +14,7 @@ function Assert-Absolute([string]$Path) {
 Assert-Absolute $Desktop
 $Desktop = (Get-Item -LiteralPath $Desktop).FullName
 if (!(Test-Path -LiteralPath $Desktop -PathType Leaf) -or [IO.Path]::GetExtension($Desktop) -ne '.exe') {
-    throw 'Specify the absolute path of the Device Share desktop executable.'
+    throw 'Specify the absolute path of the MeDrop desktop executable.'
 }
 if ($State) { Assert-Absolute $State }
 Add-Type -AssemblyName System.Windows.Forms
@@ -56,7 +56,7 @@ function Open-DeviceShare([bool]$Quick, [bool]$Inbox = $false) {
         if ($_.HasExited) { $_.Dispose(); $false } else { $true }
     })
     if ($script:children.Count -ge 4) {
-        [void][System.Windows.Forms.MessageBox]::Show('Close a sharing window before opening another.', 'Device Share')
+        [void][System.Windows.Forms.MessageBox]::Show('Close a sharing window before opening another.', 'MeDrop')
         return
     }
     $info = New-Object System.Diagnostics.ProcessStartInfo
@@ -67,7 +67,7 @@ function Open-DeviceShare([bool]$Quick, [bool]$Inbox = $false) {
     if ($Quick) { $arguments += '--quick-share' } elseif ($Inbox) { $arguments += '--open-inbox' }
     $info.Arguments = $arguments -join ' '
     try { $script:children += [System.Diagnostics.Process]::Start($info) }
-    catch { [void][System.Windows.Forms.MessageBox]::Show('Could not open the desktop window.', 'Device Share') }
+    catch { [void][System.Windows.Forms.MessageBox]::Show('Could not open the desktop window.', 'MeDrop') }
 }
 # One bounded local command at a time. Poll process completion without blocking
 # the tray UI; no arbitrary menu text becomes an argument.
@@ -141,12 +141,12 @@ function Review-TrayPause {
 $($target.display_peer)
 Full fingerprint: $($target.fingerprint)
 Pending automatic offers are cancelled; retrieved text cannot be recalled. Manual offers are unchanged."
-    $answer = [System.Windows.Forms.MessageBox]::Show($message, 'Device Share', [System.Windows.Forms.MessageBoxButtons]::YesNo,
+    $answer = [System.Windows.Forms.MessageBox]::Show($message, 'MeDrop', [System.Windows.Forms.MessageBoxButtons]::YesNo,
         [System.Windows.Forms.MessageBoxIcon]::Question, [System.Windows.Forms.MessageBoxDefaultButton]::Button2)
     if ($answer -ne [System.Windows.Forms.DialogResult]::Yes -or $null -ne $script:control) { return }
     if (!(Test-Hex64 $target.fingerprint) -or !(Test-Hex64 $target.revision) -or
         !(Start-LocalControl 'pause' @('--tray-pause','--tray-pin',$target.fingerprint,'--tray-revision',$target.revision) 17)) {
-        [void][System.Windows.Forms.MessageBox]::Show('Pause unconfirmed; refresh status and review again.', 'Device Share')
+        [void][System.Windows.Forms.MessageBox]::Show('Pause unconfirmed; refresh status and review again.', 'MeDrop')
     }
 }
 function Check-LocalControl {
@@ -174,7 +174,7 @@ function Check-LocalControl {
         if (Test-TrayStatus $value) { Render-TrayStatus $value } else { Render-TrayStatus $null }
     } elseif ($kind -eq 'pause') {
         if (!$pauseConfirmed) {
-            [void][System.Windows.Forms.MessageBox]::Show('Pause unconfirmed; refresh status and review again.', 'Device Share')
+            [void][System.Windows.Forms.MessageBox]::Show('Pause unconfirmed; refresh status and review again.', 'MeDrop')
         }
         Refresh-TrayStatus
     }
@@ -203,13 +203,15 @@ $timer.Interval = 500
 $timer.Add_Tick({ Check-LocalControl })
 $tray = New-Object System.Windows.Forms.NotifyIcon
 $hotkeyHandle = $null
+$trayIcon = $null
 if ($null -ne $hotkeySpec) {
     $hotkeyItem = $menu.Items.Add('Quick Share shortcut not registered')
     $hotkeyItem.Enabled = $false
 }
 try {
-    $tray.Icon = [System.Drawing.SystemIcons]::Application
-    $tray.Text = 'Device Share'
+    try { $trayIcon = [System.Drawing.Icon]::ExtractAssociatedIcon($Desktop) } catch { $trayIcon = $null }
+    if ($null -ne $trayIcon) { $tray.Icon = $trayIcon } else { $tray.Icon = [System.Drawing.SystemIcons]::Application }
+    $tray.Text = 'MeDrop'
     $tray.ContextMenuStrip = $menu
     $tray.Add_DoubleClick({ Open-DeviceShare $false })
     $tray.Visible = $true
@@ -221,7 +223,7 @@ try {
         } catch {
             if ($null -ne $hotkeyHandle) { $hotkeyHandle.Dispose(); $hotkeyHandle = $null }
             $hotkeyItem.Text = 'Shortcut unavailable; choose another'
-            [void][System.Windows.Forms.MessageBox]::Show('Could not register that shortcut. It may conflict with another application or system binding. Tray remains available; quit and launch with another supported combination.', 'Device Share')
+            [void][System.Windows.Forms.MessageBox]::Show('Could not register that shortcut. It may conflict with another application or system binding. Tray remains available; quit and launch with another supported combination.', 'MeDrop')
         }
     }
     Refresh-TrayStatus
@@ -234,6 +236,7 @@ try {
     if ($null -ne $script:control) { try { if (!$script:control.HasExited) { $script:control.Kill() } } catch {}; $script:control.Dispose() }
     $tray.Visible = $false
     $tray.Dispose()
+    if ($null -ne $trayIcon) { $trayIcon.Dispose() }
     $menu.Dispose()
     $context.Dispose()
     foreach ($child in $script:children) { $child.Dispose() }

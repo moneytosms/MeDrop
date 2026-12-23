@@ -27,4 +27,4 @@ if __name__ == "__main__":
         args = command(APP, STATE, sys.argv[1:])
         os.execv(APP, args)
     except (ValueError, OSError):
-        sys.exit("Configure the installed Device Share path and choose local files.")
+        sys.exit("Configure the installed MeDrop path and choose local files.")
