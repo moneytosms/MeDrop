@@ -215,6 +215,43 @@ class EmulatorSmokeTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "UI hierarchy"):
                 native.parse_ui(raw)
 
+    def test_native_engine_loopback_and_unpaired_ui_checks(self):
+        import xml.etree.ElementTree as ET
+        def ui(text, enabled=True):
+            tree = ET.Element("hierarchy")
+            ET.SubElement(tree, "node", package=native.PACKAGE, enabled=str(enabled).lower(),
+                          clickable="true", bounds="[0,0][100,100]", text=text)
+            return ET.tostring(tree)
+        names = ["Connection settings", "Sharing is off", "Connection settings", "127.0.0.1:49821",
+                 "Hide connection settings", "Start sharing", "Sharing is on", "Connection settings",
+                 "127.0.0.1:49821\n" + "a"*64, "Hide connection settings", "Devices", "No trusted devices yet",
+                 "Compose", "Queue transfer", "Transfers", "Nothing queued", "Received", "Your inbox is clear",
+                 "Devices", "No trusted devices yet", "Pair a device", "Hide pairing", "Trust verified peer", "Stop", "Sharing is off"]
+        photos = iter(ui(n, n not in {"Queue transfer", "Trust verified peer"}) for n in names)
+        adb = Mock(side_effect=lambda *a: next(photos) if a[0] == "exec-out" else b"")
+        native.verify_app_ui(adb, exercise_engine=True)
+        self.assertEqual(adb.call_args.args, ("shell", "rm", "-f", "--", native.UI_FILE))
+
+    def test_native_launch_requires_live_same_process_and_rejects_fatal_records(self):
+        adb = Mock(side_effect=[b"unrelated crash", b"1234\n"])
+        self.assertEqual(native.verify_process_alive(adb), b"1234")
+        for raw in (b"Process: dev.deviceshare.android, PID: 1234\njava.lang.IllegalStateException: synthetic payload",
+                    b"pid: 1234, tid: 1234, name: app >>> dev.deviceshare.android <<<"):
+            with self.subTest(raw=raw), self.assertRaisesRegex(RuntimeError, "Android app crashed"):
+                native.verify_process_alive(Mock(return_value=raw))
+        verifier = (b"Process: dev.deviceshare.android, PID: 1234\n"
+                    b"java.lang.VerifyError: Verifier rejected class dev.deviceshare.android.MainActivity: method Screen [0x123]\n"
+                    b"java.lang.IllegalStateException: SECRET arbitrary payload")
+        with self.assertRaisesRegex(RuntimeError, r"Verifier rejected class dev\.deviceshare\.android\.MainActivity: method Screen \[0x123\]") as err:
+            native.verify_process_alive(Mock(return_value=verifier))
+        self.assertNotIn("SECRET", str(err.exception))
+        with self.assertRaisesRegex(RuntimeError, "restarted"):
+            native.verify_process_alive(Mock(side_effect=[b"", b"2222"]), b"1111")
+        with self.assertRaisesRegex(RuntimeError, "missing"):
+            native.verify_process_alive(Mock(side_effect=[b"", b""]))
+        with self.assertRaisesRegex(RuntimeError, "oversized"):
+            native.verify_process_alive(Mock(return_value=b"X" * (native.MAX_CRASH_BYTES + 1)))
+
     def test_native_launch_rejects_physical_serial_and_wrong_hash_before_adb(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(native.subprocess, "run") as process:
             apk = Path(temp) / "fixture.apk"
