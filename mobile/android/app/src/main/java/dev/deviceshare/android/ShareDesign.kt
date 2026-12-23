@@ -2,6 +2,7 @@ package dev.deviceshare.android
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
@@ -21,6 +22,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -151,8 +154,15 @@ private fun DockIcon(section: ShareSection) {
 @Composable
 internal fun ShareHeader(listening: Boolean) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("DEVICE SHARE", style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Image(
+                painter = painterResource(R.drawable.ic_medrop_mark),
+                contentDescription = null,
+                modifier = Modifier.size(36.dp),
+            )
+            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+        }
         Text("Share with your devices", style = MaterialTheme.typography.headlineMedium,
             modifier = Modifier.semantics { heading() }, fontWeight = FontWeight.SemiBold)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

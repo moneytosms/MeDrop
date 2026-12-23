@@ -41,9 +41,9 @@ class TransferTileService : TileService() {
         val tile = qsTile ?: return
         val running = TransferService.sessions.value != null
         tile.state = if (running) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-        tile.label = if (running) "Sharing on" else "Share files"
+        tile.label = if (running) getString(R.string.tile_sharing_on) else getString(R.string.app_name)
         if (Build.VERSION.SDK_INT >= 29) {
-            tile.contentDescription = if (running) "Device sharing is on. Tap to stop." else "Device sharing is off. Tap to start."
+            tile.contentDescription = getString(if (running) R.string.tile_description_on else R.string.tile_description_off)
         }
         tile.updateTile()
     }

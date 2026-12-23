@@ -61,7 +61,7 @@ class TransferService : Service() {
         }
         AppSettings.setListen(this, listen)
         AppSettings.setName(this, name)
-        val channel = NotificationChannel(CHANNEL, "Device transfers", NotificationManager.IMPORTANCE_LOW)
+        val channel = NotificationChannel(CHANNEL, getString(R.string.transfer_channel_name), NotificationManager.IMPORTANCE_LOW)
         requireNotNull(getSystemService(NotificationManager::class.java)).createNotificationChannel(channel)
         val pendingOpen = PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -69,8 +69,8 @@ class TransferService : Service() {
             PendingIntent.FLAG_IMMUTABLE)
         try {
             startForeground(1, Notification.Builder(this, CHANNEL)
-                .setSmallIcon(android.R.drawable.stat_sys_upload)
-                .setContentTitle("Device sharing is running")
+                .setSmallIcon(R.drawable.ic_medrop_status)
+                .setContentTitle(getString(R.string.transfer_notification_title))
                 .setContentText("Transfers are limited to the configured address.")
                 .setContentIntent(pendingOpen)
                 .addAction(Notification.Action.Builder(null, "Stop", pendingStop).build())

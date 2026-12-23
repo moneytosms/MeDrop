@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Native vector adaptation of site/assets/mark.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp"
+    android:viewportWidth="64" android:viewportHeight="64">
+    <path android:pathData="M17,0 H47 A17,17 0,0 1,64,17 V47 A17,17 0,0 1,47,64 H17 A17,17 0,0 1,0,47 V17 A17,17 0,0 1,17,0 Z"
+        android:fillColor="@color/medrop_mark_background"/>
+    <path android:pathData="M32,8 A24,24 0,1 1,32,56 A24,24 0,1 1,32,8 Z" android:fillColor="@android:color/transparent"
+        android:strokeColor="#245FC4" android:strokeWidth="1.6"
+        android:strokeAlpha="0.24" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+    <path android:pathData="M32,15 A17,17 0,1 1,32,49 A17,17 0,1 1,32,15 Z" android:fillColor="@android:color/transparent"
+        android:strokeColor="#245FC4" android:strokeWidth="2"
+        android:strokeAlpha="0.55" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+    <path android:pathData="M32,21.5 A10.5,10.5 0,1 1,32,42.5 A10.5,10.5 0,1 1,32,21.5 Z" android:fillColor="@android:color/transparent"
+        android:strokeColor="#245FC4" android:strokeWidth="2.1"
+        android:strokeAlpha="1" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+    <path android:pathData="M32,25 L32,38 M27,33 L32,38 L37,33" android:fillColor="@android:color/transparent"
+        android:strokeColor="#245FC4" android:strokeWidth="2.3"
+        android:strokeAlpha="1" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+</vector>

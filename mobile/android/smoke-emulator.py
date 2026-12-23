@@ -406,7 +406,7 @@ def accepted(args):
                 "picker job does not target the chosen pinned peer")
         def open_share_sheet():
             step(f"In the emulator’s Files app, open Downloads, long-press {Path(remote['sharesheet']).name}, "
-                 "tap system Share, and choose Device Share. Verify there is 1 document selected. "
+                 "tap system Share, and choose MeDrop. Verify there is 1 document selected. "
                  "Check that no recipient is selected and that Queue transfer is disabled. "
                  "Do not select a recipient or tap Queue transfer yet.")
 
