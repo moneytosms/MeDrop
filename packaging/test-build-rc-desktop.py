@@ -57,6 +57,27 @@ class DesktopStageTest(unittest.TestCase):
                     self.assertEqual(package.read(f"{stem}/{rc.output_files(target)[0]}"), fixtures.binary(target))
                     self.assertTrue(package.getinfo(f"{stem}/{rc.output_files(target)[0]}").external_attr >> 16 & 0o100)
 
+    def test_named_preview_companion_binaries_and_root(self):
+        for target in ("linux-amd64", "darwin-amd64", "windows-amd64"):
+            with tempfile.TemporaryDirectory() as tmp, self.subTest(target=target):
+                root = Path(tmp)
+                native, stage, companion = (root / name for name in ("native", "stage", "cli"))
+                for dir in (native, stage, companion):
+                    dir.mkdir()
+                bundle(native, target)
+                suffix = ".exe" if target.startswith("windows-") else ""
+                for command in rc.cli.COMMANDS:
+                    (companion / (command + suffix)).write_bytes(fixtures.binary(target))
+                archive = rc.stage_bundle(native, target, stage, "a"*40, "b"*40, {}, "0.1.0-preview.2", companion)
+                self.assertEqual(archive.name, f"device-share-desktop-0.1.0-preview.2-{target}.zip")
+                with ZipFile(archive) as package:
+                    for command in rc.cli.COMMANDS:
+                        name = f"{archive.stem}/bin/{command}{suffix}"
+                        self.assertEqual(package.read(name), fixtures.binary(target))
+                        self.assertTrue(package.getinfo(name).external_attr >> 16 & 0o100)
+                with self.assertRaisesRegex(ValueError, "requires matching"):
+                    rc.stage_bundle(native, target, stage, "a"*40, "b"*40, {}, "0.1.0-preview.2")
+
     def test_extra_cache_or_key_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

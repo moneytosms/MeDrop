@@ -42,6 +42,19 @@ class PreviewInventoryTests(unittest.TestCase):
         self.assertIn("Not run: hosted KVM unavailable", body)
         self.assertIn("**not completed**", body)
 
+    def test_preview2_version_and_preview1_remain_separate(self):
+        old = self.out / preview.APK
+        tag = "v0.1.0-preview.2"
+        new, code = preview.VERSIONS[tag]
+        old.rename(self.out / new)
+        preview.stage(self.out, tag, SHA, "b" * 64, self.native)
+        preview.verify(self.out, tag, SHA)
+        data = json.loads((self.out / preview.PROVENANCE).read_text())
+        self.assertEqual(data["version_code"], 2)
+        self.assertEqual(data["version_name"], "0.1.0-preview.2")
+        with self.assertRaises(ValueError):
+            preview.verify(self.out, preview.TAG, SHA)
+
     def test_native_status_not_fabricated(self):
         self.native.write_text("Unqualified real phone pass")
         with self.assertRaises(ValueError):

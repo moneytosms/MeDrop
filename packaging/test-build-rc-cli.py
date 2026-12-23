@@ -33,8 +33,8 @@ def binary(target):
     return bytes(data)
 
 
-def fixture(directory, target, mutation=None):
-    stem = f"device-share-rc-fixture-{target}"
+def fixture(directory, target, mutation=None, stem=None):
+    stem = stem or f"device-share-rc-fixture-{target}"
     bins, expected = rc.archive_layout(stem, target)
     members = [(name, binary(target) if name in bins else b"document\n", 0o100755 if name in bins else 0o100644) for name in sorted(expected)]
     if mutation:

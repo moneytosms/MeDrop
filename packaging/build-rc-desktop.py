@@ -74,18 +74,36 @@ def inspect_bundle(directory, target):
     return exe
 
 
-def stage_bundle(directory, target, stage, commit, tree, versions):
+def stage_bundle(directory, target, stage, commit, tree, versions, version=None, companion=None, companion_loopback=False):
     exe = inspect_bundle(directory, target)
-    stem = f"device-share-desktop-rc-{commit}-{target}"
+    if version is not None and version != "0.1.0-preview.2":
+        raise ValueError("unsupported named preview version")
+    stem = f"device-share-desktop-{version or ('rc-' + commit)}-{target}"
     archive = stage / (stem + ".zip")
     docs = {"LICENSE": ROOT / "LICENSE", "SECURITY.md": ROOT / "SECURITY.md", "DESKTOP-README.md": DESKTOP / "README.md"}
     files = {name: directory / name for name in output_files(target)} | docs
+    executables = {exe}
+    if companion is not None:
+        suffix = ".exe" if target.startswith("windows-") else ""
+        expected = {cmd + suffix for cmd in cli.COMMANDS}
+        if companion.is_symlink() or not companion.is_dir() or set(p.name for p in companion.iterdir()) != expected:
+            raise ValueError("unexpected companion CLI directory")
+        for name in expected:
+            path = companion / name
+            if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= MAX_FILE:
+                raise ValueError("invalid companion CLI file")
+            with path.open("rb") as source:
+                cli.check_binary(source.read(4122), target)
+            files[f"bin/{name}"] = path
+            executables.add(path)
+    if version is not None and companion is None:
+        raise ValueError("named preview desktop archive requires matching CLI companions")
     # No source tree, embedded runtime state, WebView bootstrapper or installer.
     with ZipFile(archive, "x", compression=ZIP_DEFLATED, compresslevel=9) as out:
         for name, path in sorted(files.items()):
             entry = ZipInfo(f"{stem}/{name}", (2026, 1, 1, 0, 0, 0))
             entry.create_system = 3
-            entry.external_attr = (stat.S_IFREG | (0o755 if path == exe else 0o644)) << 16
+            entry.external_attr = (stat.S_IFREG | (0o755 if path in executables else 0o644)) << 16
             entry.compress_type = ZIP_DEFLATED
             with path.open("rb") as source, out.open(entry, "w") as dest:
                 shutil.copyfileobj(source, dest, 1 << 20)
@@ -99,6 +117,11 @@ def stage_bundle(directory, target, stage, commit, tree, versions):
     record = {"schema": 1, "commit": commit, "tree": tree, "target": target, "archive": archive.name,
               "sha256": digest, "toolchains": versions, "native_launch_tested": False,
               "kind": "native-built unsigned desktop test archive; no installer; not maintainer-signed"}
+    if companion is not None:
+        record["companion_cli"] = list(cli.COMMANDS)
+        record["native_cli_version_smoke"] = True
+        record["native_cli_loopback_smoke"] = companion_loopback
+        record["kind"] = "portable native-built desktop preview with matching CLI; not maintainer-signed; no installer"
     (stage / "SOURCE.json").write_text(json.dumps(record, sort_keys=True, indent=2) + "\n", encoding="utf-8", newline="\n")
     return archive
 
@@ -107,7 +130,7 @@ def tool_version(args, env):
     return subprocess.check_output(args, cwd=ROOT, env=env, text=True).strip()
 
 
-def build(commit, target, stage):
+def build(commit, target, stage, version=None):
     tree = cli.source_tree(commit)
     if target != cli.target_host() or target not in cli.TARGETS:
         raise ValueError("desktop staging requires the native target OS and CPU")
@@ -138,6 +161,8 @@ def build(commit, target, stage):
         versions["cc"] = tool_version(["cc", "--version"], env).splitlines()[0]
     elif system == "darwin":
         versions["xcode"] = tool_version(["xcodebuild", "-version"], env)
+    if version is not None and version != "0.1.0-preview.2":
+        raise ValueError("unsupported named preview version")
     stage.mkdir(mode=0o700, parents=False, exist_ok=False)
     with tempfile.TemporaryDirectory(prefix="wails-cli-") as tools:
         # Build CLI in private temp directory, never install it into user's PATH.
@@ -154,9 +179,41 @@ def build(commit, target, stage):
             # Missing WebView2 should report an error; never download at runtime.
             cmd += ["-webview2", "error"]
         subprocess.run(cmd, cwd=DESKTOP, env=env, check=True)
-    if cli.source_tree(commit) != tree:
-        raise ValueError("tracked source changed during desktop build")
-    archive = stage_bundle(DESKTOP / "build/bin", target, stage, commit, tree, versions)
+        if cli.source_tree(commit) != tree:
+            raise ValueError("tracked source changed during desktop build")
+        companion = None
+        companion_loopback = False
+        if version is not None:
+            companion = Path(tools) / "companion"
+            companion.mkdir()
+            suffix = ".exe" if system == "windows" else ""
+            cli_env = dict(env, CGO_ENABLED="0", GOOS=system, GOARCH=target.split("-")[1], GOAMD64="v1", GOARM64="v8.0")
+            for command in cli.COMMANDS:
+                out = companion / (command + suffix)
+                flags = [f"-ldflags=-X main.releaseVersion={version}"] if command == "share" else []
+                subprocess.run(["go", "build", "-mod=readonly", "-trimpath", "-buildvcs=false", *flags, "-o", str(out), "./cmd/" + command],
+                               cwd=ROOT, env=cli_env, check=True)
+            result = subprocess.check_output([str(companion / ("share" + suffix)), "version"], text=True, cwd=tools, timeout=20).strip()
+            print(result)
+            if result != version:
+                raise ValueError("desktop companion CLI version mismatch")
+            if system == "linux":
+                # Check the native Wails binary's actual dynamic library
+                # resolution and run the real paired CLI/daemon smoke against
+                # the exact binaries we will bundle. No GUI is launched.
+                exe = inspect_bundle(DESKTOP / "build/bin", target)
+                linkage = subprocess.check_output(["ldd", str(exe)], text=True)
+                if "not found" in linkage:
+                    raise ValueError("unresolved native desktop runtime library")
+                subprocess.run([sys.executable, str(ROOT / "tests/smoke.py"),
+                                "--native-sync", "--cli", str(companion / "share"),
+                                "--daemon", str(companion / "shared")], cwd=tools,
+                               env=dict(os.environ, DEVICE_SHARE_IDENTITY_BACKEND="file"),
+                               check=True, timeout=180)
+                companion_loopback = True
+        if cli.source_tree(commit) != tree:
+            raise ValueError("tracked source changed during companion build")
+        archive = stage_bundle(DESKTOP / "build/bin", target, stage, commit, tree, versions, version, companion, companion_loopback)
     print(archive)
 
 
@@ -165,8 +222,9 @@ def main():
     parser.add_argument("commit")
     parser.add_argument("target", choices=cli.TARGETS)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--version", choices=("0.1.0-preview.2",), help="explicit named preview bundles matching CLI")
     args = parser.parse_args()
-    build(args.commit, args.target, args.output)
+    build(args.commit, args.target, args.output, args.version)
 
 
 if __name__ == "__main__":

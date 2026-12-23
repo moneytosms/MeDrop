@@ -140,7 +140,7 @@ def check_archive(path, stem, target, native_binary=None):
     return digest
 
 
-def build(commit, target, output):
+def build(commit, target, output, version=None):
     tree = source_tree(commit)
     if target not in TARGETS:
         raise ValueError("unsupported target")
@@ -148,7 +148,9 @@ def build(commit, target, output):
     if output.is_relative_to(ROOT) or output.exists():
         raise ValueError("select a new stage directory outside source checkout")
     output.mkdir(mode=0o700, parents=False, exist_ok=False)
-    version = "rc-" + commit
+    version = version or "rc-" + commit
+    if version != "rc-" + commit and version != "0.1.0-preview.2":
+        raise ValueError("unsupported named preview version")
     stem = f"device-share-{version}-{target}"
     if target.startswith("linux-"):
         subprocess.run([str(ROOT / "packaging/linux/build-release.sh"), version, target.split("-")[1], str(output)], cwd=ROOT, check=True)
@@ -165,7 +167,10 @@ def build(commit, target, output):
         exe = Path(tmp) / ("share.exe" if target.startswith("windows-") else "share")
         digest = check_archive(archive, stem, target, exe if native else None)
         if native:
-            subprocess.run([str(exe), "version"], check=True, timeout=20, cwd=tmp)
+            result = subprocess.check_output([str(exe), "version"], text=True, timeout=20, cwd=tmp).strip()
+            print(result)
+            if version == "0.1.0-preview.2" and result != version:
+                raise ValueError("CLI version does not match the preview artifact")
     if source_tree(commit) != tree:
         raise ValueError("source changed during build")
     record = {"schema": 1, "commit": commit, "tree": tree, "target": target, "archive": archive.name,
@@ -173,6 +178,7 @@ def build(commit, target, output):
               "native_cli_version_smoke": native, "kind": "unsigned CLI test artifact; not an installer or SBOM"}
     (output / "SOURCE.json").write_text(json.dumps(record, sort_keys=True, indent=2) + "\n", encoding="utf-8", newline="\n")
     print(archive)
+    return archive
 
 
 def main():
@@ -180,8 +186,9 @@ def main():
     parser.add_argument("commit", help="exact 40-character checked-out commit SHA")
     parser.add_argument("target", choices=TARGETS)
     parser.add_argument("output", type=Path, help="new directory outside checkout (parent must exist)")
+    parser.add_argument("--version", choices=("0.1.0-preview.2",), help="explicit named preview, otherwise commit RC")
     args = parser.parse_args()
-    build(args.commit, args.target, args.output)
+    build(args.commit, args.target, args.output, args.version)
 
 
 if __name__ == "__main__":
