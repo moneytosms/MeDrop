@@ -172,8 +172,17 @@ and saves partial updates through `POST /v1/config` using the bindings'
 validated `Session.GetConfig` / `Session.UpdateConfig` methods. Available
 controls:
 
-- Conflict policy for an existing destination name: **Reject** (default),
-  **Rename** (suffix) or **Overwrite**.
+- Conflict policy for an existing destination name: **Reject** (default) or
+  **Rename** (distinct name), **Skip** (keep existing) or **Compare**
+  (reuse identical content or save a distinct copy). Android does not support
+  replacing existing files safely in this build. A previously saved Overwrite
+  policy (called `replace` in the shared engine) remains visible and unchanged;
+  select a supported policy explicitly before saving.
+  Existing destinations are not overwritten.
+- Native file and text receiving requires Android 11 (API 30) or newer.
+  Android 8–10 (API 26–29) can still send; this build refuses incoming file
+  and text transfers rather than publishing unsafely. Saved inbox receipts
+  remain available for review and export.
 - Optional default receiving folder and per-device receiving folder.
 - Preserve modification times and preserve permissions (both default off).
 
