@@ -79,6 +79,11 @@ queue entry or success toast alone is not proof of exact byte delivery.
 
 ## 3. First phone + computer acceptance (about 20 minutes)
 
+The released preview 2 Android APK has a confirmed cold-launch crash. Do not
+run this acceptance flow on it as a working release. Use a disposable test
+profile only for controlled diagnosis, preserve existing installations and
+wait for a verified replacement build.
+
 Install the verified APK on the disposable Android profile as in the
 [usage guide](USAGE.md). Build and run the matching computer daemon with a
 fresh state directory. Start both on their actual intended private IPv4

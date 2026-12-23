@@ -9,6 +9,12 @@ This is a testing preview, not stable V1 or a production-signed release.
 Use devices you own, private networks and replaceable data. Hosted build
 checks do not establish real native installation or physical device behavior.
 
+**Android preview 2 is temporarily on hold.** A cold-launch crash was
+confirmed in the published APK. Do not download or use it as a working app
+until the startup fix is verified. Do not clear data or uninstall as a
+workaround; this would destroy app-private state. The historical APK link is
+retained for diagnosis on disposable test profiles only.
+
 ## Choose your platform
 
 Download one release-matched package per device. Desktop ZIPs include the native
@@ -17,7 +23,7 @@ GUI and all four matching terminal tools (`share`, `shared`, `share-lan`,
 
 | Platform | Desktop app and tools | Terminal only |
 | --- | --- | --- |
-| Android 8+ | [Universal test APK](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.2/MeDrop-0.1.0-preview.2-debug.apk) | Not needed |
+| Android 8+ | [Historical APK (diagnostics only)](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.2/MeDrop-0.1.0-preview.2-debug.apk) | Not needed |
 | macOS Apple silicon (ARM64) | [Desktop ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.2/device-share-desktop-0.1.0-preview.2-darwin-arm64.zip) | [Terminal ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.2/device-share-0.1.0-preview.2-darwin-arm64.zip) |
 | macOS Intel (x64) | [Desktop ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.2/device-share-desktop-0.1.0-preview.2-darwin-amd64.zip) | [Terminal ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.2/device-share-0.1.0-preview.2-darwin-amd64.zip) |
 | Windows x64 | [Desktop ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.2/device-share-desktop-0.1.0-preview.2-windows-amd64.zip) | [Terminal ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.2/device-share-0.1.0-preview.2-windows-amd64.zip) |
@@ -56,7 +62,8 @@ not bypass OS signature or certificate warnings.
 
 ## Android installation
 
-Follow the [Android setup and upgrade notes](USAGE.md#android-80-and-newer).
+Wait for a verified replacement APK before normal installation. For controlled
+diagnostic tests only, follow the [Android setup and upgrade notes](USAGE.md#android-80-and-newer).
 The preview 2 APK appears as **Device Share** in the Android launcher.
 MeDrop is the app name going forward, retaining the original package
 identifier. The APK is debug/test-signed. A changed signing identity

@@ -31,9 +31,15 @@ The published preview 2 launcher still uses the old **Device Share** label.
 MeDrop is the app name going forward; package identifiers and terminal
 commands remain unchanged.
 
+**Android preview 2: known startup crash.** Cold launch of the published APK
+crashes. Do not download or use it as a working Android app while the fix is
+being verified. If already installed, do not clear data or uninstall as a
+workaround; preserve your identity, trust, inbox and queue. Historical APK
+remains available for controlled diagnosis only.
+
 | Platform | App and tools | Terminal only |
 | --- | --- | --- |
-| Android 8+ | [Universal APK](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.2/MeDrop-0.1.0-preview.2-debug.apk) | Not needed on Android |
+| Android 8+ | [Historical APK (diagnostics only)](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.2/MeDrop-0.1.0-preview.2-debug.apk) | Not needed on Android |
 | macOS | [ARM64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.2/device-share-desktop-0.1.0-preview.2-darwin-arm64.zip) · [x64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.2/device-share-desktop-0.1.0-preview.2-darwin-amd64.zip) | [ARM64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.2/device-share-0.1.0-preview.2-darwin-arm64.zip) · [x64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.2/device-share-0.1.0-preview.2-darwin-amd64.zip) |
 | Windows | [x64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.2/device-share-desktop-0.1.0-preview.2-windows-amd64.zip) | [x64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.2/device-share-0.1.0-preview.2-windows-amd64.zip) · [ARM64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.2/device-share-0.1.0-preview.2-windows-arm64.zip) |
 | Linux | [x64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.2/device-share-desktop-0.1.0-preview.2-linux-amd64.zip) · [ARM64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.2/device-share-desktop-0.1.0-preview.2-linux-arm64.zip) | [x64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.2/device-share-0.1.0-preview.2-linux-amd64.tar.gz) · [ARM64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.2/device-share-0.1.0-preview.2-linux-arm64.tar.gz) |
