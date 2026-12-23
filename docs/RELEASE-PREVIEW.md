@@ -1,7 +1,7 @@
 # First Android preview: v0.1.0-preview.1
 
 This is the historical first-APK record. For current Android, desktop and
-terminal packages, see the [preview.2 download guide](DOWNLOADS.md).
+terminal packages, see the [current download guide](DOWNLOADS.md).
 
 **Status: testing preview. Not stable V1, independently audited, or a Play Store
 release.** The [release entry](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.1)

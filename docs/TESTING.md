@@ -34,10 +34,16 @@ a passing ordinary build job is not evidence of that path or a physical install.
 | Browser UI [PR #264](https://github.com/moneytosms/MeDrop/pull/264) | Real Chromium at 320 px, light/dark, keyboard, TLS upload/download hashes and one-use handling; no independent-device TLS qualification. |
 | Physical phones, native desktop runtime, LAN/VPN and platform security | Pending unless a separate hardware report records the exact build, device and outcome. |
 
+Preview 2 had a confirmed Android cold-launch crash. The combined fix
+candidate [Android API 35 emulator run](https://github.com/moneytosms/MeDrop/actions/runs/51314006122/job/158520186117)
+passed cold launch, engine start/stop/restart, navigation and safety controls.
+This is a separate native emulator test, not physical phone acceptance;
+use the final release provenance to identify the exact released APK.
+
 The [sixth candidate](RC-STATUS.md) and [historical evidence log](TEST-EVIDENCE.md)
 preserve earlier exact-revision evidence. They are not substitutes for the
 release tag's checks. The published
-[preview release](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.1)
+[preview release](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.3)
 must identify the exact APK source revision and checksum; check that artifact
 rather than assuming it is identical to an earlier workflow output.
 The [V1 implementation map](V1-IMPLEMENTATION-MAP.md) describes open
@@ -79,11 +85,6 @@ queue entry or success toast alone is not proof of exact byte delivery.
 
 ## 3. First phone + computer acceptance (about 20 minutes)
 
-The released preview 2 Android APK has a confirmed cold-launch crash. Do not
-run this acceptance flow on it as a working release. Use a disposable test
-profile only for controlled diagnosis, preserve existing installations and
-wait for a verified replacement build.
-
 Install the verified APK on the disposable Android profile as in the
 [usage guide](USAGE.md). Build and run the matching computer daemon with a
 fresh state directory. Start both on their actual intended private IPv4
@@ -96,7 +97,7 @@ begin as **NOT RUN** for physical acceptance.
 
 | Test | Action | Expected |
 |---|---|---|
-| 01 Install/launch | Compare APK hash; install once on fresh profile; open MeDrop (Device Share in preview 2). | App launches; no peers, no payload queued and blank trust controls disabled. |
+| 01 Install/launch | Compare APK hash; install once on fresh profile; open MeDrop. | App launches; no peers, no payload queued and blank trust controls disabled. |
 | 02 Layout | System light/dark, portrait, landscape and enlarged text. Navigate Devices, Compose, Transfers, Received; open keyboard. | Readable names, status and destination; controls reachable; no silent selection change or draft loss. |
 | 03 Manual pair | Confirm both full fingerprints on independent displays; first cancel the draft, then pair both ways. | Cancel grants no trust; selected permissions and exact peer are preserved. |
 | 04 Untrusted routing | Discovery without trusting; try a normal send to an unpaired alias. | No trust or content delivery induced by discovery. |
