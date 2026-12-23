@@ -78,7 +78,7 @@ class LanDiscovery(private val manager: NsdManager) {
             return
         }
         val label = serviceName.filterNot { Character.isISOControl(it) || Character.getType(it) == Character.FORMAT.toInt() }
-            .trim().take(60).ifBlank { "Device Share" }
+            .trim().take(60).ifBlank { "MeDrop" }
         val info = NsdServiceInfo().apply {
             this.serviceName = label
             serviceType = TYPE

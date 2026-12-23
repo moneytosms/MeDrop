@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MeDrop</string>
+    <string name="transfer_channel_name">MeDrop transfers</string>
+    <string name="transfer_notification_title">MeDrop sharing is running</string>
+    <string name="tile_sharing_on">MeDrop on</string>
+    <string name="tile_description_on">MeDrop sharing is on. Tap to stop.</string>
+    <string name="tile_description_off">MeDrop sharing is off. Tap to start.</string>
+</resources>

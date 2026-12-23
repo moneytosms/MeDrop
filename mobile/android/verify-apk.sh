@@ -20,6 +20,20 @@ grep -Fq "package: name='dev.deviceshare.android'" <<<"$badging"
 grep -Fxq "sdkVersion:'26'" <<<"$badging"
 grep -Fxq "targetSdkVersion:'35'" <<<"$badging"
 grep -Fq "launchable-activity: name='dev.deviceshare.android.MainActivity'" <<<"$badging"
+# Validate the actual compiled launcher identity, not only source XML.
+grep -Fxq "application-label:'MeDrop'" <<<"$badging"
+icon_path=$(sed -n "s/^application: label='MeDrop' icon='\([^']*\)'.*/\1/p" <<<"$badging")
+[[ "$icon_path" == res/*/ic_medrop_launcher.xml ]]
+members=$(unzip -Z1 "$apk")
+grep -Fxq "$icon_path" <<<"$members"
+# Resource-table names are stable even if AAPT chooses a different implicit
+# version qualifier in the archive (the minimum Android API is already 26).
+resources=$("$tools/aapt" dump resources "$apk")
+for resource in mipmap/ic_medrop_launcher drawable/ic_medrop_mark \
+  drawable/ic_medrop_foreground drawable/ic_medrop_monochrome drawable/ic_medrop_status; do
+  grep -Fq "dev.deviceshare.android:$resource" <<<"$resources"
+done
+echo "MeDrop launcher label, icon and native vector resources verified."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 for abi in arm64-v8a armeabi-v7a x86 x86_64; do
