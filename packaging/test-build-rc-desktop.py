@@ -98,6 +98,23 @@ class DesktopStageTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "metadata"):
                 rc.inspect_bundle(root, "darwin-arm64")
 
+    def test_linux_companion_smoke_uses_native_binaries_and_is_fail_closed(self):
+        exe, companion, cwd = Path("/native/desktop"), Path("/bundle/bin"), "/temporary"
+        with patch.object(rc.subprocess, "check_output", return_value="resolved") as linkage, patch.object(rc.subprocess, "run") as run:
+            rc.qualify_linux_companion(exe, companion, cwd)
+            linkage.assert_called_once_with(["ldd", str(exe)], text=True)
+            args, kwargs = run.call_args
+            self.assertEqual(args[0], [rc.sys.executable, str(rc.ROOT / "tests/smoke.py"),
+                                       "--native-sync", "--cli", str(companion / "share"),
+                                       "--daemon", str(companion / "shared")])
+            self.assertEqual(kwargs["env"]["DEVICE_SHARE_IDENTITY_BACKEND"], "file")
+            self.assertEqual(kwargs["cwd"], cwd)
+            self.assertTrue(kwargs["check"])
+        with patch.object(rc.subprocess, "check_output", return_value="libmissing => not found"), patch.object(rc.subprocess, "run") as run:
+            with self.assertRaisesRegex(ValueError, "unresolved"):
+                rc.qualify_linux_companion(exe, companion, cwd)
+            run.assert_not_called()
+
     def test_native_target_required_before_build(self):
         with patch.object(rc.cli, "source_tree", return_value="b"*40), patch.object(rc.cli, "target_host", return_value="linux-amd64"):
             with self.assertRaisesRegex(ValueError, "native"):

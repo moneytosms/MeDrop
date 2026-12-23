@@ -33,7 +33,7 @@ permissions:
   contents: read
 concurrency:
   group: multi-preview-release-${{ github.event_name == 'pull_request' && github.ref || 'v0.1.0-preview.2' }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   request:

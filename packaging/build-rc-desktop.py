@@ -11,6 +11,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import sys
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -130,6 +131,17 @@ def tool_version(args, env):
     return subprocess.check_output(args, cwd=ROOT, env=env, text=True).strip()
 
 
+def qualify_linux_companion(exe, companion, cwd):
+    linkage = subprocess.check_output(["ldd", str(exe)], text=True)
+    if "not found" in linkage:
+        raise ValueError("unresolved native desktop runtime library")
+    subprocess.run([sys.executable, str(ROOT / "tests/smoke.py"),
+                    "--native-sync", "--cli", str(companion / "share"),
+                    "--daemon", str(companion / "shared")], cwd=cwd,
+                   env=dict(os.environ, DEVICE_SHARE_IDENTITY_BACKEND="file"),
+                   check=True, timeout=180)
+
+
 def build(commit, target, stage, version=None):
     tree = cli.source_tree(commit)
     if target != cli.target_host() or target not in cli.TARGETS:
@@ -202,14 +214,7 @@ def build(commit, target, stage, version=None):
                 # resolution and run the real paired CLI/daemon smoke against
                 # the exact binaries we will bundle. No GUI is launched.
                 exe = inspect_bundle(DESKTOP / "build/bin", target)
-                linkage = subprocess.check_output(["ldd", str(exe)], text=True)
-                if "not found" in linkage:
-                    raise ValueError("unresolved native desktop runtime library")
-                subprocess.run([sys.executable, str(ROOT / "tests/smoke.py"),
-                                "--native-sync", "--cli", str(companion / "share"),
-                                "--daemon", str(companion / "shared")], cwd=tools,
-                               env=dict(os.environ, DEVICE_SHARE_IDENTITY_BACKEND="file"),
-                               check=True, timeout=180)
+                qualify_linux_companion(exe, companion, tools)
                 companion_loopback = True
         if cli.source_tree(commit) != tree:
             raise ValueError("tracked source changed during companion build")
