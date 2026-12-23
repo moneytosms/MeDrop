@@ -1,0 +1,88 @@
+"""Synthetic inventory verification checks; no Android or publication."""
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+spec = importlib.util.spec_from_file_location("preview_artifact", Path(__file__).with_name("preview-artifact.py"))
+preview = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(preview)
+SHA = "a" * 40
+
+
+class PreviewInventoryTests(unittest.TestCase):
+    def setUp(self):
+        self.scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(self.scratch.cleanup)
+        root = Path(self.scratch.name)
+        self.out = root / "assets"
+        self.out.mkdir()
+        (self.out / preview.APK).write_bytes(b"synthetic apk bytes")
+        (self.out / preview.REPORT).write_text("synthetic report")
+        self.native = root / "native.txt"
+        self.native.write_text(preview.NATIVE_STATUS[1])
+
+    def stage(self):
+        preview.stage(self.out, preview.TAG, SHA, "b" * 64, self.native)
+
+    def test_exact_inventory(self):
+        self.stage()
+        preview.verify(self.out, preview.TAG, SHA)
+
+    def test_notes_preserve_markdown_and_qualification(self):
+        self.stage()
+        notes = Path(self.scratch.name) / "notes.md"
+        preview.release_notes(self.out, preview.TAG, SHA, "moneytosms/MeDrop", "123", notes)
+        body = notes.read_text()
+        self.assertIn("`dev.deviceshare.android`", body)
+        self.assertIn(f"`{SHA}`", body)
+        self.assertIn(f"`{preview.APK}`", body)
+        self.assertIn("debug-signed testing APK", body)
+        self.assertIn("Not run: hosted KVM unavailable", body)
+        self.assertIn("**not completed**", body)
+
+    def test_native_status_not_fabricated(self):
+        self.native.write_text("Unqualified real phone pass")
+        with self.assertRaises(ValueError):
+            self.stage()
+
+    def test_reject_changed_apk(self):
+        self.stage()
+        (self.out / preview.APK).write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            preview.verify(self.out, preview.TAG, SHA)
+
+    def test_reject_wrong_source_or_tag(self):
+        self.stage()
+        for tag, sha in ((preview.TAG, "c" * 40), ("v1.0.0", SHA)):
+            with self.subTest(tag=tag, sha=sha), self.assertRaises(ValueError):
+                preview.verify(self.out, tag, sha)
+
+    def test_reject_extra_or_symlink_asset(self):
+        self.stage()
+        extra = self.out / "unrequested.bin"
+        extra.write_bytes(b"x")
+        with self.assertRaises(ValueError):
+            preview.verify(self.out, preview.TAG, SHA)
+        extra.unlink()
+        old = self.out / preview.APK
+        backup = Path(self.scratch.name) / "backup"
+        old.rename(backup)
+        old.symlink_to(backup)
+        with self.assertRaises(ValueError):
+            preview.verify(self.out, preview.TAG, SHA)
+
+    def test_reject_version_or_signing_metadata_change(self):
+        self.stage()
+        path = self.out / preview.PROVENANCE
+        data = json.loads(path.read_text())
+        data["signature"] = "signed stable release"
+        path.write_text(json.dumps(data))
+        (self.out / preview.SUMS).write_text(preview.expected_checksum_text(self.out))
+        with self.assertRaises(ValueError):
+            preview.verify(self.out, preview.TAG, SHA)
+
+
+if __name__ == "__main__":
+    unittest.main()
