@@ -13,7 +13,8 @@ REPORT = "android-preview-verification.txt"
 SUMS = "SHA256SUMS"
 VERSIONS = {TAG: (APK, 1), "v0.1.0-preview.2": ("MeDrop-0.1.0-preview.2-debug.apk", 2),
             "v0.1.0-preview.3": ("MeDrop-0.1.0-preview.3-debug.apk", 3),
-            "v0.1.0-preview.4": ("MeDrop-0.1.0-preview.4-debug.apk", 4)}
+            "v0.1.0-preview.4": ("MeDrop-0.1.0-preview.4-debug.apk", 4),
+            "v0.1.0-preview.5": ("MeDrop-0.1.0-preview.5-debug.apk", 5)}
 PAYLOADS = (APK, PROVENANCE, REPORT)
 
 def payloads(tag):
@@ -44,6 +45,17 @@ PAIRED_REQUIRED_DIGESTS = {
 }
 
 
+PAIRED_PICKER_FLAGS = {
+    "saf_export_new_target", "picker_cancel_no_submission", "picker_selection_no_submission",
+}
+PAIRED_PICKER_DIGESTS = {
+    "saf_export_sha256": PAIRED_REQUIRED_DIGESTS["small_file_to_android_sha256"],
+    "small_file_from_android_sha256": "9b7f2bc2d0527234d7c71e8fcc82d82bf2b7bc588cec0161879cd9e545f61aed",
+}
+PAIRED_TAGS = ("v0.1.0-preview.4", "v0.1.0-preview.5")
+NATIVE_REQUIRED_TAGS = ("v0.1.0-preview.3", *PAIRED_TAGS)
+
+
 def unique_evidence_fields(pairs):
     result = {}
     for key, value in pairs:
@@ -52,20 +64,33 @@ def unique_evidence_fields(pairs):
     return result
 
 
-def validate_paired_evidence(proof, apk_sha):
-    require(isinstance(proof, dict), "Preview.4 requires actual paired emulator evidence")
+def validate_paired_evidence(proof, apk_sha, tag="v0.1.0-preview.4"):
+    require(tag in PAIRED_TAGS, "Unsupported paired emulator evidence tag")
+    require(isinstance(proof, dict), "Preview requires actual paired emulator evidence")
     require(type(proof.get("schema")) is int and proof.get("schema") == 1 and proof.get("apk_sha256") == apk_sha,
             "Paired emulator evidence does not identify the exact staged APK")
     require(all(proof.get(key) is True for key in PAIRED_REQUIRED_FLAGS),
             "Paired emulator evidence missing an actual mandatory safety/runtime check")
     require(all(proof.get(key) == value for key, value in PAIRED_REQUIRED_DIGESTS.items()),
             "Paired emulator synthetic payload digest mismatch")
-    require(proof.get("saf_export_sha256") is None, "Unexpected SAF evidence; not enabled in exact release gate")
-    require(proof.get("small_file_from_android_sha256") is None, "Unexpected outbound file evidence; not enabled in exact release gate")
-    require(type(proof.get("persisted_jobs")) is int and proof["persisted_jobs"] == 1
+    # Preview.4's exact gate did not include the picker checks; its
+    # historical provenance contract is unchanged. Preview.5 requires both
+    # actual system-picker workflows on the same exact released APK.
+    pickers_required = tag == "v0.1.0-preview.5"
+    if pickers_required:
+        require(all(proof.get(key) is True for key in PAIRED_PICKER_FLAGS),
+                "Paired emulator evidence missing required SAF/picker safety checks")
+        require(all(proof.get(key) == value for key, value in PAIRED_PICKER_DIGESTS.items()),
+                "Paired emulator SAF/picker payload digest mismatch")
+    else:
+        require(proof.get("saf_export_sha256") is None, "Unexpected SAF evidence; not enabled in exact release gate")
+        require(proof.get("small_file_from_android_sha256") is None, "Unexpected outbound file evidence; not enabled in exact release gate")
+    require(type(proof.get("persisted_jobs")) is int and proof["persisted_jobs"] == (2 if pickers_required else 1)
             and type(proof.get("persisted_inbox")) is int and proof["persisted_inbox"] == 2,
             "Persisted paired queue and inbox count mismatch")
     expected = {"schema", "apk_sha256", "saf_export_sha256", "small_file_from_android_sha256", "persisted_jobs", "persisted_inbox"} | PAIRED_REQUIRED_FLAGS | set(PAIRED_REQUIRED_DIGESTS)
+    if pickers_required:
+        expected |= PAIRED_PICKER_FLAGS
     require(set(proof) == expected, "Unexpected/incomplete paired emulator evidence fields")
 
 
@@ -94,7 +119,7 @@ def stage(root, tag, sha, cert, native_file, paired_file=None):
     require(set(p.name for p in root.iterdir()) == {apk, REPORT}, "Unexpected staging file")
     native = native_file.read_text(encoding="utf-8").strip()
     require(native in NATIVE_STATUS, "Unexpected native test result")
-    if tag in ("v0.1.0-preview.3", "v0.1.0-preview.4"):
+    if tag in NATIVE_REQUIRED_TAGS:
         require(native == NATIVE_REQUIRED, "Preview requires successful actual native runtime qualification")
     data = {
         "schema": 1,
@@ -113,11 +138,11 @@ def stage(root, tag, sha, cert, native_file, paired_file=None):
         "native_launch": native,
         "physical_devices": "Not verified",
     }
-    if tag == "v0.1.0-preview.4":
+    if tag in PAIRED_TAGS:
         require(paired_file is not None and paired_file.is_file() and not paired_file.is_symlink() and paired_file.stat().st_size <= 16384,
-                "Preview.4 requires actual paired emulator evidence")
+                "Preview requires actual paired emulator evidence")
         proof = json.loads(paired_file.read_text(encoding="utf-8"), object_pairs_hook=unique_evidence_fields)
-        validate_paired_evidence(proof, data["apk_sha256"])
+        validate_paired_evidence(proof, data["apk_sha256"], tag)
         data["paired_transfer"] = proof
     else:
         require(paired_file is None, "Unexpected paired evidence for historical preview")
@@ -153,11 +178,11 @@ def verify(root, tag, sha):
         require(data.get(key) == value, f"Unexpected provenance field: {key}")
     require(re.fullmatch(r"[0-9a-f]{64}", data.get("certificate_sha256", "")), "Invalid signing certificate digest")
     require(data.get("native_launch") in NATIVE_STATUS, "Unexpected native test result")
-    if tag in ("v0.1.0-preview.3", "v0.1.0-preview.4"):
+    if tag in NATIVE_REQUIRED_TAGS:
         require(data["native_launch"] == NATIVE_REQUIRED, "Preview requires successful actual native runtime qualification")
     extra = {"certificate_sha256", "native_launch"}
-    if tag == "v0.1.0-preview.4":
-        validate_paired_evidence(data.get("paired_transfer"), data["apk_sha256"])
+    if tag in PAIRED_TAGS:
+        validate_paired_evidence(data.get("paired_transfer"), data["apk_sha256"], tag)
         extra.add("paired_transfer")
     require(set(data) == set(expected) | extra, "Unexpected provenance keys")
     require((root / SUMS).read_text(encoding="utf-8") == expected_checksum_text(root, tag), "Checksum inventory mismatch")
