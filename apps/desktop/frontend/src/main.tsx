@@ -145,6 +145,13 @@ function QueueProgress({entry}:{entry:Entry}) {
  </div>;
 }
 
+function ShareMark({className}: {className?:string}) {
+ return <svg className={className} viewBox="0 0 32 32" fill="none" aria-hidden="true"><circle cx="16" cy="16" r="12" stroke="currentColor" strokeWidth="1.35" opacity=".38"/><circle cx="16" cy="16" r="8" stroke="currentColor" strokeWidth="1.6" opacity=".68"/><path d="M16 11v10m-4-4 4 4 4-4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>;
+}
+function PeerAvatar({name}: {name:string}) {
+ // The control API does not guarantee an OS or form factor; initials never pretend to identify hardware.
+ return <span className="peer-icon" aria-hidden="true">{name.trim().slice(0,1).toUpperCase()||'?'}</span>;
+}
 function QuickPalette({peers,favorites,recents,drafts,onSelect,onClose}:{
  peers:Peer[],favorites:string[],recents:string[],drafts:number,onSelect:(p:Peer)=>void,onClose:()=>void;
 }) {
@@ -185,7 +192,7 @@ function QuickPalette({peers,favorites,recents,drafts,onSelect,onClose}:{
      <button id={`palette-option-${i}`} type="button" role="option" aria-selected={i===bounded}
       className={i===bounded?'palette-option active':'palette-option'} onMouseEnter={()=>setActive(i)} onFocus={()=>setActive(i)}
       onClick={()=>onSelect(p)}>
-      <span className="peer-icon" aria-hidden="true">{p.name.trim().slice(0,1).toUpperCase()}</span>
+      <PeerAvatar name={p.name}/>
       <span className="peer-label"><strong>{p.name}</strong><small>{[favorites.includes(p.name)?'☆ Favorite':'',recents.includes(p.fingerprint)?'Recent':'','Trusted'].filter(Boolean).join(' · ')}</small></span>
      </button>
     </li>)}
@@ -688,13 +695,14 @@ function App(){
    setPaths([]);setMessage('');setPanel('queue');setAnnouncement('Added to the transfer queue.');
  });
  return <div className="app">
-  <header><span className="glyph" aria-hidden="true">⇄</span><div><h1>Device Share</h1><small>{data?.status.name||'Your local workspace'}</small></div>
+  <header><span className="glyph"><ShareMark/></span><div className="app-title"><h1>Device Share</h1><small>{data?.status.name||'Your local workspace'}</small></div>
+   <nav className="app-nav" aria-label="Workspace navigation"><a href="#devices">Devices</a><a href="#share">Share</a><a href="#activity">Activity</a><a href="#settings">Settings</a></nav>
    <span className={'status '+(data&&!connectionError?'online':'')}>{connectionError?'Disconnected':data?'Daemon online':'Connecting'}</span><label className="appearance"><span className="sr">Appearance</span><select value={theme} onChange={e=>setTheme(e.target.value as Theme)}><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label></header>
   {connectionError&&<aside role="status" className="connection">{connectionError} <button onClick={()=>void update()}>Retry</button>{canStart&&<button disabled={busy} onClick={()=>{if(window.confirm('Start the configured local daemon? It listens only on this computer and may remain running after you close the window.'))void act(async()=>{await bridge().StartLocalDaemon();setAnnouncement('Local daemon is running.')})}}>Start local daemon</button>}</aside>}
   {forward&&<aside className="connection" role="status">{forward.deliver?<>Copying selected draft text may deliver to {forward.name}’s opted-in application inbox. Unconfirmed delivery may leave a manual offer. No system clipboard monitoring.</>:<>Copying selected text from the Clipboard draft may create a one-time offer to {forward.name}. No system clipboard monitoring.</>} <button disabled={busy} onClick={()=>void act(stopForward)}>Stop draft offers</button> <button disabled={busy||!!connectionError} onClick={()=>changeDraftPolicy('pause',forward)}>Review and pause policy…</button></aside>}
   <main>
    <section className="devices" aria-labelledby="devices">
-    <div className="section-title"><div><small className="eyebrow">01 · DESTINATION</small><h2 id="devices">Choose a device</h2></div><button onClick={()=>{setShowPair(x=>!x);setCamera(false);setPrivateCamera(false);setVerified(false)}} disabled={busy} aria-expanded={showPair}>{showPair?'Close pairing':'＋ Pair'}</button></div>
+    <div className="section-title"><div><small className="eyebrow">YOUR NETWORK</small><h2 id="devices">Choose a device</h2></div><button onClick={()=>{setShowPair(x=>!x);setCamera(false);setPrivateCamera(false);setVerified(false)}} disabled={busy} aria-expanded={showPair}>{showPair?'Close pairing':'＋ Pair'}</button></div>
     {showPair&&<PairOffer getAPI={bridge} disabled={busy||!!connectionError} />}
     {showPair&&<PrivatePair getAPI={bridge} disabled={busy||!!connectionError} localPin={data?.status.fingerprint||''} cameraOpen={privateCamera} nativeAvailable={nativeAvailable} nativeCamera={privateNativeCamera} onCameraChange={(open,native=false)=>{setPrivateCamera(open);setPrivateNativeCamera(native);if(open){setCamera(false);setVerified(false);}}} onReview={p=>{
       setName(p.name);setAddr(p.address);setPin(p.fingerprint);setCard('');setCamera(false);setVerified(false);
@@ -725,12 +733,69 @@ function App(){
      <input className="filter" type="search" id="device-filter" ref={search} value={filter} onChange={e=>setFilter(e.target.value)} placeholder="Find a device" aria-keyshortcuts="Control+K Meta+K"/>
      <button type="button" disabled={!!connectionError} onClick={()=>setPaletteOpen(true)} title="Open quick device palette (Ctrl/⌘ K)">Quick palette</button>
     </div>
-    <div className="device-field"><div className="device-orbit" aria-hidden="true"><span>⇄</span></div><fieldset className="peer-list"><legend className="sr">Transfer destination</legend>
+    <div className="device-field"><div className="device-orbit"><span className="local-mark"><ShareMark/></span><strong>{data?.status.name||'This device'}</strong><small>{connectionError?'Disconnected':'This device'}</small></div><div className="peer-field-title"><strong>Trusted devices</strong><small>{peers.length} saved</small></div><fieldset className="peer-list"><legend className="sr">Transfer destination</legend>
     {visiblePeers.map(p=><label key={p.name} className={peer?.name===p.name?'peer active':'peer'}>
       <input type="radio" name="peer" checked={peer?.name===p.name} onChange={()=>choosePeer(p)}/>
-      <span className="peer-icon" aria-hidden="true">{p.name.trim().slice(0,1).toUpperCase()}</span><span className="peer-label"><strong>{p.name}{favorites.includes(p.name)?' ★':''}</strong><small title={p.address}>Trusted</small></span>
+      <PeerAvatar name={p.name}/><span className="peer-label"><strong>{p.name}{favorites.includes(p.name)?' ★':''}</strong><small title={p.address}>Trusted</small></span>
     </label>)}
-    {peers.length>0&&visiblePeers.length===0&&<p className="muted">No matching devices.</p>}{peers.length===0&&<p className="muted">No trusted devices yet. Pair one to start sharing.</p>}</fieldset><p className="device-note">Trust is saved. Reachability is checked when you send.</p></div>
+    {peers.length>0&&visiblePeers.length===0&&<p className="muted">No matching devices.</p>}{peers.length===0&&<p className="muted">No trusted devices yet. Pair one to start sharing.</p>}</fieldset><p className="device-note">Saved trust is not an online indicator. Reachability is checked when you send.</p></div>
+    <div className="device-shortcuts"><a href="#share">Continue to share <span aria-hidden="true">→</span></a><a href="#device-controls">Device controls</a></div>
+   </section>
+   <div className="workspace">
+    <section aria-labelledby="share">
+      <div className="section-title"><div><small className="eyebrow">SEND</small><h2 id="share">What are you sharing?</h2></div><div className="switch" role="group" aria-label="Content type">
+       <button aria-pressed={compose==='files'} onClick={()=>setCompose('files')}>Files</button><button aria-pressed={compose==='text'} onClick={()=>setCompose('text')}>Text</button><button aria-pressed={compose==='clipboard'} onClick={()=>setCompose('clipboard')}>Clipboard</button>
+      </div></div>
+      {compose==='files'?<div className="drop" style={{'--wails-drop-target':'drop'} as React.CSSProperties}>
+        <span aria-hidden="true" className="drop-icon"><svg viewBox="0 0 32 32" fill="none"><path d="M7 10h8l3 3h8v11a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V12a2 2 0 0 1 1-2Z" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round"/><path d="M16 3v15m-4-4 4 4 4-4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg></span><strong>Drop files or folders here</strong><p>Or pick something from your device.</p>
+        <div className="actions"><button disabled={busy} onClick={()=>void act(async()=>add(await bridge().ChooseFiles()||[]))}>Choose files</button>
+        <button disabled={busy} onClick={()=>void act(async()=>{const p=await bridge().ChooseFolder();if(p)add([p])})}>Choose folder</button></div>
+      </div>:<div className="text-zone"><label>{compose==='clipboard'?'Clipboard text to send':'Text to send'}<textarea value={message} onChange={e=>setMessage(e.target.value)} onCopy={offerCopiedDraft} placeholder="Paste a URL, a snippet, or a note…" /></label>
+      <button disabled={busy} onClick={()=>void act(async()=>{setMessage(await bridge().PasteClipboard())})}>Use clipboard text</button></div>}
+      {compose==='files'&&paths.length>0&&<ul className="picked">{paths.map(p=><li key={p}><span title={p}>{displayPath(p)}</span><button aria-label={'Remove '+displayPath(p)} onClick={()=>setPaths(old=>old.filter(x=>x!==p))}>×</button></li>)}</ul>}
+      <div className="submit"><div className="send-destination">{peer?<PeerAvatar name={peer.name}/>:<span className="destination-empty" aria-hidden="true"><ShareMark/></span>}<span><small>{peer?'Destination':'Before you send'}</small><strong>{peer?peer.name:'Select a device to continue'}</strong></span></div>
+      <button className="primary" disabled={busy||!!connectionError||!peer||(compose==='files'?!paths.length:!message)} onClick={()=>void send()}>{busy?'Working…':'Send'}</button></div>
+      {actionError&&<p role="alert" className="error">{actionError}</p>}<p className="announcement" role="status">{announcement}</p>
+      <SourceInboxPanel api={bridge} selected={peer?{name:peer.name,pin:peer.fingerprint}:undefined} offline={!!connectionError}/>
+      <ClipboardHistoryPanel load={()=>bridge().ClipboardHistory()} clearSaved={()=>bridge().ClearClipboardHistory()} removeEntry={key=>bridge().RemoveClipboardHistoryEntry(key)} offline={!!connectionError}/>
+    </section>
+    <section className="activity" aria-labelledby="activity"><div className="section-title"><div><small className="eyebrow">TRANSFERS</small><h2 id="activity">Activity</h2></div><div className="switch" role="group" aria-label="Activity view">
+     <button aria-pressed={panel==='queue'} onClick={()=>{setPreview(undefined);setPanel('queue')}}>Queue</button><button aria-pressed={panel==='inbox'} onClick={()=>setPanel('inbox')}>Inbox</button>
+    </div></div>
+    {displayed.length?<ul className="transfer">{displayed.map((e,i)=><li key={e.id||i}><div><strong>{entryLabel(e)}</strong><small>{[e.peer||e.sender,e.status||e.state,e.error].filter(Boolean).join(' · ')}</small></div>
+      {panel==='queue'&&!connectionError&&<QueueProgress entry={e}/>}
+      {panel==='queue'&&e.id&&<div className="actions queue-actions" role="group" aria-label="Transfer actions">
+        {(['queued','sending','paused'].includes(e.status||''))&&<button disabled={busy||!!connectionError} onClick={()=>queueAct(e.id!,'cancel')}>Cancel</button>}
+        {['queued','sending'].includes(e.status||'')&&<button disabled={busy||!!connectionError} onClick={()=>queueAct(e.id!,'pause')}>Pause</button>}
+        {e.status==='paused'&&<button disabled={busy||!!connectionError} onClick={()=>queueAct(e.id!,'resume')}>Resume</button>}
+        {e.status==='queued'&&<button disabled={busy||!!connectionError} onClick={()=>queueAct(e.id!,'prioritize')}>Prioritize</button>}
+        {(e.status==='failed'||e.status==='cancelled')&&<button disabled={busy||!!connectionError} onClick={()=>queueAct(e.id!,'retry')}>Retry</button>}
+        {['failed','cancelled','complete','expired'].includes(e.status||'')&&<button disabled={busy||!!connectionError} onClick={()=>queueAct(e.id!,'discard')}>Remove record</button>}
+      </div>}
+      {panel==="inbox"&&e.path&&<div className="actions">
+        <button disabled={busy} onClick={()=>void act(async()=>{if(await bridge().SaveInbox(e.path!))setAnnouncement("File saved.")})}>Save as</button>
+        <button disabled={busy} onClick={()=>void act(async()=>{await bridge().RevealInbox(e.path!);setAnnouncement("Revealed received item in the file manager.")})}>Reveal in folder</button>
+        {["text","clipboard","url"].includes(e.kind||"")&&<><button disabled={busy} aria-expanded={preview?.path===e.path} onClick={()=>{if(preview?.path===e.path)setPreview(undefined);else void act(async()=>{setPreview({path:e.path!,text:await bridge().InboxText(e.path!)})})}}>{preview?.path===e.path?'Hide text':'Preview text'}</button><button disabled={busy} onClick={()=>void act(async()=>{await bridge().CopyText(await bridge().InboxText(e.path!));setAnnouncement('Text copied.')})}>Copy</button></>}
+      </div>}
+      {panel==='inbox'&&/^[a-f0-9]{64}-[a-f0-9]{64}-(0|[1-9][0-9]{0,3})$/.test(e.transfer_key||'')&&/^[a-f0-9]{64}$/.test(e.digest||'')&&
+       <button type="button" disabled={busy||!!connectionError} onClick={()=>void act(async()=>{
+        if(await bridge().DismissInboxItem(e.transfer_key!,e.digest!)){
+         if(preview?.path===e.path)setPreview(undefined);
+         setAnnouncement('Inbox record hidden. Stored bytes and the completed transfer receipt remain.');
+        }else setAnnouncement('No inbox record was hidden.');
+       })}>Hide inbox record</button>}
+      {panel==='inbox'&&peer&&/^[a-f0-9]{64}-[a-f0-9]{64}-(0|[1-9][0-9]{0,3})$/.test(e.transfer_key||'')&&/^[a-f0-9]{64}$/.test(e.digest||'')&&
+       /^inbox[\\/]/.test(e.path||'')&&['file','text','url','clipboard'].includes(e.kind||'')&&byteCount(e.size)&&e.size<=(e.kind==='file'?512*1024*1024:1024*1024)&&
+       <button type="button" disabled={busy||!!connectionError} onClick={()=>void act(async()=>{
+        const id=await bridge().ForwardInboxItem(e.transfer_key!,e.digest!,peer.name,peer.fingerprint);
+        if(id){setPanel('queue');setAnnouncement('Forward queued. Original remains; delivery is not yet confirmed.');}
+        else setAnnouncement('No forward queued.');
+       })}>Forward to {peer.name}</button>}
+      {panel==="inbox"&&preview?.path===e.path&&preview&&<pre className="inbox-preview">{preview.text}</pre>}</li>)}</ul>:<p className="muted">{panel==='queue'?'No queued transfers.':'Nothing received yet.'}</p>}
+    <InboxArchivePanel api={bridge} offline={!!connectionError} onRestored={key=>{seenInbox.current?.add(key);setPanel('inbox');void update()}}/>
+    </section>
+    <section className="device-settings" aria-labelledby="device-controls">
+     <div className="section-title"><div><small className="eyebrow">TRUST &amp; SHARING</small><h2 id="device-controls">Device controls</h2><p className="muted">Manage trust, permissions and advanced sharing.</p></div></div>
     {book&&Object.keys(book.groups).length>0&&<details className="permission-panel"><summary>Saved device groups</summary><ul>{Object.entries(book.groups).map(([group,names])=><li key={group}>{group}: {names.join(', ')}</li>)}</ul><p className="muted">Listing a group does not send anything.</p></details>}
     <FanoutPanel api={bridge} peers={peers} disabled={busy||!!connectionError} onQueued={()=>{setPanel('queue');void update()}}/>
     {peer&&book&&<button disabled={busy||!!connectionError} onClick={()=>void act(async()=>{await bridge().SetFavorite(peer.name,peer.fingerprint,!favorites.includes(peer.name));setAnnouncement('Favorite updated.');})}>{favorites.includes(peer.name)?'Remove favorite':'Add favorite'}</button>}
@@ -787,62 +852,9 @@ function App(){
     {peer&&<button className="danger" disabled={busy||!!connectionError} onClick={()=>{if(window.confirm('Remove trust for '+peer.name+'?'))void act(async()=>{await bridge().Revoke(peer.name,peer.fingerprint);setSelected('');setAnnouncement('Device trust removed.')})}}>Remove trust</button>}
     <FileRequestsPanel api={bridge} offline={!!connectionError}/>
     {data?.status.fingerprint&&<details><summary>This device’s identity</summary><small>{data.status.address}</small><code>{data.status.fingerprint}</code><button onClick={()=>void act(async()=>{await bridge().CopyText(data.status.fingerprint);setAnnouncement('Fingerprint copied.')})}>Copy fingerprint</button></details>}
-   </section>
-   <div className="workspace">
-    <section aria-labelledby="share">
-      <div className="section-title"><div><small className="eyebrow">02 · CONTENT</small><h2 id="share">What are you sharing?</h2></div><div className="switch" role="group" aria-label="Content type">
-       <button aria-pressed={compose==='files'} onClick={()=>setCompose('files')}>Files</button><button aria-pressed={compose==='text'} onClick={()=>setCompose('text')}>Text</button><button aria-pressed={compose==='clipboard'} onClick={()=>setCompose('clipboard')}>Clipboard</button>
-      </div></div>
-      {compose==='files'?<div className="drop" style={{'--wails-drop-target':'drop'} as React.CSSProperties}>
-        <span aria-hidden="true" className="drop-icon">↓</span><strong>Drop files or folders here</strong><p>Or pick something from your device.</p>
-        <div className="actions"><button disabled={busy} onClick={()=>void act(async()=>add(await bridge().ChooseFiles()||[]))}>Choose files</button>
-        <button disabled={busy} onClick={()=>void act(async()=>{const p=await bridge().ChooseFolder();if(p)add([p])})}>Choose folder</button></div>
-      </div>:<div className="text-zone"><label>{compose==='clipboard'?'Clipboard text to send':'Text to send'}<textarea value={message} onChange={e=>setMessage(e.target.value)} onCopy={offerCopiedDraft} placeholder="Paste a URL, a snippet, or a note…" /></label>
-      <button disabled={busy} onClick={()=>void act(async()=>{setMessage(await bridge().PasteClipboard())})}>Use clipboard text</button></div>}
-      {compose==='files'&&paths.length>0&&<ul className="picked">{paths.map(p=><li key={p}><span title={p}>{displayPath(p)}</span><button aria-label={'Remove '+displayPath(p)} onClick={()=>setPaths(old=>old.filter(x=>x!==p))}>×</button></li>)}</ul>}
-      <div className="submit"><span>{peer?'Destination: '+peer.name:'Select a device to continue'}</span>
-      <button className="primary" disabled={busy||!!connectionError||!peer||(compose==='files'?!paths.length:!message)} onClick={()=>void send()}>{busy?'Working…':'Send'}</button></div>
-      {actionError&&<p role="alert" className="error">{actionError}</p>}<p className="announcement" role="status">{announcement}</p>
-      <SourceInboxPanel api={bridge} selected={peer?{name:peer.name,pin:peer.fingerprint}:undefined} offline={!!connectionError}/>
-      <ClipboardHistoryPanel load={()=>bridge().ClipboardHistory()} clearSaved={()=>bridge().ClearClipboardHistory()} removeEntry={key=>bridge().RemoveClipboardHistoryEntry(key)} offline={!!connectionError}/>
-    </section>
-    <section className="activity" aria-labelledby="activity"><div className="section-title"><div><small className="eyebrow">03 · HISTORY</small><h2 id="activity">Activity</h2></div><div className="switch" role="group" aria-label="Activity view">
-     <button aria-pressed={panel==='queue'} onClick={()=>{setPreview(undefined);setPanel('queue')}}>Queue</button><button aria-pressed={panel==='inbox'} onClick={()=>setPanel('inbox')}>Inbox</button>
-    </div></div>
-    {displayed.length?<ul className="transfer">{displayed.map((e,i)=><li key={e.id||i}><div><strong>{entryLabel(e)}</strong><small>{[e.peer||e.sender,e.status||e.state,e.error].filter(Boolean).join(' · ')}</small></div>
-      {panel==='queue'&&!connectionError&&<QueueProgress entry={e}/>}
-      {panel==='queue'&&e.id&&<div className="actions queue-actions" role="group" aria-label="Transfer actions">
-        {(['queued','sending','paused'].includes(e.status||''))&&<button disabled={busy||!!connectionError} onClick={()=>queueAct(e.id!,'cancel')}>Cancel</button>}
-        {['queued','sending'].includes(e.status||'')&&<button disabled={busy||!!connectionError} onClick={()=>queueAct(e.id!,'pause')}>Pause</button>}
-        {e.status==='paused'&&<button disabled={busy||!!connectionError} onClick={()=>queueAct(e.id!,'resume')}>Resume</button>}
-        {e.status==='queued'&&<button disabled={busy||!!connectionError} onClick={()=>queueAct(e.id!,'prioritize')}>Prioritize</button>}
-        {(e.status==='failed'||e.status==='cancelled')&&<button disabled={busy||!!connectionError} onClick={()=>queueAct(e.id!,'retry')}>Retry</button>}
-        {['failed','cancelled','complete','expired'].includes(e.status||'')&&<button disabled={busy||!!connectionError} onClick={()=>queueAct(e.id!,'discard')}>Remove record</button>}
-      </div>}
-      {panel==="inbox"&&e.path&&<div className="actions">
-        <button disabled={busy} onClick={()=>void act(async()=>{if(await bridge().SaveInbox(e.path!))setAnnouncement("File saved.")})}>Save as</button>
-        <button disabled={busy} onClick={()=>void act(async()=>{await bridge().RevealInbox(e.path!);setAnnouncement("Revealed received item in the file manager.")})}>Reveal in folder</button>
-        {["text","clipboard","url"].includes(e.kind||"")&&<><button disabled={busy} aria-expanded={preview?.path===e.path} onClick={()=>{if(preview?.path===e.path)setPreview(undefined);else void act(async()=>{setPreview({path:e.path!,text:await bridge().InboxText(e.path!)})})}}>{preview?.path===e.path?'Hide text':'Preview text'}</button><button disabled={busy} onClick={()=>void act(async()=>{await bridge().CopyText(await bridge().InboxText(e.path!));setAnnouncement('Text copied.')})}>Copy</button></>}
-      </div>}
-      {panel==='inbox'&&/^[a-f0-9]{64}-[a-f0-9]{64}-(0|[1-9][0-9]{0,3})$/.test(e.transfer_key||'')&&/^[a-f0-9]{64}$/.test(e.digest||'')&&
-       <button type="button" disabled={busy||!!connectionError} onClick={()=>void act(async()=>{
-        if(await bridge().DismissInboxItem(e.transfer_key!,e.digest!)){
-         if(preview?.path===e.path)setPreview(undefined);
-         setAnnouncement('Inbox record hidden. Stored bytes and the completed transfer receipt remain.');
-        }else setAnnouncement('No inbox record was hidden.');
-       })}>Hide inbox record</button>}
-      {panel==='inbox'&&peer&&/^[a-f0-9]{64}-[a-f0-9]{64}-(0|[1-9][0-9]{0,3})$/.test(e.transfer_key||'')&&/^[a-f0-9]{64}$/.test(e.digest||'')&&
-       /^inbox[\\/]/.test(e.path||'')&&['file','text','url','clipboard'].includes(e.kind||'')&&byteCount(e.size)&&e.size<=(e.kind==='file'?512*1024*1024:1024*1024)&&
-       <button type="button" disabled={busy||!!connectionError} onClick={()=>void act(async()=>{
-        const id=await bridge().ForwardInboxItem(e.transfer_key!,e.digest!,peer.name,peer.fingerprint);
-        if(id){setPanel('queue');setAnnouncement('Forward queued. Original remains; delivery is not yet confirmed.');}
-        else setAnnouncement('No forward queued.');
-       })}>Forward to {peer.name}</button>}
-      {panel==="inbox"&&preview?.path===e.path&&preview&&<pre className="inbox-preview">{preview.text}</pre>}</li>)}</ul>:<p className="muted">{panel==='queue'?'No queued transfers.':'Nothing received yet.'}</p>}
-    <InboxArchivePanel api={bridge} offline={!!connectionError} onRestored={key=>{seenInbox.current?.add(key);setPanel('inbox');void update()}}/>
     </section>
     <section className="settings" aria-labelledby="settings">
-     <div className="section-title"><div><small className="eyebrow">04 · SETTINGS &amp; TOOLS</small><h2 id="settings">Sync, receiving and diagnostics</h2></div></div>
+     <div className="section-title"><div><small className="eyebrow">CONFIGURATION</small><h2 id="settings">Sync, receiving and diagnostics</h2></div></div>
      <SyncPanel/>
      <ReceivingPanel/>
      <IncomingApprovalPanel getAPI={bridge} offline={!!connectionError}/>
