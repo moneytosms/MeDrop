@@ -203,7 +203,7 @@ func (m screen) trustView() string {
 	}
 	t := m.trust
 	var w strings.Builder
-	w.WriteString("Device sharing · Trusted peers\n\n")
+	w.WriteString(productDisplayName + " · Trusted peers\n\n")
 	switch t.phase {
 	case trustName, trustAddress, trustPin:
 		i := t.phase - trustName

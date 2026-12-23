@@ -200,7 +200,7 @@ func (m screen) queueConfirmView() string {
 	p := m.pendingQueue
 	var b strings.Builder
 	line := func(s string) { fmt.Fprintln(&b, m.fit(s)) }
-	line("Device sharing / Confirm queue action")
+	line(productDisplayName + " / Confirm queue action")
 	if p.notice != "" {
 		line(p.notice)
 	}

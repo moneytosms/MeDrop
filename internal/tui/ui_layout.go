@@ -146,7 +146,7 @@ func (m screen) menuMaxOffset() int {
 // Keep the active screen name visible even when there is no room for a
 // breadcrumb. On a normal terminal the breadcrumb provides orientation.
 func (m screen) polishedHeader() string {
-	header := "Device sharing  /  " + m.title
+	header := productDisplayName + "  /  " + m.title
 	if m.fit(header) != header {
 		header = m.title
 	}
