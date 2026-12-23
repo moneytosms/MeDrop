@@ -26,6 +26,18 @@ import (
 	"unicode/utf8"
 )
 
+// releaseVersion is overridden at build time by release packaging via
+// -ldflags "-X main.releaseVersion=<version>". Local builds retain the dev marker.
+var releaseVersion = "0.1.0-dev"
+
+func writeVersion(out io.Writer, machine bool) error {
+	if machine {
+		return json.NewEncoder(out).Encode(map[string]string{"version": releaseVersion})
+	}
+	_, err := fmt.Fprintln(out, releaseVersion)
+	return err
+}
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -100,11 +112,7 @@ func run(ctx context.Context, args []string) error {
 		if len(a) != 1 {
 			return errors.New("usage: version")
 		}
-		if *machine {
-			return json.NewEncoder(os.Stdout).Encode(map[string]string{"version": "0.1.0-dev"})
-		}
-		fmt.Println("0.1.0-dev")
-		return nil
+		return writeVersion(os.Stdout, *machine)
 	case "daemon":
 		return runDaemon(ctx, *state, *machine, a[1:], os.Stdout)
 	case "history":
