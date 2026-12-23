@@ -308,6 +308,12 @@ addEventListener('load', async () => {
     const destination=await waitFor(()=>[...document.querySelectorAll('[role=option]')].find(el=>el.textContent.includes('Right')),'trusted quick destination');
     destination.click();
     await waitFor(()=>isEnabled(send()),'reviewed selection ready to send');
+    const nav=document.querySelector('nav[aria-label="Workspace navigation"]');
+    if(!nav || [...nav.querySelectorAll('a')].map(a=>a.hash).join()!=='#devices,#share,#activity,#settings' || [...nav.querySelectorAll('a')].some(a=>!document.querySelector(a.hash))) throw Error('workspace navigation does not point to real sections');
+    if(!document.querySelector('.send-destination')?.textContent.includes('Right') || !document.querySelector('.peer.active input')?.checked) throw Error('exact selected peer not displayed in send preview');
+    if(!document.querySelector('.device-orbit')?.textContent.includes('Test')) throw Error('local device identity missing from device stage');
+    if(!document.querySelector('#share')?.compareDocumentPosition(document.querySelector('#device-controls')) || !(document.querySelector('#share').compareDocumentPosition(document.querySelector('#device-controls')) & Node.DOCUMENT_POSITION_FOLLOWING)) throw Error('advanced settings precede the primary share workflow');
+    if(document.querySelector('.peer.active')?.textContent.includes('Online')) throw Error('saved trust presented as online');
     if(handoffSends.length||actions.length)throw Error('selecting quick destination sent files implicitly');
     await click('Send');
     await waitFor(()=>handoffSends.length===1&&!document.querySelector('.picked li'),'explicit handoff transfer');

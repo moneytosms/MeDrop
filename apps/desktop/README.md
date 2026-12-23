@@ -1,6 +1,6 @@
 # Desktop client
 
-A Wails v2 app with a React frontend. It controls the same daemon as the CLI. It presents trusted devices, fingerprint pairing, native file/folder selection, drag and drop, manual text/clipboard sharing, the transfer queue, and incoming records. The window is not a receiver process; closing it does not stop daemon transfers.
+A Wails v2 app with a React frontend. It controls the same daemon as the CLI. It presents trusted devices, fingerprint pairing, native file/folder selection, drag and drop, manual text/clipboard sharing, the transfer queue, and incoming records. The window is not a receiver process; closing it does not stop daemon transfers. The device stage distinguishes saved trust from reachability; choose a device, review the selected destination and send from the adjacent composer. The navigation jumps to sharing, activity or settings without resetting drafts. Advanced device controls follow activity rather than interrupting ordinary sharing.
 
 ## Build
 
