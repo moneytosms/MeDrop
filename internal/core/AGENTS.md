@@ -45,3 +45,10 @@ Run `go test -race -timeout 45s ./internal/core`. Tests run paired daemons on lo
 - Optional `group_review` on the existing native file send requires all exact reviewed peer pins and, for named groups, exact stored group membership. Ad hoc selection requires at least two distinct pins and creates no group. Recheck under the daemon lock before any queue mutation, after walking reviewed sources. Legacy callers remain compatible.
 - Group edits may use exact `expected_group` and `expected_members` preconditions. An alias rebound to another identity or changed group fails closed; review never grants trust.
 - The shared client checks every exact selection and stops fanout on the first unconfirmed enqueue; each recipient has an independent durable queue receipt. This is not atomic batch delivery or immutable source snapshot. No unchecked fallback or automatic retry of an ambiguous response.
+
+Queue workers wait on a shared generation broadcast under the queue lock and
+a timer for the next relevant retry or expiry. Signal only after a durable
+queue mutation or active reservation change. Do not use a single-consumer
+notification channel; both lanes must re-evaluate eligibility. Idle lanes
+without deadlines block until a mutation or shutdown; an overdue expiry
+persistence failure has a bounded retry rather than spinning.
