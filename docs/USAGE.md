@@ -1,6 +1,6 @@
 # Usage guide
 
-[Project site](https://moneytosms.github.io/MeDrop/) · [Preview release](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.4) · [Testing guide](TESTING.md) · [First preview record](RELEASE-PREVIEW.md)
+[Project site](https://moneytosms.github.io/MeDrop/) · [Preview release](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.5) · [Testing guide](TESTING.md) · [First preview record](RELEASE-PREVIEW.md)
 
 MeDrop sends files, text, links and selected clipboard content to your own
 devices directly over a reachable IP network. No account, hosted relay or
@@ -14,8 +14,8 @@ before relying on any particular feature.
 
 ### Android (8.0 and newer)
 
-The [preview release](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.4)
-is the download location. Download `MeDrop-0.1.0-preview.4-debug.apk` and compare its
+The [preview release](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.5)
+is the download location. Download `MeDrop-0.1.0-preview.5-debug.apk` and compare its
 SHA-256 against `SHA256SUMS`; do not use somebody else's APK mirror.
 A checksum detects a mismatch with the published artifact; it is not
 independent authentication of the publisher.
@@ -36,28 +36,26 @@ Get-FileHash -Algorithm SHA256 C:\path\to\downloaded.apk
 
 This APK is for sideloading and testing, not a production-signed Play Store
 release. It uses a test/debug signing identity. The tag and app version are
-`0.1.0-preview.4` (version code 4). An APK signed with a different
-identity cannot update an existing install in place. Compare the certificate
-from the exact release before upgrading. Uninstalling
-to switch signatures deletes private app data, including the device identity,
-trust, inbox and queue; export anything you need first. Do not uninstall an
-existing installation merely to get around a signature error.
+`0.1.0-preview.5` (version code 5). Preview 5 uses a different debug
+certificate from Preview 4, so it cannot upgrade that APK in place. Export
+important received files before any deliberate reinstall. Uninstalling deletes
+app-private data, including device identity, trust, inbox and queue; do not
+uninstall an everyday installation merely to get around a signature error.
 
 Open the checked APK on Android and review the system install prompt. If the
 browser or file manager requires permission to install unknown apps, grant
 that source temporary permission only if you intend to install this verified
 APK; revoke the permission after installing. Launch **MeDrop** from the app
 drawer. The Android package identifier remains `dev.deviceshare.android`.
-Preview 2 had a confirmed cold-launch crash. Preview 3 added launch and
-engine-start fixes but reproduced a native receive crash. Preview 4's
-[combined API 35 paired emulator gate](https://github.com/moneytosms/MeDrop/actions/runs/51337375245/job/158599625018) verified
-cold launch and restart, mutual verified pairing, text in both directions,
-incoming binary integrity, and explicit copy/paste without automatic
-submission. The same candidate passed [SAF export](https://github.com/moneytosms/MeDrop/actions/runs/51340078061/job/158608807889)
-and [outbound native file selection](https://github.com/moneytosms/MeDrop/actions/runs/51340078061/job/158608808355) in independent API 35
-emulators: exact binary bytes and cancellation/no auto-submission. Physical
-phone acceptance is still unverified; these optional candidate checks are
-not final released APK proof.
+The [exact Preview 5 native release gate](https://github.com/moneytosms/MeDrop/actions/runs/51390761330/job/158784848040)
+passed on API 35: cold launch/restart, private QR lifecycle, mutual verified
+pairing, text and binary in both directions, explicit clipboard copy/paste,
+system Save As export and outbound picker cancellation/selection. The
+[APK-bound verification record](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.5/android-preview-provenance.json)
+contains the released artifact SHA-256 and digests. This is not physical-phone
+validation. Earlier Preview 4 fixed confirmed launch/receive crashes; its
+[own Android proof](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/android-preview-provenance.json)
+belongs to that earlier release.
 
 **Android minimums:** Android 8+ can install and send; Android 11+ (API 30)
 is required for native receiving. Receiving is unavailable on Android 8–10.
@@ -72,11 +70,10 @@ Android Studio or adb is **not** required for ordinary APK installation.
 Download the matching [desktop or terminal package](DOWNLOADS.md), or use
 the Linux/macOS terminal installer. Desktop ZIPs bundle the GUI and matching
 terminal tools; terminal-only archives are smaller and do not include a GUI.
-Windows ARM64 has the terminal package only. These are unsigned portable test
-builds, rather than platform-native installers. The desktop app requires its
-matching running daemon; start `shared` manually from the package's `bin`
-directory before opening the native GUI. The package installation and runtime
-dependency notes are in the [download guide](DOWNLOADS.md).
+Windows ARM64 has the terminal package only. These are portable test builds,
+not platform-native installers. Keep the bundled GUI and matching tools
+together; start sharing explicitly from the GUI Connection settings or the
+terminal. See the [download guide](DOWNLOADS.md) for runtime dependencies.
 
 To build from source instead, use Go 1.25 or later, matching the release
 module/toolchain:
@@ -84,7 +81,7 @@ module/toolchain:
 ```sh
 git clone https://github.com/moneytosms/MeDrop.git
 cd MeDrop
-git checkout v0.1.0-preview.4
+git checkout v0.1.0-preview.5
 go build -buildvcs=false -o share ./cmd/share
 go build -buildvcs=false -o shared ./cmd/shared
 ```
@@ -95,159 +92,140 @@ for the native desktop app are in [Desktop build and launch](../apps/desktop/REA
 
 ## 2. Put two devices on the same private route
 
-Examples below use source-built `./share` and `./shared`. If you installed
-using curl, run `share` and `shared` on PATH; if you extracted an archive,
-use `./bin/share` and `./bin/shared` from its package root. On Windows use
-PowerShell paths and the `.exe` suffix.
+Use your own home Wi-Fi, Ethernet or an already-connected private VPN such as
+Tailscale or WireGuard. MeDrop has no central relay. A shared VPN does not
+establish device trust.
 
-You need either the same trusted home/LAN network or an owned routed private
-VPN. WireGuard, Tailscale and other IP routes are transport, not trust.
-Mobile data alone, hotel guest networks, NAT-separated networks and Wi-Fi
-client isolation may prevent direct reachability; there is no central relay
-to fix this automatically.
+### Android
 
-Use the actual private interface addresses of each device (the addresses
-below are illustrative; substitute yours). Find the phone's address in
-Android Wi-Fi or VPN details and the computer's address in its own network
-settings. Do not use a router's address as the device address.
+1. Open **Devices** → **Pair a device** → **Pair with a private QR**. If
+   the engine is off, this opens the private address chooser.
+2. Choose the phone's actual private address and tap its **Start on** button
+   (default port `49821`).
+   If sharing is already running, finish/pause any transfers and tap **Stop**
+   before switching addresses. Manual address entry is under **Settings** →
+   **Connection settings**; keep the original app state.
+3. Return to **Pair a device** when ready to pair or scan.
 
-**Default: loopback `127.0.0.1:47101`** is private to one machine. It will
-not accept another device. Avoid wildcard binds such as `0.0.0.0`, public
-addresses, router port forwarding or disabling security controls to make a
-test work. If policy blocks an intended private connection, use an approved
-private network instead.
+### Desktop
 
-On the computer, in one terminal start the engine as an ordinary user:
+1. Extract the complete desktop ZIP, keeping its bundled `bin` directory
+   beside the GUI (beside `MeDrop.app` on macOS). Open MeDrop.
+2. Open **Settings** → **Connection** (or **Network** on Devices). Select your
+   private **Network address**, leave port `49821` unless you need a custom
+   port, and click **Start sharing**.
+3. Review and confirm the native dialog's actual address and daemon
+   executable. **Start local only** is for same-machine testing, not sending
+   between devices. If a daemon is already running, stop it explicitly using
+   `share daemon stop` with the same state after finishing active transfers.
+
+### CLI and headless peers
+
+Examples use `./share` and `./shared`: installed tools can run on PATH, and
+portable archives provide them under `bin`. Use your own private addresses,
+not these example addresses. Do not bind to `0.0.0.0`, expose public ports or
+turn off network security.
 
 ```sh
 STATE="$HOME/.local/state/device-share-preview"
-./shared --state "$STATE" --name laptop --listen 192.168.1.20:47101
+./shared --state "$STATE" --name laptop --listen 192.168.1.20:49821
 ```
 
-Use that same state directory for every CLI request and desktop session. In a
-second terminal (define `STATE` there too):
+Keep that state path for all CLI requests and native desktop connections.
+In another terminal:
 
 ```sh
 STATE="$HOME/.local/state/device-share-preview"
 ./share --state "$STATE" status
 ```
 
-On Windows, the equivalent variable can be set with
-`$STATE = Join-Path $HOME "device-share-preview"`; use
-`--state "$STATE"` on both executables.
-
-On Android:
-
-1. Open **Devices** and **Connection settings**.
-2. Set **This device’s name** (for example `phone`) and **Listen address**
-   to the phone's own reachable private address, e.g. `192.168.1.21:47101`.
-3. Leave advertising and boot startup off for the initial manual test.
-4. Tap **Start sharing**. You can use **Refresh**, **Stop**, and
-   **Copy pairing details** in the device controls. Status shows the address
-   and full identity fingerprint.
-
-If an engine is already running with another listen address, stop it
-explicitly and restart with the intended one. Do not clear app data or create
-a new identity just because a route changed. Keep the two engines active
-during the initial test.
+On Windows PowerShell, use `.\shared.exe` and `.\share.exe`, and set
+`$STATE = Join-Path $HOME "device-share-preview"`. A default CLI listener
+uses loopback with an allocated port and only serves the current computer.
+Android's default local-only endpoint is `127.0.0.1:49821`.
 
 ## 3. Pair both devices
 
-A device name, discovered address, QR card, or shared VPN never proves
-identity. The other device's status contains its full 64-hex-digit SHA-256
-certificate fingerprint; compare it independently over a trusted channel.
-For two devices owned by you, look directly at each screen. Copy only the
-fingerprint of the peer you actually intend to trust.
+### Pair with a private QR
 
-On the phone, open **Pair a device** and enter:
+The usual GUI flow requires both devices running on reachable private
+addresses. On Android open **Pair a device** → **Pair with a private QR**; on
+Desktop click **+ Pair** → **Pair with QR**.
 
-- **Peer name:** laptop
-- **Peer host and port:** the laptop's private address, e.g. `192.168.1.20:47101`
-- **Verified full fingerprint:** exactly the laptop's displayed fingerprint
+1. Show the one-time QR on one device (**Show my one-time QR** on Android,
+   **Show my QR** on desktop). On the other device, select **Scan QR**.
+   Desktop also offers **Import QR image**. The one-time card
+   expires after three minutes; do not share it publicly.
+2. Review/inspect the card, then explicitly connect using it (**Connect** on
+   desktop). If camera access is unavailable, use supported PNG import or
+   paste the card privately.
+3. Compare the full fingerprints on both actual device screens. Continue to
+   the trust review (desktop: **Continue to trust review**) and choose
+   allowed incoming content where offered. On Android tap
+   **Trust verified peer**; on desktop **Save trusted device**. Both devices
+   must approve the other before transferring. Discovery, scanning or merely
+   connecting never approves trust.
 
-Select only the incoming content types you intend the laptop to send
-(Files, Text and/or Clipboard). Tick the comparison confirmation after
-checking the pin, then **Trust verified peer**.
+### Tailscale and nearby devices
 
-On the computer, pair the phone in the opposite direction using the phone's
-actual address and fingerprint:
+- Desktop **Devices** automatically shows available Tailscale inventory
+  hints when the local Tailscale CLI is present and connected. Click **Pair**
+  by an unverified device to prefill its name and suggested address (port
+  `49821` by default, editable). You must independently obtain and verify its
+  complete fingerprint. The peer also needs MeDrop listening on that private
+  endpoint and reciprocal trust. Tailscale membership is not a reachability
+  test and cannot prove the other device is running MeDrop.
+- Android cannot read the separate Tailscale VPN app's peer inventory. With
+  that VPN connected, pair using a private QR or the endpoint (private IP
+  or a working MagicDNS name) and verified fingerprint. **Refresh devices**
+  refreshes the local DNS-SD hints; optional LAN advertising is in
+  connection settings, not enabled automatically on VPN addresses.
+- No discovery results? Use the manual option. Do not scan a whole VPN or
+  forward public ports to make discovery work.
+
+### Manual pairing or an existing card
+
+Open Android **Enter details or import QR** or Desktop **Manual or card**.
+Fill the peer's name, private host and port, and its full 64-hex-digit SHA-256
+certificate fingerprint. You can read Android's own details through
+**My address and fingerprint** in pairing. On desktop look under the device
+identity settings or read `share status`. A legacy QR/PNG/card can fill draft
+fields but does not approve the peer. Compare the pin independently, choose
+incoming permissions where offered, and explicitly confirm trust.
+
+For CLI peers:
 
 ```sh
-./share --state "$STATE" pair phone 192.168.1.21:47101 PHONE_FINGERPRINT
+./share --state "$STATE" pair phone 192.168.1.21:49821 PHONE_FINGERPRINT
 ./share --state "$STATE" peers
 ```
 
-Replace `PHONE_FINGERPRINT` with the actual full 64-character value. A
-matching pair in one direction is not a substitute for bilateral pairing.
-The **Permissions** control for a trusted Android tile can edit incoming
-types after reviewing the exact pin. CLI users can open the terminal UI
-(`./share --state "$STATE" tui`) and use uppercase `T` to review the
-relevant trust/permission controls.
-
-For manual incoming approval on the test computer, explicitly set the
-default and inspect per-peer overrides:
+Use the real full fingerprint and repeat the corresponding pairing in the
+opposite direction. The optional CLI QR export is:
 
 ```sh
-./share --state "$STATE" config set receiving.require_approval=true
-./share --state "$STATE" receive incoming policy list
-./share --state "$STATE" receive incoming policy set phone manual
-```
-
-The last command is interactive and exact-peer reviewed. Receiving options
-are independent of the pairing decision.
-
-### Discovery and QR (optional)
-
-**Find nearby devices** on Android discovers DNS-SD address hints; choosing
-one clears any unverified fingerprint. On a compatible LAN, opt-in
-**Advertise this device on the local network** while running on a supported
-private listen address. Manual pairing works independently of discovery.
-Multicast may not cross a subnet, VLAN or VPN.
-
-For a standard QR card exported by the computer:
-
-```sh
-go build -buildvcs=false -o share-pair ./cmd/share-pair
 ./share-pair export --state "$STATE" --png pairing.png
 ```
 
-On Android, select the PNG or scan the QR in the pairing section, preview
-the card, then **Use these details**. This fills draft fields; it neither
-connects nor trusts the peer. Compare the full fingerprint separately and
-confirm manually. Camera permission is optional; PNG, pasted card text and
-manual entry remain available.
-
-Private one-time pairing cards are distinct expiring capabilities. Open
-the private card tools under pairing, inspect without connecting, then
-connect only over the intended private route. Connecting does not trust
-either party. Keep private cards off public channels and never post one
-in a screenshot or bug report. See [private pairing on Android](../mobile/README.md#private-pairing-on-android)
-for the complete consent flow.
+Keep cards private. See [private pairing controls](../mobile/README.md#private-pairing-on-android)
+for advanced details. Manage existing permissions in device controls or in
+TUI trust (`T`), not by silently replacing the paired identity.
 
 ## 4. Send and receive on Android
 
 ### Send files or text
 
-- Open **Devices**, choose the trusted device, then tap **Compose**.
-- Tap **Choose files** and select one or more documents from the system picker.
-  Alternatively type a note or URL in **Text or link** or explicitly tap
-  **Paste clipboard**. Nothing is sent merely by selecting or pasting.
-- Review the selected destination, then tap **Queue transfer**.
-- Open **Transfers** to inspect the resulting jobs. A job is not delivered
-  merely because it was queued or started; wait for verified completion.
-  Applicable actions include pause, resume, retry, cancel, prioritize and
-  removing a terminal queue record. Refer to the recipient's inbox.
+1. Tap a trusted tile in **Devices** to open the focused composer.
+2. Tap **Choose files**, type **Text or link**, or explicitly **Paste
+   clipboard**. Review the recipient and selected content, then tap **Send**.
+3. **Transfers** shows the queue, progress and available pause/resume/retry
+   actions. Queued does not mean delivered.
 
-The Android share sheet is supported for selected documents and text. Choose
-MeDrop from another app; this
-prefills a draft with no recipient selected. Select a new trusted recipient,
-inspect the draft and explicitly queue it. **Clear draft** and picker cancellation must not queue anything.
-
-For offline recipients, queued file documents are staged in private app
-storage rather than relying indefinitely on the picker grant. Both engines
-must eventually be reachable; there is no cloud store-and-forward.
-Review errors rather than repeatedly pressing retry. The staging policy and
-manual cleanup controls are described in [Android documentation](../mobile/README.md).
+Android's system share sheet opens a MeDrop draft with no recipient chosen.
+Select a trusted device and explicitly send; choosing or cancelling a file,
+pasting text, and clearing drafts do not enqueue anything by themselves.
+Queued file documents are staged in private app storage; both devices must
+be reachable eventually. There is no cloud store-and-forward.
 
 ### Receive on Android
 
@@ -261,8 +239,8 @@ printf 'Preview fixture\n' > preview.txt
 ./share --state "$STATE" queue
 ```
 
-On the phone, refresh and open **Received**. If receiving requires approval,
-review the exact incoming item and explicitly approve or decline. Incoming
+On the phone open **Received**. Under **Manage**, review native incoming
+requests if required, then explicitly approve or decline the exact item. Incoming
 files are held in private app data; use **Save as…** to export to a chosen
 document. For text use the literal preview and explicitly Copy when desired.
 Nothing received is launched automatically. Android does not support explicit
@@ -276,8 +254,8 @@ Check the error and actual digest rather than relying on its filename.
 
 ### Clipboard options
 
-Select a trusted device and open **One-time clipboard sharing**. To offer
-text, type or explicitly paste into Compose, then **Offer composer text**
+Select a trusted device, prepare text in its composer, then open
+**More actions** → **One-time clipboard sharing**. Tap **Offer composer text**
 and confirm the intended peer. Only that peer can retrieve the current
 offer once within one minute. A new offer replaces an older one. The offer
 is not an Inbox item and cannot be recalled after retrieval.
@@ -303,10 +281,9 @@ uses Android's system document picker, not blanket shared-storage access.
 Backups and platform cleartext traffic are disabled. Identity lives in app
 private storage; Android Keystore integration is not claimed.
 
-**Connection settings** contains receiving conflict policy and app-private
-receiving directory options. Android SAF trees are not remote filesystem
-sync roots. Leave metadata preservation off unless needed, and don't
-choose Overwrite except for a deliberately authorized disposable test.
+**Settings** → **Receiving settings** contains conflict and app-private
+receiving directory options. Android SAF trees are not remote sync roots.
+Explicit overwrite is not supported; leave existing files untouched.
 
 Sharing uses a dataSync foreground service. Android may stop it for time
 or resource limits, and notification denial may hide its foreground
@@ -319,19 +296,16 @@ There is no guarantee of always-on background delivery.
 
 ### Native desktop GUI
 
-Follow [Desktop build instructions](../apps/desktop/README.md) to install the
-Wails prerequisites and build. Start the daemon first (or explicitly choose
-the loopback-only in-app daemon action when configured). Launch the desktop
-executable with `--state /absolute/path` if using a nondefault state.
+Use the [desktop network setup](#2-put-two-devices-on-the-same-private-route)
+and pairing steps above. Click a trusted device to open **Send**. Choose
+Files, Text or Clipboard, review the destination and click **Send**.
+**Activity** and **Inbox** are separate views. **Settings** keeps connection,
+receiving, sync, device permissions and diagnostics out of the send flow.
 
-The device stage lists saved trusted peers; it does not assert they are
-online. Select a recipient, open the sharing composer, choose Files, Text or
-Clipboard, then review and Send. The drop area accepts file/folder
-selection; closing the GUI does not stop the daemon. Queue and Inbox follow
-the composer; advanced receiving, sync and diagnostics sit separately in
-settings. Command+K/Control+K opens the device palette while the window is
-active; this is not an automatically registered OS-wide shortcut. Optional
-tray and quick-share integration requires explicit setup.
+Command+K/Control+K opens the Quick palette while the window is focused. It
+is not an OS-wide hotkey. Closing the GUI does not stop the daemon. Optional
+tray, notifications and login launch need explicit setup. For source builds
+or custom engine paths use [Desktop instructions](../apps/desktop/README.md).
 
 ### Terminal UI
 
@@ -467,7 +441,7 @@ limitations and device tests; refer to [CLI reference](CLI-REFERENCE.md#optional
 | Symptom | What to check |
 |---|---|
 | Trust button disabled | Engine running; valid unique peer name/address; full 64-hex fingerprint; comparison checkbox; optional scanner closed. |
-| No discovery results | Discovery is optional; try the actual private endpoint. Check intended interface, subnet/client isolation and advertising. Do not infer identity from discovery. |
+| No discovery results | On desktop check the connected Tailscale CLI; on Android use QR/private IP/MagicDNS for routed VPNs. For LAN discovery check subnet, client isolation and advertising. |
 | Peer unreachable | Verify both own listen IP/ports and the private route; ensure receiving engine is running. Keep loopback only for local testing. |
 | Fingerprint differs | Stop. Check the real other device's displayed fingerprint. A new install or cleared state can create a new identity. Revoke stale trust and re-pair explicitly, never accept an unexplained change. |
 | Queued but no delivery | Check recipient permissions, pending incoming approvals, active network route, expiry and queue status. Avoid blind retries after ambiguous receipts. |
