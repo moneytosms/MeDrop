@@ -40,6 +40,26 @@ These are build checks, not a substitute for testing on a device whose
 [Android page-size guide](https://developer.android.com/guide/practices/page-sizes).
 
 
+## Interface
+
+The Android app opens on your trusted-device picker, with discovery and
+pairing kept separate. The bottom shortcuts jump to **Devices** (including
+connection controls), **Compose**, **Transfers**, and **Received**, without
+disposing pending file or pairing reviews. Compose presents the selected
+trusted destination, the current draft and a single explicit Queue transfer
+action. Sharing status is not a claim that another device is reachable;
+receiving policy remains under Connection settings.
+
+On a physical device, check both system themes, a narrow portrait display
+and enlarged system text. Confirm long device names and trust labels stay
+readable, the keyboard leaves enough space for the draft, every shortcut
+reaches its actual section, and switching sections never changes the selected
+recipient. Repeat with a share-sheet draft, which must start with no selected
+recipient, and a pairing draft, which must still require fingerprint review.
+The optional native launch workflow checks shortcuts and the disabled send
+and trust controls for a fresh blank draft; the host harness fixture does not
+prove native rendering.
+
 ## Verify on a phone
 
 1. Start the Android engine on the phone's private IP and port. Start the
