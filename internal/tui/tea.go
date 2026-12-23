@@ -365,6 +365,12 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		m.width, m.height = x.Width, x.Height
+		if m.mode == "" && (m.title == "Overview" || m.title == shortcutsTitle) {
+			m.page = min(max(0, m.page), m.menuMaxOffset())
+		}
+		if m.mode == "device" {
+			m.page = min(max(0, m.page), m.selectedDeviceMaxOffset())
+		}
 		if m.mode == syncDraftMode && len(m.syncDraft.previewLines) > 0 {
 			m.syncDraft.previewPage = 0
 		}
@@ -531,6 +537,12 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.mode == "device" {
 			switch x.String() {
+			case "j", "down":
+				m.page = min(m.page+1, m.selectedDeviceMaxOffset())
+				return m, nil
+			case "k", "up":
+				m.page = max(0, m.page-1)
+				return m, nil
 			case "ctrl+c":
 				return m, tea.Quit
 			case "esc", "x", "p":
@@ -570,6 +582,14 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.mode != "" {
 			if m.mode == "devices" {
+				if !m.deviceSearch && !x.Paste && !x.Alt {
+					switch x.String() {
+					case "P":
+						return m.beginTrust(trustName)
+					case "r":
+						return m.selectFrom("devices")
+					}
+				}
 				if x.String() == "B" && !m.deviceSearch && !x.Paste && !x.Alt {
 					return m.openDiscovery()
 				}
@@ -594,6 +614,7 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.mode = "device"
 					m.title = "Selected device"
 					m.body = ""
+					m.page = 0
 					return m, nil
 				}
 				m.target = choice{}
@@ -656,6 +677,7 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 						m.title = "Selected device"
 						m.target = selected
 						m.body = ""
+						m.page = 0
 						m.choices = nil
 						return m, nil
 					}
@@ -673,6 +695,26 @@ func (m screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 			return m, nil
+		}
+		if !x.Paste && !x.Alt && x.String() == "?" && m.body != "Submitting…" {
+			m.request++ // Discard replies from the abandoned view.
+			m.title, m.body, m.page = shortcutsTitle, "", 0
+			return m, nil
+		}
+		if m.title == "Overview" || m.title == shortcutsTitle {
+			switch x.String() {
+			case "j", "down":
+				m.page = min(m.page+1, m.menuMaxOffset())
+				return m, nil
+			case "k", "up":
+				m.page = max(0, m.page-1)
+				return m, nil
+			case "esc":
+				if m.title == shortcutsTitle {
+					m.title, m.body, m.page = "Overview", "Choose a view.", 0
+					return m, nil
+				}
+			}
 		}
 		switch x.String() {
 		case "B":
@@ -988,23 +1030,17 @@ func (m screen) View() string {
 	if m.mode == "trust" {
 		return m.trustView()
 	}
+	if m.mode == "" && (m.title == "Overview" || m.title == shortcutsTitle) {
+		return m.menuView()
+	}
+	if m.mode == "devices" || m.mode == "choose peer" {
+		return m.devicePickerView()
+	}
 	var w strings.Builder
 	line := func(s string) { fmt.Fprintln(&w, m.fit(s)) }
 	fmt.Fprintln(&w, m.accent(m.fit("Device sharing  /  "+m.title)))
 	if m.mode == "device" {
-		line("")
-		fmt.Fprintln(&w, m.accent(m.fit("> "+fmt.Sprintf("%q", m.target.Label))))
-		line("Trusted  |  reachability not checked")
-		if m.body != "" {
-			line(m.body)
-		}
-		line("")
-		line("f  Send a file or folder")
-		line("M  Send text / clipboard")
-		line("i  Inbox (all devices)")
-		line("T  Receive permissions")
-		line("esc  Back to devices")
-		return w.String()
+		return m.selectedDeviceView()
 	}
 	if m.mode == "inbox save" {
 		line(fmt.Sprintf("Item: %q", m.inboxTarget.Label))
@@ -1020,22 +1056,10 @@ func (m screen) View() string {
 				line("To: " + fmt.Sprintf("%q", m.target.Label))
 			}
 		}
-		if m.mode == "choose peer" {
-			line(fmt.Sprintf("Send %q", m.path))
-		}
-		if m.mode == "choose peer" || m.mode == "devices" {
-			line("Trusted  |  reachability not checked")
-		}
 		if m.body != "" {
 			line(m.body)
 		}
 		choices := m.visibleChoices()
-		if m.mode == "devices" && (m.deviceQuery != "" || m.deviceSearch) {
-			line(fmt.Sprintf("Search: %q", m.deviceQuery))
-			if len(choices) == 0 && m.body == "" {
-				line("No devices match.")
-			}
-		}
 		rows := 14
 		if m.height > 0 && m.height-7 < rows {
 			rows = max(1, m.height-7)
@@ -1057,13 +1081,6 @@ func (m screen) View() string {
 				line(detail)
 			}
 		}
-		if m.mode == "devices" {
-			if m.deviceSearch {
-				line("enter apply  esc clear")
-				return w.String()
-			}
-			line("/ search devices  B Browse LAN hints")
-		}
 		switch m.mode {
 		case "queue actions":
 			line("c cancel  p pause  u resume")
@@ -1071,13 +1088,9 @@ func (m screen) View() string {
 			line("e Set waiting transfer expiry")
 		case "files":
 			line("enter open / send  s send folder")
-		case "devices":
-			line("enter open device")
 		case "inbox":
 			line("enter Save a verified copy  I Details")
 			line("d Review dismissal  f Forward verified item")
-		case "choose peer":
-			line("enter send to selected peer")
 		}
 		line("j/k navigate  esc back")
 		return w.String()
@@ -1131,19 +1144,12 @@ func (m screen) View() string {
 		line("esc Back  x Quit")
 		return w.String()
 	}
-	line("p Devices  f Send  i Inbox  q Queue")
-	line("P Pair  T Trust  Q Queue actions  I Inbox details")
-	line("n Networks  S Settings  g Sync overview  s Status")
-	line("H Clipboard history  C Clipboard policy  E App inbox")
-	line("L Receive a clipboard offer  F File requests")
-	line("U Receive PNG / file reference")
-	line("O Check a pending clipboard offer")
-	line("M Send text / clipboard  V Send to selected devices")
-	line("K Inspect pairing card  B Browse LAN hints")
-	line("Y Create private pairing offer  G Favorites/groups")
-	line("J Recent transfers  Z Archived inbox  X Browser share")
-	line("N Native incoming requests")
-	line("j/k Scroll  x Quit")
+	for _, hint := range m.wrapMenuText("p Devices  f Send  i Inbox  q Queue") {
+		line(hint)
+	}
+	for _, hint := range m.wrapMenuText("? All shortcuts  j/k Scroll  x Quit") {
+		line(hint)
+	}
 	return w.String()
 }
 func Terminal(ctx context.Context, state string, in *os.File, out io.Writer) error {
