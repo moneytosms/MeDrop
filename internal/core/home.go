@@ -364,9 +364,12 @@ func jobState(j Job) string {
 }
 
 func (d *daemon) homeView(name string) homeView {
+	return d.homeViewWithAnnounced(name, d.discoveryStatus().Candidates)
+}
+
+func (d *daemon) homeViewWithAnnounced(name string, announced []discovery.Candidate) homeView {
 	v := homeView{Self: homeSelf{name, d.ownPin(), d.selfAddress()}, Listening: d.listeningView(), Pairing: d.pairingView(),
 		People: []homePeer{}, Nearby: []homeNearby{}, Incoming: []incomingNotice{}, Sending: []homeSend{}, Received: []Item{}}
-	announced := d.discoveryStatus().Candidates
 	now := time.Now()
 
 	d.mu.Lock()

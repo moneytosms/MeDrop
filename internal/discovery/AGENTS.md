@@ -23,7 +23,8 @@ interface returns; a fixed listener needs an explicit restart.
 `IPv4ScanHosts` gives the host list for the Nearby scan in core
 (`internal/core/scan.go`): private addresses of one /24 at most (a wider prefix
 narrows to the device's own /24), without the device's own, network and
-broadcast addresses. Core runs the scan only when no announcement arrives.
+broadcast addresses. Core scans even when announcements arrive, skipping
+addresses already announced.
 
 The authenticated daemon control route `GET /v1/discovery/tailscale` reads
 `tailscale status --json` on demand on Linux, macOS and Windows. It caches

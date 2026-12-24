@@ -18,8 +18,8 @@ import (
 	"deviceshare/internal/discovery"
 )
 
-// Some Wi-Fi networks drop the announcements devices find each other with. If
-// none arrive, ask the addresses around this one whether MeDrop answers.
+// Some Wi-Fi networks drop announcements, so ask nearby addresses even when
+// other devices announce themselves.
 const (
 	scanSlots    = 50
 	scanTimeout  = 500 * time.Millisecond
@@ -27,9 +27,16 @@ const (
 	scanNetworks = 3
 )
 
+func nearbyScanInterval(announced bool) time.Duration {
+	if announced {
+		return 5 * scanInterval
+	}
+	return scanInterval
+}
+
 type nearbyAbout struct{ name, device string }
 
-// scanNearby runs after a refresh, so announcements get their chance first.
+// scanNearby runs after a refresh, so current announcements are known first.
 func (d *daemon) scanNearby(ctx context.Context) {
 	if d.auto == nil || !d.listeningView().On {
 		return
@@ -39,26 +46,34 @@ func (d *daemon) scanNearby(ctx context.Context) {
 		return
 	case <-time.After(time.Second):
 	}
+	d.scanNearbyNow(ctx, d.discoveryStatus().Candidates)
+}
+
+func (d *daemon) scanNearbyNow(ctx context.Context, announced []discovery.Candidate) {
 	l := &d.live
-	if len(d.discoveryStatus().Candidates) > 0 {
-		l.mu.Lock()
-		l.scanned = nil
-		l.mu.Unlock()
-		return
-	}
 	networks, err := localNetworks()
 	if err != nil {
 		return
 	}
 	hosts, key := scanHosts(networks)
 	l.mu.Lock()
-	due := key != l.scanKey || time.Since(l.scanAt) >= scanInterval
+	due := key != l.scanKey || time.Since(l.scanAt) >= nearbyScanInterval(len(announced) > 0)
 	if due {
 		l.scanKey, l.scanAt = key, time.Now()
 	}
 	l.mu.Unlock()
 	if due {
-		d.findAt(ctx, hosts)
+		known := make(map[string]bool, len(announced))
+		for _, c := range announced {
+			known[c.Address] = true
+		}
+		addresses := hosts[:0]
+		for _, address := range hosts {
+			if !known[address] {
+				addresses = append(addresses, address)
+			}
+		}
+		d.findAt(ctx, addresses)
 	}
 }
 

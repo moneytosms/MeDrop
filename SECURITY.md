@@ -36,10 +36,11 @@ This source is not an independently audited production release.
 - Nearby devices are hints. Their names come from their own answers and are
   not trusted. Asking a device uses a certificate made for that one request.
 - The Nearby scan connects to port 49821 on up to 254 hosts per local network
-  (at most 3). It runs only when no announcement arrives and only while a
-  visible home screen (desktop, Android or terminal) is polling. It repeats at
-  most once a minute, or at once when the local networks change. A background
-  watcher uses `/v1/home?background=1`, which never contacts another device.
+  (at most 3). It runs only while a visible home screen (desktop, Android or
+  terminal) is polling. It repeats once a minute when no announcements arrive,
+  or every five minutes when some do, and at once when the local networks
+  change. A background watcher uses `/v1/home?background=1`, which never
+  contacts another device.
 - A large file (16 MiB and up) is published only after its whole-file SHA-256
   matches the digest the sender sends after the content.
 

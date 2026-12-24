@@ -218,9 +218,10 @@ A device shows up only while it has Receiving on. The desktop, Android and
 terminal home screens run these checks while they are open. Nearby lists:
 
 1. Devices that announce themselves on the local network.
-2. If none announce, up to 254 addresses on each of at most three local
-   networks (a wider network is narrowed to its /24). The check runs at most once
-   a minute, and only while the home screen is open. Nothing else is scanned.
+2. Up to 254 addresses on each of at most three local networks (a wider network
+   is narrowed to its /24). The check runs every minute when no announcements
+   arrive, or every five minutes when some do, and only while the home screen is
+   open. Nothing else is scanned.
 3. Each Tailscale-listed device, one check each (32 at most). The tailnet is not
    swept.
 

@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"crypto/tls"
+	"deviceshare/internal/discovery"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestScanAsksOnlyTheLocalNetworks(t *testing.T) {
@@ -32,8 +34,12 @@ func TestScanAsksOnlyTheLocalNetworks(t *testing.T) {
 }
 
 func scannedNames(d *daemon) string {
+	return scannedNamesFromView(d.homeView("Me"))
+}
+
+func scannedNamesFromView(view homeView) string {
 	var names []string
-	for _, n := range d.homeView("Me").Nearby {
+	for _, n := range view.Nearby {
 		names = append(names, n.Name+"/"+n.Device)
 	}
 	return strings.Join(names, " ")
@@ -69,6 +75,50 @@ func TestScanFindsARealDevice(t *testing.T) {
 	d.findAt(context.Background(), []string{at})
 	if got := scannedNames(d); got != "" {
 		t.Fatalf("still showing %q", got)
+	}
+}
+
+func TestScanKeepsSilentDeviceWhenAnotherDeviceAnnounces(t *testing.T) {
+	old := localNetworks
+	localNetworks = func() ([]localNetwork, error) {
+		return []localNetwork{{Kind: "mesh", Interface: "test0", Address: "127.0.0.1"}}, nil
+	}
+	t.Cleanup(func() { localNetworks = old })
+	cert, err := identity(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &daemon{
+		fixedAddress: "127.0.0.1:0",
+		auto:         &autoListener{},
+		data:         db{Config: DaemonConfig{Listening: ListeningSettings{On: true}}},
+		cert:         cert,
+	}
+	d.live.scanned = []discovery.Candidate{{Address: "192.168.1.3:49821"}}
+	d.live.peeked = map[string]peekedPin{
+		"192.168.1.2:49821": {pin: "announced", about: nearbyAbout{name: "Announced"}, at: time.Now()},
+		"192.168.1.3:49821": {pin: "silent", about: nearbyAbout{name: "Silent"}, at: time.Now()},
+	}
+	d.live.scanAt = time.Now()
+
+	announced := []discovery.Candidate{{Name: "Announced", Address: "192.168.1.2:49821"}}
+	d.scanNearbyNow(context.Background(), announced)
+	if got := scannedNamesFromView(d.homeViewWithAnnounced("Me", announced)); got != "Announced/ Silent/" {
+		t.Fatalf("nearby after refresh = %q", got)
+	}
+	d.live.scanAt = time.Now()
+	d.scanNearbyNow(context.Background(), announced)
+	if got := scannedNamesFromView(d.homeViewWithAnnounced("Me", announced)); got != "Announced/ Silent/" {
+		t.Fatalf("nearby after next refresh = %q", got)
+	}
+}
+
+func TestScanIntervalsDependOnAnnouncements(t *testing.T) {
+	if got := nearbyScanInterval(false); got != time.Minute {
+		t.Fatalf("without announcements: interval %s", got)
+	}
+	if got := nearbyScanInterval(true); got != 5*time.Minute {
+		t.Fatalf("with announcements: interval %s", got)
 	}
 }
 
