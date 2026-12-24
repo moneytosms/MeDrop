@@ -427,6 +427,11 @@ def verify_home_receiving_toggle(adb, ui, pid):
         "Home Receiving on did not open only assigned private addresses",
         timeout=20,
     )
+    host.eventually(
+        lambda: native.find_control(ui.tree(), "Receiving is off") is None,
+        "Home UI did not reflect Receiving is on",
+        timeout=10,
+    )
     native.capture_ui(adb, "16-home-receiving-on")
     ui.tap("Settings")
     ui.find("Receiving")
@@ -726,7 +731,13 @@ def exercise(adb,args):
                 args.proof["persisted_inbox"]=inbox_count
                 print(f"PASS stopped synthetic SQLite snapshot: jobs={jobs}, completed={jobs}, inbox={inbox_count}; no hidden transfer submission",flush=True)
                 print("PASS default loopback bind addresses and ADB loopback forward, explicit independent fingerprint trust, transfer both ways, verified inbox bytes, explicit Copy and stable process",flush=True)
-            finally:
+            except BaseException:
+                try:
+                    adb("forward","--remove",f"tcp:{forwarded}")
+                except (RuntimeError,subprocess.SubprocessError):
+                    pass
+                raise
+            else:
                 adb("forward","--remove",f"tcp:{forwarded}")
 
 def inspect_synthetic_metadata(database, expected_jobs, expected_inbox, expected_peers=None):
