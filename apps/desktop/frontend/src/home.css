@@ -36,6 +36,7 @@ button:disabled{opacity:.5;cursor:default;transform:none}
 
 .home{min-height:100vh;display:flex;flex-direction:column}
 header{display:flex;align-items:center;gap:12px;height:56px;padding:0 12px 0 20px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--canvas);z-index:1}
+header>strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .space{flex:1}
 .columns{flex:1;display:grid;grid-template-columns:minmax(0,1fr);gap:24px;padding:20px}
 main{min-width:0;display:flex;flex-direction:column;gap:24px}
@@ -56,6 +57,7 @@ h2{font-size:13px;line-height:20px;font-weight:500;color:var(--muted);margin-bot
 .nobody svg{position:absolute;inset:0;margin:auto;width:240px;translate:0 -66px;fill:none;stroke:var(--line);stroke-width:1.5}
 .received{display:flex;align-items:center;gap:12px;min-height:56px}
 .received>svg{color:var(--muted)}
+.received small{overflow-wrap:anywhere}
 .received .link{margin-left:0}
 @media(min-width:760px){
   .columns{grid-template-columns:minmax(0,1fr) 296px}
@@ -66,7 +68,7 @@ h2{font-size:13px;line-height:20px;font-weight:500;color:var(--muted);margin-bot
 .blank{align-items:center;justify-content:center;gap:16px;padding:32px;text-align:center}
 .blank p{max-width:320px;color:var(--muted)}
 .blank .stack{width:240px;margin-top:8px}
-h1{font-size:18px;line-height:24px;font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis}
+h1{font-size:18px;line-height:24px;font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis;overflow-wrap:anywhere}
 
 dialog{width:min(360px,calc(100vw - 32px));max-height:calc(100vh - 32px);padding:0;border:1px solid var(--line);border-radius:16px;background:var(--surface);color:inherit;box-shadow:0 16px 48px #0f18222e;overflow:auto;animation:rise .2s var(--ease)}
 dialog:focus{outline:none}
