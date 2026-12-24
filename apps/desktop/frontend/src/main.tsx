@@ -876,9 +876,9 @@ function App(){
     {visiblePeers.length+pairCandidates.length===0&&<div className="empty-devices"><p>{filter.trim()?'No matching devices.':'No devices found yet.'}</p>{!filter.trim()&&<button className="primary" disabled={busy} onClick={()=>openPair()}>Add a device</button>}</div>}
     <p className="device-note">Reachability is checked when you send. Suggestions are not trusted until paired.</p></div>
     {!tailscale?.available&&interfaceChoices.some(i=>i.vpn)&&<p className="muted compact-note">VPN device list unavailable. <button className="text-button" onClick={()=>openPair()}>Add by QR or address</button></p>}
-    <button className="text-button" onClick={()=>setPaletteOpen(true)} title="Ctrl/⌘ K">Quick palette</button>
+    <div className="device-shortcuts"><button className="text-button" onClick={()=>setPaletteOpen(true)} title="Ctrl/⌘ K">Quick palette</button>
+    {peer&&<button className="text-button" onClick={()=>goScreen('device-controls')}>Manage {peer.name}</button>}</div>
     </>}
-    {canShare&&peer&&<button className="text-button" onClick={()=>goScreen('device-controls')}>Manage {peer.name}</button>}
    </section>
    {connectionDialog&&<PairingDialog onClose={()=>{setConnectionDialog(false);setPrivateIP('');setReceiveChoice(false)}} title="Find devices" subtitle="Choose how to connect.">
     <div className="start-options">
