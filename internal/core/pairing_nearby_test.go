@@ -1,15 +1,21 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -103,6 +109,228 @@ func TestPairingCanBeRefusedByEitherSide(t *testing.T) {
 	post(t, b, "/v1/pair/nearby/confirm", map[string]string{"id": vb.ID, "mode": "automatic"}, 409)
 }
 
+func TestPairingPinsCertificateAcrossCommitRevealAndFinish(t *testing.T) {
+	a, b, stranger := startAlone(t, "A", "127.0.0.1:0"), startAlone(t, "B", "127.0.0.1:0"), startAlone(t, "Stranger", "127.0.0.1:0")
+	aCert, err := identity(a.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	strangerCert, err := identity(stranger.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(cert tls.Certificate, step string, body any) (int, pairHello) {
+		t.Helper()
+		wire, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tr := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}, InsecureSkipVerify: true}}
+		defer tr.CloseIdleConnections()
+		client := &http.Client{Transport: tr, Timeout: 2 * time.Second}
+		req, err := http.NewRequest(http.MethodPost, peerURL(b.status.Address, pairPathPrefix+step), bytes.NewReader(wire))
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var hello pairHello
+		_ = json.NewDecoder(res.Body).Decode(&hello)
+		return res.StatusCode, hello
+	}
+	nonce := newNonce()
+	commit := pairCommit(nonce)
+	if status, _ := call(aCert, "reveal", pairReveal{ID: "out-of-order"}); status != http.StatusNotFound {
+		t.Fatalf("reveal before start answered %d", status)
+	}
+	status, hello := call(aCert, "start", pairHello{Name: "A", Commit: hex.EncodeToString(commit[:])})
+	if status != http.StatusOK || hello.ID == "" || hello.Nonce == "" {
+		t.Fatalf("start status %d: %+v", status, hello)
+	}
+	if status, _ = call(strangerCert, "reveal", pairReveal{ID: hello.ID, Nonce: hex.EncodeToString(nonce[:])}); status != http.StatusNotFound {
+		t.Fatalf("different certificate revealed the nonce: %d", status)
+	}
+	wrong := newNonce()
+	if status, _ = call(aCert, "reveal", pairReveal{ID: hello.ID, Nonce: hex.EncodeToString(wrong[:])}); status != http.StatusBadRequest {
+		t.Fatalf("different nonce answered %d", status)
+	}
+	if len(controlJSON[[]Peer](t, b, "/v1/peers")) != 0 {
+		t.Fatal("invalid reveal added trust")
+	}
+	// A fresh session proves the rejected certificate and nonce did not produce a code.
+	nonce = newNonce()
+	commit = pairCommit(nonce)
+	status, hello = call(aCert, "start", pairHello{Name: "A", Commit: hex.EncodeToString(commit[:])})
+	if status != http.StatusOK {
+		t.Fatalf("fresh start status %d", status)
+	}
+	if status, _ = call(aCert, "reveal", pairReveal{ID: hello.ID, Nonce: hex.EncodeToString(nonce[:])}); status != http.StatusOK {
+		t.Fatalf("matching reveal status %d", status)
+	}
+	if status, _ = call(aCert, "reveal", pairReveal{ID: hello.ID, Nonce: hex.EncodeToString(nonce[:])}); status != http.StatusNotFound {
+		t.Fatalf("replayed reveal answered %d", status)
+	}
+	if status, _ = call(aCert, "start", pairHello{Name: "second pairing", Commit: hex.EncodeToString(commit[:])}); status != http.StatusConflict {
+		t.Fatalf("overlapping pairing answered %d", status)
+	}
+	if status, _ = call(strangerCert, "finish", pairFinish{ID: hello.ID, Confirmed: true}); status != http.StatusNotFound {
+		t.Fatalf("different certificate confirmed finish: %d", status)
+	}
+	if len(controlJSON[[]Peer](t, b, "/v1/peers")) != 0 {
+		t.Fatal("certificate swap added trust")
+	}
+}
+
+func TestPairingTimeoutClearsUnilateralState(t *testing.T) {
+	now := time.Now()
+	for _, incoming := range []bool{false, true} {
+		p := nearbyPairing{session: &pairSession{incoming: incoming, state: pairWaiting, code: "123456", deadline: now.Add(-time.Second)}}
+		p.expireLocked(now)
+		if p.session != nil {
+			t.Fatal("expired one-sided pairing remained live")
+		}
+		wantStrikes := 0
+		if incoming {
+			wantStrikes = 1
+		}
+		if len(p.strikes) != wantStrikes {
+			t.Fatalf("incoming=%v strikes=%d want=%d", incoming, len(p.strikes), wantStrikes)
+		}
+	}
+}
+
+func TestRestartAfterOneConfirmationDoesNotTrustEitherSide(t *testing.T) {
+	type instance struct {
+		d       *testDaemon
+		cancel  context.CancelFunc
+		done    chan error
+		stopped bool
+	}
+	start := func(dir, name string) *instance {
+		ctx, cancel := context.WithCancel(context.Background())
+		i := &instance{d: &testDaemon{dir: dir}, cancel: cancel, done: make(chan error, 1)}
+		go func() { i.done <- Run(ctx, dir, "127.0.0.1:0", name) }()
+		waitFor(t, "daemon control socket", func() bool {
+			addr, ae := os.ReadFile(filepath.Join(dir, "control.addr"))
+			token, te := os.ReadFile(filepath.Join(dir, "control.token"))
+			i.d.addr, i.d.token = string(addr), string(token)
+			return ae == nil && te == nil
+		})
+		i.d.status = getStatus(t, i.d)
+		t.Cleanup(func() {
+			if !i.stopped {
+				i.cancel()
+				if err := <-i.done; err != nil {
+					t.Errorf("daemon %s exit: %v", name, err)
+				}
+			}
+		})
+		return i
+	}
+	stop := func(i *instance) {
+		i.stopped = true
+		i.cancel()
+		select {
+		case err := <-i.done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(8 * time.Second):
+			t.Fatal("timed out stopping daemon")
+		}
+	}
+	a := start(canonicalTempDir(t), "A")
+	bDir := canonicalTempDir(t)
+	b := start(bDir, "B")
+	va, _ := startPair(t, a.d, b.d)
+	post(t, a.d, "/v1/pair/nearby/confirm", map[string]string{"id": va.ID, "mode": "automatic"}, 200)
+	if len(controlJSON[[]Peer](t, a.d, "/v1/peers")) != 0 || len(controlJSON[[]Peer](t, b.d, "/v1/peers")) != 0 {
+		t.Fatal("one confirmation was sufficient before restart")
+	}
+	stop(b)
+	b = start(bDir, "B")
+	waitFor(t, "one-sided pairing to fail harmlessly", func() bool {
+		return pairing(t, a.d).State == pairFailed
+	})
+	if len(controlJSON[[]Peer](t, a.d, "/v1/peers")) != 0 || len(controlJSON[[]Peer](t, b.d, "/v1/peers")) != 0 {
+		t.Fatal("restart converted one confirmation into trust")
+	}
+}
+
+func TestFiftyFreshStrangersLeaveOneBoundedPairingAndDoNotBlockLater(t *testing.T) {
+	d := &daemon{label: "target", fixedAddress: "127.0.0.1:47101", cert: tls.Certificate{Certificate: [][]byte{[]byte("local identity")}}}
+	call := func(pin, step string, body any) (int, pairHello) {
+		t.Helper()
+		wire, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest(http.MethodPost, "https://local"+pairPathPrefix+step, bytes.NewReader(wire))
+		r.RemoteAddr = "192.168.1.9:47101"
+		r.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{{Raw: []byte(pin)}}}
+		w := httptest.NewRecorder()
+		d.receivePairing(w, r, pin)
+		var hello pairHello
+		_ = json.Unmarshal(w.Body.Bytes(), &hello)
+		return w.Code, hello
+	}
+	statuses := make(chan int, 50)
+	var wg sync.WaitGroup
+	for range 50 {
+		nonce := newNonce()
+		commit := pairCommit(nonce)
+		der, _, err := newCertificate()
+		if err != nil {
+			t.Fatal(err)
+		}
+		certificate, err := x509.ParseCertificate(der)
+		if err != nil || validCert([][]byte{der}) != nil {
+			t.Fatalf("fresh stranger certificate invalid: %v", err)
+		}
+		pin := fingerprint(der)
+		wire, err := json.Marshal(pairHello{Name: "stranger", Commit: hex.EncodeToString(commit[:])})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r := httptest.NewRequest(http.MethodPost, "https://local"+pairPathPrefix+"start", bytes.NewReader(wire))
+			r.RemoteAddr = "192.168.1.9:47101"
+			r.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{certificate}}
+			w := httptest.NewRecorder()
+			d.receivePairing(w, r, pin)
+			statuses <- w.Code
+		}()
+	}
+	wg.Wait()
+	close(statuses)
+	for status := range statuses {
+		if status != http.StatusOK {
+			t.Fatalf("stranger request status %d", status)
+		}
+	}
+	if d.nearby.session == nil || !d.nearby.session.incoming || d.pairingView() != nil || len(d.nearby.strikes) != 0 {
+		t.Fatal("strangers created visible or unbounded pairing state")
+	}
+	nonce := newNonce()
+	commit := pairCommit(nonce)
+	pin := fingerprint([]byte("real later peer"))
+	status, hello := call(pin, "start", pairHello{Name: "real", Commit: hex.EncodeToString(commit[:])})
+	if status != http.StatusOK {
+		t.Fatalf("real request blocked after flood: %d", status)
+	}
+	if status, _ := call(pin, "reveal", pairReveal{ID: hello.ID, Nonce: hex.EncodeToString(nonce[:])}); status != http.StatusOK {
+		t.Fatalf("real reveal after flood: %d", status)
+	}
+	if view := d.pairingView(); view == nil || view.Name != "real" || len(view.Code) != 6 {
+		t.Fatalf("real request did not reach the screen: %+v", view)
+	}
+}
+
 func TestPairingByScannedCardChecksTheIdentity(t *testing.T) {
 	a, b, c := startAlone(t, "A", "127.0.0.1:0"), startAlone(t, "B", "127.0.0.1:0"), startAlone(t, "C", "127.0.0.1:0")
 	card := func(d *testDaemon) string {
@@ -143,7 +371,15 @@ func TestStrangersCanOnlyAskToPair(t *testing.T) {
 		_, _ = io.Copy(io.Discard, res.Body)
 		return res.StatusCode
 	}
-	for _, path := range []string{"/", peerReachabilityPath, peerDeviceInfoPath, "/peer/v1/sync", "/peer/v1/clipboard/pull", "/peer/v1/" + strings.Repeat("a", 64) + "-0", "/peer/v1/pair", "/peer/v1/pair/../sync"} {
+	paths := []string{
+		"/", peerReachabilityPath, peerDeviceInfoPath, peerTailscaleHintsPath,
+		"/peer/v1/sync", peerSyncCreateReviewPath, peerSyncPrepareCreatePath, peerSyncApplyCreatePath,
+		peerSyncPrepareBatchPath, peerSyncApplyBatchPath, peerSyncCreateResultPath,
+		"/peer/v1/clipboard/pull", peerClipboardFileRequestPath, peerClipboardSourceNoticePath, peerClipboardSourceAcceptPath,
+		peerPendingRichInspect, peerPendingRichAccept, peerClipboardPendingPath, peerClipboardDeclinePath, peerClipboardAcceptPendingPath,
+		"/peer/v1/" + strings.Repeat("a", 64) + "-0", "/peer/v1/pair", "/peer/v1/pair/claim", "/peer/v1/pair/../sync",
+	}
+	for _, path := range paths {
 		for _, method := range []string{"GET", "HEAD", "PUT", "POST"} {
 			if got := do(method, path, ""); got != http.StatusForbidden && got != http.StatusNotFound {
 				t.Fatalf("%s %s answered %d to a stranger", method, path, got)
