@@ -59,7 +59,7 @@ not probe devices, confirm they run MeDrop, add trust, or mark them online.
 A hint uses the suggested port 49821. The target must explicitly start
 MeDrop sharing on the selected endpoint, and both peers must verify the
 full fingerprints. A QR can provide a different receiver port. Other VPNs
-continue to work through direct address or QR pairing. If the matching daemon supports the trusted peer suggestion grant, a per-device control can explicitly disclose candidate names and IPs to that paired device for the current daemon session. It is off by default and grants no transfer trust.
+continue to work through direct address or QR pairing. If the matching daemon supports the trusted peer suggestion grant, a per-device control can explicitly disclose candidate names and IPs to that paired device for the current daemon session. It is off by default and grants no transfer trust. When local Tailscale inventory is available, the successful pairing receipt offers a shortcut to share those hints with the exact newly paired identity; accepting requires explicit confirmation. The device’s Manage screen can enable or revoke that same session grant later.
 
 ### Optional tray launchers
 

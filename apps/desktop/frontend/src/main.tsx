@@ -580,6 +580,8 @@ function App(){
  const [tailscale,setTailscale]=useState<TailscaleInventory>();
  const [nearby,setNearby]=useState<TailscaleInventory>();
  const [grantState,setGrantState]=useState<TailscaleGrant[]>();
+ const [pairedReceipt,setPairedReceipt]=useState<{name:string,pin:string}>();
+ const [receiptEligible,setReceiptEligible]=useState(false);
  const [discoveryRefresh,setDiscoveryRefresh]=useState(0);
  const [connectionDialog,setConnectionDialog]=useState(false);
  const [receiveChoice,setReceiveChoice]=useState(false);
@@ -600,7 +602,7 @@ function App(){
  useEffect(()=>{if(screen==='settings'||screen==='devices'||connectionDialog||connectionError)void refreshInterfaces()},[screen,connectionError,connectionDialog]);
  const [announceRevision,setAnnounceRevision]=useState(0);
  const navigate=(next:Screen)=>{
-  setScreen(next);if(next!=='share'){setToolsOpen(false);setClipboardOpen(false)}if(next==='inbox'){setPreview(undefined);setPanel('inbox');}else if(next==='activity'){setPreview(undefined);setPanel('queue');}
+  setScreen(next);if(next!=='devices')setPairedReceipt(undefined);if(next!=='share'){setToolsOpen(false);setClipboardOpen(false)}if(next==='inbox'){setPreview(undefined);setPanel('inbox');}else if(next==='activity'){setPreview(undefined);setPanel('queue');}
  };
  const goScreen=(next:Screen)=>{navigate(next);setAnnounceRevision(x=>x+1);};
  const activeHeading=useRef<HTMLHeadingElement>(null);
@@ -699,7 +701,7 @@ function App(){
  useEffect(()=>{window.runtime?.OnFileDrop?.((_x,_y,dropped)=>add(dropped),true);
    return()=>window.runtime?.OnFileDropOff?.();},[add]);
  async function act(operation:()=>Promise<void>){
-  if(busy)return;setBusy(true);setActionError('');setAnnouncement('');
+  if(busy)return;setBusy(true);setActionError('');setAnnouncement('');setPairedReceipt(undefined);
   try{await operation();await update()}catch(e){setActionError(errorText(e))}finally{setBusy(false)}
  }
  useEffect(()=>{
@@ -711,7 +713,33 @@ function App(){
  },[]);
  const favorites=book?.favorites??[];
  const peers=orderPeers([...(data?.peers??[])],favorites,recents);
- const peer=peers.find(p=>p.name===selected&&p.fingerprint===selectedPin);
+ const peer=peers.find(p=>p.name===selected&&p.fingerprint===selectedPin); const receiptPeer=!!pairedReceipt&&peers.some(p=>p.name===pairedReceipt.name&&p.fingerprint===pairedReceipt.pin);
+ useEffect(()=>{
+   setReceiptEligible(false);
+   if(connectionError||screen!=='devices'||!pairedReceipt||!receiptPeer||showPair)return;
+   let active=true,timer:ReturnType<typeof setTimeout>|undefined;
+   const read=async()=>{
+    try{
+     const [inventory,grants]=await Promise.all([bridge().TailscaleCandidates(),bridge().TailscaleGrants()]);
+     if(active)setReceiptEligible(!!inventory.available&&(grants||[]).some(g=>g.peer===pairedReceipt.name&&g.fingerprint===pairedReceipt.pin&&!g.enabled));
+    }catch{if(active)setReceiptEligible(false)}
+    finally{if(active)timer=setTimeout(read,5000)}
+   };void read();return()=>{active=false;clearTimeout(timer)}
+ },[pairedReceipt,receiptPeer,screen,connectionError,showPair]);
+ useEffect(()=>{if(connectionError)setPairedReceipt(undefined)},[connectionError]);
+ const changeSuggestionGrant=(target:{name:string,pin:string},enabled:boolean,fromReceipt=false)=>{
+   if(enabled&&!window.confirm('Share Tailscale device names and IP addresses with '+target.name+' for this session? This does not grant trust or permission to send files.'))return;
+   void act(async()=>{
+    if(fromReceipt){
+     const [inventory,grants]=await Promise.all([bridge().TailscaleCandidates(),bridge().TailscaleGrants()]);
+     if(!inventory.available||!(grants||[]).some(g=>g.peer===target.name&&g.fingerprint===target.pin&&!g.enabled))throw Error('Device suggestions are no longer available for this paired device.');
+    }
+    const receipt=await bridge().SetTailscaleGrant(target.name,target.pin,enabled);
+    if(receipt.peer!==target.name||receipt.fingerprint!==target.pin||receipt.enabled!==enabled)throw Error('The sharing change was not confirmed.');
+    setGrantState(await bridge().TailscaleGrants()||[]);setAnnouncement(enabled?'Device suggestions shared with '+target.name+' for this session.':'Device suggestions sharing disabled.');
+   });
+ };
+
  const permissions=peer?.permissions??{files:true,text:true,clipboard:true};
  const stopForward=async()=>{const id=forward?.id;setForward(undefined);if(id)await bridge().StopDraftClipboardForwarding(id);};
  const changeDraftPolicy=(action:'enable'|'pause',target:{name:string,pin:string})=>void act(async()=>{
@@ -784,7 +812,7 @@ function App(){
  const dismissPair=()=>{setShowPair(false);setCamera(false);setPrivateCamera(false);setVerified(false);setCandidate(undefined);setPrivateInitial('');};
  const openPair=(discovered?:TailscaleCandidate) => {
   setCamera(false);setPrivateCamera(false);setVerified(false);setPairMode(discovered?'add':'private');setPrivateInitial('');setCard('');setPin('');
-  setName(discovered?.name||'');setAddr(discovered?.address||'');setCandidate(discovered);setManualDetails(!!discovered);setQrAlternatives(false);setPastePair(false);setShowPair(true);setActionError('');setAnnouncement('');
+  setName(discovered?.name||'');setAddr(discovered?.address||'');setCandidate(discovered);setManualDetails(!!discovered);setQrAlternatives(false);setPastePair(false);setShowPair(true);setActionError('');setAnnouncement('');setPairedReceipt(undefined);
  };
  const selectPairMode=(mode:PairMode)=>{setCamera(false);setPrivateCamera(false);setVerified(false);setPrivateInitial('');setPairMode(mode);};
  const chooseDestination=(p:Peer)=>{choosePeer(p);goScreen('share');};
@@ -828,7 +856,7 @@ function App(){
    <main className="screen-main">
     {connectionError&&screen!=='devices'&&<aside role="status" className="connection"><span>Sharing engine disconnected.</span><button onClick={()=>goScreen('devices')}>Find devices</button></aside>}
     {forward&&<aside className="connection" role="status"><span>{forward.deliver?'Draft copies may deliver to '+forward.name+'’s opted-in application inbox. No system clipboard monitoring.':'Draft copies may create a one-time offer to '+forward.name+'. No system clipboard monitoring.'}</span> <button disabled={busy} onClick={()=>void act(stopForward)}>Stop draft offers</button> <button disabled={busy||!!connectionError} onClick={()=>changeDraftPolicy('pause',forward)}>Review and pause policy…</button></aside>}
-    {(actionError||announcement)&&!showPair&&<div className="feedback"><p role={actionError?'alert':'status'} className={actionError?'error':'announcement'}>{actionError||announcement}</p><button aria-label="Dismiss message" onClick={()=>{setActionError('');setAnnouncement('')}}>×</button></div>}
+    {(actionError||announcement)&&!showPair&&<div className="feedback"><p role={actionError?'alert':'status'} className={actionError?'error':'announcement'}>{actionError||announcement}</p>{!actionError&&canShare&&screen==='devices'&&receiptPeer&&receiptEligible&&pairedReceipt&&<button className="text-button pair-suggestion-shortcut" disabled={busy} onClick={()=>changeSuggestionGrant(pairedReceipt,true,true)}>Share Tailscale suggestions</button>}<button aria-label="Dismiss message" onClick={()=>{setActionError('');setAnnouncement('');setPairedReceipt(undefined)}}>×</button></div>}
     <section className="devices page" aria-labelledby="devices" hidden={screen!=='devices'}>
     <div className="page-heading"><div><h2 id="devices" tabIndex={-1} ref={screen==='devices'?activeHeading:undefined}>Your devices</h2><p className="muted">Pick a device to send something.</p></div>{canShare&&<button onClick={()=>{setDiscoveryRefresh(x=>x+1);void update()}}>Refresh</button>}</div>
     <div className="local-identity device-orbit"><span className="local-mark"><ShareMark/></span><div><strong>{data?.status.name||'This device'}</strong><small>{canShare?(boundLocal?'Send only':'Ready to receive'):'Not sharing yet'}</small></div>{canShare&&<button onClick={()=>goScreen('settings')}>Network</button>}</div>
@@ -875,7 +903,7 @@ function App(){
     {pairMode==='private'&&<PrivatePair getAPI={bridge} disabled={busy||!!connectionError||!!boundLocal} localPin={data?.status.fingerprint||''} initialCard={privateInitial} onLegacyCard={raw=>{setPairMode('add');setPrivateInitial('');setPastePair(true);previewCard(undefined,raw)}} cameraOpen={privateCamera} nativeAvailable={nativeAvailable} nativeCamera={privateNativeCamera} onCameraChange={(open,native=false)=>{setPrivateCamera(open);setPrivateNativeCamera(native);if(open){setCamera(false);setVerified(false);}}} onReview={p=>{
       setName(p.name);setAddr(p.address);setPin(p.fingerprint);setCard('');setCamera(false);setVerified(false);setManualDetails(true);setPairMode('add');
     }}/>}
-    {pairMode==='add'&&<form className="pair-form" onSubmit={e=>{e.preventDefault();if(!manualDetails||!verified||camera||privateCamera)return;void act(async()=>{await bridge().Pair(name.trim(),addr.trim(),pin.trim());dismissPair();setSelected(name.trim());setSelectedPin(pin.trim().toLowerCase());setName('');setAddr('');setPin('');setCard('');setVerified(false);navigate('devices');setAnnouncement('Peer saved. Pair back on the other device.');})}}>
+    {pairMode==='add'&&<form className="pair-form" onSubmit={e=>{e.preventDefault();if(!manualDetails||!verified||camera||privateCamera)return;void act(async()=>{const target={name:name.trim(),pin:pin.trim().toLowerCase()};await bridge().Pair(target.name,addr.trim(),target.pin);dismissPair();setSelected(target.name);setSelectedPin(target.pin);setPairedReceipt(target);setName('');setAddr('');setPin('');setCard('');setVerified(false);navigate('devices');setAnnouncement('Peer saved. Pair back on the other device.');})}}>
      {candidate&&<div className="saved-state">Suggested via {candidate.source||'Tailscale'}. Verify this device before trusting it.</div>}
      <div className="pair-source"><h3>Scan the other device’s QR</h3>
      <div className="actions">
@@ -1016,7 +1044,7 @@ function App(){
     <FanoutPanel api={bridge} peers={peers} disabled={busy||!!connectionError} onQueued={()=>{setAnnouncement('Batch queued. Check the results below or open Activity.');void update()}}/>
     {peer&&book&&<button disabled={busy||!!connectionError} onClick={()=>void act(async()=>{await bridge().SetFavorite(peer.name,peer.fingerprint,!favorites.includes(peer.name));setAnnouncement('Favorite updated.');})}>{favorites.includes(peer.name)?'Remove favorite':'Add favorite'}</button>}
     {peer&&<details className="permission-panel"><summary>Receive permissions</summary><p className="muted">Choose what {peer.name} can send to this device. This does not change what you can send to them.</p><fieldset disabled={busy||!!connectionError}><legend className="sr">Allow incoming content</legend>{(['files','text','clipboard'] as const).map(key=><label key={key}><input type="checkbox" checked={permissions[key]} onChange={e=>setPermission(key,e.target.checked)}/>{key==='files'?'Files and folders':key==='text'?'Text and URLs':'Clipboard'}</label>)}</fieldset></details>}
-    {peer&&grantState&&<div className="setting-row"><span><strong>Share Tailscale device suggestions with this device</strong><small>Allow {peer.name} to see suggested device names and IPs for this session only. This never shares trust.</small></span><button disabled={busy||!!connectionError} onClick={()=>{const target={name:peer.name,pin:peer.fingerprint};const enabled=!selectedGrant?.enabled;if(enabled&&!window.confirm('Share Tailscale device names and IP addresses with '+target.name+' for this session?'))return;void act(async()=>{const receipt=await bridge().SetTailscaleGrant(target.name,target.pin,enabled);if(receipt.peer!==target.name||receipt.fingerprint!==target.pin||receipt.enabled!==enabled)throw Error('The sharing change was not confirmed.');setGrantState(await bridge().TailscaleGrants()||[]);setAnnouncement(enabled?'Device suggestions shared for this session.':'Device suggestions sharing disabled.');});}}>{selectedGrant?.enabled?'Stop sharing':'Allow sharing'}</button></div>}
+    {peer&&selectedGrant&&<div className="setting-row"><span><strong>Share Tailscale device suggestions with this device</strong><small>Help {peer.name} find Tailscale devices. Shares suggested names and IPs for this session only, never trust.</small></span><button disabled={busy||!!connectionError} onClick={()=>changeSuggestionGrant({name:peer.name,pin:peer.fingerprint},!selectedGrant.enabled)}>{selectedGrant.enabled?'Stop sharing':'Allow sharing'}</button></div>}
     {peer&&<button className="danger" disabled={busy||!!connectionError} onClick={()=>{if(window.confirm('Remove trust for '+peer.name+'?'))void act(async()=>{await bridge().Revoke(peer.name,peer.fingerprint);setSelected('');setAnnouncement('Device trust removed.')})}}>Remove trust</button>}
     {data?.status.fingerprint&&<details><summary>This device’s identity</summary><small>{data.status.address}</small><code>{data.status.fingerprint}</code><button onClick={()=>void act(async()=>{await bridge().CopyText(data.status.fingerprint);setAnnouncement('Fingerprint copied.')})}>Copy fingerprint</button></details>}
     </section>
