@@ -9,30 +9,29 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"sort"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"deviceshare/internal/discovery"
 )
 
-const scanLimit = 50
-const scanTimeout = 500 * time.Millisecond
-const scanInterval = time.Minute
+// Some Wi-Fi networks drop the announcements devices find each other with. If
+// none arrive, ask the addresses around this one whether MeDrop answers.
+const (
+	scanSlots    = 50
+	scanTimeout  = 500 * time.Millisecond
+	scanInterval = time.Minute
+	scanNetworks = 3
+)
 
-var scanAddressSource = func() ([]localNetwork, error) { return localNetworks() }
-var scanDial = func(ctx context.Context, network, address string, timeout time.Duration) (net.Conn, error) {
-	return (&net.Dialer{Timeout: timeout}).DialContext(ctx, network, address)
-}
+type nearbyAbout struct{ name, device string }
 
-type nearbyAbout struct {
-	name   string
-	device string
-}
-
+// scanNearby runs after a refresh, so announcements get their chance first.
 func (d *daemon) scanNearby(ctx context.Context) {
-	if d.runCtx != nil && d.runCtx.Err() != nil || !d.listeningView().On {
+	if d.auto == nil || !d.listeningView().On {
 		return
 	}
 	select {
@@ -40,222 +39,117 @@ func (d *daemon) scanNearby(ctx context.Context) {
 		return
 	case <-time.After(time.Second):
 	}
+	l := &d.live
 	if len(d.discoveryStatus().Candidates) > 0 {
+		l.mu.Lock()
+		l.scanned = nil
+		l.mu.Unlock()
 		return
 	}
-	d.live.mu.Lock()
-	reachable := false
-	for _, v := range d.live.presence {
-		reachable = reachable || v.ready
-	}
-	d.live.mu.Unlock()
-	if reachable {
+	networks, err := localNetworks()
+	if err != nil {
 		return
 	}
-	networks, err := scanAddressSource()
-	if err != nil || ctx.Err() != nil || !d.listeningView().On {
-		return
+	hosts, key := scanHosts(networks)
+	l.mu.Lock()
+	due := key != l.scanKey || time.Since(l.scanAt) >= scanInterval
+	if due {
+		l.scanKey, l.scanAt = key, time.Now()
 	}
-	var selected []localNetwork
-	d.live.mu.Lock()
-	if d.live.scanAt == nil {
-		d.live.scanAt = map[string]time.Time{}
+	l.mu.Unlock()
+	if due {
+		d.findAt(ctx, hosts)
 	}
-	selected = scanNetworksDue(networks, d.live.scanAt, time.Now())
-	for _, n := range selected {
-		d.live.scanAt[scanNetworkKey(n)] = time.Now()
-	}
-	known := map[string]bool{}
-	for _, c := range d.live.scanned {
-		known[c.Address] = true
-	}
-	for address := range d.live.peeked {
-		known[address] = true
-	}
-	d.live.mu.Unlock()
-	for _, c := range d.discoveryStatus().Candidates {
-		knownHost, _, err := net.SplitHostPort(c.Address)
-		if err == nil {
-			knownHost = net.JoinHostPort(knownHost, strconv.Itoa(discovery.DefaultTailscalePeerPort))
-			known[knownHost] = true
-		}
-	}
-	d.live.mu.Lock()
-	mesh := append([]discovery.TailscaleCandidate(nil), d.live.mesh...)
-	d.live.mu.Unlock()
-	for _, c := range mesh {
-		if host, _, err := net.SplitHostPort(c.Address); err == nil {
-			known[net.JoinHostPort(host, strconv.Itoa(discovery.DefaultTailscalePeerPort))] = true
-		}
-	}
-	d.mu.Lock()
-	peers := make([]Peer, 0, len(d.data.Peers))
-	for _, p := range d.data.Peers {
-		peers = append(peers, p)
-	}
-	d.mu.Unlock()
-	for _, p := range peers {
-		for _, address := range d.peerRoutes(p) {
-			host, _, err := net.SplitHostPort(address)
-			if err == nil {
-				known[net.JoinHostPort(host, strconv.Itoa(discovery.DefaultTailscalePeerPort))] = true
-			}
-		}
-	}
-	if len(selected) == 0 {
-		return
-	}
-	scanCtx, cancel := context.WithCancel(ctx)
-	watchDone := make(chan struct{})
-	go func() {
-		tick := time.NewTicker(100 * time.Millisecond)
-		defer tick.Stop()
-		defer close(watchDone)
-		for {
-			select {
-			case <-scanCtx.Done():
-				return
-			case <-tick.C:
-				if !d.listeningView().On {
-					cancel()
-					return
-				}
-			}
-		}
-	}()
-	for _, c := range scanSubnetKnown(scanCtx, selected, known, scanDial) {
-		if scanCtx.Err() != nil || !d.listeningView().On || known[c.Address] {
-			break
-		}
-		pin := d.peekPinTimeout(scanCtx, c.Address, scanTimeout)
-		if pin == "" {
-			continue
-		}
-		name, device, ok := d.aboutPeer(scanCtx, c.Address, pin)
-		if !ok {
-			continue
-		}
-		c.Name = name
-		d.live.mu.Lock()
-		if d.live.peeked == nil {
-			d.live.peeked = map[string]peekedPin{}
-		}
-		if d.live.about == nil {
-			d.live.about = map[string]nearbyAbout{}
-		}
-		d.live.peeked[c.Address] = peekedPin{pin: pin, at: time.Now()}
-		d.live.about[c.Address] = nearbyAbout{name: name, device: device}
-		d.live.scanned = append(d.live.scanned, c)
-		d.live.mu.Unlock()
-	}
-	cancel()
-	<-watchDone
 }
 
-func scanNetworkKey(n localNetwork) string { return n.Interface + "\x00" + n.Prefix.String() }
-
-func fallbackScanNeeded(announced, reachable bool) bool { return !announced && !reachable }
-
-func scanNetworksDue(networks []localNetwork, last map[string]time.Time, now time.Time) []localNetwork {
-	selected := make([]localNetwork, 0, 3)
-	for _, n := range networks {
-		if n.Kind != "lan" || !n.Prefix.IsValid() || now.Sub(last[scanNetworkKey(n)]) < scanInterval {
-			continue
-		}
-		selected = append(selected, n)
-		if len(selected) == 3 {
-			break
-		}
-	}
-	return selected
-}
-
-// scanSubnet probes only filtered LAN prefixes supplied by listening.go.
-func scanSubnet(ctx context.Context, networks []localNetwork, dial func(context.Context, string, string, time.Duration) (net.Conn, error)) []discovery.Candidate {
-	return scanSubnetKnown(ctx, networks, nil, dial)
-}
-
-func scanSubnetKnown(ctx context.Context, networks []localNetwork, known map[string]bool, dial func(context.Context, string, string, time.Duration) (net.Conn, error)) []discovery.Candidate {
-	seen := map[string]bool{}
-	type target struct{ address string }
-	targets := make(chan target, scanLimit)
-	results := make(chan discovery.Candidate, 3*254)
-	var workers sync.WaitGroup
-	for range scanLimit {
-		workers.Go(func() {
-			for target := range targets {
-				lim, cancel := context.WithTimeout(ctx, scanTimeout)
-				conn, err := dial(lim, "tcp", target.address, scanTimeout)
-				cancel()
-				if err == nil {
-					_ = conn.Close()
-					results <- discovery.Candidate{Address: target.address}
-				}
-			}
-		})
-	}
-	count := 0
-	for _, n := range networks {
-		if n.Kind != "lan" || count >= 3 || !n.Prefix.IsValid() {
-			continue
-		}
+// scanHosts lists the addresses to ask, and names the networks they are on.
+func scanHosts(networks []localNetwork) (hosts []string, key string) {
+	lan := slices.DeleteFunc(slices.Clone(networks), func(n localNetwork) bool { return n.Kind != "lan" })
+	for _, n := range lan[:min(len(lan), scanNetworks)] {
 		own, err := netip.ParseAddr(n.Address)
 		if err != nil {
 			continue
 		}
-		count++
+		key += n.Interface + " " + n.Prefix.String() + "\n"
 		for _, ip := range discovery.IPv4ScanHosts(n.Prefix, own) {
-			if ctx.Err() != nil {
-				break
-			}
-			address := net.JoinHostPort(ip.String(), strconv.Itoa(discovery.DefaultTailscalePeerPort))
-			if !seen[address] && !known[address] {
-				seen[address] = true
-				targets <- target{address}
-			}
+			hosts = append(hosts, net.JoinHostPort(ip.String(), strconv.Itoa(discovery.DefaultTailscalePeerPort)))
 		}
 	}
-	close(targets)
-	workers.Wait()
-	close(results)
-	out := make([]discovery.Candidate, 0, len(results))
-	for c := range results {
-		out = append(out, c)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Address < out[j].Address })
-	return out
+	return hosts, key
 }
 
-func (d *daemon) aboutPeer(ctx context.Context, address, pin string) (string, string, bool) {
-	tr := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{d.cert}, InsecureSkipVerify: true,
+// findAt replaces the scanned devices with those that answer now. A device
+// that left the network is gone after the next scan.
+func (d *daemon) findAt(ctx context.Context, addresses []string) {
+	dial := d.routePolicy.Dialer(scanTimeout)
+	var mu sync.Mutex
+	var found []discovery.Candidate
+	next := make(chan string)
+	var workers sync.WaitGroup
+	for range min(scanSlots, len(addresses)) {
+		workers.Go(func() {
+			for address := range next {
+				conn, err := dial(ctx, "tcp", address)
+				if err != nil {
+					continue
+				}
+				conn.Close()
+				mu.Lock()
+				found = append(found, discovery.Candidate{Address: address})
+				mu.Unlock()
+			}
+		})
+	}
+	for _, address := range addresses {
+		if ctx.Err() != nil {
+			break
+		}
+		next <- address
+	}
+	close(next)
+	workers.Wait()
+	if ctx.Err() != nil {
+		return
+	}
+	slices.SortFunc(found, func(a, b discovery.Candidate) int { return strings.Compare(a.Address, b.Address) })
+	d.peekNearby(ctx, found)
+	d.live.mu.Lock()
+	d.live.scanned = found
+	d.live.mu.Unlock()
+}
+
+// aboutPeer asks a nearby device for the label it would announce. It is a hint
+// for display only. The certificate shown is made for this one question, so
+// strangers cannot recognize this device by it later.
+func (d *daemon) aboutPeer(ctx context.Context, address, pin string) nearbyAbout {
+	der, key, err := newCertificate()
+	if err != nil {
+		return nearbyAbout{}
+	}
+	tr := &http.Transport{DisableKeepAlives: true, DialContext: d.routePolicy.Dialer(peekTimeout), TLSClientConfig: &tls.Config{
+		MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}, InsecureSkipVerify: true,
 		VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
 			if validCert(raw) != nil || fingerprint(raw[0]) != pin {
 				return errors.New("device identity changed")
 			}
 			return nil
-		}}, DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-		return d.routePolicy.Dialer(scanTimeout)(ctx, network, addr)
-	}, DisableKeepAlives: true}
-	defer tr.CloseIdleConnections()
-	client := &http.Client{Transport: tr, Timeout: scanTimeout}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, peerURL(address, pairPathPrefix+"about"), http.NoBody)
+		}}}
+	client := &http.Client{Transport: tr, Timeout: 2 * peekTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, peerURL(address, pairPathPrefix+"about"), nil)
 	if err != nil {
-		return "", "", false
+		return nearbyAbout{}
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		return "", "", false
+		return nearbyAbout{}
 	}
 	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return "", "", false
-	}
 	var about struct {
 		Name   string `json:"name"`
 		Device string `json:"device"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(nil, res.Body, 256)).Decode(&about); err != nil || about.Name == "" {
-		return "", "", false
+	if res.StatusCode != http.StatusOK || json.NewDecoder(http.MaxBytesReader(nil, res.Body, 1024)).Decode(&about) != nil || about.Name == "" {
+		return nearbyAbout{}
 	}
-	return discovery.DisplayLabel(about.Name), deviceKind(about.Device), true
+	return nearbyAbout{discovery.DisplayLabel(about.Name), deviceKind(about.Device)}
 }

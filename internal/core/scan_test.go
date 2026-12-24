@@ -2,60 +2,107 @@ package core
 
 import (
 	"context"
-	"net"
+	"crypto/tls"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
-	syncatomic "sync/atomic"
+	"strings"
+	"sync"
 	"testing"
-	"time"
 )
 
-func TestScanSubnetUsesInjectedDialerAndExcludesOwnAddress(t *testing.T) {
-	var calls syncatomic.Int32
-	got := scanSubnet(context.Background(), []localNetwork{{Kind: "lan", Address: "192.168.9.1", Prefix: netip.MustParsePrefix("192.168.9.0/28")}},
-		func(ctx context.Context, network, address string, timeout time.Duration) (net.Conn, error) {
-			calls.Add(1)
-			client, server := net.Pipe()
-			go server.Close()
-			return client, nil
-		})
-	if len(got) != 13 || calls.Load() != 13 {
-		t.Fatalf("got %d open targets after %d dials, want 13", len(got), calls.Load())
+func TestScanAsksOnlyTheLocalNetworks(t *testing.T) {
+	lan := func(name, address, prefix string) localNetwork {
+		return localNetwork{Kind: "lan", Interface: name, Address: address, Prefix: netip.MustParsePrefix(prefix)}
+	}
+	hosts, key := scanHosts([]localNetwork{
+		{Kind: "mesh", Interface: "tailscale0", Address: "100.64.0.1", Prefix: netip.MustParsePrefix("100.64.0.0/24")},
+		lan("a", "192.168.9.1", "192.168.9.0/29"),
+		lan("b", "10.0.0.2", "10.0.0.0/30"),
+		lan("c", "172.16.0.1", "172.16.0.0/30"),
+		lan("d", "192.168.7.1", "192.168.7.0/30"),
+	})
+	if got := strings.Join(hosts, " "); got != "192.168.9.2:49821 192.168.9.3:49821 192.168.9.4:49821 192.168.9.5:49821 192.168.9.6:49821 10.0.0.1:49821 172.16.0.2:49821" {
+		t.Fatalf("asked %s", got)
+	}
+	if _, other := scanHosts([]localNetwork{lan("a", "192.168.8.1", "192.168.8.0/24")}); other == key || other == "" {
+		t.Fatal("moving to another network would not scan again")
 	}
 }
 
-func TestFallbackScanGatingAndNetworkRateLimit(t *testing.T) {
-	if fallbackScanNeeded(true, false) || fallbackScanNeeded(false, true) || !fallbackScanNeeded(false, false) {
-		t.Fatal("fallback scan gating is incorrect")
+func scannedNames(d *daemon) string {
+	var names []string
+	for _, n := range d.homeView("Me").Nearby {
+		names = append(names, n.Name+"/"+n.Device)
 	}
-	networks := []localNetwork{
-		{Kind: "mesh", Interface: "tailscale0", Prefix: netip.MustParsePrefix("100.64.0.0/24")},
-		{Kind: "lan", Interface: "wifi0", Prefix: netip.MustParsePrefix("192.168.1.0/24")},
-		{Kind: "lan", Interface: "eth0", Prefix: netip.MustParsePrefix("10.0.0.0/24")},
-		{Kind: "lan", Interface: "wifi1", Prefix: netip.MustParsePrefix("172.16.0.0/24")},
-		{Kind: "lan", Interface: "eth1", Prefix: netip.MustParsePrefix("192.168.2.0/24")},
+	return strings.Join(names, " ")
+}
+
+func TestScanFindsARealDevice(t *testing.T) {
+	old := localNetworks
+	localNetworks = func() ([]localNetwork, error) {
+		return []localNetwork{{Kind: "mesh", Interface: "test0", Address: "127.0.0.1"}}, nil
 	}
-	now := time.Now()
-	last := map[string]time.Time{scanNetworkKey(networks[1]): now.Add(-30 * time.Second)}
-	got := scanNetworksDue(networks, last, now)
-	if len(got) != 3 || got[0].Interface != "eth0" || got[1].Interface != "wifi1" || got[2].Interface != "eth1" {
-		t.Fatalf("unexpected due networks: %+v", got)
+	t.Cleanup(func() { localNetworks = old })
+	b := startAlone(t, "Desk", ListenAuto)
+	post(t, b, "/v1/listening", map[string]bool{"on": true}, 200)
+	at := controlJSON[homeView](t, b, "/v1/home").Self.Address
+
+	closed := httptest.NewServer(nil)
+	plain := httptest.NewServer(http.NotFoundHandler()) // answers, but is not MeDrop
+	defer plain.Close()
+	gone := closed.Listener.Addr().String()
+	closed.Close()
+
+	d := &daemon{fixedAddress: "127.0.0.1:0", cert: tls.Certificate{Certificate: [][]byte{[]byte("me")}}}
+	d.findAt(context.Background(), []string{gone, plain.Listener.Addr().String(), at})
+	if got := scannedNames(d); got != "Desk/"+ownDevice() {
+		t.Fatalf("found %q", got)
 	}
-	for _, n := range got {
-		last[scanNetworkKey(n)] = now
+	// It stays while it answers, and goes when it does not.
+	d.findAt(context.Background(), []string{at})
+	if got := scannedNames(d); got != "Desk/"+ownDevice() {
+		t.Fatalf("second scan found %q", got)
 	}
-	if again := scanNetworksDue(networks, last, now.Add(20*time.Second)); len(again) != 0 {
-		t.Fatalf("rate limited networks scanned again: %+v", again)
+	post(t, b, "/v1/listening", map[string]bool{"on": false}, 200)
+	d.findAt(context.Background(), []string{at})
+	if got := scannedNames(d); got != "" {
+		t.Fatalf("still showing %q", got)
 	}
 }
 
-func TestScanSubnetSkipsKnownAddressBeforeDial(t *testing.T) {
-	dials := 0
-	got := scanSubnetKnown(context.Background(), []localNetwork{{Kind: "lan", Address: "192.168.9.1", Prefix: netip.MustParsePrefix("192.168.9.0/30")}},
-		map[string]bool{"192.168.9.2:49821": true}, func(context.Context, string, string, time.Duration) (net.Conn, error) {
-			dials++
-			return nil, nil
-		})
-	if len(got) != 0 || dials != 0 {
-		t.Fatalf("known host was probed: candidates=%v dials=%d", got, dials)
+func TestAskingAStrangerRevealsNothingAndBelievesLittle(t *testing.T) {
+	cert, err := identity(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := identity(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	seen := map[string]bool{}
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		seen[fingerprint(r.TLS.PeerCertificates[0].Raw)] = true
+		io.WriteString(w, `{"name":"Evil\u202e\u0007 box","device":"<b>","fingerprint":"`+strings.Repeat("a", 64)+`"}`)
+	}))
+	server.TLS = &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}, ClientAuth: tls.RequireAnyClientCert}
+	server.StartTLS()
+	defer server.Close()
+	d := &daemon{cert: own}
+	address, pin := server.Listener.Addr().String(), fingerprint(cert.Certificate[0])
+	for range 2 {
+		if got := d.aboutPeer(context.Background(), address, pin); got.device != "" || strings.ContainsAny(got.name, "\u202e\a") {
+			t.Fatalf("believed %q", got)
+		}
+	}
+	if len(seen) != 2 || seen[d.ownPin()] {
+		t.Fatalf("a stranger can recognize this device: %v", seen)
+	}
+	if got := d.aboutPeer(context.Background(), address, strings.Repeat("b", 64)); got != (nearbyAbout{}) || len(seen) != 2 {
+		t.Fatalf("asked a device with another identity: %v", got)
 	}
 }
