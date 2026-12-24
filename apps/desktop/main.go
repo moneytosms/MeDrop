@@ -4,7 +4,6 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
-	"errors"
 	"flag"
 	"log"
 	"os"
@@ -89,23 +88,6 @@ func main() {
 	}); err != nil {
 		log.Fatal(err)
 	}
-}
-
-func parseSecondInstanceSelection(args []string) ([]string, error) {
-	fs := flag.NewFlagSet("medrop-second-instance", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	selection := fs.Bool("share-selection", false, "")
-	state := fs.String("state", defaultState(), "")
-	quick := fs.Bool("quick-share", false, "")
-	inbox := fs.Bool("open-inbox", false, "")
-	daemon := fs.String("daemon", "", "")
-	if err := fs.Parse(args); err != nil {
-		return nil, err
-	}
-	if *quick || *inbox || *daemon != "" || !filepath.IsAbs(*state) {
-		return nil, errors.New("invalid second desktop launch options")
-	}
-	return parseShareSelection(*selection, fs.Args())
 }
 
 func (a *App) secondInstanceLaunch(data options.SecondInstanceData) {

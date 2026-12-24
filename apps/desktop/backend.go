@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"errors"
+	"flag"
 	"fmt"
 	"image"
 	"image/draw"
@@ -466,6 +467,23 @@ func (a *App) OpenInboxOnLaunch() bool { return a.openInbox }
 // the OS launcher. Exposing them to the draft does not inspect file contents,
 // start a daemon, select a recipient, or enqueue anything.
 func (a *App) InitialShareSelection() []string { return append([]string{}, a.startupPaths...) }
+
+func parseSecondInstanceSelection(args []string) ([]string, error) {
+	fs := flag.NewFlagSet("medrop-second-instance", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	selection := fs.Bool("share-selection", false, "")
+	state := fs.String("state", defaultState(), "")
+	quick := fs.Bool("quick-share", false, "")
+	inbox := fs.Bool("open-inbox", false, "")
+	daemon := fs.String("daemon", "", "")
+	if err := fs.Parse(args); err != nil {
+		return nil, err
+	}
+	if *quick || *inbox || *daemon != "" || !filepath.IsAbs(*state) {
+		return nil, errors.New("invalid second desktop launch options")
+	}
+	return parseShareSelection(*selection, fs.Args())
+}
 
 func parseShareSelection(enabled bool, args []string) ([]string, error) {
 	if !enabled {
