@@ -2,7 +2,11 @@ package discovery
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -44,5 +48,58 @@ func TestInventoryMaximumResponseAndLegacyAddressSelection(t *testing.T) {
 	flat, err := parseTailscale(single, 49821)
 	if err != nil || len(flat) != 4 {
 		t.Fatalf("legacy flattened list changed: %+v %v", flat, err)
+	}
+}
+
+func TestTailscaleInstalledBinaryFallback(t *testing.T) {
+	installed := tailscaleInstalledPaths("darwin", func(string) string { return "" })
+	if !slices.Contains(installed, "/opt/homebrew/bin/tailscale") {
+		t.Fatal("Apple Silicon Homebrew path missing")
+	}
+	var tried []string
+	got, err := resolveTailscaleBinary(func(path string) (string, error) {
+		tried = append(tried, path)
+		if path == "/opt/homebrew/bin/tailscale" {
+			return path, nil
+		}
+		return "", exec.ErrNotFound
+	}, installed)
+	if err != nil || got != "/opt/homebrew/bin/tailscale" || len(tried) != 4 || tried[0] != "tailscale" {
+		t.Fatalf("got %q; attempted %v; err %v", got, tried, err)
+	}
+	tried = nil
+	_, err = resolveTailscaleBinary(func(path string) (string, error) {
+		tried = append(tried, path)
+		return "./tailscale", exec.ErrDot
+	}, installed)
+	if !errors.Is(err, exec.ErrDot) || len(tried) != 1 {
+		t.Fatalf("unsafe relative CLI: %v %v", tried, err)
+	}
+	got, err = resolveTailscaleBinary(func(path string) (string, error) {
+		return "/known/path/tailscale", nil
+	}, installed)
+	if err != nil || got != "/known/path/tailscale" {
+		t.Fatalf("PATH preference: %s %v", got, err)
+	}
+}
+
+func TestTailscaleWindowsProgramFilesFallback(t *testing.T) {
+	// Build paths using the host separator for portable execution; on a Windows
+	// runner these are actual drive-absolute names, not POSIX approximations.
+	first := filepath.Join(t.TempDir(), "Program Files")
+	second := filepath.Join(t.TempDir(), "Program Files (x86)")
+	env := map[string]string{
+		"ProgramW6432":      first,
+		"ProgramFiles":      first,
+		"ProgramFiles(x86)": second,
+	}
+	got := tailscaleInstalledPaths("windows", func(key string) string { return env[key] })
+	want := []string{filepath.Join(first, "Tailscale", "tailscale.exe"), filepath.Join(second, "Tailscale", "tailscale.exe")}
+	if !slices.Equal(got, want) {
+		t.Fatalf("installed paths %v, want %v", got, want)
+	}
+	got = tailscaleInstalledPaths("windows", func(string) string { return "relative" })
+	if len(got) != 0 {
+		t.Fatalf("relative program files accepted: %v", got)
 	}
 }

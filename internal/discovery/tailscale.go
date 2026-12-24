@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
@@ -80,22 +81,61 @@ func tailscaleStatus(ctx context.Context) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-// A GUI-launched app may not inherit a shell PATH. The documented macOS
-// installation locations work without invoking a login shell or sourcing aliases.
+// GUI-launched processes may not inherit the user's shell PATH. Look in
+// conventional installed locations without shell expansion or starting a VPN.
 func tailscaleBinary() (string, error) {
-	if path, err := exec.LookPath("tailscale"); err == nil {
+	return resolveTailscaleBinary(exec.LookPath, tailscaleInstalledPaths(runtime.GOOS, os.Getenv))
+}
+
+func resolveTailscaleBinary(lookup func(string) (string, error), installed []string) (string, error) {
+	if path, err := lookup("tailscale"); err == nil {
 		return path, nil
 	} else if errors.Is(err, exec.ErrDot) {
+		// Do not silently work around an unsafe working-directory executable.
 		return "", err
 	}
-	if runtime.GOOS == "darwin" {
-		for _, path := range []string{"/usr/local/bin/tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale"} {
-			if resolved, err := exec.LookPath(path); err == nil {
-				return resolved, nil
-			}
+	for _, path := range installed {
+		if resolved, err := lookup(path); err == nil {
+			return resolved, nil
 		}
 	}
 	return "", exec.ErrNotFound
+}
+
+func tailscaleInstalledPaths(platform string, getenv func(string) string) []string {
+	switch platform {
+	case "darwin":
+		return []string{
+			"/usr/local/bin/tailscale",
+			"/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+			"/opt/homebrew/bin/tailscale",
+		}
+	case "windows":
+		var paths []string
+		// ProgramW6432 also covers a 32-bit client on a 64-bit system.
+		for _, key := range []string{"ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"} {
+			root := getenv(key)
+			if !filepath.IsAbs(root) {
+				continue
+			}
+			path := filepath.Join(root, "Tailscale", "tailscale.exe")
+			if !containsPath(paths, path) {
+				paths = append(paths, path)
+			}
+		}
+		return paths
+	default:
+		return nil
+	}
+}
+
+func containsPath(paths []string, path string) bool {
+	for _, existing := range paths {
+		if strings.EqualFold(existing, path) {
+			return true
+		}
+	}
+	return false
 }
 
 type limitedBuffer struct {
