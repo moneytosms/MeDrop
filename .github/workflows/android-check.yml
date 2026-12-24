@@ -52,7 +52,7 @@ jobs:
       GRADLE_REV: 8.11.1
       GRADLE_SHA256: f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6
       GOTELEMETRY: "off"
-      ORG_GRADLE_PROJECT_deviceShareVersionCode: ${{ inputs.preview_tag == 'v0.1.0-preview.5' && '5' || inputs.preview_tag == 'v0.1.0-preview.4' && '4' || inputs.preview_tag == 'v0.1.0-preview.3' && '3' || inputs.preview_tag == 'v0.1.0-preview.2' && '2' || '1' }}
+      ORG_GRADLE_PROJECT_deviceShareVersionCode: ${{ inputs.preview_tag == 'v0.1.0-preview.6' && '6' || inputs.preview_tag == 'v0.1.0-preview.5' && '5' || inputs.preview_tag == 'v0.1.0-preview.4' && '4' || inputs.preview_tag == 'v0.1.0-preview.3' && '3' || inputs.preview_tag == 'v0.1.0-preview.2' && '2' || '1' }}
       ORG_GRADLE_PROJECT_deviceShareVersionName: ${{ inputs.preview_tag != '' && inputs.preview_tag || '0.1-dev' }}
     steps:
       - uses: actions/checkout@v4
@@ -69,7 +69,7 @@ jobs:
           PREVIEW_TAG: ${{ inputs.preview_tag }}
         run: |
           set -euo pipefail
-          case "$PREVIEW_TAG" in v0.1.0-preview.1|v0.1.0-preview.2|v0.1.0-preview.3|v0.1.0-preview.4|v0.1.0-preview.5) ;; *) exit 1 ;; esac
+          case "$PREVIEW_TAG" in v0.1.0-preview.1|v0.1.0-preview.2|v0.1.0-preview.3|v0.1.0-preview.4|v0.1.0-preview.5|v0.1.0-preview.6) ;; *) exit 1 ;; esac
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           go vet ./...
           go test ./...
@@ -200,7 +200,7 @@ jobs:
           fi
           # Reuse one fresh emulator for original launch and real paired transfers.
           # Historical tags retain their previous evidence contract.
-          if [[ "$PREVIEW_TAG" == v0.1.0-preview.5 ]]; then
+          if [[ "$PREVIEW_TAG" == v0.1.0-preview.5 || "$PREVIEW_TAG" == v0.1.0-preview.6 ]]; then
             bash mobile/android/ci-native-paired.sh "$apk" "$sha" "$RUNNER_TEMP/paired-evidence.json" --saf --outbound-file
           elif [[ -z "$PREVIEW_TAG" || "$PREVIEW_TAG" == v0.1.0-preview.4 ]]; then
             bash mobile/android/ci-native-paired.sh "$apk" "$sha" "$RUNNER_TEMP/paired-evidence.json"
@@ -232,7 +232,7 @@ jobs:
           grep -Fx 'Passed: API 35 x86_64 fresh hosted emulator launch, stable process, default loopback engine start/stop/restart, no trusted devices, navigation and disabled empty send/blank trust smoke (not paired transfer or real-device testing).' "$RUNNER_TEMP/preview-native-status.txt"
           args=("$PREVIEW_TAG" "$GITHUB_SHA" mobile/android/app/build/outputs/apk/debug/app-debug.apk
                 "$RUNNER_TEMP/preview-native-status.txt" "$RUNNER_TEMP/android-preview")
-          if [[ "$PREVIEW_TAG" == v0.1.0-preview.4 || "$PREVIEW_TAG" == v0.1.0-preview.5 ]]; then
+          if [[ "$PREVIEW_TAG" == v0.1.0-preview.4 || "$PREVIEW_TAG" == v0.1.0-preview.5 || "$PREVIEW_TAG" == v0.1.0-preview.6 ]]; then
             test -f "$RUNNER_TEMP/paired-evidence.json" && test ! -L "$RUNNER_TEMP/paired-evidence.json"
             args+=("$RUNNER_TEMP/paired-evidence.json")
           fi

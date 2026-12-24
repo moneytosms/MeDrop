@@ -60,7 +60,7 @@ turning on Receiving and nearby pairing. Without it, the app asks first.
 
 ### Older screens (Settings → Advanced)
 
-The Preview 5 screens (Devices, Compose, Transfers, Received, Settings) are under
+The Preview 6 screens (Devices, Compose, Transfers, Received, Settings) are under
 **Settings → Advanced**. They are not the default, and their behaviour is
 unchanged.
 

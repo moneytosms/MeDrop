@@ -1,6 +1,6 @@
 # Usage guide
 
-[Project site](https://moneytosms.github.io/MeDrop/) · [Preview release](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.5) · [Testing guide](TESTING.md) · [First preview record](RELEASE-PREVIEW.md)
+[Project site](https://moneytosms.github.io/MeDrop/) · [Preview release](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.6) · [Testing guide](TESTING.md) · [First preview record](RELEASE-PREVIEW.md)
 
 MeDrop sends files, text, links and selected clipboard content to your own
 devices directly over a reachable IP network. No account, hosted relay or
@@ -14,8 +14,8 @@ before relying on any particular feature.
 
 ### Android (8.0 and newer)
 
-The [preview release](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.5)
-is the download location. Download `MeDrop-0.1.0-preview.5-debug.apk` and compare its
+The [preview release](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.6)
+is the download location. Download `MeDrop-0.1.0-preview.6-debug.apk` and compare its
 SHA-256 against `SHA256SUMS`; do not use somebody else's APK mirror.
 A checksum detects a mismatch with the published artifact; it is not
 independent authentication of the publisher.
@@ -36,8 +36,8 @@ Get-FileHash -Algorithm SHA256 C:\path\to\downloaded.apk
 
 This APK is for sideloading and testing, not a production-signed Play Store
 release. It uses a test/debug signing identity. The tag and app version are
-`0.1.0-preview.5` (version code 5). Preview 5 uses a different debug
-certificate from Preview 4, so it cannot upgrade that APK in place. Export
+`0.1.0-preview.6` (version code 6). Preview 6 uses a different debug
+certificate from Preview 5, so it cannot upgrade that APK in place. Export
 important received files before any deliberate reinstall. Uninstalling deletes
 app-private data, including device identity, trust, inbox and queue; do not
 uninstall an everyday installation merely to get around a signature error.
@@ -47,11 +47,12 @@ browser or file manager requires permission to install unknown apps, grant
 that source temporary permission only if you intend to install this verified
 APK; revoke the permission after installing. Launch **MeDrop** from the app
 drawer. The Android package identifier remains `dev.deviceshare.android`.
-The [exact Preview 5 native release gate](https://github.com/moneytosms/MeDrop/actions/runs/51390761330/job/158784848040)
+The [exact Preview 6 native release gate](https://github.com/moneytosms/MeDrop/actions/runs/51533107308/job/159264187219)
 passed on API 35: cold launch/restart, private QR lifecycle, mutual verified
 pairing, text and binary in both directions, explicit clipboard copy/paste,
-system Save As export and outbound picker cancellation/selection. The
-[APK-bound verification record](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.5/android-preview-provenance.json)
+system Save As export, outbound picker cancellation/selection and paired-source
+Tailscale grant/revocation using a synthetic roster. The
+[APK-bound verification record](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.6/android-preview-provenance.json)
 contains the released artifact SHA-256 and digests. This is not physical-phone
 validation. Earlier Preview 4 fixed confirmed launch/receive crashes; its
 [own Android proof](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/android-preview-provenance.json)
@@ -81,7 +82,7 @@ module/toolchain:
 ```sh
 git clone https://github.com/moneytosms/MeDrop.git
 cd MeDrop
-git checkout v0.1.0-preview.5
+git checkout v0.1.0-preview.6
 go build -buildvcs=false -o share ./cmd/share
 go build -buildvcs=false -o shared ./cmd/shared
 ```
@@ -106,7 +107,7 @@ establish device trust.
    device, or use **Scan its code** or **Show my code**.
 3. The older screens (Devices, Send, Pair, Inbox, Settings) are under
    **Settings → Advanced**. They keep the address chooser, **Start on** and the
-   private QR route. Preview 5 packages have only these screens.
+   private QR route. Preview 6 packages have only these screens.
 
 ### Desktop
 
@@ -204,7 +205,8 @@ listener on both devices.
   not a reachability test and cannot prove the other device runs MeDrop.
 - Android cannot read the separate Tailscale VPN app's peer inventory. With
   that VPN connected, pair using a private QR or the endpoint (private IP
-  or a working MagicDNS name) and verified fingerprint. **Refresh devices**
+  or a working MagicDNS name) and verified fingerprint. A paired computer can
+  also share [suggestions](#tailscale-on-android). **Refresh devices**
   refreshes the local DNS-SD hints; optional LAN advertising is in
   connection settings, not enabled automatically on VPN addresses.
 - No discovery results? Use the manual option. Do not scan a whole VPN or
@@ -523,7 +525,7 @@ limitations and device tests; refer to [CLI reference](CLI-REFERENCE.md#optional
 | Symptom | What to check |
 |---|---|
 | Trust button disabled | Engine running; valid unique peer name/address; full 64-hex fingerprint; comparison checkbox; optional scanner closed. |
-| No discovery results | Both devices need Receiving on. On desktop check the connected Tailscale CLI; on Android use QR/private IP/MagicDNS for routed VPNs. For LAN discovery check subnet, client isolation and advertising. |
+| No discovery results | Both devices need Receiving on. On desktop check the connected Tailscale CLI; on Android check the selected paired source and its active session grant, or use QR/private IP/MagicDNS. For LAN discovery check subnet, client isolation and advertising. |
 | Peer unreachable | Verify both own listen IP/ports and the private route; ensure receiving engine is running. Keep loopback only for local testing. |
 | Fingerprint differs | Stop. Check the real other device's displayed fingerprint. A new install or cleared state can create a new identity. Revoke stale trust and re-pair explicitly, never accept an unexplained change. |
 | Queued but no delivery | Check recipient permissions, pending incoming approvals, active network route, expiry and queue status. Avoid blind retries after ambiguous receipts. |

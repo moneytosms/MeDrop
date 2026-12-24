@@ -149,7 +149,7 @@ def build(commit, target, output, version=None):
         raise ValueError("select a new stage directory outside source checkout")
     output.mkdir(mode=0o700, parents=False, exist_ok=False)
     version = version or "rc-" + commit
-    if version != "rc-" + commit and version not in ("0.1.0-preview.2", "0.1.0-preview.3", "0.1.0-preview.4", "0.1.0-preview.5"):
+    if version != "rc-" + commit and version not in ("0.1.0-preview.2", "0.1.0-preview.3", "0.1.0-preview.4", "0.1.0-preview.5", "0.1.0-preview.6"):
         raise ValueError("unsupported named preview version")
     stem = f"device-share-{version}-{target}"
     if target.startswith("linux-"):
@@ -169,7 +169,7 @@ def build(commit, target, output, version=None):
         if native:
             result = subprocess.check_output([str(exe), "version"], text=True, timeout=20, cwd=tmp).strip()
             print(result)
-            if version in ("0.1.0-preview.2", "0.1.0-preview.3", "0.1.0-preview.4", "0.1.0-preview.5") and result != version:
+            if version in ("0.1.0-preview.2", "0.1.0-preview.3", "0.1.0-preview.4", "0.1.0-preview.5", "0.1.0-preview.6") and result != version:
                 raise ValueError("CLI version does not match the preview artifact")
     if source_tree(commit) != tree:
         raise ValueError("source changed during build")
@@ -186,7 +186,7 @@ def main():
     parser.add_argument("commit", help="exact 40-character checked-out commit SHA")
     parser.add_argument("target", choices=TARGETS)
     parser.add_argument("output", type=Path, help="new directory outside checkout (parent must exist)")
-    parser.add_argument("--version", choices=("0.1.0-preview.2", "0.1.0-preview.3", "0.1.0-preview.4", "0.1.0-preview.5"), help="explicit named preview, otherwise commit RC")
+    parser.add_argument("--version", choices=("0.1.0-preview.2", "0.1.0-preview.3", "0.1.0-preview.4", "0.1.0-preview.5", "0.1.0-preview.6"), help="explicit named preview, otherwise commit RC")
     args = parser.parse_args()
     build(args.commit, args.target, args.output, args.version)
 

@@ -14,7 +14,8 @@ SUMS = "SHA256SUMS"
 VERSIONS = {TAG: (APK, 1), "v0.1.0-preview.2": ("MeDrop-0.1.0-preview.2-debug.apk", 2),
             "v0.1.0-preview.3": ("MeDrop-0.1.0-preview.3-debug.apk", 3),
             "v0.1.0-preview.4": ("MeDrop-0.1.0-preview.4-debug.apk", 4),
-            "v0.1.0-preview.5": ("MeDrop-0.1.0-preview.5-debug.apk", 5)}
+            "v0.1.0-preview.5": ("MeDrop-0.1.0-preview.5-debug.apk", 5),
+            "v0.1.0-preview.6": ("MeDrop-0.1.0-preview.6-debug.apk", 6)}
 PAYLOADS = (APK, PROVENANCE, REPORT)
 
 def payloads(tag):
@@ -52,7 +53,7 @@ PAIRED_PICKER_DIGESTS = {
     "saf_export_sha256": PAIRED_REQUIRED_DIGESTS["small_file_to_android_sha256"],
     "small_file_from_android_sha256": "9b7f2bc2d0527234d7c71e8fcc82d82bf2b7bc588cec0161879cd9e545f61aed",
 }
-PAIRED_TAGS = ("v0.1.0-preview.4", "v0.1.0-preview.5")
+PAIRED_TAGS = ("v0.1.0-preview.4", "v0.1.0-preview.5", "v0.1.0-preview.6")
 NATIVE_REQUIRED_TAGS = ("v0.1.0-preview.3", *PAIRED_TAGS)
 
 
@@ -76,7 +77,7 @@ def validate_paired_evidence(proof, apk_sha, tag="v0.1.0-preview.4"):
     # Preview.4's exact gate did not include the picker checks; its
     # historical provenance contract is unchanged. Preview.5 requires both
     # actual system-picker workflows on the same exact released APK.
-    pickers_required = tag == "v0.1.0-preview.5"
+    pickers_required = tag in ("v0.1.0-preview.5", "v0.1.0-preview.6")
     if pickers_required:
         require(all(proof.get(key) is True for key in PAIRED_PICKER_FLAGS),
                 "Paired emulator evidence missing required SAF/picker safety checks")

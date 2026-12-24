@@ -20,7 +20,7 @@ GO = "1.26.12"
 NODE = "24.23.0"
 NPM = "11.21.3"
 WAILS = "v2.10.2"
-PREVIEW_VERSIONS = ("0.1.0-preview.2", "0.1.0-preview.3", "0.1.0-preview.4", "0.1.0-preview.5")
+PREVIEW_VERSIONS = ("0.1.0-preview.2", "0.1.0-preview.3", "0.1.0-preview.4", "0.1.0-preview.5", "0.1.0-preview.6")
 MAX_FILE = 256 << 20
 
 # Share exact source pin and platform executable header checks with CLI staging.
