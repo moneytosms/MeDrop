@@ -388,8 +388,15 @@ def verify_tailnet_suggestions(ui, cli, guest_pin):
     ui.tap("Refresh devices","up")
     host.eventually(lambda: native.find_control(ui.tree(),"Fixture Tailnet Peer") is not None,
                     "granted synthetic Tailscale candidate never appeared",timeout=45)
+    tree=ui.tree()
+    require(not any("Device paired on this phone." in n.get("text","") for n in tree.iter("node")),
+            "obsolete pairing notice remained after authenticated source query")
+    require(not any("100.64.255.254:49821" in n.get("text","") for n in tree.iter("node")),
+            "raw endpoint cluttered device list")
     native.capture_ui(ui.adb,"15-tailnet-candidate")
     ui.tap("Fixture Tailnet Peer","down")
+    ui.find("exact untrusted candidate address","down",predicate=lambda n:
+            n.get("class")=="android.widget.EditText" and n.get("text")=="100.64.255.254:49821")
     ui.find("Verified full fingerprint","down")
     ui.disabled("Trust verified peer","down")
     require(len(cli("peers")) == 1, "candidate changed source trust")

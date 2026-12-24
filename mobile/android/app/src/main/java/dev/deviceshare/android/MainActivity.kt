@@ -448,6 +448,7 @@ class MainActivity : ComponentActivity() {
         var privatePairOpen by mutableStateOf(false)
         var scannerOpen by mutableStateOf(false)
         var notice by mutableStateOf("")
+        var pairingNoticeRecipient: Recipient? = null
         var busy by mutableStateOf(false)
         var cleanupConfirm by mutableStateOf(false)
         var conflictPolicy by mutableStateOf("reject")
@@ -1065,6 +1066,14 @@ class MainActivity : ComponentActivity() {
                     hintsNetworkEpoch = epoch
                     tailnetHints = hints
                     tailnetStatus = if (hints.isEmpty()) "No Tailscale suggestions" else ""
+                    // A successful authenticated query proves the selected
+                    // source already paired this phone. Retire only the
+                    // obsolete pairing guidance, never an unrelated notice.
+                    if (notice == "Device paired on this phone. Pair this phone on the other device too." &&
+                        pairingNoticeRecipient == Recipient(source.name, source.pin)) {
+                        notice = ""
+                        pairingNoticeRecipient = null
+                    }
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -1369,7 +1378,8 @@ class MainActivity : ComponentActivity() {
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Your devices", modifier = Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+            Text("Devices", modifier = Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
             TextButton(onClick = { navigate(ShareSection.Pair) }) { Text("Add device") }
             RefreshDevicesButton {
                 findNearby()
@@ -1392,13 +1402,13 @@ class MainActivity : ComponentActivity() {
         for (saved in trustedPeers) {
             val target = saved.getString("name")
             val pin = saved.getString("fingerprint")
-            DeviceListRow(target, "Paired", "Send file or text", !busy && listening) {
+            DeviceListRow(target, "Paired", "Share", !busy && listening) {
                 recipient = Recipient(target, pin)
                 navigate(ShareSection.Send)
             }
         }
         for (candidate in discovered.take(12)) {
-            DeviceListRow(candidate.label, "Nearby · not paired\n" + incomingLiteral(candidate.address), "Pair", !busy) {
+            DeviceListRow(candidate.label, "Nearby · not paired", "Pair", !busy) {
                 invalidateCard()
                 peer = candidate.label
                 address = candidate.address
@@ -1409,7 +1419,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         for (hint in suggested.take(32)) {
-            DeviceListRow(hint.name, "Tailscale · not paired\n" + incomingLiteral(hint.addresses.first()), "Pair", !busy) {
+            DeviceListRow(hint.name, "Tailscale · not paired", "Pair", !busy) {
                 invalidateCard()
                 peer = hint.name
                 address = hint.addresses.first()
@@ -1715,6 +1725,7 @@ class MainActivity : ComponentActivity() {
                     pinConfirmed = false
                     refresh()
                     if (pairingOpen && cardRevision == revision) navigate(ShareSection.Devices)
+                    pairingNoticeRecipient = Recipient(request.getString("name"), request.getString("fingerprint").lowercase())
                     notice = "Device paired on this phone. Pair this phone on the other device too."
                 }
             }) { Text("Trust verified peer") }
