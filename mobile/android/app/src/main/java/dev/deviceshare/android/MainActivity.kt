@@ -135,6 +135,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        showAdvanced = savedInstanceState?.getBoolean("show_advanced") ?: false
         appearance = AppSettings.appearance(this)
         readShare(intent)
         setContent {
@@ -180,6 +181,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("show_advanced", showAdvanced)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -690,11 +696,11 @@ class MainActivity : ComponentActivity() {
         }
         fun startSharing() = perform {
                 val requested = listen.trim()
-                require(isSafeSharingEndpoint(requested)) { "Choose a loopback or private network address and port." }
+                require(TransferService.isAllowedListen(requested)) { "Choose a loopback or private network address and port." }
                 AppSettings.setListen(this@MainActivity, listen.trim())
                 AppSettings.setName(this@MainActivity, name.trim())
                 AppSettings.setAdvertise(this@MainActivity, advertise)
-                if (advertise && LanDiscovery.privateListenPort(listen.trim()) == null) {
+                if (advertise && requested != "auto" && LanDiscovery.privateListenPort(listen.trim()) == null) {
                     notice = "LAN advertising needs an explicit private LAN or VPN address; sharing starts without it."
                 }
                 startForegroundService(Intent(this@MainActivity, TransferService::class.java)
