@@ -436,8 +436,8 @@ func (m homeModel) onAction(x homeActionMsg) (homeModel, tea.Cmd) {
 			m.actionErr = homeErrorText(x.err)
 		} else {
 			m.actionErr = ""
+			m.closePrompt()
 		}
-		m.closePrompt()
 	}
 	return m, nil
 }
@@ -525,11 +525,26 @@ func (m homeModel) showingFirstRun() bool {
 }
 
 func (m homeModel) showingPairing() bool {
-	return m.hasView && m.activePairing() != nil
+	return m.hasView && m.activePairing() != nil && !m.typing()
 }
 
 func (m homeModel) showingIncoming() bool {
-	return m.hasView && len(m.view.Incoming) > 0 && !m.showingPairing()
+	return m.hasView && len(m.view.Incoming) > 0 && !m.showingPairing() && !m.typing()
+}
+
+// typing holds questions back, or the next letter of a message could answer one.
+func (m homeModel) typing() bool {
+	return m.prompt == promptText || m.prompt == promptFiles
+}
+
+func (m homeModel) asked() bool {
+	return m.hasView && (m.activePairing() != nil || len(m.view.Incoming) > 0)
+}
+
+// guardKeys starts the wait again when a held back question comes into view.
+func (m *homeModel) guardKeys() {
+	ready := m.clock().Add(homeConfirmGuard)
+	m.pairReadyAt, m.incomingReadyAt = ready, ready
 }
 
 var receivedSuffixRe = regexp.MustCompile(`-\d+$`)
@@ -722,6 +737,7 @@ func (m *homeModel) keepCursorVisible() {
 }
 
 func (m *homeModel) closePrompt() {
+	m.guardKeys()
 	m.prompt = promptNone
 	m.targetPeer = homePeer{}
 	m.targetReceived = homeReceived{}
@@ -1065,6 +1081,7 @@ func (m homeModel) updateAdvanced(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if !k.Paste && !k.Alt && m.advanced.mode == "" && m.advanced.title == "Overview" {
 			if k.String() == "esc" || k.String() == "q" || k.String() == "x" {
 				m.advanced = nil
+				m.guardKeys()
 				if !m.polling {
 					var cmd tea.Cmd
 					m, cmd = m.startPoll(m.since)
@@ -1171,6 +1188,9 @@ func (m homeModel) noticeLines() []string {
 	msg := m.pollErr
 	if msg == "" {
 		msg = m.actionErr
+	}
+	if msg == "" && m.typing() && m.asked() {
+		msg = "Someone is asking. Finish here first."
 	}
 	if msg == "" {
 		return nil

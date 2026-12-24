@@ -660,3 +660,35 @@ func TestHomeFilesTabCompletionAndCancelReturnsHome(t *testing.T) {
 		t.Fatalf("expected Esc from Text to return home, got prompt=%d", m.prompt)
 	}
 }
+
+func TestHomeQuestionsWaitWhileTyping(t *testing.T) {
+	now := time.Unix(1000, 0)
+	m := newHomeModel(context.Background(), t.TempDir(), false)
+	m.now = func() time.Time { return now }
+	view := homeView{Revision: "1", Listening: homeListening{Asked: true, On: true}}
+	m.hasView = true
+	m.applyView(view)
+	m.prompt = promptText
+	view.Pairing = &homePairing{ID: "p", Name: "Stranger", Code: "123456", State: "compare", Incoming: true}
+	view.Incoming = []homeIncoming{{ID: "i", Peer: "Asha", Name: "a.png", Kind: "file"}}
+	m.applyView(view)
+	now = now.Add(time.Minute)
+	for _, key := range "madam" {
+		next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{key}})
+		if m = next.(homeModel); cmd != nil {
+			t.Fatalf("typing %q answered a question", key)
+		}
+	}
+	if m.input != "madam" || !strings.Contains(m.View(), "Someone is asking") {
+		t.Fatalf("typed %q, screen:\n%s", m.input, m.View())
+	}
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	next, cmd := next.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	if cmd != nil || !strings.Contains(next.View(), "Same code on both?") {
+		t.Fatalf("a stray key answered at once:\n%s", next.View())
+	}
+	now = now.Add(time.Second)
+	if _, cmd = next.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}}); cmd == nil {
+		t.Fatal("the question can no longer be answered")
+	}
+}
