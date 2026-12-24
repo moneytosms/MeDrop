@@ -850,7 +850,7 @@ function App(){
     {!tailscale?.available&&interfaceChoices.some(i=>i.vpn)&&<p className="muted compact-note">VPN device list unavailable. <button className="text-button" onClick={()=>openPair()}>Add by QR or address</button></p>}
     <button className="text-button" onClick={()=>setPaletteOpen(true)} title="Ctrl/⌘ K">Quick palette</button>
     </>}
-    {peer&&<button className="text-button" onClick={()=>goScreen('device-controls')}>Manage {peer.name}</button>}
+    {canShare&&peer&&<button className="text-button" onClick={()=>goScreen('device-controls')}>Manage {peer.name}</button>}
    </section>
    {connectionDialog&&<PairingDialog onClose={()=>{setConnectionDialog(false);setPrivateIP('');setReceiveChoice(false)}} title="Find devices" subtitle="Choose how to connect.">
     <div className="start-options">

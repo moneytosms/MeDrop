@@ -1311,7 +1311,7 @@ addEventListener('load', async () => {
     // Private sharing selection requires an explicit address and valid port.
     disconnected=true;
     await waitFor(()=>visible(document.querySelector('.start-card')),'engine disconnected');
-    if(localStarts||privateStarts.length)throw Error('implicit engine start');
+    if(localStarts||privateStarts.length||[...document.querySelectorAll('.devices button')].some(b=>visible(b)&&b.textContent.startsWith('Manage ')))throw Error('implicit engine start or stale destination');
     await clickIn(document.querySelector('.start-card'),'Find devices');
     const startModal=await waitFor(()=>document.querySelector('dialog[open]'),'start choice dialog');
     if(localStarts||privateStarts.length||!startModal.textContent.includes('Find and receive'))throw Error('find dialog started an engine');
