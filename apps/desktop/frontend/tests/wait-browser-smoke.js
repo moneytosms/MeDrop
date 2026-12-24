@@ -61,8 +61,22 @@ async function run() {
         }
         continue;
       }
+      if (result.startsWith('shot:')) {
+        const [, name, width, height] = result.split(':');
+        await rpc('Emulation.setDeviceMetricsOverride',{width:+width,height:+height,deviceScaleFactor:2,mobile:false});
+        await sleep(400);
+        const spill=(await rpc('Runtime.evaluate',{expression:'document.documentElement.scrollWidth-innerWidth',returnByValue:true})).result.value;
+        if(spill>0)throw Error('overflowing: '+name);
+        if(process.env.DESKTOP_SCREENSHOTS_DIR){
+          await mkdir(process.env.DESKTOP_SCREENSHOTS_DIR,{recursive:true});
+          const image=await rpc('Page.captureScreenshot',{format:'png'});
+          await writeFile(path.join(process.env.DESKTOP_SCREENSHOTS_DIR,name+'.png'),Buffer.from(image.data,'base64'));
+        }
+        await rpc('Runtime.evaluate',{expression:'delete document.body.dataset.qa'});
+        continue;
+      }
       console.log('data-qa=' + JSON.stringify(result));
-      if (result === 'pass') {
+      if (result === 'pass' && expectedURL.endsWith('#advanced')) {
         // Optional synthetic screenshots from the exact signed-off production
         // bundle. Capture only the disposable fixture UI, never real state.
         const dir=process.env.DESKTOP_SCREENSHOTS_DIR;
@@ -136,6 +150,7 @@ async function run() {
         }
         return;
       }
+      if (result === 'pass') return;
       throw Error(result);
     }
     throw Error('browser smoke timed out');

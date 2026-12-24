@@ -1,8 +1,6 @@
 import {useEffect, useEffectEvent, useRef, useState} from 'react';
 
-const fallback = 'Use a PNG or paste the pairing card text instead.';
-
-export function PairCamera({onCard}: {onCard: (raw: string) => void}) {
+export function PairCamera({onCard, fallback = 'Use a PNG or paste the pairing card text instead.'}: {onCard: (raw: string) => void, fallback?: string}) {
   const video = useRef<HTMLVideoElement>(null);
   const [status, setStatus] = useState('Waiting for camera access…');
   const [ended, setEnded] = useState(false);

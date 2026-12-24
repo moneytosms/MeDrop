@@ -977,7 +977,9 @@ addEventListener('load', async () => {
     if (!nativePanel.textContent.includes('does not register a system-wide hotkey') || !nativePanel.textContent.includes('--quick-share')) throw Error('hotkey limitation docs missing in UI');
     const notifyLabel = [...nativePanel.querySelectorAll('label')].find(l => l.textContent.includes('Show desktop notifications'));
     const notifyToggle = notifyLabel.querySelector('input[type=checkbox]');
-    if (notifyToggle.checked) throw Error('notifications enabled by default');
+    if (!notifyToggle.checked) throw Error('notifications off by default');
+    notifyToggle.click();
+    await waitFor(() => localStorage.getItem('device-share-notifications') === '0', 'notifications turned off');
     notifyToggle.click();
     await waitFor(() => localStorage.getItem('device-share-notifications') === '1', 'notification opt-in persisted');
     inboxItems.push({ kind: 'text', path: 'inbox/note1', name: 'New note', sender: 'Left' });
