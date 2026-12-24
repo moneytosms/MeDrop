@@ -99,7 +99,7 @@ with tempfile.TemporaryDirectory(prefix="checked-copy-pty-") as tmp:
         send(b"n");reap();pending("pending");unchanged()
         open_child("receive","accept-pending","sender","--copy",available=False)
         screen("Enter, n, or Esc cancels.");send(b"y");reap(expect=1);pending("pending");unchanged()
-        open_child("tui",available=False);screen("Overview")
+        open_child("tui",available=False);screen("A Advanced");send(b"A");screen("Overview")
         send(b"O");initial=screen('Paired device: "sender"')
         send(b"\r");shown=screen("Enter Check now")
         assert ai["fingerprint"].encode() in initial+shown
@@ -116,7 +116,7 @@ with tempfile.TemporaryDirectory(prefix="checked-copy-pty-") as tmp:
             screen("Enter, n, or Esc cancels.");offer();send(b"y");reap(expect=1);pending("pending");unchanged()
             open_child("receive","accept-pending","sender","--copy")
             screen("Enter, n, or Esc cancels.");send(b"y");reap();pending("unavailable");unchanged(1)
-            offer();open_child("tui");screen("Overview")
+            offer();open_child("tui");screen("A Advanced");send(b"A");screen("Overview")
             def review():
                 send(b"O");initial=screen('Paired device: "sender"')
                 send(b"\r");shown=screen("Enter Check now")

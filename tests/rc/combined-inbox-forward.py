@@ -71,6 +71,8 @@ with tempfile.TemporaryDirectory(prefix="inbox-forward-pty-") as tmp:
             os.environ.update(TERM="xterm",NO_COLOR="1")
             os.execv(tool/"share",[str(tool/"share"),"--state",str(b),"tui"])
         children.add(pid)
+        screen("A Advanced")
+        os.write(fd,b"A")
         screen("Overview")
         os.write(fd,b"i");screen('> "sample.txt')
         os.write(fd,b"f");screen('> "sender"')

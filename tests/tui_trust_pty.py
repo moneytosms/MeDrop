@@ -89,6 +89,8 @@ def main():
                 os.environ["TERM"] = "xterm"
                 os.environ["NO_COLOR"] = "1"
                 os.execv(args.cli, [*base, "tui"])
+            wait_screen("A Advanced")
+            send("A")
             wait_screen("Overview")
             send("P")
             wait_screen("Local alias")
