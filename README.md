@@ -44,8 +44,8 @@ been tried by hand on two real devices.
 | Linux | [x64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/device-share-desktop-0.1.0-preview.7-linux-amd64.zip) · [ARM64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/device-share-desktop-0.1.0-preview.7-linux-arm64.zip) | [x64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/device-share-0.1.0-preview.7-linux-amd64.tar.gz) · [ARM64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/device-share-0.1.0-preview.7-linux-arm64.tar.gz) |
 
 **Desktop includes the matching daemon and terminal tools.** Extract the
-complete ZIP, keep `bin` beside the GUI, and use the in-app Connection
-settings to start sharing explicitly. Windows ARM64 has terminal tools only;
+complete ZIP, keep `bin` beside the GUI, then open the app and turn on
+Receiving. Windows ARM64 has terminal tools only;
 desktop packages are portable ZIPs, not OS installers.
 See [installation steps and runtime dependencies](docs/DOWNLOADS.md).
 
@@ -82,9 +82,8 @@ Tailscale addresses on its own. Other VPNs, such as WireGuard, need an explicit
 listen address. Queued work waits for the peer to become
 reachable; there is no central store-and-forward.
 
-**Pair deliberately, then share.** Persistent identities are verified using
-full certificate fingerprints on both devices. Discovery can suggest an
-address, but cannot establish trust. Receiving permissions, review and
+**Pair deliberately, then share.** Both screens show the same six-digit code, made
+from both devices' certificates. Being nearby never makes a device trusted. Receiving permissions, review and
 conflict handling are explicit.
 
 **A useful clipboard without a clipboard watcher.** Offer text or supported

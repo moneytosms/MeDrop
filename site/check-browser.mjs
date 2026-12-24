@@ -88,7 +88,7 @@ try {
     await until(()=>js(`document.readyState==='complete' && !!document.querySelector('h1') && location.href===${JSON.stringify(url)}`),'Page never loaded');
     const layout=await js(`({
       viewport:innerWidth, page:document.documentElement.scrollWidth,
-      images:[...document.images].every(x=>x.complete&&x.naturalWidth>0) && document.querySelector(".app-preview img").naturalWidth===1200 && document.querySelector(".app-preview img").naturalHeight===800,
+      images:[...document.images].every(x=>x.complete&&x.naturalWidth>0) && document.querySelector(".app-preview img").naturalWidth===1200 && document.querySelector(".app-preview img").naturalHeight===520,
       nav:[...document.querySelectorAll('a[href^="#"]')].every(a=>document.querySelector(a.hash)),
       target:document.querySelector('.download-apk').href.endsWith('/releases/download/v0.1.0-preview.7/MeDrop-0.1.0-preview.7-debug.apk') && [...document.querySelectorAll('.hero .primary,.closing .primary')].every(a=>a.hash==='#platforms'),
       androidQualification:document.querySelector('#download-android').textContent.includes('Android 11+ to receive.') && document.querySelector('#download-android').textContent.includes('deletes app data.') && document.querySelector('#download-android').textContent.includes('Use disposable data only.') && document.querySelector('.download-apk').textContent.includes('test APK') && document.querySelector('.download-apk').classList.contains('primary'),

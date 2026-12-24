@@ -94,7 +94,7 @@ desktop = ["device-share-desktop-0.1.0-preview.7-" + target + ".zip"
 assert package_root + "release-provenance.json" in page.links
 assert package_root + "android-preview-provenance.json" in page.links
 assert "Trust is always explicit." in html and "files from others ask first." in html, "pairing and approval copy missing"
-assert 'width="1200" height="800" alt="MeDrop home screen showing sample devices' in html, "screenshot geometry/alt missing"
+assert 'width="1200" height="520" alt="MeDrop home screen showing sample devices' in html, "screenshot geometry/alt missing"
 packages = {DOWNLOAD, *(package_root + name for name in cli + desktop)}
 assert packages <= set(page.links), "incomplete platform download matrix"
 for doc in ("README.md", "docs/DOWNLOADS.md"):
