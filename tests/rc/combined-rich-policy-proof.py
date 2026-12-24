@@ -77,7 +77,7 @@ with tempfile.TemporaryDirectory(prefix='tui-rich-integration-') as tmp:
     try:
         pa=start(a,'A');pb=start(b,'B');ai=eventually(lambda:get(a,'status'));bi=eventually(lambda:get(b,'status'))
         cmd(a,'pair','B',bi['address'],bi['fingerprint']);cmd(b,'pair','A',ai['address'],ai['fingerprint'])
-        ui=Terminal(b);ui.expect('Overview')
+        ui=Terminal(b);ui.expect('A Advanced');ui.send('A');ui.expect('Overview')
         def receive(kind,path=None):
             ui.send('U');ui.expect('From:');ui.send('\r');ui.expect('File reference or text');ui.send(kind)
             if path is not None:

@@ -75,17 +75,17 @@ with tempfile.TemporaryDirectory(prefix='tui-v1-proof-') as tmp:
         for state,name in ((a,'sender'),(b,'recipient')):
             procs.append(subprocess.Popen([DAEMON,'--state',state,'--listen','127.0.0.1:0','--name',name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL))
         ai=eventually(lambda:get(a,'status'));bi=eventually(lambda:get(b,'status'))
-        ui=Terminal(a);ui.expect('Overview')
+        ui=Terminal(a);ui.expect('A Advanced');ui.send('A');ui.expect('Overview')
         ui.send('K');ui.expect('Paste one card URI');ui.paste(card(bi));ui.expect('bytes');ui.send('\r');review=ui.expect('manual trust review')
         assert bi['fingerprint'].encode() in review and get(a,'peers')==[]
         ui.send('\r');ui.expect('Compare the entire fingerprint');assert get(a,'peers')==[]
         ui.paste('y');ui.settle();assert get(a,'peers')==[]
         ui.send('y');eventually(lambda:get(a,'peers'));ui.expect('peers');assert len(get(a,'peers'))==1 and get(a,'peers')[0]['fingerprint']==bi['fingerprint']
         cmd(b,'pair','sender',ai['address'],ai['fingerprint'])
-        ui.send('x') # after submit overview, x quits; restart independent session to avoid stale output
+        ui.send('x') # x returns to home; close ends this session before the restart to avoid stale output
         ui.close();ui=None
         print('VERIFIED_TUI_V1_CARD_OFFLINE_DRAFT_SEPARATE_MANUAL_TRUST',flush=True)
-        ui=Terminal(a);ui.expect('Overview')
+        ui=Terminal(a);ui.expect('A Advanced');ui.send('A');ui.expect('Overview')
         def compose(kind,value,review_marker='y Submit'):
             ui.send('M');ui.expect('To:');ui.send('\r');ui.expect('Text message (queued)');ui.send(kind);ui.expect('Ctrl+R Review');ui.paste(value);ui.settle();ui.send(b'\x12');return ui.expect(review_marker)
         def yes(result):
