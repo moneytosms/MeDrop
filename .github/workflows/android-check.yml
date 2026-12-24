@@ -158,6 +158,7 @@ jobs:
         run: |
           set -euo pipefail
           ./mobile/build-android.sh
+          gradle -p mobile/android --no-daemon :app:testDebugUnitTest
           ./mobile/android/verify-apk.sh mobile/android/app/build/outputs/apk/debug/app-debug.apk
 
       - name: Verify Android QR host decoder with legacy and private cards

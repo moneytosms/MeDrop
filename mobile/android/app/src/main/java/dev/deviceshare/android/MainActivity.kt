@@ -113,6 +113,10 @@ class MainActivity : ComponentActivity() {
     private var sharedUris by mutableStateOf<List<Uri>>(emptyList())
     private val lan by lazy { LanDiscovery(requireNotNull(getSystemService(NsdManager::class.java))) }
     private var sharedText by mutableStateOf("")
+    private var startedFromShare by mutableStateOf(false)
+    private var directSharePin by mutableStateOf<String?>(null)
+    private var showAdvanced by mutableStateOf(false)
+    private var appearance by mutableStateOf("system")
     private var foreground by mutableStateOf(false)
     private var networkEpoch by mutableLongStateOf(0)
     private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
@@ -131,16 +135,49 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        appearance = AppSettings.appearance(this)
         readShare(intent)
         setContent {
-            DeviceShareTheme {
-                val dark = isSystemInDarkTheme()
+            val systemDark = isSystemInDarkTheme()
+            val dark = when (appearance) {
+                "dark" -> true
+                "light" -> false
+                else -> systemDark
+            }
+            DeviceShareTheme(darkTheme = dark) {
                 SideEffect {
                     val insets = WindowCompat.getInsetsController(window, window.decorView)
                     insets.isAppearanceLightStatusBars = !dark
                     insets.isAppearanceLightNavigationBars = !dark
                 }
-                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { Screen() }
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    if (showAdvanced) {
+                        Screen(onBackToHome = { showAdvanced = false })
+                    } else {
+                        HomeHost(
+                            foreground = foreground,
+                            sharedUris = sharedUris,
+                            sharedText = sharedText,
+                            startedFromShare = startedFromShare,
+                            directSharePin = directSharePin,
+                            appearance = appearance,
+                            onAppearanceChange = { appearance = it },
+                            onClearHeldShare = {
+                                shareRevision++
+                                sharedUris = emptyList()
+                                sharedText = ""
+                                startedFromShare = false
+                                directSharePin = null
+                                discardExternalIntent()
+                            },
+                            onShareSent = { finish() },
+                            onOpenAdvanced = { showAdvanced = true },
+                            stageDocuments = ::stageDocuments,
+                            inboxFile = ::inboxFile,
+                            saveInboxDocument = ::saveInboxDocument,
+                        )
+                    }
+                }
             }
         }
     }
@@ -153,6 +190,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         foreground = true
+        TransferService.setAppInForeground(true)
         runCatching { connectivity?.registerDefaultNetworkCallback(networkChanges) }
     }
 
@@ -173,6 +211,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         foreground = false
+        TransferService.setAppInForeground(false)
         runCatching { connectivity?.unregisterNetworkCallback(networkChanges) }
         lan.stop()
         super.onStop()
@@ -256,6 +295,9 @@ class MainActivity : ComponentActivity() {
         else listOfNotNull(value.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
         sharedUris = selected.filter { it.scheme == "content" }.take(32)
         sharedText = value.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.take(16_384).orEmpty()
+        startedFromShare = sharedUris.isNotEmpty() || sharedText.isNotBlank()
+        directSharePin = extractDirectShareFingerprint(value.getStringExtra("android.intent.extra.shortcut.ID"))
+        if (startedFromShare) showAdvanced = false
     }
 
     private fun discardExternalIntent() {
@@ -704,10 +746,10 @@ class MainActivity : ComponentActivity() {
     )
 
     @Composable
-    private fun Screen() {
+    private fun Screen(onBackToHome: () -> Unit = {}) {
         val scope = rememberCoroutineScope()
         val state = remember { ScreenState(scope) }
-        state.Render()
+        state.Render(onBackToHome)
     }
 
     @Composable
@@ -792,7 +834,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun ScreenState.Render() {
+    private fun ScreenState.Render(onBackToHome: () -> Unit) {
         val session by TransferService.sessions.collectAsState()
         val listening = session != null
         val serviceError by TransferService.serviceError.collectAsState()
@@ -1003,11 +1045,11 @@ class MainActivity : ComponentActivity() {
             destination, destinationPin, destinationTrusted, peers,
             clipboardReceiptState, clipboardFormatState, awaitingOfferPNGState,
             pendingExportState, awaitingPNGState, choosePairQr, pickOfferPNG,
-            askNotifications, pick, export, savePNG))
+            askNotifications, pick, export, savePNG), onBackToHome)
     }
 
     @Composable
-    private fun ScreenState.Workspace(controls: ScreenControls) {
+    private fun ScreenState.Workspace(controls: ScreenControls, onBackToHome: () -> Unit) {
         val listening = controls.session != null
         val topLevel = page in ShareSection.mainPages
         fun goBack() = navigate(when (page) {
@@ -1017,7 +1059,9 @@ class MainActivity : ComponentActivity() {
             ShareSection.TransferTools -> ShareSection.Queue
             else -> ShareSection.Devices
         })
-        BackHandler(enabled = page != ShareSection.Devices) { goBack() }
+        BackHandler {
+            if (page == ShareSection.Devices) onBackToHome() else goBack()
+        }
         // Lookup is foreground-only and bounded. Discovery never grants trust.
         LaunchedEffect(foreground, page, listening) {
             if (foreground && page == ShareSection.Devices) findNearby()
@@ -1097,7 +1141,7 @@ class MainActivity : ComponentActivity() {
         }
         Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
             ShareHeader(listening, receiving = listening && isPrivatePairEndpoint(status.substringBefore('\n')), onSettings = { navigate(ShareSection.Settings) },
-                onBack = if (topLevel) null else ({ goBack() }))
+                onBack = if (topLevel) onBackToHome else ({ goBack() }))
             if (controls.serviceError.isNotBlank()) ShareNotice(controls.serviceError, error = true)
             if (!AndroidReceiveCapability.supportsNativeReceive(Build.VERSION.SDK_INT) && page == ShareSection.Settings)
                 ShareNotice(AndroidReceiveCapability.UNSUPPORTED_VERSION)

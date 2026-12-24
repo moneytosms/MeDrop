@@ -1,0 +1,170 @@
+package dev.deviceshare.android
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.Instant
+import java.time.ZoneOffset
+
+class HomeViewStateTest {
+    @Test
+    fun cleansUntrustedTextAndControlCharacters() {
+        assertEquals("Alice", cleanUntrustedText("Al\u0000i\u001b\u202ece\u200f"))
+        assertEquals("ab", cleanUntrustedText("a\u2028\u2029b"))
+        assertEquals("?", firstInitial("\u202e\u0007   "))
+        assertEquals("L", firstInitial("\u200blaptop"))
+        assertEquals(
+            "Report.pdf",
+            receivedTitle(HomeReceived("k-0", "Re\u202eport.pdf", "inbox/a", "file", 10, "Bob", "")),
+        )
+        assertEquals(
+            "Link",
+            receivedTitle(HomeReceived("k", "https://evil", "inbox/b", "url", 10, "Bob", "")),
+        )
+        assertEquals(
+            "Text",
+            receivedTitle(HomeReceived("k", "secret", "inbox/c", "text", 10, "Bob", "")),
+        )
+    }
+
+    @Test
+    fun computesDeviceStatusAndProgressRing() {
+        val ready = HomePerson("Laptop", "computer", "a".repeat(64), mine = true, presence = "ready")
+        val away = HomePerson("Phone", "phone", "b".repeat(64), mine = true, presence = "away")
+
+        assertEquals(DeviceStatus(), deviceStatus(ready, emptyList(), false))
+        assertEquals(DeviceStatus(note = "Away"), deviceStatus(away, emptyList(), false))
+        assertEquals(DeviceStatus(note = "Sent", progress = 1f), deviceStatus(ready, emptyList(), true))
+
+        val sending = HomeSend("1", "Laptop", ready.fingerprint, "file", "a.bin", 1, 100, 64, "sending")
+        assertEquals(DeviceStatus(note = "64%", progress = 0.64f), deviceStatus(ready, listOf(sending), false))
+
+        val cap = HomeSend("1", "Laptop", ready.fingerprint, "file", "a.bin", 1, 100, 100, "sending")
+        assertEquals(DeviceStatus(note = "97%", progress = 0.97f), deviceStatus(ready, listOf(cap), false))
+
+        val starting = HomeSend("1", "Laptop", ready.fingerprint, "file", "a.bin", 1, 100, 0, "sending")
+        assertEquals(DeviceStatus(note = "Starting", progress = 0f), deviceStatus(ready, listOf(starting), false))
+
+        val asking = HomeSend("1", "Laptop", ready.fingerprint, "file", "a.bin", 1, 100, 0, "asking")
+        assertEquals(DeviceStatus(note = "Waiting for a yes", progress = 0f), deviceStatus(ready, listOf(asking), false))
+
+        val waitingAway = HomeSend("1", "Phone", away.fingerprint, "file", "a.bin", 1, 100, 0, "waiting")
+        assertEquals(DeviceStatus(note = "Away, sends later", progress = 0f), deviceStatus(away, listOf(waitingAway), false))
+
+        val declined = HomeSend("1", "Laptop", ready.fingerprint, "file", "a.bin", 1, 100, 0, "declined")
+        assertEquals(DeviceStatus(note = "Declined", bad = true), deviceStatus(ready, listOf(declined), false))
+
+        val unreachable = HomeSend("1", "Laptop", ready.fingerprint, "file", "a.bin", 1, 100, 0, "failed", "dial tcp timeout")
+        assertEquals(DeviceStatus(note = "Can’t reach it", bad = true), deviceStatus(ready, listOf(unreachable), false))
+
+        val sourceChanged = HomeSend("1", "Laptop", ready.fingerprint, "file", "a.bin", 1, 100, 0, "failed", "source file modified")
+        assertEquals(DeviceStatus(note = "The file changed", bad = true), deviceStatus(ready, listOf(sourceChanged), false))
+    }
+
+    @Test
+    fun groupsReceivedTransfersByJob() {
+        val items = listOf(
+            HomeReceived("abc-0", "one.jpg", "inbox/abc-0/one.jpg", "file", 10, "Alice", "2026-01-01T10:00:00Z"),
+            HomeReceived("abc-1", "two.jpg", "inbox/abc-1/two.jpg", "file", 20, "Alice", "2026-01-01T10:00:00Z"),
+            HomeReceived("txt-0", "text.txt", "inbox/txt-0/text.txt", "text", 5, "Alice", "2026-01-01T10:01:00Z"),
+            HomeReceived("txt-1", "text.txt", "inbox/txt-1/text.txt", "text", 5, "Alice", "2026-01-01T10:02:00Z"),
+        )
+        val groups = groupReceivedTransfers(items)
+        assertEquals(3, groups.size)
+        assertEquals(2, groups[0].items.size)
+        assertEquals("abc", groups[0].key)
+    }
+
+    @Test
+    fun mergesNearbyAndExcludesSelfAndPaired() {
+        val merged = mergeNearbyDevices(
+            engineNearby = listOf(HomeNearby("Desk\u202e", "192.168.1.10:49821")),
+            nsdCandidates = listOf(
+                HomeNearby("Desk dup", "192.168.1.10:49821"),
+                HomeNearby("Self", "192.168.1.2:49821"),
+                HomeNearby("Paired", "192.168.1.3:49821"),
+                HomeNearby("Pixel", "192.168.1.4:49821"),
+            ),
+            selfAddresses = setOf("192.168.1.2:49821"),
+            pairedAddresses = setOf("192.168.1.3:49821"),
+        )
+        assertEquals(2, merged.size)
+        assertEquals("Desk", merged[0].name)
+        assertEquals("Pixel", merged[1].name)
+    }
+
+    @Test
+    fun filtersAndroidLocalNetworksStrictly() {
+        val filtered = filterAndroidLocalNetworks(
+            listOf(
+                AndroidNetCandidate("wlan0", "192.168.1.50", prefix = 24, isWifi = true),
+                AndroidNetCandidate("eth0", "10.0.0.4", prefix = 16, isEthernet = true),
+                AndroidNetCandidate("ap0", "192.168.43.1", prefix = 24, isHotspot = true),
+                AndroidNetCandidate("tun0", "100.88.1.2", prefix = 32, isVpn = true),
+                AndroidNetCandidate("wlan1", "192.168.9.1", prefix = 7, isWifi = true),
+                AndroidNetCandidate("wlan2", "192.168.9.2", prefix = 33, isWifi = true),
+                AndroidNetCandidate("wlan3", "192.168.9.3", prefix = 0, isWifi = true),
+                AndroidNetCandidate("tun1", "10.8.0.2", prefix = 24, isVpn = true),
+                AndroidNetCandidate("rmnet_data0", "10.10.10.1", prefix = 30, isCellular = true),
+                AndroidNetCandidate("wlan0", "203.0.113.9", prefix = 24, isWifi = true),
+                AndroidNetCandidate("wlan0", "100.88.1.9", prefix = 24, isWifi = true),
+                AndroidNetCandidate("wlan0", "fe80::1", prefix = 64, isWifi = true),
+                AndroidNetCandidate("docker0", "172.17.0.1", prefix = 16, isEthernet = true),
+                AndroidNetCandidate("wlan0", "192.168.1.50", prefix = 24, isWifi = true),
+            ),
+        )
+        assertEquals(
+            listOf(
+                LocalNetEntry("lan", "wlan0", "192.168.1.50", 24),
+                LocalNetEntry("lan", "eth0", "10.0.0.4", 16),
+                LocalNetEntry("lan", "ap0", "192.168.43.1", 24),
+                LocalNetEntry("mesh", "tun0", "100.88.1.2", 32),
+            ),
+            filtered,
+        )
+    }
+
+    @Test
+    fun numbersDuplicateSanitizedFilenames() {
+        val used = mutableSetOf<String>()
+        val first = uniqueSanitizedFilename("a_", used)
+        used.add(first)
+        val second = uniqueSanitizedFilename("a_", used)
+        used.add(second)
+        val third = uniqueSanitizedFilename("a_", used)
+        assertEquals("a_", first)
+        assertEquals("a_ (1)", second)
+        assertEquals("a_ (2)", third)
+
+        val extUsed = mutableSetOf("photo_.jpg")
+        assertEquals("photo_ (1).jpg", uniqueSanitizedFilename("photo_.jpg", extUsed))
+        assertEquals("other.jpg", uniqueSanitizedFilename("other.jpg", extUsed))
+    }
+
+    @Test
+    fun formatsValuesAndValidatesHelpers() {
+        assertEquals("123 456", formatPairCode("123456"))
+        assertEquals("0 B", formatByteSize(0))
+        assertEquals("4.1 KB", formatByteSize(4100))
+        assertEquals("1 file", countLabel(1, "file"))
+        assertEquals("3 files", countLabel(3, "file"))
+        assertEquals("Can’t reach it. Is MeDrop open there?", pairProblemText("not reachable"))
+        assertEquals("Same code on both?", pairingStatusText("compare"))
+        assertFalse(needsLocalNetworkPermission(36))
+        assertTrue(needsLocalNetworkPermission(37))
+
+        val now = Instant.parse("2026-01-10T12:00:00Z").toEpochMilli()
+        assertEquals("now", formatRelativeTime("2026-01-10T11:59:40Z", now, ZoneOffset.UTC))
+        assertEquals("5 min ago", formatRelativeTime("2026-01-10T11:55:00Z", now, ZoneOffset.UTC))
+
+        val pin = "a".repeat(64)
+        assertEquals(pin, extractDirectShareFingerprint("peer-$pin"))
+        assertNull(extractDirectShareFingerprint("peer-nothex"))
+        assertTrue(isSafeHexId(pin))
+        assertFalse(isSafeHexId("1234"))
+        assertEquals(incomingNotificationId(pin), incomingNotificationId(pin))
+        assertTrue(incomingNotificationId(pin) >= 3000)
+    }
+}

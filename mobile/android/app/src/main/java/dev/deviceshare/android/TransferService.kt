@@ -1,18 +1,28 @@
 package dev.deviceshare.android
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.nsd.NsdManager
+import android.os.Build
 import android.os.IBinder
 import bindings.Bindings
 import bindings.Session
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Explicit, user-started transfer operation. Android can stop this process. */
 class TransferService : Service() {
@@ -20,15 +30,49 @@ class TransferService : Service() {
         const val START = "dev.deviceshare.android.START"
         const val STOP = "dev.deviceshare.android.STOP"
         const val CONFIGURE = "dev.deviceshare.android.CONFIGURE"
+        const val ACTION_INCOMING_APPROVE = "dev.deviceshare.android.INCOMING_APPROVE"
+        const val ACTION_INCOMING_DECLINE = "dev.deviceshare.android.INCOMING_DECLINE"
+        const val EXTRA_REQUEST_ID = "request_id"
         private const val CHANNEL = "file-transfer"
+        private const val INCOMING_CHANNEL = "incoming-requests"
+        private const val PAIRING_NOTIFICATION_ID = 2001
         private val current = MutableStateFlow<Session?>(null)
         val sessions = current.asStateFlow()
         private val errors = MutableStateFlow("")
         val serviceError = errors.asStateFlow()
+        private val inForeground = AtomicBoolean(false)
+
+        fun setAppInForeground(foreground: Boolean) {
+            inForeground.set(foreground)
+        }
+
+        internal fun isAllowedListen(listen: String): Boolean =
+            listen == "auto" || isSafeSharingEndpoint(listen)
     }
 
     private var owned: Session? = null
+    private var ownedListen: String = "auto"
     private var discovery: LanDiscovery? = null
+    private var advertisedPort: Int? = null
+    private var networkCallbackRegistered = false
+    private val watcherStop = AtomicBoolean(false)
+    private var watcherThread: Thread? = null
+    private val postedIncomingIds = ConcurrentHashMap<String, Int>()
+    private var lastShortcutsKey: String = ""
+    private var pairingNotifiedId: String = ""
+
+    private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        private fun refreshNetworks() {
+            if (owned != null && ownedListen == "auto") {
+                AndroidLocalNetworks.push(this@TransferService)
+            }
+        }
+        override fun onAvailable(network: Network) = refreshNetworks()
+        override fun onLost(network: Network) = refreshNetworks()
+        override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) = refreshNetworks()
+        override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) = refreshNetworks()
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -41,6 +85,13 @@ class TransferService : Service() {
             }
             return START_NOT_STICKY
         }
+        if ((action == ACTION_INCOMING_APPROVE || action == ACTION_INCOMING_DECLINE) && intent != null) {
+            handleIncomingDecision(
+                requestId = intent.getStringExtra(EXTRA_REQUEST_ID),
+                approve = action == ACTION_INCOMING_APPROVE,
+            )
+            return START_NOT_STICKY
+        }
         // STOP and unknown actions are safe and idempotent.
         shutdown()
         return START_NOT_STICKY
@@ -49,31 +100,53 @@ class TransferService : Service() {
     private fun start(intent: Intent): Int {
         val listen = (intent.getStringExtra("listen") ?: AppSettings.listen(this)).trim()
         val name = intent.getStringExtra("name")?.trim().orEmpty().ifEmpty { AppSettings.name(this) }
-        if (owned != null) {
-            // A repeated start must not replace the live engine or its queue.
-            if (intent.hasExtra("advertise")) configureAdvertising(intent.getBooleanExtra("advertise", false))
-            return START_NOT_STICKY
+        val existing = owned
+        if (existing != null) {
+            if (!existing.ended()) {
+                // A repeated start must not replace the live engine or its queue.
+                if (ownedListen == "auto") AndroidLocalNetworks.push(this)
+                if (intent.hasExtra("advertise")) configureAdvertising(intent.getBooleanExtra("advertise", false))
+                return START_NOT_STICKY
+            }
+            // The previous engine exited on its own; drop it so Start again works.
+            stopHomeWatcher()
+            unregisterNetworkCallback()
+            clearAllTransientNotifications()
+            advertisedPort = null
+            discovery?.stopAdvertising()
+            discovery = null
+            owned = null
+            if (current.value === existing) current.value = null
         }
         // Guard all entry points (including Quick Settings and opt-in boot).
         // Old saved wildcard/public values must not silently restart a listener.
-        if (!isSafeSharingEndpoint(listen)) {
+        if (!isAllowedListen(listen)) {
             errors.value = "Choose a loopback or private network address in MeDrop settings."
             stopSelf()
             return START_NOT_STICKY
         }
         AppSettings.setListen(this, listen)
         AppSettings.setName(this, name)
+        val nm = requireNotNull(getSystemService(NotificationManager::class.java))
+        clearLeftoverIncomingNotifications(nm)
         val channel = NotificationChannel(CHANNEL, getString(R.string.transfer_channel_name), NotificationManager.IMPORTANCE_LOW)
-        requireNotNull(getSystemService(NotificationManager::class.java)).createNotificationChannel(channel)
+        nm.createNotificationChannel(channel)
+        val incomingChannel = NotificationChannel(
+            INCOMING_CHANNEL,
+            getString(R.string.incoming_channel_name),
+            NotificationManager.IMPORTANCE_HIGH,
+        )
+        nm.createNotificationChannel(incomingChannel)
         val pendingOpen = PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val pendingStop = PendingIntent.getService(this, 2, Intent(this, TransferService::class.java).setAction(STOP),
             PendingIntent.FLAG_IMMUTABLE)
+        val statusText = if (listen == "auto") "MeDrop is ready." else "Transfers are limited to the configured address."
         try {
             startForeground(1, Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_medrop_status)
                 .setContentTitle(getString(R.string.transfer_notification_title))
-                .setContentText("Transfers are limited to the configured address.")
+                .setContentText(statusText)
                 .setContentIntent(pendingOpen)
                 .addAction(Notification.Action.Builder(null, "Stop", pendingStop).build())
                 .setOngoing(true)
@@ -88,28 +161,291 @@ class TransferService : Service() {
             return START_NOT_STICKY
         }
         errors.value = ""
-        owned = Bindings.start(File(filesDir, "engine").absolutePath, listen, name)
-        current.value = owned
-        if (intent.hasExtra("advertise")) configureAdvertising(intent.getBooleanExtra("advertise", false))
-        else configureAdvertising(AppSettings.advertise(this))
+        ownedListen = listen
+        if (listen == "auto") {
+            AndroidLocalNetworks.push(this)
+            registerNetworkCallback()
+        }
+        val session = Bindings.start(File(filesDir, "engine").absolutePath, listen, name)
+        owned = session
+        current.value = session
+        if (listen != "auto") {
+            if (intent.hasExtra("advertise")) configureAdvertising(intent.getBooleanExtra("advertise", false))
+            else configureAdvertising(AppSettings.advertise(this))
+        }
+        startHomeWatcher(session)
         return START_NOT_STICKY
+    }
+
+    private fun registerNetworkCallback() {
+        if (networkCallbackRegistered) return
+        val request = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
+            .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
+            .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
+        runCatching {
+            connectivity?.registerNetworkCallback(request, networkCallback)
+            networkCallbackRegistered = true
+        }
+    }
+
+    private fun unregisterNetworkCallback() {
+        if (!networkCallbackRegistered) return
+        networkCallbackRegistered = false
+        runCatching { connectivity?.unregisterNetworkCallback(networkCallback) }
+    }
+
+    private fun clearLeftoverIncomingNotifications(nm: NotificationManager) {
+        runCatching {
+            for (active in nm.activeNotifications) {
+                if (active.id != 1 && (active.id == PAIRING_NOTIFICATION_ID || active.id >= 3000)) {
+                    nm.cancel(active.id)
+                }
+            }
+        }
+        postedIncomingIds.clear()
+        pairingNotifiedId = ""
+    }
+
+    private fun handleIncomingDecision(requestId: String?, approve: Boolean) {
+        if (!isSafeHexId(requestId)) return
+        val id = requestId!!
+        val nm = getSystemService(NotificationManager::class.java)
+        postedIncomingIds.remove(id)
+        runCatching { nm?.cancel(incomingNotificationId(id)) }
+        val session = owned
+        if (session == null || session.ended()) {
+            // Process was killed or engine ended; remove the stale notification
+            // and open the app via a PendingIntent (respecting BAL restrictions).
+            val openPending = PendingIntent.getActivity(
+                this,
+                incomingNotificationId(id),
+                Intent(this, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            runCatching { openPending.send() }
+            if (session != null && owned === session) {
+                owned = null
+                if (current.value === session) current.value = null
+            }
+            stopSelf()
+            return
+        }
+        Thread {
+            runCatching { session.answerIncoming(id, approve) }
+        }.start()
+    }
+
+    private fun startHomeWatcher(session: Session) {
+        stopHomeWatcher()
+        watcherStop.set(false)
+        val thread = Thread({
+            var since = ""
+            while (!watcherStop.get() && owned === session) {
+                if (session.ended()) {
+                    if (owned === session) {
+                        owned = null
+                        if (current.value === session) current.value = null
+                    }
+                    break
+                }
+                try {
+                    val raw = session.homeQuiet(since)
+                    if (watcherStop.get() || owned !== session) break
+                    val view = parseHomeView(raw)
+                    since = view.revision
+                    syncAutoAdvertising(view)
+                    syncShortcuts(view)
+                    syncBackgroundNotifications(view)
+                } catch (_: Exception) {
+                    since = ""
+                    if (session.ended()) {
+                        if (owned === session) {
+                            owned = null
+                            if (current.value === session) current.value = null
+                        }
+                        break
+                    }
+                    if (watcherStop.get() || owned !== session) break
+                    try {
+                        Thread.sleep(1500)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                }
+            }
+        }, "medrop-service-home")
+        thread.isDaemon = true
+        watcherThread = thread
+        thread.start()
+    }
+
+    private fun stopHomeWatcher() {
+        watcherStop.set(true)
+        watcherThread?.interrupt()
+        watcherThread = null
+    }
+
+    private fun syncAutoAdvertising(view: HomeView) {
+        if (ownedListen != "auto") return
+        val shouldAdvertise = view.listening.on && view.listening.reachable &&
+            LocalNetworkPermission.isGranted(this)
+        val port = if (shouldAdvertise) LanDiscovery.privateListenPort(view.self.address) else null
+        if (port == null) {
+            if (advertisedPort != null) {
+                advertisedPort = null
+                discovery?.stopAdvertising()
+            }
+            return
+        }
+        if (advertisedPort == port) return
+        advertisedPort = port
+        val lan = discovery ?: LanDiscovery(requireNotNull(getSystemService(NsdManager::class.java)))
+            .also { discovery = it }
+        lan.startAdvertising(view.self.name.ifBlank { AppSettings.name(this) }, port) {
+            advertisedPort = null
+        }
+    }
+
+    private fun syncShortcuts(view: HomeView) {
+        val key = view.people.filter { it.mine }.joinToString(",") { "${it.fingerprint}:${it.name}" }
+        if (key == lastShortcutsKey) return
+        lastShortcutsKey = key
+        DirectShareShortcuts.update(this, view.people)
+    }
+
+    private fun canPostNotifications(): Boolean =
+        AppSettings.notifications(this) &&
+            (Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
+
+    private fun syncBackgroundNotifications(view: HomeView) {
+        val nm = getSystemService(NotificationManager::class.java) ?: return
+        val activeIds = view.incoming.map { it.id }.toSet()
+        for (staleId in postedIncomingIds.keys.toList()) {
+            if (staleId !in activeIds || inForeground.get()) {
+                cancelIncomingNotification(staleId)
+            }
+        }
+        if (inForeground.get() || !canPostNotifications()) {
+            if (pairingNotifiedId.isNotEmpty()) {
+                nm.cancel(PAIRING_NOTIFICATION_ID)
+                pairingNotifiedId = ""
+            }
+            return
+        }
+        for (ask in view.incoming) {
+            if (!isSafeHexId(ask.id) || postedIncomingIds.containsKey(ask.id)) continue
+            val notifId = incomingNotificationId(ask.id)
+            val sender = cleanUntrustedText(ask.peer).ifBlank { "Someone" }
+            val itemLabel = when {
+                ask.kind != "file" -> "A message"
+                ask.files > 1 -> countLabel(ask.files, "file")
+                else -> cleanUntrustedText(ask.name).ifBlank { "A file" }
+            }
+            val sizeLabel = formatByteSize(if (ask.bytes > 0L) ask.bytes else ask.size)
+            val openPending = PendingIntent.getActivity(
+                this,
+                notifId,
+                Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            val approvePending = PendingIntent.getService(
+                this,
+                notifId + 1,
+                Intent(this, TransferService::class.java)
+                    .setAction(ACTION_INCOMING_APPROVE)
+                    .putExtra(EXTRA_REQUEST_ID, ask.id),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            val declinePending = PendingIntent.getService(
+                this,
+                notifId + 2,
+                Intent(this, TransferService::class.java)
+                    .setAction(ACTION_INCOMING_DECLINE)
+                    .putExtra(EXTRA_REQUEST_ID, ask.id),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            val notification = Notification.Builder(this, INCOMING_CHANNEL)
+                .setSmallIcon(R.drawable.ic_medrop_status)
+                .setContentTitle("$sender wants to send you something")
+                .setContentText("$itemLabel ($sizeLabel)")
+                .setContentIntent(openPending)
+                .setAutoCancel(false)
+                .addAction(Notification.Action.Builder(null, "Decline", declinePending).build())
+                .addAction(Notification.Action.Builder(null, "Accept", approvePending).build())
+                .build()
+            runCatching {
+                nm.notify(notifId, notification)
+                postedIncomingIds[ask.id] = notifId
+            }
+        }
+        // Incoming pairing notifications are informational ONLY — never confirm pairing from a notification.
+        val pair = view.pairing
+        if (pair != null && pair.incoming && pair.state == "compare") {
+            if (pairingNotifiedId != pair.id) {
+                val peerName = cleanUntrustedText(pair.name).ifBlank { "A device" }
+                val openPending = PendingIntent.getActivity(
+                    this,
+                    PAIRING_NOTIFICATION_ID,
+                    Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+                val notification = Notification.Builder(this, INCOMING_CHANNEL)
+                    .setSmallIcon(R.drawable.ic_medrop_status)
+                    .setContentTitle("$peerName wants to connect")
+                    .setContentText("Open MeDrop to compare the code")
+                    .setContentIntent(openPending)
+                    .setAutoCancel(true)
+                    .build()
+                runCatching {
+                    nm.notify(PAIRING_NOTIFICATION_ID, notification)
+                    pairingNotifiedId = pair.id
+                }
+            }
+        } else if (pairingNotifiedId.isNotEmpty()) {
+            nm.cancel(PAIRING_NOTIFICATION_ID)
+            pairingNotifiedId = ""
+        }
+    }
+
+    private fun cancelIncomingNotification(requestId: String) {
+        val notifId = postedIncomingIds.remove(requestId) ?: return
+        runCatching { getSystemService(NotificationManager::class.java)?.cancel(notifId) }
+    }
+
+    private fun clearAllTransientNotifications() {
+        val nm = getSystemService(NotificationManager::class.java) ?: return
+        for (notifId in postedIncomingIds.values) {
+            runCatching { nm.cancel(notifId) }
+        }
+        postedIncomingIds.clear()
+        if (pairingNotifiedId.isNotEmpty()) {
+            runCatching { nm.cancel(PAIRING_NOTIFICATION_ID) }
+            pairingNotifiedId = ""
+        }
     }
 
     private fun configureAdvertising(enabled: Boolean) {
         val lan = discovery ?: LanDiscovery(requireNotNull(getSystemService(NsdManager::class.java)))
             .also { discovery = it }
         if (!enabled) {
+            advertisedPort = null
             lan.stopAdvertising()
             return
         }
         val listen = AppSettings.listen(this)
         val port = LanDiscovery.privateListenPort(listen)
         if (port == null) {
+            advertisedPort = null
             lan.stopAdvertising()
             errors.value = "LAN advertising is off: use an explicit private LAN or VPN address, not loopback."
             return
         }
         errors.value = ""
+        advertisedPort = port
         lan.startAdvertising(AppSettings.name(this), port) { message -> errors.value = message }
     }
 
@@ -119,6 +455,10 @@ class TransferService : Service() {
     }
 
     private fun shutdown() {
+        stopHomeWatcher()
+        unregisterNetworkCallback()
+        clearAllTransientNotifications()
+        advertisedPort = null
         discovery?.stopAdvertising()
         discovery = null
         val session = owned
@@ -132,6 +472,10 @@ class TransferService : Service() {
     }
 
     override fun onDestroy() {
+        stopHomeWatcher()
+        unregisterNetworkCallback()
+        clearAllTransientNotifications()
+        advertisedPort = null
         discovery?.stopAdvertising()
         discovery = null
         val session = owned
