@@ -26,6 +26,9 @@ let transfer;
 let extraPeers = false;
 let disconnected = false, startApproved = false, inventoryReads=0;
 const privateStarts=[];
+let localStarts=0, grantEnabled=false;
+const grantCalls=[];
+
 const discoveryFixture = {available:true,message:'Unverified address hints',candidates:[
  {name:'<Remote Lab>',address:'100.64.3.8:49821',alternate_addresses:['[fd00::8]:49821']},
  {name:'Right duplicate',address:'[fd00::b]:49821',alternate_addresses:['127.0.0.1:3456']},
@@ -97,6 +100,10 @@ window.go = { main: { App: {
     queue: [{ id: 'p1', status: 'paused', name: 'Paused sample' }, ...(transfer ? [transfer] : [])],
   })},
   TailscaleCandidates: async()=>{inventoryReads++;return clone(discoveryFixture)},
+  NearbyCandidates:async()=>({available:true,candidates:[{name:'Nearby test',address:'192.168.1.8:49821'}]}),
+  TailscaleGrants:async()=>[{peer:'Right',fingerprint:'b'.repeat(64),enabled:grantEnabled}],
+  SetTailscaleGrant:async(peer,pin,enabled)=>{grantCalls.push([peer,pin,enabled]);grantEnabled=enabled;return {peer,fingerprint:pin,enabled}},
+  StartLocalDaemon:async()=>{localStarts++;disconnected=false},
   PrivateInterfaces:async()=>[{name:'tailscale0',address:'100.64.3.2',vpn:true},{name:'lan',address:'192.168.1.4',vpn:false}],
   StartPrivateDaemon:async(address)=>{privateStarts.push(address);if(startApproved)disconnected=false;return startApproved},
   DaemonExecutable:async()=>'/fixture/bin/shared',
@@ -1277,10 +1284,21 @@ addEventListener('load', async () => {
     fanoutPanel.querySelector('summary').click();
     noOverflow('final');
     if (!document.querySelector('.device-note')?.textContent.includes('Reachability')) throw Error('missing trust/availability distinction');
+    // Sharing suggestions requires an explicit exact paired identity grant.
+    await selectPeer('Right');
+    await click('Send to multiple devices');
+    await waitFor(()=>visible(document.querySelector('.device-settings')),'device settings active');
+    const grantRow=await waitFor(()=>[...document.querySelectorAll('.setting-row')].find(r=>r.textContent.includes('Share Tailscale device suggestions')),'grant control available');
+    if(grantCalls.length||grantRow.querySelector('button').textContent!=='Allow sharing')throw Error('implicit suggestion disclosure');
+    await clickIn(grantRow,'Allow sharing');
+    await waitFor(()=>grantRow.querySelector('button').textContent==='Stop sharing','suggestion grant enabled');
+    await clickIn(grantRow,'Stop sharing');
+    await waitFor(()=>grantRow.querySelector('button').textContent==='Allow sharing','suggestion grant disabled');
+    if(JSON.stringify(grantCalls)!==JSON.stringify([['Right','b'.repeat(64),true],['Right','b'.repeat(64),false]]))throw Error('suggestion grant not pinned');
     // Device home shows new address hints, never adds them to trusted targets.
     await navigateUI('devices');
     const candidate=await waitFor(()=>[...document.querySelectorAll('.candidate-list li')].find(li=>li.textContent.includes('<Remote Lab>')),'Tailscale candidate auto shown');
-    if(!visible(candidate)||document.querySelector('.candidate-list').children.length!==1||document.querySelector('.peer-list').textContent.includes('Remote Lab')||candidate.querySelector('remote'))throw Error('untrusted inventory mixed with saved targets or not deduped');
+    if(!document.querySelector('.unified-devices').contains(candidate)||!document.querySelector('.unified-devices').contains(document.querySelector('.peer-list'))||!visible(candidate.querySelector('button'))||document.querySelector('.candidate-list').children.length!==2||document.querySelector('.peer-list').textContent.includes('Remote Lab')||candidate.querySelector('remote'))throw Error('untrusted inventory mixed with saved targets or not deduped');
     const countBefore=actions.length;
     candidate.querySelector('button').click();
     const modal=await waitFor(()=>document.querySelector('dialog[open]'),'discovered pair dialog');
@@ -1292,7 +1310,14 @@ addEventListener('load', async () => {
 
     // Private sharing selection requires an explicit address and valid port.
     disconnected=true;
-    await waitFor(()=>document.body.innerText.includes('Sharing engine disconnected.'),'engine disconnected');
+    await waitFor(()=>visible(document.querySelector('.start-card')),'engine disconnected');
+    if(localStarts||privateStarts.length||[...document.querySelectorAll('.devices button')].some(b=>visible(b)&&b.textContent.startsWith('Manage ')))throw Error('implicit engine start or stale destination');
+    await clickIn(document.querySelector('.start-card'),'Find devices');
+    const startModal=await waitFor(()=>document.querySelector('dialog[open]'),'start choice dialog');
+    if(localStarts||privateStarts.length||!startModal.textContent.includes('Find and receive'))throw Error('find dialog started an engine');
+    startModal.dispatchEvent(new Event('cancel',{cancelable:true}));
+    await waitFor(()=>!document.querySelector('dialog[open]'),'start dialog cancels');
+    if(localStarts||privateStarts.length)throw Error('cancellation started an engine');
     await navigateUI('settings');
     const networkField=await waitFor(()=>document.querySelector('select[aria-label="Private network address"]'),'networks shown');
     const startPrivate=()=>[...document.querySelectorAll('.network-settings button')].find(b=>b.textContent==='Start sharing');

@@ -1447,3 +1447,49 @@ func TestBundledDaemonPathRequiresCompletePackage(t *testing.T) {
 		})
 	}
 }
+
+func TestDeviceSuggestionsAndExactSharingGrant(t *testing.T) {
+	pin := strings.Repeat("d", 64)
+	writes := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer desktop-fixture-token" {
+			t.Error("missing local authorization")
+		}
+		switch r.URL.Path {
+		case "/v1/discovery":
+			if r.Method != http.MethodGet {
+				t.Error("unexpected write")
+			}
+			fmt.Fprint(w, `{"enabled":true,"candidates":[{"name":"Nearby","address":"192.168.1.8:49821"}]}`)
+		case "/v1/discovery/tailscale-grants":
+			if r.Method == http.MethodGet {
+				fmt.Fprint(w, `{"peers":[]}`)
+				return
+			}
+			var grant TailscaleGrant
+			if json.NewDecoder(r.Body).Decode(&grant) != nil || grant.Peer != "paired" || grant.Fingerprint != pin || !grant.Enabled {
+				t.Errorf("invalid grant: %+v", grant)
+			}
+			writes++
+			json.NewEncoder(w).Encode(grant)
+		default:
+			t.Errorf("unexpected request: %s", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+	a := daemonFixture(t, strings.TrimPrefix(srv.URL, "http://"))
+	nearby, err := a.NearbyCandidates()
+	if err != nil || !nearby.Available || len(nearby.Candidates) != 1 || nearby.Candidates[0].Address != "192.168.1.8:49821" {
+		t.Fatalf("nearby %+v %v", nearby, err)
+	}
+	if _, err := a.TailscaleGrants(); err != nil || writes != 0 {
+		t.Fatalf("grant read: %v", err)
+	}
+	if _, err := a.SetTailscaleGrant("paired", "bad", true); err == nil || writes != 0 {
+		t.Fatal("invalid pin was not rejected")
+	}
+	grant, err := a.SetTailscaleGrant("paired", pin, true)
+	if err != nil || !grant.Enabled || writes != 1 || grant.Fingerprint != pin {
+		t.Fatalf("grant %+v %v", grant, err)
+	}
+}

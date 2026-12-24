@@ -90,6 +90,35 @@ func TestLiveDesktopBridge(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	t.Run("exact peer suggestion grant on supporting daemon", func(t *testing.T) {
+		if os.Getenv("DEVICE_SHARE_TEST_DISCOVERY_GRANTS") != "1" {
+			t.Skip("use a daemon with the peer suggestion grant API")
+		}
+		pin := status(right).Fingerprint
+		grants, err := left.TailscaleGrants()
+		if err != nil || len(grants) != 1 || grants[0].Enabled || grants[0].Fingerprint != pin {
+			t.Fatalf("initial grant: %+v %v", grants, err)
+		}
+		if _, err := left.SetTailscaleGrant("right", strings.Repeat("a", 64), true); err == nil {
+			t.Fatal("stale pin enabled sharing")
+		}
+		receipt, err := left.SetTailscaleGrant("right", pin, true)
+		if err != nil || !receipt.Enabled || receipt.Fingerprint != pin {
+			t.Fatalf("enable: %+v %v", receipt, err)
+		}
+		grants, err = left.TailscaleGrants()
+		if err != nil || len(grants) != 1 || !grants[0].Enabled {
+			t.Fatalf("enabled read: %+v %v", grants, err)
+		}
+		receipt, err = left.SetTailscaleGrant("right", pin, false)
+		if err != nil || receipt.Enabled {
+			t.Fatalf("disable: %+v %v", receipt, err)
+		}
+		grants, err = left.TailscaleGrants()
+		if err != nil || len(grants) != 1 || grants[0].Enabled {
+			t.Fatalf("disabled read: %+v %v", grants, err)
+		}
+	})
 	t.Run("remove exactly one saved clipboard entry via paired daemons", func(t *testing.T) {
 		if err := right.request(t.Context(), http.MethodPost, "config", map[string]any{"clipboard": map[string]bool{"history_enabled": true}}, nil); err != nil {
 			t.Fatal(err)
