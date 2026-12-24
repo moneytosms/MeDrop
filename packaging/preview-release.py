@@ -186,15 +186,18 @@ A testing prerelease, not a production-signed stable release.
 
 ## What changed
 
-- One home screen brings nearby and paired devices together. Pair with a matching code. Your own devices are saved automatically; other people are asked to approve.
+- One home screen shows your devices, other people and who is nearby. Pick files, tap a name, sent.
+- Pair by checking that both screens show the same matching code. Files from your own devices save by themselves; files from other people ask first.
 - One Receiving switch. Share from the right-click menu on desktop.
 - Faster transfers in a loopback test on one Mac: 1 GB was about 22% faster and 300 small files about 3 times faster. This is not a network speed claim.
 
 ## Build and limits
 
 - Source: `{commit}`; exact CI run: https://github.com/{repo}/actions/runs/{run}
-- Android universal debug APK: Android 8.0+, code 7, version {VERSION}. It is test-signed. Preview 7 may not install over Preview 6; a reinstall deletes private app data.
+- Android universal debug APK: Android 8.0+ to send, Android 11+ to receive, code 7, version {VERSION}. It is test-signed. Preview 7 may not install over Preview 6; a reinstall deletes private app data.
 - Desktop window, right-click menus and phones were not checked by hand. Two real devices were not checked.
+- With Receiving on, devices on the same private network can see this device's name and ask to pair, also on public Wi-Fi.
+- Linux desktop needs GTK3 and WebKitGTK 4.1; Windows desktop needs WebView2. Nothing is notarized or production-signed.
 - The release assets include Linux, macOS and Windows CLI packages, plus portable desktop packages for Linux, macOS and Windows x64. The installer does not start a daemon or configure autostart.
 - Windows ARM64 CLI is cross-compiled and architecture-checked, not native-smoked.
 

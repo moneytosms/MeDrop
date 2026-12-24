@@ -74,8 +74,8 @@ class ReleaseFixture(unittest.TestCase):
         body = output.read_text()
         for text in (
                 "Android universal debug APK", "Windows ARM64 CLI is cross-compiled and architecture-checked, not native-smoked",
-                "One home screen", "matching code", "Your own devices are saved automatically",
-                "other people are asked to approve", "One Receiving switch", "right-click menu on desktop",
+                "One home screen", "matching code", "Files from your own devices save by themselves",
+                "files from other people ask first", "Android 11+ to receive", "WebView2", "One Receiving switch", "right-click menu on desktop",
                 "loopback test on one Mac", "1 GB was about 22% faster", "300 small files about 3 times faster",
                 "Desktop window, right-click menus and phones were not checked by hand", "Two real devices were not checked",
                 "test-signed"):
