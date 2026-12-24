@@ -119,6 +119,9 @@ addEventListener('load', async () => {
     check(called('Send')[1][0] === 'Asha' && called('Send')[1][2].length === 2, 'wrong held send');
     await text('Choose who gets it');
     await button('Done');
+    (await tile('Asha')).click();
+    await click('Close');
+    check(called('Send').length === 2, 'a second tap sent it twice');
     (await tile('pontus')).click();
     await until(() => called('Send').length === 3, 'held files sent to second');
     check(called('Send')[2][0] === 'pontus' && called('Send')[2][2].length === 2, 'wrong second held send');

@@ -416,7 +416,7 @@ function Home() {
   const [down, setDown] = useState('');
   const [error, setError] = useState('');
   const [held, setHeld] = useState<string[]>([]);
-  const [heldSent, setHeldSent] = useState(false);
+  const [heldSent, setHeldSent] = useState<string[]>([]); // who already got them
   const [sheet, setSheet] = useState(''); // add, settings or a device's identity
   const [sent, setSent] = useState<Record<string, number>>({});
   const [rates, setRates] = useState<Record<string, string>>({});
@@ -465,14 +465,15 @@ function Home() {
   }, [sent]);
 
   const run = (f: () => Promise<unknown>) => { setError(''); f().catch(e => setError(problem(e))); };
-  const clearHeld = () => { setHeld([]); setHeldSent(false); };
+  const clearHeld = () => { setHeld([]); setHeldSent([]); };
   const send = (p: Person, files: string[], text = '', keepHeld = false) => run(async () => {
-    await api().Send(p.name, p.fingerprint, files, text);
-    if (keepHeld) setHeldSent(true);
-    else { clearHeld(); setSheet(''); }
+    if (keepHeld) setHeldSent(old => [...old, p.fingerprint]);
+    try { await api().Send(p.name, p.fingerprint, files, text); }
+    catch (e) { setHeldSent(old => old.filter(pin => pin !== p.fingerprint)); throw e; }
+    if (!keepHeld) { clearHeld(); setSheet(''); }
   });
   const open = (name: string) => { setError(''); setSheet(name); };
-  const hold = (files: string[]) => { setHeld(old => [...new Set([...old, ...files])]); setHeldSent(false); };
+  const hold = (files: string[]) => { setHeld(old => [...new Set([...old, ...files])]); setHeldSent([]); };
   const dropped = useEffectEvent((x: number, y: number, files: string[]) => {
     const pin = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-pin]')?.dataset.pin;
     const person = home?.people.find(p => p.fingerprint === pin);
@@ -501,7 +502,7 @@ function Home() {
   const {people, nearby, pairing, incoming, sending, received, listening} = home;
   const group = (title: string, list: Person[]) => list.length > 0 && <section aria-label={title}><h2>{title}</h2><div className="tiles">{list.map(p => {
     const {note, bad, progress} = status(p, sending, p.fingerprint in sent);
-    return <button className="tile" key={p.fingerprint} data-pin={p.fingerprint} data-away={p.presence === 'away' || undefined} style={dropTarget} onClick={() => held.length ? send(p, held, '', true) : open(p.fingerprint)}>
+    return <button className="tile" key={p.fingerprint} data-pin={p.fingerprint} data-away={p.presence === 'away' || undefined} style={dropTarget} onClick={() => held.length && !heldSent.includes(p.fingerprint) ? send(p, held, '', true) : open(p.fingerprint)}>
       <Avatar name={p.name} icon={personIcon(p)} progress={progress}/>
       <span><strong><bdi>{clean(p.name)}</bdi></strong>{note && <small className={bad ? 'error' : undefined}>{note}</small>}</span>
     </button>;
@@ -519,7 +520,7 @@ function Home() {
     </header>
     <div className="columns">
       <main>
-        {held.length > 0 && <div className="held" role="status"><Icon name="file"/><span className="cut"><strong>{held.length > 1 ? count(held.length, 'item') : baseName(held[0]!)}</strong><small>Choose who gets it</small></span>{heldSent ? <button onClick={clearHeld}>Done</button> : <button className="icon" aria-label="Don’t send" onClick={clearHeld}><Icon name="close"/></button>}</div>}
+        {held.length > 0 && <div className="held" role="status"><Icon name="file"/><span className="cut"><strong>{held.length > 1 ? count(held.length, 'item') : baseName(held[0]!)}</strong><small>Choose who gets it</small></span>{heldSent.length ? <button onClick={clearHeld}>Done</button> : <button className="icon" aria-label="Don’t send" onClick={clearHeld}><Icon name="close"/></button>}</div>}
         {group('My devices', people.filter(p => p.mine))}
         {group('People', people.filter(p => !p.mine))}
         {nearby.length > 0 && <section aria-label="Nearby"><h2>Nearby</h2><div className="tiles">{nearby.map(n => <NearbyTile key={n.address} nearby={n} run={run}/>)}</div></section>}
