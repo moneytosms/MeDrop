@@ -24,6 +24,11 @@ func networks(ctx context.Context, state string, machine bool, args []string) er
 	browse := flags.Bool("discover", false, "explicitly browse the LAN for unverified device hints")
 	probe := flags.String("probe", "", "probe only this already paired device")
 	deviceInfo := flags.String("device-info", "", "read self-reported protocol metadata for this already paired device")
+	tailscale := flags.Bool("tailscale", false, "list local unverified Tailscale device suggestions")
+	grants := flags.Bool("tailscale-grants", false, "show session-only disclosure grants")
+	share := flags.String("tailscale-share", "", "permit this paired device to read local Tailscale names and addresses until daemon restart or revoke")
+	unshare := flags.String("tailscale-unshare", "", "revoke a paired device suggestion disclosure grant")
+	from := flags.String("tailscale-from", "", "read suggestions from this paired device that granted disclosure")
 	pin := flags.String("fingerprint", "", "exact full fingerprint of the selected paired device")
 	if err := flags.Parse(args); err != nil {
 		if err == flag.ErrHelp {
@@ -31,9 +36,47 @@ func networks(ctx context.Context, state string, machine bool, args []string) er
 		}
 		return err
 	}
-	selected := *probe != "" || *deviceInfo != ""
+	selected := *probe != "" || *deviceInfo != "" || *share != "" || *unshare != "" || *from != ""
+	count := 0
+	for _, active := range []bool{*probe != "", *deviceInfo != "", *browse, *tailscale, *grants, *share != "", *unshare != "", *from != ""} {
+		if active {
+			count++
+		}
+	}
+	if count > 1 {
+		return errors.New("choose just one networks action")
+	}
+
 	if flags.NArg() != 0 || selected != (*pin != "") || *browse && selected || *probe != "" && *deviceInfo != "" {
-		return errors.New("usage: networks [--discover] | networks --probe PEER --fingerprint FULL_PIN | networks --device-info PEER --fingerprint FULL_PIN")
+		return errors.New("usage: networks [--discover|--tailscale|--tailscale-grants] | networks --probe/--device-info/--tailscale-share/--tailscale-unshare/--tailscale-from PEER --fingerprint FULL_PIN")
+	}
+	if *tailscale || *grants || *share != "" || *unshare != "" || *from != "" {
+		method, route := "GET", "discovery/tailscale"
+		var payload any
+		switch {
+		case *grants:
+			route = "discovery/tailscale-grants"
+		case *share != "" || *unshare != "":
+			method, route = "POST", "discovery/tailscale-grants"
+			name := *share
+			if name == "" {
+				name = *unshare
+			}
+			payload = map[string]any{"peer": name, "fingerprint": *pin, "enabled": *share != ""}
+		case *from != "":
+			method, route = "POST", "discovery/tailscale-from-peer"
+			payload = map[string]string{"peer": *from, "target_fingerprint": *pin}
+		}
+		raw, err := client.Call(ctx, state, method, route, payload)
+		if err != nil {
+			return err
+		}
+		enc := json.NewEncoder(os.Stdout)
+		if !machine {
+			enc.SetIndent("", "  ")
+			fmt.Fprintln(os.Stderr, "Unverified address suggestions; trust remains explicit. Disclosure grants end on daemon restart or revoke.")
+		}
+		return enc.Encode(raw)
 	}
 	if *deviceInfo != "" {
 		info, err := client.ProbePeerDeviceInfo(ctx, state, *deviceInfo, *pin)

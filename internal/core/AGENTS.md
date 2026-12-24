@@ -60,3 +60,9 @@ queue mutation or active reservation change. Do not use a single-consumer
 notification channel; both lanes must re-evaluate eligibility. Idle lanes
 without deadlines block until a mutation or shutdown; an overdue expiry
 persistence failure has a bounded retry rather than spinning.
+
+Shared Tailscale suggestions are opt-in per exact paired certificate and
+in-memory only until revoke or daemon restart. A remote request can only
+read a bounded recent snapshot. Only explicit local grant creation and a
+local timer while grants exist may run the fixed local CLI command. No
+remote request launches a subprocess, grants trust, or probes candidates.

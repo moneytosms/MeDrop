@@ -120,6 +120,7 @@ type daemon struct {
 	reachability            map[string]reachabilityCacheEntry
 	scopedDiscovery         *discovery.ScopedDiscovery
 	tailscaleInventory      tailscaleInventoryCache
+	tailscaleShareGrants    map[string]tailscaleShareGrant
 	pairingOffers           pairingOffers
 	remotePairing           remotePairingControl
 	clipboardOffer          *clipboardOffer
@@ -347,6 +348,10 @@ func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInter
 		return nil
 	}}
 	peer := &http.Server{BaseContext: func(net.Listener) context.Context { return ctx }, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == peerTailscaleHintsPath {
+			d.receiveTailscaleHints(w, r)
+			return
+		}
 		if r.URL.Path == peerDeviceInfoPath {
 			d.receiveDeviceInfo(w, r)
 			return
@@ -427,6 +432,8 @@ func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInter
 	watchDone := make(chan struct{})
 	networkRetryDone := make(chan struct{})
 	go func() { defer close(networkRetryDone); d.networkRetryLoop(ctx) }()
+	sharedTailscaleDone := make(chan struct{})
+	go func() { defer close(sharedTailscaleDone); d.refreshSharedTailscale(ctx) }()
 	historyDone := make(chan struct{})
 	go func() { defer close(historyDone); d.sweepClipboardHistory(ctx) }()
 	createResultsDone := make(chan struct{})
@@ -448,6 +455,7 @@ func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInter
 	<-jobs
 	<-watchDone
 	<-networkRetryDone
+	<-sharedTailscaleDone
 	<-historyDone
 	<-createResultsDone
 	d.mu.Lock()
@@ -521,6 +529,14 @@ func safeRelative(s string) bool {
 	return true
 }
 func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
+	if r.URL.Path == localTailscaleGrantsPath {
+		d.controlTailscaleGrants(w, r)
+		return
+	}
+	if r.URL.Path == localTailscaleFromPeerPath {
+		d.controlTailscaleFromPeer(w, r)
+		return
+	}
 	if r.URL.Path == localDeviceInfoPath {
 		d.controlDeviceInfo(w, r)
 		return
@@ -812,6 +828,9 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		d.signalQueueLocked()
 		d.invalidateClipboardAutoLocked(oldClipboard)
 		d.invalidateReachabilityLocked(p.Name)
+		if revoking || !exists || old.Fingerprint != p.Fingerprint {
+			delete(d.tailscaleShareGrants, p.Name)
+		}
 		if revoking || !exists || !sameIncomingPermissions(old.Permissions, p.Permissions) {
 			d.invalidateIncomingApprovalsLocked()
 		}
