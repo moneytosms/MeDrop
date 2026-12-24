@@ -2,7 +2,9 @@ package core
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -178,6 +180,38 @@ func TestFolderSendCleansNamesAndSkipsLinks(t *testing.T) {
 	identical := send([]string{filepath.Join(sameA, "same.txt"), filepath.Join(sameB, "same.txt")}, 202)
 	if len(identical.Files) != 2 || identical.Files[0].Name != "same.txt" || identical.Files[1].Name != "same.txt" {
 		t.Fatalf("identical raw names were renamed: %+v", identical.Files)
+	}
+}
+
+func TestUnicodeNormalizationNameCollisionPreservesBothFiles(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	names := []string{"café.txt", "cafe\u0301.txt"}
+	contents := [][]byte{[]byte("first"), []byte("second")}
+	stored := make([]string, len(names))
+	for i, name := range names {
+		stage := fmt.Sprintf("stage-%d", i)
+		if err := root.WriteFile(stage, contents[i], 0600); err != nil {
+			t.Fatal(err)
+		}
+		digest := sha256.Sum256(contents[i])
+		out, err := publishReceived(root, stage, name, "rename", digest[:], int64(len(contents[i])))
+		if err != nil {
+			t.Fatal(err)
+		}
+		stored[i] = out.storedRel
+	}
+	if stored[0] == stored[1] {
+		t.Fatalf("normalization collision reused %q", stored[0])
+	}
+	for i := range stored {
+		got, err := root.ReadFile(stored[i])
+		if err != nil || !bytes.Equal(got, contents[i]) {
+			t.Fatalf("stored %q has %q, err %v", stored[i], got, err)
+		}
 	}
 }
 
