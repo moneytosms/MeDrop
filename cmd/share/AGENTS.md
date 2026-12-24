@@ -122,3 +122,16 @@ multicast-capable interface, a user can opt in per daemon invocation:
 `share --json discover --managed` reads cached unverified candidate hints and
 does not send packets itself. No automatic trust and no persistent startup
 setting. Non-Linux and IPv6 use existing explicit discovery/manual pairing.
+
+For Android bootstrap, pair the phone and a desktop/headless source first.
+Then explicitly permit the phone to see local Tailscale name/address hints:
+
+```
+share networks --tailscale-share PHONE --fingerprint FULL_PIN
+share networks --tailscale-grants
+share networks --tailscale-unshare PHONE --fingerprint FULL_PIN
+```
+
+The session-only grant ends on revoke or daemon restart. The requesting device
+may use `share networks --tailscale-from SOURCE --fingerprint FULL_PIN` for
+unverified hints. No tailnet keys, automatic trust, or arbitrary scan.

@@ -20,12 +20,25 @@ route mutation. Interface loss disables advertising; restart explicitly.
 
 The authenticated daemon control route `GET /v1/discovery/tailscale` reads
 `tailscale status --json` on demand on Linux, macOS and Windows. It caches
-results for 15 seconds in memory, never polls by itself, and reports
+results for 15 seconds in memory, only polls while a local explicit disclosure
+grant is active, and reports
 unavailable rather than retaining an expired list when the local CLI no
 longer reports a running tailnet. macOS uses the documented installed CLI
 or application bundle in CLI mode. See [Tailscale CLI](https://tailscale.com/docs/reference/tailscale-cli).
-The external Android Tailscale app does not provide this CLI: use a pairing
-QR or the receiver's tailnet IP/MagicDNS with its confirmed port instead.
+The external Android Tailscale app does not provide this CLI. Bootstrap once
+by pairing with a known running device using its private QR or address; the
+source must explicitly grant the paired phone permission to read its local
+inventory. `GET /v1/discovery/tailscale-grants` lists session grants;
+`POST` to that path takes `peer`, `fingerprint`, `enabled`. A local request
+`POST /v1/discovery/tailscale-from-peer` takes `peer`, `target_fingerprint`
+and reads a snapshot over the exact mutually authenticated numeric private
+configured endpoint. No remotely supplied hostname is resolved. A grant
+expires on daemon stop or trust revoke; a successful grant warm-up and a
+local timer refresh the snapshot, never a remote request. The peer endpoint
+`GET /peer/v1/discovery/tailscale` returns only `{candidates:[...]}` of up to
+128 names and numeric Tailscale addresses at the default hint port. A reader
+must check all addresses and never infer trust. Older peers, denial and
+stale/disconnected inventory fail closed; no hidden scans or API keys.
 
 A listed address uses 49821 as a pairing hint, not an advertised service
 port, reachability check, identity, or authorization. A receiver must
