@@ -1,5 +1,19 @@
 # Optional file-manager and keyboard handoff
 
+Enable **Share menu** in the desktop app's Settings to install or remove the
+current user's native file-manager actions. The app only writes into the
+current user's Services, SendTo, or XDG data folders. Existing entries without
+MeDrop's ownership marker are left alone and cause installation to stop.
+Linux installs the Nautilus script, KDE/Dolphin service action, and Open With
+entry under `XDG_DATA_HOME` (default `~/.local/share`).
+
+When another invocation hands files to an already open app, it raises the
+existing window and emits the Wails runtime event `share-selection`. The event
+payload is a `string[]` of validated absolute local file or folder paths, in
+selection order. Frontends subscribe with `EventsOn("share-selection", (paths)
+=> ...)` and should present those paths as a local draft; the event does not
+select a recipient or send anything.
+
 No system files, default file associations, global hotkeys, or login items are
 changed by MeDrop for these integrations. Configure only the mechanisms
 you want in your own graphical user session.
