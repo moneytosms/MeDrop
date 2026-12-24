@@ -34,7 +34,9 @@ def output_files(target):
     if system == "darwin":
         return ("MeDrop.app/Contents/MacOS/device-share-desktop",
                 "MeDrop.app/Contents/Info.plist",
-                "MeDrop.app/Contents/Resources/iconfile.icns")
+                "MeDrop.app/Contents/Resources/iconfile.icns",
+                # Wails signs the app ad hoc. Without this seal macOS calls it damaged.
+                "MeDrop.app/Contents/_CodeSignature/CodeResources")
     return ("device-share-desktop.exe" if system == "windows" else "device-share-desktop",)
 
 

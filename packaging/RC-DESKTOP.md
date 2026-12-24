@@ -23,7 +23,7 @@ An unsigned developer test bundle can contain compiler-required ad-hoc platform
 metadata; it is not a maintainer signature or notarization.
 
 The native output is strictly constrained to the expected Wails v2.17.4 app
-bundle layout, executable architecture and app icon/Info.plist on macOS; Windows
+bundle layout, executable architecture, app icon/Info.plist and ad-hoc seal on macOS; Windows
 and Linux use the single executable. Unexpected sibling output, cached data,
 links/reparse points and unrelated bundle members fail. The final archive
 preserves executable modes and contains only app output, desktop usage notes,
