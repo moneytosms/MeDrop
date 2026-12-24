@@ -16,7 +16,7 @@ strong{font-weight:500}
 small{display:block;font-size:12px;line-height:16px;color:var(--muted);font-variant-numeric:tabular-nums}
 svg,img{flex:none;display:block}
 .error{color:var(--bad)}
-.cut,.tile>span:last-child,.received>span{flex:1;min-width:0}
+.cut,.tile>span:last-child,.received>span,.send-info{flex:1;min-width:0}
 .cut,.tile strong,.received strong,.held strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 button,select,textarea{font:inherit;color:inherit;background:var(--surface);border:1px solid var(--line);border-radius:8px}
@@ -47,6 +47,7 @@ h2{font-size:13px;line-height:20px;font-weight:500;color:var(--muted);margin-bot
 .tile *{pointer-events:none}
 .avatar{position:relative;flex:none;display:grid;place-items:center;border-radius:50%;background:var(--canvas);box-shadow:inset 0 0 0 1px var(--line);transition:color .2s var(--ease)}
 .avatar[data-done]{color:var(--accent)}
+.badge{position:absolute;right:-2px;bottom:-2px;display:grid;place-items:center;width:18px;height:18px;border-radius:50%;background:var(--surface);color:var(--ink);box-shadow:0 0 0 2px var(--surface),inset 0 0 0 1px var(--line)}
 .ring{position:absolute;inset:0;transform:rotate(-90deg)}
 .ring circle{fill:none;stroke:var(--accent);stroke-width:3;stroke-linecap:round;transition:stroke-dashoffset .3s var(--ease)}
 .held{display:flex;align-items:center;gap:12px;height:56px;padding:0 8px 0 16px;border:1px solid var(--accent);border-radius:12px;background:var(--surface)}
