@@ -1,6 +1,6 @@
 # Usage guide
 
-[Project site](https://moneytosms.github.io/MeDrop/) · [Preview release](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.5) · [Testing guide](TESTING.md) · [First preview record](RELEASE-PREVIEW.md)
+[Project site](https://moneytosms.github.io/MeDrop/) · [Preview release](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.6) · [Testing guide](TESTING.md) · [First preview record](RELEASE-PREVIEW.md)
 
 MeDrop sends files, text, links and selected clipboard content to your own
 devices directly over a reachable IP network. No account, hosted relay or
@@ -14,8 +14,8 @@ before relying on any particular feature.
 
 ### Android (8.0 and newer)
 
-The [preview release](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.5)
-is the download location. Download `MeDrop-0.1.0-preview.5-debug.apk` and compare its
+The [preview release](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.6)
+is the download location. Download `MeDrop-0.1.0-preview.6-debug.apk` and compare its
 SHA-256 against `SHA256SUMS`; do not use somebody else's APK mirror.
 A checksum detects a mismatch with the published artifact; it is not
 independent authentication of the publisher.
@@ -36,8 +36,8 @@ Get-FileHash -Algorithm SHA256 C:\path\to\downloaded.apk
 
 This APK is for sideloading and testing, not a production-signed Play Store
 release. It uses a test/debug signing identity. The tag and app version are
-`0.1.0-preview.5` (version code 5). Preview 5 uses a different debug
-certificate from Preview 4, so it cannot upgrade that APK in place. Export
+`0.1.0-preview.6` (version code 6). Preview 6 uses a different debug
+certificate from Preview 5, so it cannot upgrade that APK in place. Export
 important received files before any deliberate reinstall. Uninstalling deletes
 app-private data, including device identity, trust, inbox and queue; do not
 uninstall an everyday installation merely to get around a signature error.
@@ -47,11 +47,12 @@ browser or file manager requires permission to install unknown apps, grant
 that source temporary permission only if you intend to install this verified
 APK; revoke the permission after installing. Launch **MeDrop** from the app
 drawer. The Android package identifier remains `dev.deviceshare.android`.
-The [exact Preview 5 native release gate](https://github.com/moneytosms/MeDrop/actions/runs/51390761330/job/158784848040)
+The [exact Preview 6 native release gate](https://github.com/moneytosms/MeDrop/actions/runs/51533107308/job/159264187219)
 passed on API 35: cold launch/restart, private QR lifecycle, mutual verified
 pairing, text and binary in both directions, explicit clipboard copy/paste,
-system Save As export and outbound picker cancellation/selection. The
-[APK-bound verification record](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.5/android-preview-provenance.json)
+system Save As export, outbound picker cancellation/selection and paired-source
+Tailscale grant/revocation using a synthetic roster. The
+[APK-bound verification record](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.6/android-preview-provenance.json)
 contains the released artifact SHA-256 and digests. This is not physical-phone
 validation. Earlier Preview 4 fixed confirmed launch/receive crashes; its
 [own Android proof](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/android-preview-provenance.json)
@@ -81,7 +82,7 @@ module/toolchain:
 ```sh
 git clone https://github.com/moneytosms/MeDrop.git
 cd MeDrop
-git checkout v0.1.0-preview.5
+git checkout v0.1.0-preview.6
 go build -buildvcs=false -o share ./cmd/share
 go build -buildvcs=false -o shared ./cmd/shared
 ```
@@ -98,14 +99,13 @@ establish device trust.
 
 ### Android
 
-1. Open **Devices** → **Pair a device** → **Pair with a private QR**. If
-   the engine is off, this opens the private address chooser.
+1. Open **Devices**, then tap **Enable** in the **Receive files** card.
 2. Choose the phone's actual private address and tap its **Start on** button
    (default port `49821`).
    If sharing is already running, finish/pause any transfers and tap **Stop**
    before switching addresses. Manual address entry is under **Settings** →
    **Connection settings**; keep the original app state.
-3. Return to **Pair a device** when ready to pair or scan.
+3. Return to **Devices** and use **Add device** to pair or scan.
 
 ### Desktop
 
@@ -149,8 +149,8 @@ Android's default local-only endpoint is `127.0.0.1:49821`.
 ### Pair with a private QR
 
 The usual GUI flow requires both devices running on reachable private
-addresses. On Android open **Pair a device** → **Pair with a private QR**; on
-Desktop click **+ Pair** → **Pair with QR**.
+addresses. In Devices use **Add device** (Android) or **+ Pair** (desktop).
+Choose **My pairing QR** on Android or **Pair with QR** on desktop.
 
 1. Show the one-time QR on one device (**Show my one-time QR** on Android,
    **Show my QR** on desktop). On the other device, select **Scan QR**.
@@ -175,19 +175,18 @@ Desktop click **+ Pair** → **Pair with QR**.
   complete fingerprint. The peer also needs MeDrop listening on that private
   endpoint and reciprocal trust. Tailscale membership is not a reachability
   test and cannot prove the other device is running MeDrop.
-- Android cannot read the separate Tailscale VPN app's peer inventory. With
-  that VPN connected, pair using a private QR or the endpoint (private IP
-  or a working MagicDNS name) and verified fingerprint. **Refresh devices**
-  refreshes the local DNS-SD hints; optional LAN advertising is in
-  connection settings, not enabled automatically on VPN addresses.
+- Android cannot directly read the separate Tailscale VPN app's peer inventory.
+  Pair a computer using a private QR or verified endpoint, then use its
+  optional Tailscale suggestions as described below. **Refresh devices**
+  refreshes discovery hints; optional LAN advertising is not enabled
+  automatically on VPN addresses.
 - No discovery results? Use the manual option. Do not scan a whole VPN or
   forward public ports to make discovery work.
 
 ### Device discovery in the newer source build
 
-This flow requires a build containing the latest Android and desktop
-discovery changes; the immutable Preview 5 APK and desktop packages above
-do not include them.
+Included in Preview 6. Preview 5 and earlier immutable packages do not
+contain these discovery changes.
 
 1. Open **Devices** and choose **Find devices**. The local engine can send
    without making a new receiving endpoint available. **Receive files**
@@ -232,7 +231,7 @@ route or another private network; MeDrop is not a public relay.
 
 ### Manual pairing or an existing card
 
-Open Android **Enter details or import QR** or Desktop **Manual or card**.
+Open Android **Enter address or import QR** or Desktop **Manual or card**.
 Fill the peer's name, private host and port, and its full 64-hex-digit SHA-256
 certificate fingerprint. You can read Android's own details through
 **My address and fingerprint** in pairing. On desktop look under the device
@@ -488,7 +487,7 @@ limitations and device tests; refer to [CLI reference](CLI-REFERENCE.md#optional
 | Symptom | What to check |
 |---|---|
 | Trust button disabled | Engine running; valid unique peer name/address; full 64-hex fingerprint; comparison checkbox; optional scanner closed. |
-| No discovery results | On desktop check the connected Tailscale CLI; on Android use QR/private IP/MagicDNS for routed VPNs. For LAN discovery check subnet, client isolation and advertising. |
+| No discovery results | On desktop check the connected Tailscale CLI. On Android check the selected paired source and its active session grant, or use QR/private IP/MagicDNS. For LAN discovery check subnet, client isolation and advertising. |
 | Peer unreachable | Verify both own listen IP/ports and the private route; ensure receiving engine is running. Keep loopback only for local testing. |
 | Fingerprint differs | Stop. Check the real other device's displayed fingerprint. A new install or cleared state can create a new identity. Revoke stale trust and re-pair explicitly, never accept an unexplained change. |
 | Queued but no delivery | Check recipient permissions, pending incoming approvals, active network route, expiry and queue status. Avoid blind retries after ambiguous receipts. |
