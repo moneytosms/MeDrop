@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -167,6 +168,9 @@ func TestReceiveVerifiedStagingFreshResumeAndSymlink(t *testing.T) {
 }
 
 func TestReceiveFailsIfExternalFolderDisappearsDuringBody(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows keeps the open receive folder from being removed")
+	}
 	dir := canonicalTempDir(t)
 	if err := os.Mkdir(filepath.Join(dir, ".partial"), 0700); err != nil {
 		t.Fatal(err)

@@ -10,7 +10,7 @@ secrets. Each target must pass its actual hosted native build before the named p
 can be published; the workflow definition alone is not evidence.
 
 The exact version pins are Go 1.26.12, Node 24.23.0 (bundled npm 11.21.3), Wails
-v2.10.2 and Python 3.12 on hosted runners. Node's production install is
+v2.17.4 and Python 3.12 on hosted runners. Node's production install is
 `npm ci` against the existing frontend lockfile, then `npm run build` (strict
 TypeScript and Vite). The builder creates the pinned Wails CLI in a temporary
 private directory and performs its native production build with frontend and
@@ -22,7 +22,7 @@ vary; these desktop archives are not asserted byte-reproducible across hosts.
 An unsigned developer test bundle can contain compiler-required ad-hoc platform
 metadata; it is not a maintainer signature or notarization.
 
-The native output is strictly constrained to the expected Wails v2.10.2 app
+The native output is strictly constrained to the expected Wails v2.17.4 app
 bundle layout, executable architecture and app icon/Info.plist on macOS; Windows
 and Linux use the single executable. Unexpected sibling output, cached data,
 links/reparse points and unrelated bundle members fail. The final archive

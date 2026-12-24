@@ -411,7 +411,7 @@ def verify_tailnet_suggestions(ui, cli, guest_pin):
 
 
 def verify_home_receiving_toggle(adb, ui, pid):
-    """Turning Receiving on from Home opens only assigned private addresses; off closes them."""
+    """Turning Receiving on from Home opens only assigned private addresses, never mobile data; off closes them."""
     ui.find("Sharing paused", "up")
     ui.tap("Back", "up")
     ui.find("Receiving is off")
@@ -421,10 +421,18 @@ def verify_home_receiving_toggle(adb, ui, pid):
         require(native.tcp_probe(adb, ip) == b"closed", "private port open while Receiving is off")
     require(native.tcp_probe(adb, "127.0.0.1") == b"closed", "loopback port open in auto mode")
     ui.tap("Receiving is off")
+
+    def only_local_open():
+        # Android drops mobile data once Wi-Fi is ready, so look again each time.
+        local = native.private_ipv4s(adb, native.cellular_ifaces(adb))
+        return bool(local) and all(
+            native.tcp_probe(adb, ip) == (b"open" if ip in local else b"closed")
+            for ip in native.private_ipv4s(adb)
+        ) and native.tcp_probe(adb, "127.0.0.1") == b"closed"
+
     try:
         host.eventually(
-            lambda: all(native.tcp_probe(adb, ip) == b"open" for ip in ips)
-            and native.tcp_probe(adb, "127.0.0.1") == b"closed",
+            only_local_open,
             "Home Receiving on did not open only assigned private addresses",
             timeout=20,
         )
@@ -432,7 +440,8 @@ def verify_home_receiving_toggle(adb, ui, pid):
         states = {ip: native.tcp_probe(adb, ip).decode(errors="replace") for ip in ips}
         lb = native.tcp_probe(adb, "127.0.0.1").decode(errors="replace")
         off_visible = native.find_control(ui.tree(), "Receiving is off") is not None
-        print(f"Home Receiving diagnostic: private={states}; loopback={lb}; off_visible={off_visible}", flush=True)
+        cellular = sorted(native.cellular_ifaces(adb))
+        print(f"Home Receiving diagnostic: private={states}; mobile={cellular}; loopback={lb}; off_visible={off_visible}", flush=True)
         raise
     host.eventually(
         lambda: native.find_control(ui.tree(), "Receiving is off") is None,

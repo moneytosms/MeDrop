@@ -69,6 +69,15 @@ func TestDarwinGuardedCreateFDCloneNoOverwrite(t *testing.T) {
 	if _, err = darwinStageMetadata(int(stage.Fd()), 0); err != nil {
 		t.Fatal("staged inode is not private/unlinked", err)
 	}
+	if err = unix.Fsetxattr(int(stage.Fd()), "com.example.unexpected", []byte("x"), 0); err != nil {
+		t.Fatal("set unexpected xattr", err)
+	}
+	if _, err = darwinStageMetadata(int(stage.Fd()), 0); !errors.Is(err, errGuardedCreateUnsupported) {
+		t.Fatal("unexpected xattr accepted", err)
+	}
+	if err = unix.Fremovexattr(int(stage.Fd()), "com.example.unexpected"); err != nil {
+		t.Fatal("remove unexpected xattr", err)
+	}
 	entries, err := os.ReadDir(filepath.Join(state, ".partial"))
 	if err != nil || len(entries) != 0 {
 		t.Fatal("stage still named", err)

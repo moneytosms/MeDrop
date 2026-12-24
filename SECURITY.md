@@ -37,6 +37,9 @@ This source is not an independently audited production release.
   shows only the first name.
 - Nearby devices are hints. Their names come from their own answers and are
   not trusted. Asking a device uses a certificate made for that one request.
+- Closing the desktop window can leave MeDrop running to announce requests.
+  Those notifications never include file names, and clicking one only opens
+  MeDrop. Accepting always takes a second step in the window.
 - The Nearby scan connects to port 49821 on up to 254 hosts per local network
   (at most 3). It runs only while a visible home screen (desktop, Android or
   terminal) is polling. It repeats once a minute when no announcements arrive,

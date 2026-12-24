@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"flag"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -74,15 +75,27 @@ func main() {
 		}
 	}
 	app := &App{state: *state, quick: *quick || *selection, daemon: daemonPath, startupPaths: paths, openInbox: *openInbox}
+	app.background = newRequestWatcher(app)
 	width, height := 980, 700
 	if app.quick {
 		width, height = 650, 560
 	}
 	if err := wails.Run(&options.App{
 		Title: "MeDrop", Width: width, Height: height, MinWidth: 620, MinHeight: 490,
-		AssetServer: &assetserver.Options{Assets: assets},
-		Linux:       &linux.Options{Icon: appIcon, WebviewGpuPolicy: linux.WebviewGpuPolicyNever},
-		OnStartup:   app.startup, OnShutdown: func(_ context.Context) { app.stopNativeQR() }, Bind: []interface{}{app},
+		HideWindowOnClose: runtime.GOOS == "darwin",
+		OnBeforeClose:     app.beforeClose,
+		AssetServer:       &assetserver.Options{Assets: assets},
+		Linux:             &linux.Options{Icon: appIcon, WebviewGpuPolicy: linux.WebviewGpuPolicyNever},
+		OnStartup:         app.startup, OnShutdown: func(ctx context.Context) {
+			app.background.stop()
+			if stopEngineOnExit(app.startedEngine.Load(), app.quitRequested.Load(), runtime.GOOS) {
+				stop, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				_ = app.request(stop, http.MethodPost, "stop", map[string]string{}, nil)
+				cancel()
+			}
+			app.stopNativeQR()
+			wailsruntime.CleanupNotifications(ctx)
+		}, Bind: []interface{}{app},
 		SingleInstanceLock: &options.SingleInstanceLock{UniqueId: shareMenuInstanceID(*state), OnSecondInstanceLaunch: app.secondInstanceLaunch},
 		DragAndDrop:        &options.DragAndDrop{EnableFileDrop: true, DisableWebViewDrop: true},
 	}); err != nil {
@@ -90,14 +103,40 @@ func main() {
 	}
 }
 
+func (a *App) beforeClose(ctx context.Context) bool {
+	if runtime.GOOS == "darwin" || a.quitRequested.Load() {
+		return false
+	}
+	var view backgroundHome
+	raw, err := a.fetchHome(ctx, "", true)
+	if err != nil || json.Unmarshal(raw, &view) != nil {
+		return false
+	}
+	if !hideOnClose(false, true, view.Listening.On) {
+		return false
+	}
+	a.closeWindow()
+	wailsruntime.WindowHide(ctx)
+	return true
+}
+
+func (a *App) Quit() {
+	a.quitRequested.Store(true)
+	wailsruntime.Quit(a.ctx)
+}
+
+func (a *App) CanQuit() bool { return runtime.GOOS == "windows" || runtime.GOOS == "linux" }
+
 func (a *App) secondInstanceLaunch(data options.SecondInstanceData) {
 	if a.ctx == nil {
 		return
 	}
+	a.windowShown()
 	wailsruntime.WindowUnminimise(a.ctx)
 	wailsruntime.Show(a.ctx)
 	paths, err := parseSecondInstanceSelection(data.Args)
 	if err != nil || len(paths) == 0 {
+		wailsruntime.WindowExecJS(a.ctx, `if (location.hash === '#advanced') { location.hash = ''; location.reload(); }`)
 		return
 	}
 	wailsruntime.EventsEmit(a.ctx, "share-selection", paths)
