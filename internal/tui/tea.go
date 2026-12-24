@@ -1157,7 +1157,7 @@ func Terminal(ctx context.Context, state string, in *os.File, out io.Writer) err
 	if e != nil || fi.Mode()&os.ModeCharDevice == 0 || os.Getenv("TERM") == "" || os.Getenv("TERM") == "dumb" {
 		return Run(ctx, state, in, out)
 	}
-	p := tea.NewProgram(screen{ctx: ctx, state: state, title: "Overview", body: "Choose a device to share with.", color: os.Getenv("NO_COLOR") == ""}, tea.WithInput(in), tea.WithOutput(out), tea.WithContext(ctx), tea.WithAltScreen())
+	p := tea.NewProgram(homeModel{ctx: ctx, state: state}, tea.WithInput(in), tea.WithOutput(out), tea.WithContext(ctx), tea.WithAltScreen())
 	_, e = p.Run()
 	return e
 }
