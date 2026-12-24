@@ -210,6 +210,8 @@ func applyStagedMetadata(root *os.Root, rel string, file *os.File, meta receiveM
 	return file.Sync()
 }
 
+var errUnverified = errors.New("staged content verification failed")
+
 func copyStagedToExternal(src *os.File, destRoot *os.Root, destTmpRel string, digest []byte, total int64, meta receiveMetadata, settings receiveSettings) error {
 	srcInfo, err := src.Stat()
 	if err != nil || !srcInfo.Mode().IsRegular() || srcInfo.Size() != total {
@@ -230,9 +232,13 @@ func copyStagedToExternal(src *os.File, destRoot *os.Root, destTmpRel string, di
 	}()
 	h := sha256.New()
 	n, err := io.Copy(io.MultiWriter(dst, h), io.LimitReader(src, total+1))
-	if err != nil || n != total || subtle.ConstantTimeCompare(h.Sum(nil), digest) != 1 {
+	if err != nil {
 		_ = dst.Close()
-		return errors.New("staged content verification failed")
+		return err
+	}
+	if n != total || subtle.ConstantTimeCompare(h.Sum(nil), digest) != 1 {
+		_ = dst.Close()
+		return errUnverified
 	}
 	if err = dst.Chmod(effectiveReceiveMode(meta, settings)); err == nil {
 		err = dst.Sync()
@@ -554,8 +560,9 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 	name, ne := hex.DecodeString(r.Header.Get("X-File"))
 	sum, se := hex.DecodeString(r.Header.Get("X-SHA256"))
 	kind := r.Header.Get("X-Kind")
+	tail := wantsTailDigest(r) // the digest follows the content
 	total, te := strconv.ParseInt(r.Header.Get("X-Total"), 10, 64)
-	if !cut || e != nil || len(raw) != 32 || en != nil || n < 0 || n >= 10000 || strconv.Itoa(n) != b || ne != nil || !safeName(string(name)) || se != nil || len(sum) != 32 || te != nil || total < 0 || kind != "file" && kind != "text" && kind != "clipboard" && kind != "url" || kind != "file" && total > 1<<20 {
+	if !cut || e != nil || len(raw) != 32 || en != nil || n < 0 || n >= 10000 || strconv.Itoa(n) != b || ne != nil || !safeName(string(name)) || se != nil || len(sum) != 32 && !(tail && kind == "file") || te != nil || total < 0 || kind != "file" && kind != "text" && kind != "clipboard" && kind != "url" || kind != "file" && total > 1<<20 {
 		http.Error(w, "invalid metadata", 400)
 		return
 	}
@@ -592,9 +599,17 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 	}
 	d.mu.Lock()
 	if item, sameKey, conflict := d.receipts.firstConflict(d.data.Inbox, transferKey, dst.targetRel, !dst.external); conflict {
-		available := sameKey && sameTransferItem(item, transferKey, sum, total, kind) && d.storedItemAvailable(item, total)
+		known := sum
+		if tail && sameKey {
+			// The sender compares this with its own file.
+			known, _ = hex.DecodeString(item.Digest)
+		}
+		available := sameKey && sameTransferItem(item, transferKey, known, total, kind) && d.storedItemAvailable(item, total)
 		d.mu.Unlock()
 		if available {
+			if tail {
+				w.Header().Set("X-SHA256", item.Digest)
+			}
 			setReceiveResult(w, "complete", "")
 			w.Header().Set("X-Complete", "1")
 			w.WriteHeader(200)
@@ -662,14 +677,19 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 	d.active[temp] = struct{}{}
 	d.mu.Unlock()
 	defer func() { d.mu.Lock(); delete(d.active, temp); d.mu.Unlock() }()
-	manifest := r.Header.Get("X-SHA256") + ":" + r.Header.Get("X-Total") + ":" + r.Header.Get("X-File") + ":" + r.Header.Get("X-Relative") + ":" + kind
+	version := r.Header.Get("X-SHA256")
+	if tail {
+		version = "tail " + r.Header.Get("X-Mtime")
+	}
+	manifest := version + ":" + r.Header.Get("X-Total") + ":" + r.Header.Get("X-File") + ":" + r.Header.Get("X-Relative") + ":" + kind
 	read, e := d.root.Open(digestPath)
 	if e == nil {
 		previous, er := io.ReadAll(io.LimitReader(read, 4096))
 		read.Close()
-		if er == nil && tornManifest(string(previous), manifest) {
-			// Power was lost while this note was being written. The staged
-			// bytes are not trustworthy either, so start this file again.
+		if er == nil && (tornManifest(string(previous), manifest) || strings.HasPrefix(string(previous), "tail ") != tail) {
+			// Power was lost while this note was being written, so the staged
+			// bytes are not trustworthy either. Or one of the two devices was
+			// updated midway. Start this file again.
 			if e := d.root.Remove(temp); e != nil && !os.IsNotExist(e) {
 				http.Error(w, "staging unavailable", 507)
 				return
@@ -706,7 +726,11 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	offset, oe := strconv.ParseInt(r.Header.Get("X-Offset"), 10, 64)
-	if oe != nil || offset != size || r.ContentLength != total-size {
+	length := total - size
+	if tail {
+		length += sha256.Size
+	}
+	if oe != nil || offset != size || r.ContentLength != length {
 		http.Error(w, "invalid resume position", 409)
 		return
 	}
@@ -747,20 +771,19 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad staged file", 409)
 		return
 	}
-	got, e := io.Copy(f, io.LimitReader(approvedIncomingReader{Reader: r.Body, d: d, gate: gate, notice: notice}, total-size))
+	body := approvedIncomingReader{Reader: r.Body, d: d, gate: gate, notice: notice}
+	got, e := io.Copy(f, io.LimitReader(body, total-size))
+	if e == nil && got == total-size && tail {
+		sum = make([]byte, sha256.Size)
+		_, e = io.ReadFull(body, sum)
+	}
 	if e != nil || got != total-size {
 		_ = f.Sync() // keep the partial copy for a later resume
 		http.Error(w, "incomplete transfer", 422)
 		return
 	}
-	if _, e = f.Seek(0, io.SeekStart); e != nil {
-		http.Error(w, "staged file unavailable", 507)
-		return
-	}
-	hash := sha256.New()
-	hashed, e := io.Copy(hash, f)
 	verifiedInfo, identityErr := stagedDescriptorInfo(d.root, temp, f)
-	if e != nil || identityErr != nil || hashed != total || verifiedInfo.Size() != total || subtle.ConstantTimeCompare(sum, hash.Sum(nil)) != 1 {
+	unverified := func() {
 		// Never remove a substituted pathname on verification failure.
 		if identityErr == nil && os.SameFile(initial, verifiedInfo) {
 			_ = f.Close()
@@ -768,7 +791,23 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 			_ = d.root.Remove(digestPath)
 		}
 		http.Error(w, "transfer failed verification", 422)
+	}
+	if identityErr != nil || verifiedInfo.Size() != total {
+		unverified()
 		return
+	}
+	// Copying to another folder verifies the bytes on the way.
+	if !dst.external {
+		if _, e = f.Seek(0, io.SeekStart); e != nil {
+			http.Error(w, "staged file unavailable", 507)
+			return
+		}
+		hash := sha256.New()
+		hashed, e := io.Copy(hash, f)
+		if e != nil || hashed != total || subtle.ConstantTimeCompare(sum, hash.Sum(nil)) != 1 || !stagedPathMatches(d.root, temp, verifiedInfo) {
+			unverified()
+			return
+		}
 	}
 	got = total
 	if !(approvedIncomingReader{d: d, gate: gate, notice: notice}).allowed() {
@@ -785,7 +824,10 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 		tmpDir := filepath.Dir(dst.targetRel)
 		candidate := ".device-share-" + random()
 		publishTmpRel = joinRel(tmpDir, candidate)
-		if e = copyStagedToExternal(f, dst.root, publishTmpRel, sum, total, meta, settings); e != nil {
+		if e = copyStagedToExternal(f, dst.root, publishTmpRel, sum, total, meta, settings); errors.Is(e, errUnverified) {
+			unverified()
+			return
+		} else if e != nil {
 			http.Error(w, "recipient storage unavailable", 507)
 			return
 		}
