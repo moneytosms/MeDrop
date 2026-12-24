@@ -72,6 +72,7 @@ type homeSend struct {
 	Sent        int64  `json:"sent"`
 	State       string `json:"state"` // waiting, asking, sending, paused, done, declined, failed or cancelled
 	Error       string `json:"error,omitempty"`
+	Skipped     int    `json:"skipped,omitempty"`
 }
 
 type presence struct {
@@ -192,13 +193,46 @@ func (d *daemon) refreshPresence(ctx context.Context) {
 	}
 }
 
+// setPresence must be called without d.mu held. A device that becomes ready
+// makes its queued retries due now, so a send waiting for it goes out at once.
 func (d *daemon) setPresence(pin string, v presence) {
 	d.live.mu.Lock()
-	defer d.live.mu.Unlock()
 	if d.live.presence == nil {
 		d.live.presence = map[string]presence{}
 	}
+	wasReady := d.live.presence[pin].ready
 	d.live.presence[pin] = v
+	d.live.mu.Unlock()
+	if !v.ready || wasReady {
+		return
+	}
+	// Lock order is d.mu, then d.live.mu, so live.mu is released first.
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	now := time.Now()
+	type prior struct {
+		idx  int
+		next time.Time
+	}
+	changed := []prior{}
+	for i := range d.data.Queue {
+		j := &d.data.Queue[i]
+		if j.Status != "queued" || !j.networkRetryEligible || j.TargetFingerprint != pin || j.elapsed(now) || !now.Before(j.Next) || d.jobCancels[j.ID] != nil {
+			continue
+		}
+		changed = append(changed, prior{i, j.Next})
+		j.Next = now
+	}
+	if len(changed) == 0 {
+		return
+	}
+	if err := d.save(); err != nil {
+		for _, old := range changed {
+			d.data.Queue[old.idx].Next = old.next
+		}
+		return
+	}
+	d.signalQueueLocked()
 }
 
 // forgetRoute drops what was learned about a device whose record was edited,
@@ -370,7 +404,7 @@ func (d *daemon) homeView(name string) homeView {
 				continue
 			}
 		}
-		row := homeSend{ID: j.ID, Peer: j.Peer, Fingerprint: j.TargetFingerprint, Kind: j.Kind, Files: len(j.Files), State: jobState(j), Error: j.Error}
+		row := homeSend{ID: j.ID, Peer: j.Peer, Fingerprint: j.TargetFingerprint, Kind: j.Kind, Files: len(j.Files), State: jobState(j), Error: j.Error, Skipped: j.Skipped}
 		for _, f := range j.Files {
 			row.Bytes += f.Size
 		}
