@@ -1,7 +1,10 @@
 package core
 
 import (
+	"context"
+	"errors"
 	"net"
+	"net/http"
 	"net/netip"
 	"testing"
 	"time"
@@ -41,6 +44,19 @@ func TestReceivingIsOneSwitch(t *testing.T) {
 	}
 }
 
+func TestAutoListenerClosesWhenNetworkEnumerationFails(t *testing.T) {
+	old := localNetworks
+	t.Cleanup(func() { localNetworks = old })
+	localNetworks = func() ([]localNetwork, error) { return nil, errors.New("interfaces unavailable") }
+	network := localNetwork{Kind: "lan", Interface: "en0", Address: "192.168.1.7"}
+	a := &autoListener{open: map[string]*openListener{network.Address: {network: network, server: &http.Server{}}}}
+	d := &daemon{data: db{Config: DaemonConfig{Listening: ListeningSettings{On: true}}}}
+	a.follow(context.Background(), d)
+	if len(a.open) != 0 {
+		t.Fatalf("kept stale listener after network enumeration failed: %d", len(a.open))
+	}
+}
+
 func TestOnlyPrivateNetworksAreUsed(t *testing.T) {
 	for _, c := range []struct {
 		name, prefix, kind string
@@ -54,6 +70,7 @@ func TestOnlyPrivateNetworksAreUsed(t *testing.T) {
 		{"en0", "203.0.113.4/24", "", false},
 		{"rmnet_data0", "10.1.2.3/30", "", false},
 		{"docker0", "172.17.0.1/16", "", false},
+		{"tap0", "192.168.1.8/24", "", false},
 		{"en0", "fe80::1/64", "", false},
 	} {
 		n, ok := describeNetwork(c.name, c.tunnel, netip.MustParsePrefix(c.prefix))

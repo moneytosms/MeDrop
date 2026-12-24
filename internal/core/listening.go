@@ -82,7 +82,7 @@ func systemNetworks() ([]localNetwork, error) {
 
 func describeNetwork(name string, pointToPoint bool, prefix netip.Prefix) (localNetwork, bool) {
 	ip, lower := prefix.Addr().Unmap(), strings.ToLower(name)
-	for _, skip := range []string{"rmnet", "pdp_ip", "ccmni", "wwan", "docker", "br-", "veth", "virbr", "vmnet", "vboxnet", "bridge", "awdl", "llw"} {
+	for _, skip := range []string{"rmnet", "pdp_ip", "ccmni", "wwan", "docker", "br-", "veth", "tap", "virbr", "vmnet", "vboxnet", "bridge", "awdl", "llw"} {
 		if strings.HasPrefix(lower, skip) {
 			return localNetwork{}, false
 		}
@@ -132,7 +132,12 @@ func (a *autoListener) follow(ctx context.Context, d *daemon) {
 	d.mu.Unlock()
 	if !on {
 		a.reconcile(ctx, nil)
-	} else if networks, err := localNetworks(); err == nil {
+	} else {
+		networks, err := localNetworks()
+		if err != nil {
+			a.reconcile(ctx, nil)
+			return
+		}
 		a.reconcile(ctx, networks)
 	}
 }
