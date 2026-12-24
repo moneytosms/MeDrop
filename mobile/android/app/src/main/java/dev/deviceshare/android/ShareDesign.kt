@@ -72,7 +72,7 @@ internal fun DeviceShareTheme(content: @Composable () -> Unit) {
 
 /** Independent navigation destinations. Only the four ordinary workflows are in the dock. */
 internal enum class ShareSection(val label: String) {
-    Devices("Devices"), Send("Compose"), Queue("Transfers"), Inbox("Received"),
+    Devices("Devices"), Send("Send"), Queue("Activity"), Inbox("Inbox"),
     Settings("Settings"), ReceivingSettings("Receiving settings"), Pair("Pair"), Clipboard("Clipboard"), Offer("Offer"),
     PeerSettings("Peer settings"), Tools("Tools"), TransferTools("Transfer tools"), InboxTools("Inbox tools"),
     SendTools("Send tools");
@@ -177,7 +177,7 @@ internal fun RefreshDevicesButton(onClick: () -> Unit) {
 }
 
 @Composable
-internal fun ShareHeader(listening: Boolean, onSettings: () -> Unit, onBack: (() -> Unit)?) {
+internal fun ShareHeader(listening: Boolean, receiving: Boolean, onSettings: () -> Unit, onBack: (() -> Unit)?) {
     Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 12.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -190,7 +190,7 @@ internal fun ShareHeader(listening: Boolean, onSettings: () -> Unit, onBack: (()
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     Surface(shape = CircleShape, color = if (listening) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.outline, modifier = Modifier.size(6.dp)) {}
-                    Text(if (listening) "Sharing is on" else "Sharing is off",
+                    Text(if (receiving) "Ready to receive" else if (listening) "Ready to send" else "Sharing paused",
                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -252,24 +252,41 @@ internal fun SectionHeading(title: String, detail: String, modifier: Modifier = 
     }
 }
 
-/** Rings are decorative and never imply the network is scanning or a peer is reachable. */
+/** Compact empty state; no indication that an unavailable peer is trusted. */
 @Composable
 internal fun DeviceStageEmpty(listening: Boolean) {
     val scheme = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(Modifier.size(128.dp), contentAlignment = Alignment.Center) {
-            Canvas(Modifier.matchParentSize().clearAndSetSemantics {}) {
-                for (r in listOf(.25f, .37f, .48f)) {
-                    drawCircle(scheme.primary.copy(alpha = .20f), size.minDimension*r, style = Stroke(1.dp.toPx()))
-                }
-            }
-            Surface(shape = CircleShape, color = scheme.primaryContainer, modifier = Modifier.size(60.dp)) {
-                Box(contentAlignment = Alignment.Center) { DeviceGlyph(scheme.primary, Modifier.size(30.dp)) }
-            }
+    Column(Modifier.fillMaxWidth().padding(vertical = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Surface(shape = CircleShape, color = scheme.primaryContainer, modifier = Modifier.size(64.dp)) {
+            Box(contentAlignment = Alignment.Center) { DeviceGlyph(scheme.primary, Modifier.size(30.dp)) }
         }
-        Text(if (listening) "No trusted devices yet" else "Your devices appear here",
-            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+        Text("No devices found", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Text(if (listening) "Open MeDrop on another device, or add it by QR or address."
+            else "Find nearby devices or add one by QR or address.",
+            style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, textAlign = TextAlign.Center)
+    }
+}
+
+/** A single row layout for discovered and saved destinations. Source and
+ * trust are text, not inferred from the network icon or availability. */
+@Composable
+internal fun DeviceListRow(name: String, subtitle: String, action: String, enabled: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(16.dp)
+    Surface(Modifier.fillMaxWidth().clip(shape).clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        shape = shape, color = colors.surface) {
+        Row(Modifier.padding(12.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Surface(shape = CircleShape, color = colors.primaryContainer, modifier = Modifier.size(42.dp)) {
+                Box(contentAlignment = Alignment.Center) { DeviceGlyph(colors.primary, Modifier.size(24.dp)) }
+            }
+            Column(Modifier.weight(1f)) {
+                Text(displayLiteral(name), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            }
+            Text(action, style = MaterialTheme.typography.labelLarge, color = colors.primary, textAlign = TextAlign.End, modifier = Modifier.widthIn(max = 70.dp))
+        }
     }
 }
 
@@ -286,39 +303,6 @@ private fun DeviceGlyph(ink: Color, modifier: Modifier = Modifier) {
 }
 
 private fun displayLiteral(value: String): String = reviewedDeviceLiteral(value).removeSurrounding("\"")
-
-@Composable
-internal fun DeviceTile(name: String, selected: Boolean, enabled: Boolean, modifier: Modifier, onSelect: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(18.dp)
-    Surface(modifier.clip(shape).selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onSelect)
-        .semantics {
-            stateDescription = when {
-                !enabled -> "Trusted destination; unavailable for selection"
-                selected -> "Selected, trusted device"
-                else -> "Not selected, trusted device"
-            }
-        }, shape = shape, color = if (selected) colors.primaryContainer else colors.background,
-        border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) colors.primary else colors.outlineVariant)) {
-        Column(Modifier.fillMaxWidth().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(Modifier.size(68.dp), contentAlignment = Alignment.Center) {
-                Canvas(Modifier.matchParentSize().clearAndSetSemantics {}) {
-                    drawCircle(if (selected) colors.primary else colors.outlineVariant, size.minDimension*.48f,
-                        style=Stroke(if (selected) 2.dp.toPx() else 1.dp.toPx()))
-                }
-                Surface(shape = CircleShape, color = if (selected) colors.surface else colors.surfaceVariant,
-                    modifier = Modifier.size(52.dp)) {
-                    Box(contentAlignment = Alignment.Center) { DeviceGlyph(colors.primary, Modifier.size(28.dp)) }
-                }
-            }
-            Text(displayLiteral(name), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold)
-            Text(if (selected) "Selected · trusted" else "Trusted", style = MaterialTheme.typography.labelMedium,
-                color = colors.primary, textAlign = TextAlign.Center)
-        }
-    }
-}
 
 @Composable
 internal fun DraftDestination(name: String?, onChange: (() -> Unit)? = null) {

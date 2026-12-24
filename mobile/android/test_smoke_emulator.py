@@ -192,10 +192,10 @@ class EmulatorSmokeTests(unittest.TestCase):
         for send_enabled, approved in ((False, False), (False, True), (True, False)):
             with self.subTest(unexpected_send=send_enabled, unexpected_enabling=approved):
                 photos = iter([
-                    ui("Settings"), ui("Compose"), ui("Send", enabled=send_enabled),
-                    ui("Transfers"), ui("Nothing queued"), ui("Received"), ui("Your inbox is clear"),
-                    ui("Devices"), ui("Settings"), ui("Pair a device"), ui("Pair with a private QR"),
-                    ui("Enter details or import QR"), ui("Trust verified peer", enabled=approved), ui("Devices"),
+                    ui("Settings"), ui("Send"), ui("Send now", enabled=send_enabled),
+                    ui("Activity"), ui("Nothing queued"), ui("Inbox"), ui("Your inbox is clear"),
+                    ui("Devices"), ui("Settings"), ui("Add device"), ui("My pairing QR"),
+                    ui("Enter address or import QR"), ui("Trust verified peer", enabled=approved), ui("Devices"),
                 ])
                 adb = Mock(side_effect=lambda *a: next(photos) if a[0] == "exec-out" else b"")
                 if send_enabled:
@@ -209,8 +209,8 @@ class EmulatorSmokeTests(unittest.TestCase):
                 gestures = [item.args for item in adb.call_args_list if item.args[:2] == ("shell", "input")]
                 self.assertEqual(gestures, [("shell", "input", "tap", "50", "50")] * (1 if send_enabled else 6 if approved else 7))
                 self.assertEqual(adb.call_args.args, ("shell", "rm", "-f", "--", native.UI_FILE))
-        self.assertIsNone(native.find_control(native.parse_ui(ui("Pair a device", package="synthetic.other")),
-                                              "Pair a device"))
+        self.assertIsNone(native.find_control(native.parse_ui(ui("Add device", package="synthetic.other")),
+                                              "Add device"))
         for raw in (b"<!DOCTYPE hierarchy><hierarchy/>", b"<malformed", b"x" * (native.MAX_UI_BYTES + 1)):
             with self.assertRaisesRegex(RuntimeError, "UI hierarchy"):
                 native.parse_ui(raw)
@@ -233,14 +233,14 @@ class EmulatorSmokeTests(unittest.TestCase):
             ET.SubElement(tree, "node", package=native.PACKAGE, enabled=str(enabled).lower(),
                           clickable="true", bounds="[0,0][100,100]", text=text)
             return ET.tostring(tree)
-        names = ["Settings", "Sharing is off", "Settings", "127.0.0.1:49821", "Devices",
-                 "Start sharing", "Sharing is on", "Settings", "__need_down__",
-                 "127.0.0.1:49821\n" + "a"*64, "Devices", "No trusted devices yet",
-                 "Compose", "Send", "Transfers", "Nothing queued", "Received", "Your inbox is clear",
-                 "Devices", "No trusted devices yet", "Pair a device", "Pair with a private QR",
-                 "Enter details or import QR", "Trust verified peer", "Devices", "Stop", "Sharing is off",
-                 "Start sharing", "Sharing is on", "Settings", "__need_down__", "127.0.0.1:49821\n" + "a"*64,
-                 "Devices", "No trusted devices yet", "Stop", "Sharing is off"]
+        names = ["Settings", "Sharing paused", "Settings", "127.0.0.1:49821", "Devices",
+                 "Find devices", "Ready to send", "Settings", "__need_down__",
+                 "127.0.0.1:49821\n" + "a"*64, "Devices", "No devices found",
+                 "Send", "Send now", "Activity", "Nothing queued", "Inbox", "Your inbox is clear",
+                 "Devices", "No devices found", "Add device", "My pairing QR",
+                 "Enter address or import QR", "Trust verified peer", "Devices", "Stop", "Sharing paused",
+                 "Find devices", "Ready to send", "Settings", "__need_down__", "127.0.0.1:49821\n" + "a"*64,
+                 "Devices", "No devices found", "Stop", "Sharing paused"]
         for changed in (False, True):
             with self.subTest(changed_identity=changed), patch.object(native.time, "sleep"):
                 retry = names
@@ -258,7 +258,7 @@ class EmulatorSmokeTests(unittest.TestCase):
                         if value == "__need_down__":
                             down_expected = True
                             return (f'<hierarchy><node package="{native.PACKAGE}" scrollable="true" bounds="[0,0][100,100]"/></hierarchy>').encode()
-                        return ui(value, value not in {"Send", "Trust verified peer"})
+                        return ui(value, value not in {"Send now", "Trust verified peer"})
                     if args[:3] == ("shell", "input", "swipe"):
                         self.assertTrue(down_expected)
                         self.assertGreater(int(args[4]), int(args[6]), "search for settings below header must scroll down")
