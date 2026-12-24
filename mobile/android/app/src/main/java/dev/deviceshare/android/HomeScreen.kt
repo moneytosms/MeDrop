@@ -131,7 +131,22 @@ internal fun HomeScreen(
                 contentDescription = null,
                 modifier = Modifier.size(24.dp),
             )
-            Column(Modifier.weight(1f)) {
+            val canTurnOnReceiving = !home.listening.on && !home.listening.fixed
+            Column(
+                Modifier
+                    .weight(1f)
+                    .heightIn(min = 44.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .then(
+                        if (canTurnOnReceiving) {
+                            Modifier.clickable(role = Role.Button) { callbacks.onSetReceiving(true) }
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .padding(horizontal = 4.dp),
+                verticalArrangement = Arrangement.Center,
+            ) {
                 Text(
                     text = cleanUntrustedText(home.self.name).ifBlank { "MeDrop" },
                     style = MaterialTheme.typography.titleSmall,
@@ -140,15 +155,11 @@ internal fun HomeScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
                 when {
-                    !home.listening.on && !home.listening.fixed -> {
+                    canTurnOnReceiving -> {
                         Text(
                             text = "Receiving is off",
                             color = scheme.primary,
                             style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable(role = Role.Button) { callbacks.onSetReceiving(true) }
-                                .padding(vertical = 2.dp),
                         )
                     }
                     !home.listening.reachable -> {

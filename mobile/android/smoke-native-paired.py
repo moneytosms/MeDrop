@@ -421,12 +421,19 @@ def verify_home_receiving_toggle(adb, ui, pid):
         require(native.tcp_probe(adb, ip) == b"closed", "private port open while Receiving is off")
     require(native.tcp_probe(adb, "127.0.0.1") == b"closed", "loopback port open in auto mode")
     ui.tap("Receiving is off")
-    host.eventually(
-        lambda: all(native.tcp_probe(adb, ip) == b"open" for ip in ips)
-        and native.tcp_probe(adb, "127.0.0.1") == b"closed",
-        "Home Receiving on did not open only assigned private addresses",
-        timeout=20,
-    )
+    try:
+        host.eventually(
+            lambda: all(native.tcp_probe(adb, ip) == b"open" for ip in ips)
+            and native.tcp_probe(adb, "127.0.0.1") == b"closed",
+            "Home Receiving on did not open only assigned private addresses",
+            timeout=20,
+        )
+    except RuntimeError:
+        states = {ip: native.tcp_probe(adb, ip).decode(errors="replace") for ip in ips}
+        lb = native.tcp_probe(adb, "127.0.0.1").decode(errors="replace")
+        off_visible = native.find_control(ui.tree(), "Receiving is off") is not None
+        print(f"Home Receiving diagnostic: private={states}; loopback={lb}; off_visible={off_visible}", flush=True)
+        raise
     host.eventually(
         lambda: native.find_control(ui.tree(), "Receiving is off") is None,
         "Home UI did not reflect Receiving is on",
