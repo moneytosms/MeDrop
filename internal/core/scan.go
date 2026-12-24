@@ -46,10 +46,10 @@ func (d *daemon) scanNearby(ctx context.Context) {
 		return
 	case <-time.After(time.Second):
 	}
-	d.scanNearbyNow(ctx, d.discoveryStatus().Candidates)
+	d.scanNearbyNow(ctx, len(d.discoveryStatus().Candidates) > 0)
 }
 
-func (d *daemon) scanNearbyNow(ctx context.Context, announced []discovery.Candidate) {
+func (d *daemon) scanNearbyNow(ctx context.Context, announced bool) {
 	l := &d.live
 	networks, err := localNetworks()
 	if err != nil {
@@ -57,23 +57,13 @@ func (d *daemon) scanNearbyNow(ctx context.Context, announced []discovery.Candid
 	}
 	hosts, key := scanHosts(networks)
 	l.mu.Lock()
-	due := key != l.scanKey || time.Since(l.scanAt) >= nearbyScanInterval(len(announced) > 0)
+	due := key != l.scanKey || time.Since(l.scanAt) >= nearbyScanInterval(announced)
 	if due {
 		l.scanKey, l.scanAt = key, time.Now()
 	}
 	l.mu.Unlock()
 	if due {
-		known := make(map[string]bool, len(announced))
-		for _, c := range announced {
-			known[c.Address] = true
-		}
-		addresses := hosts[:0]
-		for _, address := range hosts {
-			if !known[address] {
-				addresses = append(addresses, address)
-			}
-		}
-		d.findAt(ctx, addresses)
+		d.findAt(ctx, hosts)
 	}
 }
 
