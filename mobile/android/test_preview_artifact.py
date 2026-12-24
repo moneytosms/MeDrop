@@ -209,11 +209,11 @@ class PreviewInventoryTests(unittest.TestCase):
                      "saf_export_sha256": None, "small_file_from_android_sha256": None,
                      "persisted_jobs": 1, "persisted_inbox": 2}
         paired_file.write_text(json.dumps(old_proof))
-        with self.assertRaisesRegex(ValueError, "required SAF/picker"):
+        with self.assertRaisesRegex(ValueError, "home Receiving"):
             preview.stage(self.out, tag, SHA, "b" * 64, self.native, paired_file)
         proof = {**old_proof, **preview.PAIRED_PICKER_DIGESTS,
-                 **dict.fromkeys(preview.PAIRED_PICKER_FLAGS, True), "persisted_jobs": 2}
-        for key in (*preview.PAIRED_PICKER_FLAGS, *preview.PAIRED_PICKER_DIGESTS):
+                 **dict.fromkeys(preview.PAIRED_PICKER_FLAGS | preview.PAIRED_HOME_FLAGS, True), "persisted_jobs": 2}
+        for key in (*preview.PAIRED_HOME_FLAGS, *preview.PAIRED_PICKER_FLAGS, *preview.PAIRED_PICKER_DIGESTS):
             with self.subTest(omitted=key):
                 paired_file.write_text(json.dumps({k: v for k, v in proof.items() if k != key}))
                 with self.assertRaises(ValueError):

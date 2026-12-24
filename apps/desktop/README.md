@@ -11,7 +11,7 @@ The public application and macOS bundle are named MeDrop (`MeDrop.app`). The ins
 Requires Go 1.25+, Node 22.12+ and the [Wails v2 platform prerequisites](https://wails.io/docs/gettingstarted/installation). Linux needs GTK 3 and WebKitGTK development packages; on 4.1 systems use the Wails `webkit2_41` build tag. Use the pinned CLI:
 
 ```sh
-go install github.com/wailsapp/wails/v2/cmd/wails@v2.10.2
+go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.4
 cd apps/desktop
 wails doctor
 wails build

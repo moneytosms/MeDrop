@@ -192,7 +192,9 @@ class EmulatorSmokeTests(unittest.TestCase):
         for send_enabled, approved in ((False, False), (False, True), (True, False)):
             with self.subTest(unexpected_send=send_enabled, unexpected_enabling=approved):
                 photos = iter([
-                    ui("Settings"), ui("Send"), ui("Send now", enabled=send_enabled),
+                    ui("Receive files here?"), ui("Not now"), ui("Settings"), ui("Receiving is off"),
+                    ui("Settings"), ui("Receiving"), ui("Advanced"), ui("Advanced"), ui("Settings"),
+                    ui("Send"), ui("Send now", enabled=send_enabled),
                     ui("Activity"), ui("Nothing queued"), ui("Inbox"), ui("Your inbox is clear"),
                     ui("Devices"), ui("Settings"), ui("Add device"), ui("My pairing QR"),
                     ui("Enter address or import QR"), ui("Trust verified peer", enabled=approved), ui("Devices"),
@@ -207,7 +209,7 @@ class EmulatorSmokeTests(unittest.TestCase):
                 else:
                     native.verify_app_ui(adb)
                 gestures = [item.args for item in adb.call_args_list if item.args[:2] == ("shell", "input")]
-                self.assertEqual(gestures, [("shell", "input", "tap", "50", "50")] * (1 if send_enabled else 6 if approved else 7))
+                self.assertEqual(gestures, [("shell", "input", "tap", "50", "50")] * (4 if send_enabled else 9 if approved else 10))
                 self.assertEqual(adb.call_args.args, ("shell", "rm", "-f", "--", native.UI_FILE))
         self.assertIsNone(native.find_control(native.parse_ui(ui("Add device", package="synthetic.other")),
                                               "Add device"))
@@ -221,7 +223,12 @@ class EmulatorSmokeTests(unittest.TestCase):
         for label in ("Settings", "Peer name", "Text or link"):
             ET.SubElement(tree, "node", package=native.PACKAGE, enabled="true",
                           clickable="true", bounds="[0,0][100,100]", text=label)
-        adb = Mock(side_effect=lambda *args: ET.tostring(tree) if args[0] == "exec-out" else b"")
+        good = iter([
+            b'<hierarchy><node package="dev.deviceshare.android" enabled="true" clickable="true" bounds="[0,0][100,100]" text="Receive files here?"/></hierarchy>',
+            b'<hierarchy><node package="dev.deviceshare.android" enabled="true" clickable="true" bounds="[0,0][100,100]" text="Not now"/></hierarchy>',
+            ET.tostring(tree),
+        ])
+        adb = Mock(side_effect=lambda *args: next(good) if args[0] == "exec-out" else b"")
         with self.assertRaisesRegex(RuntimeError, "another navigation screen"):
             native.verify_app_ui(adb)
         self.assertEqual(adb.call_args.args, ("shell", "rm", "-f", "--", native.UI_FILE))
@@ -233,7 +240,10 @@ class EmulatorSmokeTests(unittest.TestCase):
             ET.SubElement(tree, "node", package=native.PACKAGE, enabled=str(enabled).lower(),
                           clickable="true", bounds="[0,0][100,100]", text=text)
             return ET.tostring(tree)
-        names = ["Settings", "Sharing paused", "Settings", "127.0.0.1:49821", "Devices",
+        names = ["Receive files here?", "Not now", "Settings", "Receiving is off",
+                 "Settings", "Receiving", "Advanced", "Advanced",
+                 "Settings", "Ready to send", "Stop", "Sharing paused",
+                 "Settings", "Use loopback only", "127.0.0.1:49821", "Devices",
                  "Find devices", "Ready to send", "Settings", "__need_down__",
                  "127.0.0.1:49821\n" + "a"*64, "Devices", "No devices found",
                  "Send", "Send now", "Activity", "Nothing queued", "Inbox", "Your inbox is clear",
@@ -259,6 +269,10 @@ class EmulatorSmokeTests(unittest.TestCase):
                             down_expected = True
                             return (f'<hierarchy><node package="{native.PACKAGE}" scrollable="true" bounds="[0,0][100,100]"/></hierarchy>').encode()
                         return ui(value, value not in {"Send now", "Trust verified peer"})
+                    if args[:3] == ("shell", "ip", "-4"):
+                        return b"2: eth0    inet 10.0.2.15/24 brd 10.0.2.255 scope global eth0\n"
+                    if args[0] == "shell" and "toybox nc" in args[1]:
+                        return b"closed\n"
                     if args[:3] == ("shell", "input", "swipe"):
                         self.assertTrue(down_expected)
                         self.assertGreater(int(args[4]), int(args[6]), "search for settings below header must scroll down")
@@ -274,6 +288,28 @@ class EmulatorSmokeTests(unittest.TestCase):
                     native.verify_app_ui(adb, exercise_engine=True)
                 self.assertEqual(swipe_count, 2)
                 self.assertEqual(adb.call_args.args, ("shell", "rm", "-f", "--", native.UI_FILE))
+
+    def test_private_ipv4s_filters_loopback_and_blocked_ifaces(self):
+        sample = (
+            b"1: lo    inet 127.0.0.1/8 scope host lo\n"
+            b"2: eth0    inet 10.0.2.15/24 brd 10.0.2.255 scope global eth0\n"
+            b"3: rmnet_data0    inet 10.1.2.3/30 scope global rmnet_data0\n"
+            b"4: tun0    inet 100.88.1.2/32 scope global tun0\n"
+            b"5: wlan0    inet 192.168.1.42/24 brd 192.168.1.255 scope global wlan0\n"
+            b"6: wlan1    inet 203.0.113.5/24 scope global wlan1\n"
+        )
+        adb = Mock(return_value=sample)
+        self.assertEqual(native.private_ipv4s(adb), ["10.0.2.15", "192.168.1.42"])
+        self.assertEqual(native.private_ipv4s(adb, {"eth0"}), ["192.168.1.42"])
+
+    def test_cellular_ifaces_reads_only_mobile_networks(self):
+        sample = (
+            b"Current Networks:\n"
+            b"  NetworkAgentInfo{network{100} handle{1} ni{MOBILE[LTE] CONNECTED} lp{{InterfaceName: eth0 LinkAddresses: [ 10.0.2.15/24 ] }} nc{[ Transports: CELLULAR Capabilities: MMS&INTERNET ]}}\n"
+            b"  NetworkAgentInfo{network{101} handle{2} ni{WIFI CONNECTED} lp{{InterfaceName: wlan0 LinkAddresses: [ 10.0.2.16/24 ] }} nc{[ Transports: WIFI Capabilities: INTERNET ]}}\n"
+            b"  NetworkAgentInfo{network{102} handle{3} ni{VPN CONNECTED} lp{{InterfaceName: tun0 LinkAddresses: [ 100.64.0.2/32 ] }} nc{[ Transports: CELLULAR|VPN Capabilities: INTERNET ]}}\n"
+        )
+        self.assertEqual(native.cellular_ifaces(Mock(return_value=sample)), {"eth0"})
 
     def test_native_launch_requires_live_same_process_and_rejects_fatal_records(self):
         adb = Mock(side_effect=[b"unrelated crash", b"1234\n"])

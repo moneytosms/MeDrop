@@ -9,7 +9,7 @@ third-party packages.
 |---|---|---|
 | Terminal | Bubble Tea v1.3.10 (MIT) | https://github.com/charmbracelet/bubbletea/tree/v1.3.10 |
 | Local discovery | HashiCorp mDNS v1.0.7 (MIT) | https://github.com/hashicorp/mdns/tree/v1.0.7 |
-| Desktop | Wails v2.10.2 (MIT), React 19.2.3 (MIT) | https://github.com/wailsapp/wails/tree/v2.10.2 |
+| Desktop | Wails v2.17.4 (MIT), React 19.2.3 (MIT) | https://github.com/wailsapp/wails/tree/v2.17.4 |
 | Android | Kotlin, Compose, Android SDK/NDK and Go Mobile | https://developer.android.com/develop and https://pkg.go.dev/golang.org/x/mobile/cmd/gomobile |
 | Compatibility | Optional OpenSSH client and rsync already installed on the user’s machine | https://www.openssh.com/ and https://rsync.samba.org/ |
 | Metadata store (non-Android) | modernc.org/sqlite v1.59.0 (BSD-3-Clause, pure Go) | https://pkg.go.dev/modernc.org/sqlite |

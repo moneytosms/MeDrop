@@ -19,12 +19,23 @@ import (
 // Home returns the whole screen. With the last revision it waits until
 // something changes. The engine answers within ten seconds either way.
 func (a *App) Home(since string, hidden bool) (json.RawMessage, error) {
+	raw, err := a.fetchHome(context.Background(), since, hidden || a.WindowIsHidden())
+	if err == nil && a.notificationsEnabled.Load() && !a.notificationsAsked() {
+		var view backgroundHome
+		if json.Unmarshal(raw, &view) == nil && view.Listening.On {
+			go a.prepareNotifications()
+		}
+	}
+	return raw, err
+}
+
+func (a *App) fetchHome(ctx context.Context, since string, hidden bool) (json.RawMessage, error) {
 	path := "home?since=" + url.QueryEscape(since)
 	if hidden {
 		path += "&background=1"
 	}
 	var out json.RawMessage
-	err := a.call(context.Background(), http.MethodGet, path, nil, &out, requestOptions{timeout: 14 * time.Second, replyLimit: 8 << 20})
+	err := a.call(ctx, http.MethodGet, path, nil, &out, requestOptions{timeout: 14 * time.Second, replyLimit: 8 << 20})
 	return out, err
 }
 

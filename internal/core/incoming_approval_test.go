@@ -35,8 +35,12 @@ func TestIncomingApprovalPairedExactMetadata(t *testing.T) {
 	c := &http.Client{Transport: tr, Timeout: 5 * time.Second}
 	id := strings.Repeat("a", 64) + "-0"
 	payload := []byte("reviewed content")
-	probe := func(method, key, name string, data []byte, want int) http.Header {
+	probe := func(method, key, name string, data []byte, want int, kinds ...string) http.Header {
 		t.Helper()
+		kind := "file"
+		if len(kinds) > 0 {
+			kind = kinds[0]
+		}
 		var body io.Reader
 		if method == http.MethodPut {
 			body = bytes.NewReader(data)
@@ -47,7 +51,7 @@ func TestIncomingApprovalPairedExactMetadata(t *testing.T) {
 		}
 		digest := sha256.Sum256(data)
 		req.Header.Set("X-SHA256", hex.EncodeToString(digest[:]))
-		req.Header.Set("X-Kind", "file")
+		req.Header.Set("X-Kind", kind)
 		req.Header.Set("X-File", hex.EncodeToString([]byte(name)))
 		req.Header.Set("X-Total", strconv.Itoa(len(data)))
 		if method == http.MethodPut {
@@ -109,6 +113,7 @@ func TestIncomingApprovalPairedExactMetadata(t *testing.T) {
 	decision(first, "approve", 409)
 	probe(http.MethodPut, id, "different.txt", payload, 409)
 	probe(http.MethodPut, id, "note.txt", []byte("changed"), 409)
+	probe(http.MethodHead, id, "note.txt", payload, 409, "text")
 	noStaging()
 	probe(http.MethodHead, id, "note.txt", payload, 200)
 	probe(http.MethodPut, id, "note.txt", payload, 201)

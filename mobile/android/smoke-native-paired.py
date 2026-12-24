@@ -410,9 +410,67 @@ def verify_tailnet_suggestions(ui, cli, guest_pin):
     print("PASS native paired-source Tailscale suggestions grant, exact untrusted review, revoke clears hints",flush=True)
 
 
+def verify_home_receiving_toggle(adb, ui, pid):
+    """Turning Receiving on from Home opens only assigned private addresses, never mobile data; off closes them."""
+    ui.find("Sharing paused", "up")
+    ui.tap("Back", "up")
+    ui.find("Receiving is off")
+    ips = native.private_ipv4s(adb)
+    require(bool(ips), "no assigned private IPv4 address on emulator")
+    for ip in ips:
+        require(native.tcp_probe(adb, ip) == b"closed", "private port open while Receiving is off")
+    require(native.tcp_probe(adb, "127.0.0.1") == b"closed", "loopback port open in auto mode")
+    ui.tap("Receiving is off")
+
+    def only_local_open():
+        # Android drops mobile data once Wi-Fi is ready, so look again each time.
+        local = native.private_ipv4s(adb, native.cellular_ifaces(adb))
+        return bool(local) and all(
+            native.tcp_probe(adb, ip) == (b"open" if ip in local else b"closed")
+            for ip in native.private_ipv4s(adb)
+        ) and native.tcp_probe(adb, "127.0.0.1") == b"closed"
+
+    try:
+        host.eventually(
+            only_local_open,
+            "Home Receiving on did not open only assigned private addresses",
+            timeout=20,
+        )
+    except RuntimeError:
+        states = {ip: native.tcp_probe(adb, ip).decode(errors="replace") for ip in ips}
+        lb = native.tcp_probe(adb, "127.0.0.1").decode(errors="replace")
+        off_visible = native.find_control(ui.tree(), "Receiving is off") is not None
+        cellular = sorted(native.cellular_ifaces(adb))
+        print(f"Home Receiving diagnostic: private={states}; mobile={cellular}; loopback={lb}; off_visible={off_visible}", flush=True)
+        raise
+    host.eventually(
+        lambda: native.find_control(ui.tree(), "Receiving is off") is None,
+        "Home UI did not reflect Receiving is on",
+        timeout=10,
+    )
+    native.capture_ui(adb, "16-home-receiving-on")
+    ui.tap("Settings")
+    ui.find("Receiving")
+    ui.tap("Receiving")
+    host.eventually(
+        lambda: all(native.tcp_probe(adb, ip) == b"closed" for ip in ips)
+        and native.tcp_probe(adb, "127.0.0.1") == b"closed",
+        "Home Receiving off did not close private listeners",
+        timeout=20,
+    )
+    ui.tap("Advanced", "down")
+    ui.find("Ready to send")
+    ui.tap("Stop", "up")
+    ui.find("Sharing paused", "up")
+    native.verify_process_alive(adb, pid, diagnostic=True)
+    print("PASS home Receiving opens only assigned private addresses and closes on off", flush=True)
+
+
 def exercise(adb,args):
     ui=UI(adb)
     pid=native.verify_process_alive(adb)
+    verify_home_receiving_toggle(adb,ui,pid)
+    args.proof["home_receiving_private_only"]=True
     capture_dark_and_scaled_ui(adb,ui,pid)
     print("Paired smoke: initial app and default listener",flush=True)
     ui.find("Sharing paused","up")
@@ -689,7 +747,13 @@ def exercise(adb,args):
                 args.proof["persisted_inbox"]=inbox_count
                 print(f"PASS stopped synthetic SQLite snapshot: jobs={jobs}, completed={jobs}, inbox={inbox_count}; no hidden transfer submission",flush=True)
                 print("PASS default loopback bind addresses and ADB loopback forward, explicit independent fingerprint trust, transfer both ways, verified inbox bytes, explicit Copy and stable process",flush=True)
-            finally:
+            except BaseException:
+                try:
+                    adb("forward","--remove",f"tcp:{forwarded}")
+                except (RuntimeError,subprocess.SubprocessError):
+                    pass
+                raise
+            else:
                 adb("forward","--remove",f"tcp:{forwarded}")
 
 def inspect_synthetic_metadata(database, expected_jobs, expected_inbox, expected_peers=None):
@@ -745,7 +809,8 @@ def validate_evidence(proof, *, original_lifecycle, saf, outbound_file):
     """Reject omitted mandatory runtime checks; optional checks must be explicit."""
     booleans=("verified_loopback_bind","loopback_only","host_forward_loopback_only",
               "one_sided_no_trust","explicit_mutual_pin","explicit_copy",
-              "clipboard_paste_no_submission","stable_process","persisted_no_extra_jobs")
+              "clipboard_paste_no_submission","stable_process","persisted_no_extra_jobs",
+              "home_receiving_private_only")
     require(all(proof.get(key) is True for key in booleans),"paired evidence missing required checks")
     require(proof.get("schema")==1 and re.fullmatch(r"[0-9a-f]{64}",proof.get("apk_sha256","")),
             "invalid exact APK evidence")

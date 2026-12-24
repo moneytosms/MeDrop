@@ -40,6 +40,8 @@ PAIRED_REQUIRED_FLAGS = {
     "lifecycle_restart", "loopback_only", "verified_loopback_bind", "host_forward_loopback_only",
     "one_sided_no_trust", "explicit_mutual_pin", "explicit_copy", "clipboard_paste_no_submission", "stable_process", "persisted_no_extra_jobs",
 }
+# Preview.7 is the first with one Receiving switch on the home screen.
+PAIRED_HOME_FLAGS = {"home_receiving_private_only"}
 PAIRED_REQUIRED_DIGESTS = {
     "text_android_to_host_sha256": "4583a6a2fd2e17d86dd84eb705a37404ec192a4602d13919f0ba3d85d1218864",
     "text_host_to_android_sha256": "83985ae59a870c4fb7e686bffe27dfddf41ee655fb38863ccaa406a125791b3e",
@@ -78,6 +80,10 @@ def validate_paired_evidence(proof, apk_sha, tag="v0.1.0-preview.4"):
     # Preview.4's exact gate did not include the picker checks; its
     # historical provenance contract is unchanged. Preview.5 requires both
     # actual system-picker workflows on the same exact released APK.
+    home_required = tag == "v0.1.0-preview.7"
+    if home_required:
+        require(all(proof.get(key) is True for key in PAIRED_HOME_FLAGS),
+                "Paired emulator evidence missing the home Receiving check")
     pickers_required = tag in ("v0.1.0-preview.5", "v0.1.0-preview.6", "v0.1.0-preview.7")
     if pickers_required:
         require(all(proof.get(key) is True for key in PAIRED_PICKER_FLAGS),
@@ -93,6 +99,8 @@ def validate_paired_evidence(proof, apk_sha, tag="v0.1.0-preview.4"):
     expected = {"schema", "apk_sha256", "saf_export_sha256", "small_file_from_android_sha256", "persisted_jobs", "persisted_inbox"} | PAIRED_REQUIRED_FLAGS | set(PAIRED_REQUIRED_DIGESTS)
     if pickers_required:
         expected |= PAIRED_PICKER_FLAGS
+    if home_required:
+        expected |= PAIRED_HOME_FLAGS
     require(set(proof) == expected, "Unexpected/incomplete paired emulator evidence fields")
 
 

@@ -105,10 +105,11 @@ type openListener struct {
 
 // autoListener keeps one peer listener open per assigned private address.
 type autoListener struct {
-	mu    sync.Mutex
-	open  map[string]*openListener // by IP address
-	label string
-	serve func() *http.Server
+	followMu sync.Mutex // serialize settings and interface snapshots
+	mu       sync.Mutex
+	open     map[string]*openListener // by IP address
+	label    string
+	serve    func() *http.Server
 }
 
 func (a *autoListener) run(ctx context.Context, d *daemon) {
@@ -127,6 +128,8 @@ func (a *autoListener) run(ctx context.Context, d *daemon) {
 
 // follow opens and closes listeners as networks come and go.
 func (a *autoListener) follow(ctx context.Context, d *daemon) {
+	a.followMu.Lock()
+	defer a.followMu.Unlock()
 	d.mu.Lock()
 	on := d.data.Config.Listening.On
 	d.mu.Unlock()

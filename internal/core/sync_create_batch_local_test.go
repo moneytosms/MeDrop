@@ -181,17 +181,21 @@ func TestLocalCreateBatchBrokerPinnedForwardingAndAmbiguousStop(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer res.Body.Close()
+		reply, err := io.ReadAll(io.LimitReader(res.Body, 4096))
+		if err != nil {
+			t.Fatal(err)
+		}
 		var offer struct {
 			localCreateBatchRequest
 			Token   string    `json:"token"`
 			Expires time.Time `json:"expires_at"`
 			IDs     []string  `json:"result_ids"`
 		}
-		if res.StatusCode != http.StatusOK || json.NewDecoder(res.Body).Decode(&offer) != nil ||
+		if res.StatusCode != http.StatusOK || json.Unmarshal(reply, &offer) != nil ||
 			!validReceivingFingerprint(offer.Token) || offer.Token == peerToken ||
 			offer.Pin != q.Pin || offer.Peer != q.Peer || !sameLocalCreateBatch(offer.localCreateBatchPlan, q.localCreateBatchPlan) ||
 			!validLocalBatchResultIDs(offer.IDs, 2) || !time.Now().Before(offer.Expires) {
-			t.Fatalf("bad local prepare status %d", res.StatusCode)
+			t.Fatalf("bad local prepare status %d: %s", res.StatusCode, reply)
 		}
 		return offer.Token
 	}

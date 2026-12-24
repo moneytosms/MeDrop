@@ -56,7 +56,7 @@ class ReleaseFixture(unittest.TestCase):
         status.write_text(release.android.NATIVE_REQUIRED)
         evidence = self.root / "paired.json"
         proof = {"schema": 1, "apk_sha256": release.android.digest(android / release.APK),
-                 **dict.fromkeys(release.android.PAIRED_REQUIRED_FLAGS, True), **release.android.PAIRED_REQUIRED_DIGESTS,
+                 **dict.fromkeys(release.android.PAIRED_REQUIRED_FLAGS | release.android.PAIRED_HOME_FLAGS, True), **release.android.PAIRED_REQUIRED_DIGESTS,
                  **dict.fromkeys(release.android.PAIRED_PICKER_FLAGS, True), **release.android.PAIRED_PICKER_DIGESTS,
                  "persisted_jobs": 2, "persisted_inbox": 2}
         evidence.write_text(json.dumps(proof))
@@ -74,10 +74,10 @@ class ReleaseFixture(unittest.TestCase):
         body = output.read_text()
         for text in (
                 "Android universal debug APK", "Windows ARM64 CLI is cross-compiled and architecture-checked, not native-smoked",
-                "One home screen", "matching code", "Your own devices are saved automatically",
-                "other people are asked to approve", "One Receiving switch", "right-click menu on desktop",
+                "One home screen", "matching code", "Files from your own devices save by themselves",
+                "files from other people ask first", "Android 11+ to receive", "WebView2", "One Receiving switch", "right-click menu on desktop",
                 "loopback test on one Mac", "1 GB was about 22% faster", "300 small files about 3 times faster",
-                "Desktop window, right-click menus and phones were not checked by hand", "Two real devices were not checked",
+                "Desktop window, right-click menus, notifications and phones were not checked by hand", "Two real devices were not checked",
                 "test-signed"):
             with self.subTest(text=text):
                 self.assertIn(text, body)

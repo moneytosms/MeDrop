@@ -209,6 +209,78 @@ func TestTailDigestResumesAtTheEnd(t *testing.T) {
 	f.wantReceived(t, 1)
 }
 
+func TestTailDigestRejectsDeclaredBytesAfterDigest(t *testing.T) {
+	for _, external := range []bool{false, true} {
+		f := newTailFixture(t, external)
+		f.meddle = func(r *http.Request) *http.Response {
+			if r.Method == http.MethodPut {
+				r.Body = io.NopCloser(io.MultiReader(r.Body, bytes.NewReader([]byte{0})))
+				r.ContentLength++
+			}
+			return nil
+		}
+		if _, err := f.send(); err == nil {
+			t.Fatal("accepted a body length with bytes after the digest")
+		}
+		f.wantReceived(t, 0)
+	}
+}
+
+func TestResumeAfterSourceChanges(t *testing.T) {
+	t.Run("tail digest refuses changed source metadata", func(t *testing.T) {
+		f := newTailFixture(t, false)
+		f.meddle = func(r *http.Request) *http.Response {
+			if r.Method == http.MethodPut {
+				r.Body = io.NopCloser(io.LimitReader(r.Body, 5<<20))
+			}
+			return nil
+		}
+		if _, err := f.send(); err == nil {
+			t.Fatal("cut transfer counted as sent")
+		}
+		f.content[0] ^= 1
+		if err := os.WriteFile(f.job.Files[0].Path, f.content, 0600); err != nil {
+			t.Fatal(err)
+		}
+		later := time.Now().Add(time.Hour)
+		if err := os.Chtimes(f.job.Files[0].Path, later, later); err != nil {
+			t.Fatal(err)
+		}
+		f.meddle = nil
+		if _, err := f.send(); err == nil {
+			t.Fatal("resumed staging after the source metadata changed")
+		}
+		f.wantReceived(t, 0)
+	})
+	t.Run("pre-hashed source change is refused", func(t *testing.T) {
+		f := newTailFixture(t, false)
+		f.content = []byte("small original")
+		f.job.Files[0].Size = int64(len(f.content))
+		if err := os.WriteFile(f.job.Files[0].Path, f.content, 0600); err != nil {
+			t.Fatal(err)
+		}
+		f.meddle = func(r *http.Request) *http.Response {
+			if r.Method == http.MethodPut {
+				r.Body = io.NopCloser(io.LimitReader(r.Body, 4))
+			}
+			return nil
+		}
+		if _, err := f.send(); err == nil {
+			t.Fatal("cut transfer counted as sent")
+		}
+		f.content[0] ^= 1
+		if err := os.WriteFile(f.job.Files[0].Path, f.content, 0600); err != nil {
+			t.Fatal(err)
+		}
+		f.job.sums = &sumCache{}
+		f.meddle = nil
+		if _, err := f.send(); err == nil {
+			t.Fatal("resumed staging after the source digest changed")
+		}
+		f.wantReceived(t, 0)
+	})
+}
+
 func TestDamagedContentIsNeverPublished(t *testing.T) {
 	for name, at := range map[string]int{"content": 9 << 20, "digest": tailDigestFrom + 12345 + 3} {
 		t.Run(name, func(t *testing.T) {

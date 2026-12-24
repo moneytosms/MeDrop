@@ -5,9 +5,12 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -161,5 +164,81 @@ func TestReceiveVerifiedStagingFreshResumeAndSymlink(t *testing.T) {
 				t.Fatalf("mode = %o want %o", fi.Mode().Perm(), mode)
 			}
 		})
+	}
+}
+
+func TestReceiveFailsIfExternalFolderDisappearsDuringBody(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows keeps the open receive folder from being removed")
+	}
+	dir := canonicalTempDir(t)
+	if err := os.Mkdir(filepath.Join(dir, ".partial"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	external := canonicalTempDir(t)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	cert := []byte("folder removal fixture")
+	fp := fingerprint(cert)
+	id := strings.Repeat("e", 64) + "-0"
+	payload := []byte("verified bytes")
+	d := &daemon{dir: dir, root: root, inbound: make(chan struct{}, 4), active: map[string]struct{}{}, data: db{
+		Peers:  map[string]Peer{"sender": {Name: "sender", Fingerprint: fp}},
+		Config: DaemonConfig{Receiving: ReceivingSettings{DefaultDir: external, ConflictPolicy: "rename"}},
+	}}
+	cleanupFixtureStore(t, d)
+	removed := false
+	payloadReader := bytes.NewReader(payload)
+	body := readerFunc(func(p []byte) (int, error) {
+		if !removed {
+			removed = true
+			if err := os.Remove(external); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return payloadReader.Read(p)
+	})
+	r := httptest.NewRequest("PUT", "https://local/peer/v1/"+id, body)
+	r.ContentLength = int64(len(payload))
+	r.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{{Raw: cert}}}
+	r.Header.Set("X-File", hex.EncodeToString([]byte("sample.txt")))
+	r.Header.Set("X-Kind", "file")
+	r.Header.Set("X-Total", strconv.Itoa(len(payload)))
+	r.Header.Set("X-SHA256", fingerprint(payload))
+	r.Header.Set("X-Offset", "0")
+	w := httptest.NewRecorder()
+	d.receive(w, r)
+	if w.Code != 507 || len(d.data.Inbox) != 0 {
+		t.Fatalf("reported delivery to a removed folder: status=%d inbox=%+v", w.Code, d.data.Inbox)
+	}
+	if err := os.Mkdir(external, 0700); err != nil {
+		t.Fatal(err)
+	}
+	probe := func(method string, offset int, body io.Reader) *httptest.ResponseRecorder {
+		t.Helper()
+		retry := httptest.NewRequest(method, "https://local/peer/v1/"+id, body)
+		retry.ContentLength = int64(len(payload) - offset)
+		retry.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{{Raw: cert}}}
+		retry.Header.Set("X-File", hex.EncodeToString([]byte("sample.txt")))
+		retry.Header.Set("X-Kind", "file")
+		retry.Header.Set("X-Total", strconv.Itoa(len(payload)))
+		retry.Header.Set("X-SHA256", fingerprint(payload))
+		retry.Header.Set("X-Offset", strconv.Itoa(offset))
+		out := httptest.NewRecorder()
+		d.receive(out, retry)
+		return out
+	}
+	if out := probe("HEAD", 0, nil); out.Code != 200 || out.Header().Get("X-Offset") != strconv.Itoa(len(payload)) {
+		t.Fatalf("retry did not retain verified resume point: %d %s", out.Code, out.Body)
+	}
+	if out := probe("PUT", len(payload), http.NoBody); out.Code != 201 || len(d.data.Inbox) != 1 {
+		t.Fatalf("retry did not publish after folder returned: %d %s", out.Code, out.Body)
+	}
+	got, err := os.ReadFile(filepath.Join(external, "sample.txt"))
+	if err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("retry content %q, err %v", got, err)
 	}
 }
