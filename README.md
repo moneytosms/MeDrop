@@ -16,28 +16,25 @@ devices you already own. No mandatory account, cloud relay or network provider.
 
 </div>
 
-![Earlier Devices view with synthetic trusted destinations and unverified Tailscale candidates](site/assets/desktop-preview.webp)
+![MeDrop home screen showing sample devices Phone, Laptop sending at 64 percent, Maya, a nearby Tablet, and two received items](site/assets/home-preview.webp)
 
-<sub>Earlier source frontend with synthetic device and discovery data. Preview 7
-opens on one home screen. This is not a capture of an installed native session.</sub>
+<sub>Home screen with sample devices and files, captured from a browser build rather than an installed app.</sub>
 
 ## Download the testing preview
 
-**0.1.0-preview.7** includes Android, portable desktop and terminal packages.
-Use [release assets](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.7) and verify [SHA-256](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/SHA256SUMS).
-Android is test/debug-signed; desktop packages are not production-signed or
-notarized. Physical device and native installation acceptance remain pending.
-Preview 7 opens on one home screen. Pair with a matching six-digit code. Your
-own devices save automatically; other people are asked to approve. One
-Receiving switch controls listening, and desktop sharing is available from
-the right-click menu. Release checksums, run links and provenance links will
-be filled after publication.
+**0.1.0-preview.7** opens on one home screen across desktop, Android and
+terminal. See who is near, pair once with a matching six-digit code, tap,
+sent. Files from your own devices save by themselves; files from others ask
+first. One Receiving switch controls when others can find this device, and
+desktop sharing works from the right-click menu.
 
-**Android support:** Android 8+ can install and send; Android 11+ is needed
-to receive. No explicit overwrite. Use disposable test data. The APK is
-debug-signed. Preview 7 uses a CI-generated debug certificate and will not
-install over Preview 6. Export important files before uninstalling; an
-uninstall deletes app-private identity, trust, queue and inbox.
+Use [release assets](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.7)
+and verify [SHA-256](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/SHA256SUMS).
+This is a test build and is not signed for production. Android 8+ can send
+and 11+ is needed to receive; Preview 7 uses a fresh debug certificate, so
+upgrading from Preview 6 requires reinstalling (which deletes the app's data).
+Export anything important first and use disposable test data. It has not yet
+been tried by hand on two real devices.
 
 | Platform | App and tools | Terminal only |
 | --- | --- | --- |
@@ -68,7 +65,7 @@ sh install.sh
 The installer selects the supported OS and CPU, verifies the archive and installs
 into `~/.local/bin` for your user. It refuses conflicting existing files and
 does not edit PATH or start the daemon. Use a fresh absolute directory with
-`sh install.sh --bin-dir "$HOME/.local/bin/medrop-preview6"` if needed.
+`sh install.sh --bin-dir "$HOME/.local/bin/medrop-preview7"` if needed.
 See [installer details](docs/DOWNLOADS.md#terminal-installer).
 Windows users can extract the matching terminal ZIP without an installer.
 
@@ -142,29 +139,17 @@ shared --name laptop --listen 192.168.1.20:49821
  · [Terminal commands](docs/USAGE.md#cli-cookbook)
  · [Test checklist](docs/TESTING.md)
 
-## Validation, not marketing
+## Status and testing
 
-Preview 7 release workflow, Android gate, Core CI and Android CI run links:
-to be filled after publication. Release checksums, provenance and APK-bound
-proof links: to be filled after publication. Desktop window, right-click menus
-and phones were not checked by hand; two real devices were not checked.
-The transfer measurements are loopback-only on one Mac, not LAN or VPN speed
-claims.
+This is a testing preview, not stable V1 or a production-signed release.
+Desktop windows, right-click menus and phones have not yet been tried by hand
+on two real devices. See [test evidence](docs/TEST-EVIDENCE.md) for current
+records and open items.
 
-Earlier, Preview 4 resolved the launch/receive crashes. Its [paired release
-provenance](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/android-preview-provenance.json)
-records that earlier artifact, not Preview 7.
-
-**Still open:** physical LAN/VPN and Android/desktop device acceptance;
-provenance-safe OS-wide clipboard capture; atomic existing-file sync
-compare-and-replace under concurrent writes; full advanced interface parity;
-production signing and broader package/security qualification.
-
-- [Testing guide and physical acceptance checklist](docs/TESTING.md)
+- [Testing guide](docs/TESTING.md)
 - [Preview release notes](docs/RELEASE-PREVIEW.md)
 - [V1 implementation map](docs/V1-IMPLEMENTATION-MAP.md)
-- [Exact earlier candidate evidence](docs/RC-STATUS.md) and [test log](docs/TEST-EVIDENCE.md)
-- [Benchmark methods and measured evidence](BENCHMARKS.md)
+- [Benchmark methods and evidence](BENCHMARKS.md)
 
 ## Under the hood
 

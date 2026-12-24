@@ -46,10 +46,8 @@ Open the checked APK on Android and review the system install prompt. If the
 browser or file manager requires permission to install unknown apps, grant
 that source temporary permission only if you intend to install this verified
 APK; revoke the permission after installing. Launch **MeDrop** from the app
-drawer. The Android package identifier remains `dev.deviceshare.android`.
-Preview 7's exact Android gate, APK-bound verification record, checksums and
-CI run links are to be filled after publication. Desktop window, right-click
-menus and phones were not checked by hand; two real devices were not checked.
+drawer. The Android package identifier remains `dev.deviceshare.android`. This
+preview has not yet been tried by hand on two real devices.
 Earlier Preview 4 fixed confirmed launch/receive crashes; its
 [own Android proof](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/android-preview-provenance.json)
 belongs to that earlier release.

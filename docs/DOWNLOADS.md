@@ -8,8 +8,7 @@
 This is a testing preview, not stable V1 or a production-signed release.
 Use devices you own, private networks and replaceable data. Preview 7 opens
 on one home screen, uses matching-code pairing, one Receiving switch and
-desktop right-click sharing. Release workflow, CI and checksum details are to
-be filled after publication. These release links will work after publication.
+desktop right-click sharing.
 
 ## Choose your platform
 
@@ -64,16 +63,13 @@ identifier. Android 8+ can install and send, but native receiving requires
 Android 11+ (API 30). Explicit overwrite is not available on Android;
 use reject, rename, skip or compare.
 
-Preview 7's exact Android gate, APK-bound proof and verification report are
-to be filled after publication. Desktop window, right-click menus and phones
-were not checked by hand; two real devices were not checked.
-Preview 4's [earlier paired proof](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/android-preview-provenance.json)
+This APK has not yet been tried by hand on two real devices. Preview 4's
+[earlier paired proof](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/android-preview-provenance.json)
 is separate. Use disposable data only.
 
 The APK uses debug/test signing and version `0.1.0-preview.7` (code 7).
 Preview 7 is built on a fresh CI runner with a generated debug certificate;
-Android will reject it as an update over Preview 6. APK checksum and
-certificate fingerprint are to be filled after publication.
+Android will reject it as an update over Preview 6.
 Uninstalling deletes private identity, trust, inbox and queue data. Export
 important received files first and do not uninstall an everyday app merely
 to work around a signature error.
@@ -154,7 +150,7 @@ existing files or links rather than overwriting them; use a fresh absolute
 directory in that case:
 
 ```sh
-sh install.sh --bin-dir "$HOME/.local/bin/medrop-preview6"
+sh install.sh --bin-dir "$HOME/.local/bin/medrop-preview7"
 ```
 
 No sudo, PATH edits, state/trust changes, daemon launch or startup registration.

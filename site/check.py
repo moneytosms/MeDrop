@@ -21,6 +21,7 @@ class Page(HTMLParser):
         self.scripts = []
         self.inside_script = False
         self.words = 0
+        self.text = []
 
     def handle_starttag(self, tag, attributes):
         attrs = dict(attributes)
@@ -53,6 +54,8 @@ class Page(HTMLParser):
     def handle_data(self, data):
         assert not self.inside_script or not data.strip(), "inline script body"
         self.words += len(data.split())
+        if not self.inside_script:
+            self.text.append(data)
 
 
 page = Page()
@@ -60,7 +63,7 @@ page.feed((ROOT / "index.html").read_text())
 for href in page.links:
     if href.startswith("#"):
         assert href[1:] in page.ids, f"broken anchor {href}"
-    elif href == "assets/desktop-preview.webp":
+    elif href == "assets/home-preview.webp":
         assert (ROOT / href).is_file(), "missing full-size screenshot"
     else:
         url = urlsplit(href)
@@ -75,8 +78,13 @@ assert page.images > 0
 assert page.scripts == ["assets/demo.js", "assets/downloads.js"], "expected local scripts only"
 assert all(url in page.links for url in (RELEASE, DOWNLOAD, CHECKSUM)), "preview release or checksum link missing"
 html = (ROOT / "index.html").read_text()
-assert "Preview 7." in html and "Android 11+ to receive." in html and "use disposable data only." in html and "Preview 7 gate and APK proof: to be filled after publication." in html, "preview qualification missing"
+visible = " ".join(page.text).lower()
+assert "to be filled" not in visible, "placeholder text leaked onto page"
+for jargon in ("listener", "endpoint", "peer", "loopback", "synthetic", "qualification", "provenance"):
+    assert jargon not in visible, f"avoid technical word on landing page: {jargon}"
+assert "Preview 7." in html and "Android 11+ to receive." in html and "Use disposable data only." in html and "deletes app data" in html, "preview limits missing"
 assert "one home screen" in html and "One Receiving switch" in html and "right-click menu" in html, "current home flow missing"
+assert "not yet been tried by hand on two real devices." in html, "real-device limit missing"
 assert "inbound crash confirmed." not in html and 'class="button primary download-apk"' in html, "preview7 testing APK action missing"
 package_root = REPO + "/releases/download/v0.1.0-preview.7/"
 cli = ["device-share-0.1.0-preview.7-" + target + (".tar.gz" if target.startswith("linux") else ".zip")
@@ -85,14 +93,16 @@ desktop = ["device-share-desktop-0.1.0-preview.7-" + target + ".zip"
            for target in ("linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64", "windows-amd64")]
 assert package_root + "release-provenance.json" in page.links
 assert package_root + "android-preview-provenance.json" in page.links
-assert "Trust is always explicit." in html and "other people are asked to approve" in html, "pairing and approval copy missing"
-assert 'width="1200" height="800" alt="Earlier MeDrop Devices view' in html, "screenshot geometry/alt missing"
+assert "Trust is always explicit." in html and "files from others ask first." in html, "pairing and approval copy missing"
+assert 'width="1200" height="800" alt="MeDrop home screen showing sample devices' in html, "screenshot geometry/alt missing"
 packages = {DOWNLOAD, *(package_root + name for name in cli + desktop)}
 assert packages <= set(page.links), "incomplete platform download matrix"
 for doc in ("README.md", "docs/DOWNLOADS.md"):
     content = (ROOT.parent / doc).read_text()
+    assert "to be filled" not in content.lower(), f"{doc} still has placeholder text"
     assert all(link in content for link in packages), f"{doc} missing a package link"
     assert package_root + "install.sh" in content, f"{doc} missing installer command"
+assert "to be filled" not in (ROOT.parent / "docs/USAGE.md").read_text().lower(), "docs/USAGE.md still has placeholder text"
 assert package_root + "install.sh" in (ROOT / "index.html").read_text(), "installer command missing"
 for path in ("docs/USAGE.md", "docs/TESTING.md", "docs/RELEASE-PREVIEW.md", "docs/DOWNLOADS.md"):
     assert f"{REPO}/blob/main/{path}" in page.links, f"missing guide {path}"
