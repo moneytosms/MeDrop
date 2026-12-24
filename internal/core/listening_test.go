@@ -1,8 +1,12 @@
 package core
 
 import (
+	"context"
+	"crypto/tls"
 	"net"
+	"net/http"
 	"net/netip"
+	syncatomic "sync/atomic"
 	"testing"
 	"time"
 )
@@ -35,9 +39,18 @@ func TestReceivingIsOneSwitch(t *testing.T) {
 	if !reachable() {
 		t.Fatal("the offered address is closed")
 	}
+	active, err := net.DialTimeout("tcp", address, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer active.Close()
 	post(t, a, "/v1/listening", map[string]bool{"on": false}, 200)
 	if v := controlJSON[listeningView](t, a, "/v1/listening"); v.On || !v.Asked || v.Reachable || reachable() {
 		t.Fatal("still listening after it was turned off")
+	}
+	_ = active.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := active.Read(make([]byte, 1)); err == nil {
+		t.Fatal("receiving off left an established peer connection open")
 	}
 }
 
@@ -54,12 +67,69 @@ func TestOnlyPrivateNetworksAreUsed(t *testing.T) {
 		{"en0", "203.0.113.4/24", "", false},
 		{"rmnet_data0", "10.1.2.3/30", "", false},
 		{"docker0", "172.17.0.1/16", "", false},
+		{"tap0", "192.168.1.8/24", "", false},
 		{"en0", "fe80::1/64", "", false},
 	} {
 		n, ok := describeNetwork(c.name, c.tunnel, netip.MustParsePrefix(c.prefix))
 		if ok != (c.kind != "") || ok && n.Kind != c.kind {
 			t.Errorf("%s %s: %+v %v", c.name, c.prefix, n, ok)
 		}
+	}
+}
+
+func TestAutoListenerClosesActiveConnectionWhenNetworkChanges(t *testing.T) {
+	der, key, err := newCertificate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
+	a := &autoListener{open: map[string]*openListener{}, serve: func() *http.Server {
+		return &http.Server{TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}}}
+	}}
+	network := localNetwork{Kind: "lan", Interface: "test0", Address: "127.0.0.1"}
+	a.reconcile(context.Background(), []localNetwork{network})
+	address := a.open[network.Address].address
+	active, err := net.DialTimeout("tcp", address, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer active.Close()
+	a.reconcile(context.Background(), nil)
+	if len(a.open) != 0 {
+		t.Fatal("old listener remained after its network disappeared")
+	}
+	_ = active.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := active.Read(make([]byte, 1)); err == nil {
+		t.Fatal("network removal left an active connection open")
+	}
+}
+
+func TestReceivingOffWinsAgainstAnOlderNetworkRefresh(t *testing.T) {
+	old := localNetworks
+	started, release := make(chan struct{}), make(chan struct{})
+	var calls syncatomic.Int32
+	localNetworks = func() ([]localNetwork, error) {
+		if calls.Add(1) == 1 {
+			close(started)
+			<-release
+		}
+		return []localNetwork{{Kind: "lan", Interface: "test0", Address: "127.0.0.1"}}, nil
+	}
+	t.Cleanup(func() { localNetworks = old })
+	a := &autoListener{open: map[string]*openListener{}, serve: func() *http.Server { return &http.Server{} }}
+	d := &daemon{data: db{Config: DaemonConfig{Listening: ListeningSettings{On: true}}}}
+	older := make(chan struct{})
+	go func() { a.follow(context.Background(), d); close(older) }()
+	<-started
+	d.mu.Lock()
+	d.data.Config.Listening.On = false
+	d.mu.Unlock()
+	timer := time.AfterFunc(20*time.Millisecond, func() { close(release) })
+	a.follow(context.Background(), d)
+	timer.Stop()
+	<-older
+	if len(a.open) != 0 {
+		t.Fatalf("stale refresh reopened listener after Receiving off: %d (calls %d)", len(a.open), calls.Load())
 	}
 }
 

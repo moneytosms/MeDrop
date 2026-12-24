@@ -33,6 +33,8 @@ This source is not an independently audited production release.
 - Pairing shows the same 6-digit code on both screens. "My device" trust
   saves without asking again, so the code check is the only check before
   it is saved. Someone else's device asks every time.
+- Accept covers this sender's job by file count and total size; the prompt
+  shows only the first name.
 - Nearby devices are hints. Their names come from their own answers and are
   not trusted. Asking a device uses a certificate made for that one request.
 - The Nearby scan connects to port 49821 on up to 254 hosts per local network

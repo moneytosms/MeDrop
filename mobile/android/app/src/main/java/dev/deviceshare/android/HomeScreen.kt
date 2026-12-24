@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -121,7 +122,7 @@ internal fun HomeScreen(
     Column(Modifier.fillMaxSize().background(scheme.background).safeDrawingPadding()) {
         // Header bar
         Row(
-            Modifier.fillMaxWidth().height(56.dp).padding(start = 16.dp, end = 8.dp),
+            Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -130,35 +131,46 @@ internal fun HomeScreen(
                 contentDescription = null,
                 modifier = Modifier.size(24.dp),
             )
-            Text(
-                text = cleanUntrustedText(home.self.name).ifBlank { "MeDrop" },
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-            when {
-                !home.listening.on && !home.listening.fixed -> {
-                    Text(
-                        text = "Receiving is off",
-                        color = scheme.primary,
-                        style = MaterialTheme.typography.labelLarge,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(role = Role.Button) { callbacks.onSetReceiving(true) }
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
+            val canTurnOnReceiving = !home.listening.on && !home.listening.fixed
+            Column(
+                Modifier
+                    .weight(1f)
+                    .heightIn(min = 44.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .then(
+                        if (canTurnOnReceiving) {
+                            Modifier.clickable(role = Role.Button) { callbacks.onSetReceiving(true) }
+                        } else {
+                            Modifier
+                        },
                     )
-                }
-                !home.listening.reachable -> {
-                    Text(
-                        text = "No network",
-                        color = scheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelMedium,
-                    )
+                    .padding(horizontal = 4.dp),
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    text = cleanUntrustedText(home.self.name).ifBlank { "MeDrop" },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                when {
+                    canTurnOnReceiving -> {
+                        Text(
+                            text = "Receiving is off",
+                            color = scheme.primary,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                    !home.listening.reachable -> {
+                        Text(
+                            text = "No network",
+                            color = scheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
                 }
             }
-            Spacer(Modifier.weight(1f))
             OutlinedButton(
                 onClick = { callbacks.onDismissError(); onSheetChange(HomeSheetState.Add) },
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
@@ -584,33 +596,29 @@ private fun DeviceTile(
 private fun NobodyEmptyState() {
     val scheme = MaterialTheme.colorScheme
     val lineColor = scheme.outlineVariant
-    Box(
-        Modifier.fillMaxWidth().heightIn(min = 280.dp),
-        contentAlignment = Alignment.Center,
+    Column(
+        Modifier.fillMaxWidth().padding(vertical = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Canvas(Modifier.size(240.dp).clearAndSetSemantics {}) {
-            val s = Stroke(width = 1.5.dp.toPx())
-            drawCircle(lineColor, 48.dp.toPx(), style = s)
-            drawCircle(lineColor, 80.dp.toPx(), style = s)
-            drawCircle(lineColor, 112.dp.toPx(), style = s)
-        }
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Spacer(Modifier.height(24.dp))
+        Box(Modifier.size(240.dp), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.size(240.dp).clearAndSetSemantics {}) {
+                val s = Stroke(width = 1.5.dp.toPx())
+                drawCircle(lineColor, 48.dp.toPx(), style = s)
+                drawCircle(lineColor, 80.dp.toPx(), style = s)
+                drawCircle(lineColor, 112.dp.toPx(), style = s)
+            }
             Image(
                 painter = painterResource(R.drawable.ic_medrop_mark),
                 contentDescription = null,
                 modifier = Modifier.size(48.dp),
             )
-            Spacer(Modifier.height(64.dp))
-            Text(
-                "Open MeDrop on your other device",
-                style = MaterialTheme.typography.bodyMedium,
-                color = scheme.onSurfaceVariant,
-            )
         }
+        Text(
+            "Open MeDrop on your other device",
+            style = MaterialTheme.typography.bodyMedium,
+            color = scheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -711,11 +719,12 @@ private fun PersonBottomSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = scheme.surface,
         shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
     ) {
         Column(
-            Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             SheetHeader(title = cleanUntrustedText(person.name), onClose = onDismiss)
@@ -1159,11 +1168,12 @@ private fun SettingsBottomSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = scheme.surface,
         shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
     ) {
         Column(
-            Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             SheetHeader(title = "Settings", onClose = onDismiss)
@@ -1275,12 +1285,21 @@ private fun SettingsSwitchRow(
     onCheckedChange: (Boolean) -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = onCheckedChange,
+            ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(label, style = MaterialTheme.typography.bodyMedium)
-        Switch(checked = checked, enabled = enabled, onCheckedChange = onCheckedChange)
+        Switch(checked = checked, enabled = enabled, onCheckedChange = null)
     }
 }
 

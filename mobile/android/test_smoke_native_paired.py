@@ -74,7 +74,7 @@ class PairedSmokeTests(unittest.TestCase):
     def test_evidence_requires_actual_runtime_flags_and_exact_digests(self):
         proof={key:True for key in ("verified_loopback_bind","loopback_only","host_forward_loopback_only",
               "one_sided_no_trust","explicit_mutual_pin","explicit_copy","clipboard_paste_no_submission",
-              "stable_process","lifecycle_restart","persisted_no_extra_jobs")}
+              "stable_process","lifecycle_restart","persisted_no_extra_jobs","home_receiving_private_only")}
         proof.update(schema=1,apk_sha256="c"*64,saf_export_sha256=None,small_file_from_android_sha256=None,persisted_jobs=1,persisted_inbox=2)
         for key,fixture in (("text_android_to_host_sha256",paired.TO_HOST),
                             ("text_host_to_android_sha256",paired.TO_GUEST),
@@ -82,7 +82,7 @@ class PairedSmokeTests(unittest.TestCase):
             proof[key]=hashlib.sha256(fixture).hexdigest()
         paired.validate_evidence(proof,original_lifecycle=True,saf=False,outbound_file=False)
         for key in ("text_android_to_host_sha256","text_host_to_android_sha256","small_file_to_android_sha256",
-                    "stable_process","loopback_only","explicit_copy","clipboard_paste_no_submission","lifecycle_restart","persisted_no_extra_jobs","persisted_jobs","persisted_inbox"):
+                    "stable_process","loopback_only","explicit_copy","clipboard_paste_no_submission","lifecycle_restart","persisted_no_extra_jobs","persisted_jobs","persisted_inbox","home_receiving_private_only"):
             modified=dict(proof); modified.pop(key)
             with self.assertRaises(RuntimeError):
                 paired.validate_evidence(modified,original_lifecycle=True,saf=False,outbound_file=False)
