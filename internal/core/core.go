@@ -81,6 +81,7 @@ type Job struct {
 	Expires              *time.Time   `json:"expires,omitempty"`
 	Files                []File       `json:"files,omitempty"`
 	Results              []FileResult `json:"results,omitempty"`
+	Skipped              int          `json:"skipped,omitempty"` // symlinks and other non-regular files left out of folders
 }
 type File struct {
 	ExpectedSHA256 string `json:"expected_sha256,omitempty"` // Immutable snapshot commitment, not the source mtime.
@@ -1079,8 +1080,12 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		j.Created = j.Next
 		j.Expires = nil
 		j.Files = nil
+		j.Skipped = 0
 		if len(j.Paths) > 0 {
 			j.Kind = "file"
+			// Final relative path -> the name as it was on disk. Cleaning can
+			// make two different names equal; the later one gets " (n)".
+			taken := map[string]string{}
 			for _, p := range j.Paths {
 				abs, e := filepath.Abs(p)
 				if e != nil {
@@ -1105,29 +1110,61 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 					if f.IsDir() {
 						return nil
 					}
-					if f.Type()&os.ModeSymlink != 0 || len(j.Files) >= 10000 {
-						return errors.New("unsupported source")
-					}
-					n := filepath.Base(path)
-					if !safeName(n) {
-						return errors.New("invalid filename")
+					if len(j.Files) >= 10000 {
+						return errors.New("too many files")
 					}
 					i, e := f.Info()
-					if e != nil || !i.Mode().IsRegular() {
+					if e != nil {
 						return errors.New("not a regular file")
 					}
+					if !i.Mode().IsRegular() {
+						// Inside a folder, links and devices are left out and counted.
+						// A path the user chose directly is still refused.
+						if path != abs {
+							j.Skipped++
+							return nil
+						}
+						if f.Type()&os.ModeSymlink != 0 {
+							return errors.New("unsupported source")
+						}
+						return errors.New("not a regular file")
+					}
+					shown := filepath.Base(path)
+					name := sendableName(shown)
+					key, raw := name, shown
 					rel := ""
 					if info.IsDir() {
 						r, e := filepath.Rel(abs, path)
 						if e != nil {
 							return e
 						}
-						rel = filepath.ToSlash(filepath.Join(filepath.Base(abs), r))
-						if !safeRelative(rel) {
+						raw = filepath.ToSlash(filepath.Join(filepath.Base(abs), r))
+						parts := strings.Split(raw, "/")
+						for k := range parts {
+							parts[k] = sendableName(parts[k])
+						}
+						key = strings.Join(parts, "/")
+						if !safeRelative(key) {
 							return errors.New("invalid relative path")
 						}
 					}
-					j.Files = append(j.Files, File{Path: path, Name: n, Relative: rel, Size: i.Size(), Digest: strconv.FormatInt(i.ModTime().UnixNano(), 10)})
+					if prev, dup := taken[key]; dup && prev != raw {
+						// Only cleaning made these equal. Identical raw names keep
+						// their existing behavior.
+						dir := key[:len(key)-len(name)]
+						for n := 1; ; n++ {
+							if _, used := taken[dir+renameCandidate(name, n)]; !used {
+								name = renameCandidate(name, n)
+								key = dir + name
+								break
+							}
+						}
+					}
+					taken[key] = raw
+					if info.IsDir() {
+						rel = key
+					}
+					j.Files = append(j.Files, File{Path: path, Name: name, Relative: rel, Size: i.Size(), Digest: strconv.FormatInt(i.ModTime().UnixNano(), 10)})
 					return nil
 				})
 				if e != nil {
@@ -1341,7 +1378,9 @@ func (d *daemon) workLane(ctx context.Context, smallOnly bool) {
 				wait = 8
 			}
 			v.Next = time.Now().Add(time.Second << wait)
-			if v.Attempts >= 16 || p.Address == "" {
+			// A device that could not be dialled is away, not refusing. Its job
+			// keeps the capped backoff until expiry, cancel or success.
+			if p.Address == "" || v.Attempts >= 16 && !networkOnly {
 				v.Status = "failed"
 			}
 		}
@@ -1471,18 +1510,31 @@ func sendFile(ctx context.Context, c *http.Client, p Peer, j Job, i int, x File,
 	if e != nil || !os.SameFile(info, actual) {
 		return sendResult{}, errors.New("source replaced")
 	}
+	tail := j.usesTailDigest(x)
 	sum, cached := j.sums.get(i, info)
-	if !cached {
+	hashSource := func() (string, error) {
+		if sum, ok := j.sums.get(i, info); ok {
+			return sum, nil
+		}
+		if _, e := f.Seek(0, io.SeekStart); e != nil {
+			return "", e
+		}
 		h := sha256.New()
 		n, e := io.Copy(h, contextReader{ctx: ctx, Reader: io.LimitReader(f, x.Size)})
 		if e != nil {
-			return sendResult{}, e
+			return "", e
 		}
 		if n != x.Size {
-			return sendResult{}, errors.New("source truncated during verification")
+			return "", errors.New("source truncated during verification")
 		}
-		sum = hex.EncodeToString(h.Sum(nil))
+		sum := hex.EncodeToString(h.Sum(nil))
 		j.sums.put(i, info, sum)
+		return sum, nil
+	}
+	if !tail && !cached {
+		if sum, e = hashSource(); e != nil {
+			return sendResult{}, e
+		}
 	}
 	if x.ExpectedSHA256 != "" && sum != x.ExpectedSHA256 {
 		return sendResult{}, errors.New("snapshotted bytes changed since queueing")
@@ -1503,7 +1555,11 @@ func sendFile(ctx context.Context, c *http.Client, p Peer, j Job, i int, x File,
 		if x.Relative != "" {
 			req.Header.Set("X-Relative", hex.EncodeToString([]byte(x.Relative)))
 		}
-		req.Header.Set("X-SHA256", sum)
+		if tail {
+			req.Header.Set("X-Digest", tailDigest)
+		} else {
+			req.Header.Set("X-SHA256", sum)
+		}
 		req.Header.Set("X-Total", strconv.FormatInt(x.Size, 10))
 		req.Header.Set("X-Kind", j.Kind)
 		req.Header.Set("X-Job-Files", strconv.Itoa(len(j.Files)))
@@ -1517,9 +1573,21 @@ func sendFile(ctx context.Context, c *http.Client, p Peer, j Job, i int, x File,
 		if _, e := f.Seek(offset, io.SeekStart); e != nil {
 			return nil, nil, e
 		}
-		stream := progress.streaming(io.LimitReader(f, x.Size-offset), x.Size, offset, time.Now())
-		var body io.Reader = stream
-		if x.Size == offset {
+		var stream *progressReader
+		track := func(r io.Reader) io.Reader {
+			stream = progress.streaming(r, x.Size, offset, time.Now())
+			return stream
+		}
+		length := x.Size - offset
+		var body io.Reader
+		if tail {
+			var e error
+			body, e = tailBody(f, info, contextReader{ctx: ctx, Reader: io.LimitReader(f, offset)}, offset, track, func(sum string) { j.sums.put(i, info, sum) })
+			if e != nil {
+				return nil, nil, e
+			}
+			length += sha256.Size
+		} else if body = track(io.LimitReader(f, length)); length == 0 {
 			body = http.NoBody
 		}
 		req, e := makeReq("PUT", body)
@@ -1527,7 +1595,7 @@ func sendFile(ctx context.Context, c *http.Client, p Peer, j Job, i int, x File,
 			progress.discard(stream)
 			return nil, nil, e
 		}
-		req.ContentLength = x.Size - offset
+		req.ContentLength = length
 		req.Header.Set("X-Offset", strconv.FormatInt(offset, 10))
 		res, e := c.Do(req)
 		if e != nil {
@@ -1589,10 +1657,25 @@ func sendFile(ctx context.Context, c *http.Client, p Peer, j Job, i int, x File,
 		if head.StatusCode == http.StatusForbidden && head.Header.Get("X-Receive-Result") == "declined" {
 			return sendResult{}, errDeclined
 		}
+		if tail && head.StatusCode == http.StatusBadRequest {
+			// A receiver from before tail digests. Hash this job's files first.
+			j.sums.hashFirst()
+			return sendFile(ctx, c, p, j, i, x, progress)
+		}
 		if head.StatusCode != 200 {
 			return sendResult{}, fmt.Errorf("receiver status %d", head.StatusCode)
 		}
 		if head.Header.Get("X-Complete") == "1" {
+			if tail {
+				// Its receipt outlived this device's own note of the digest.
+				own, e := hashSource()
+				if e != nil {
+					return sendResult{}, e
+				}
+				if head.Header.Get("X-SHA256") != own {
+					return sendResult{}, errors.New("receiver has different content")
+				}
+			}
 			return finish(head, nil), nil
 		}
 		offset, e := strconv.ParseInt(head.Header.Get("X-Offset"), 10, 64)
@@ -1625,9 +1708,27 @@ var (
 // large file is not read in full again each time. The receiver still checks
 // every byte, and a changed size or time discards the entry.
 type sumCache struct {
-	mu   sync.Mutex
-	sums map[int]cachedSum
+	mu    sync.Mutex
+	sums  map[int]cachedSum
+	first bool // the receiver needs digests before the content
 }
+
+func (c *sumCache) hashFirst() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.first = true
+}
+
+// Without a cache there is nowhere to remember an old receiver.
+func (c *sumCache) mustHashFirst() bool {
+	if c == nil {
+		return true
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.first
+}
+
 type cachedSum struct {
 	size  int64
 	mtime time.Time

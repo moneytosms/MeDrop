@@ -21,16 +21,18 @@ import (
 // last revision back makes it wait until something is different, so clients
 // follow changes without asking over and over.
 const (
-	homeWait       = 10 * time.Second // below the client's own timeout
-	homeTick       = 400 * time.Millisecond
-	homeActiveTick = 150 * time.Millisecond
-	homeRefresh    = 10 * time.Second
-	homeReceived   = 50
-	homeFinished   = 8
-	homeProbes     = 8
-	homeMeshLimit  = 32
-	peekRetention  = time.Minute
-	peekRetry      = 5 * time.Minute // for devices where MeDrop did not answer
+	homeWait           = 10 * time.Second // below the client's own timeout
+	homeTick           = 400 * time.Millisecond
+	homeActiveTick     = 150 * time.Millisecond
+	homeBackgroundTick = 2 * time.Second
+	homeRefresh        = 10 * time.Second
+	homeReceived       = 50
+	homeFinished       = 8
+	homeProbes         = 8
+	homeMeshLimit      = 32
+	peekTimeout        = 800 * time.Millisecond
+	peekRetention      = time.Minute
+	peekRetry          = 5 * time.Minute // for devices where MeDrop did not answer
 )
 
 type homeView struct {
@@ -60,6 +62,7 @@ type homePeer struct {
 type homeNearby struct {
 	Name    string `json:"name"`
 	Address string `json:"address"`
+	Device  string `json:"device,omitempty"`
 }
 type homeSend struct {
 	ID          string `json:"id"`
@@ -72,6 +75,7 @@ type homeSend struct {
 	Sent        int64  `json:"sent"`
 	State       string `json:"state"` // waiting, asking, sending, paused, done, declined, failed or cancelled
 	Error       string `json:"error,omitempty"`
+	Skipped     int    `json:"skipped,omitempty"`
 }
 
 type presence struct {
@@ -80,8 +84,9 @@ type presence struct {
 	route string // the address that answered
 }
 type peekedPin struct {
-	pin string
-	at  time.Time
+	pin   string
+	at    time.Time
+	about nearbyAbout
 }
 
 // liveState is in-memory only and refreshed only while a client is watching.
@@ -92,6 +97,9 @@ type liveState struct {
 	presence  map[string]presence  // by pinned identity
 	peeked    map[string]peekedPin // nearby address to the identity it claims
 	mesh      []discovery.TailscaleCandidate
+	scanned   []discovery.Candidate
+	scanKey   string // the networks last scanned
+	scanAt    time.Time
 }
 
 func (d *daemon) refreshLive() {
@@ -106,6 +114,9 @@ func (d *daemon) refreshLive() {
 		ctx, cancel := context.WithTimeout(d.runCtx, 8*time.Second)
 		defer cancel()
 		d.refreshPresence(ctx)
+		scan, stop := context.WithTimeout(d.runCtx, 8*time.Second)
+		defer stop()
+		d.scanNearby(scan)
 		l.mu.Lock()
 		l.busy, l.refreshed = false, time.Now()
 		l.mu.Unlock()
@@ -134,34 +145,7 @@ func (d *daemon) refreshPresence(ctx context.Context) {
 	for _, c := range mesh {
 		nearby = append(nearby, c.Candidate)
 	}
-	var peeks sync.WaitGroup
-	for _, c := range nearby {
-		l.mu.Lock()
-		old, ok := l.peeked[c.Address]
-		l.mu.Unlock()
-		keep := peekRetention
-		if old.pin == "" {
-			keep = peekRetry
-		}
-		if ok && time.Since(old.at) < keep {
-			continue
-		}
-		peeks.Add(1)
-		limited(func() {
-			defer peeks.Done()
-			pin := d.peekPin(ctx, c.Address)
-			if ctx.Err() != nil {
-				return
-			}
-			l.mu.Lock()
-			defer l.mu.Unlock()
-			if l.peeked == nil {
-				l.peeked = map[string]peekedPin{}
-			}
-			l.peeked[c.Address] = peekedPin{pin, time.Now()}
-		})
-	}
-	peeks.Wait()
+	d.peekNearby(ctx, nearby)
 	d.mu.Lock()
 	peers := make([]Peer, 0, len(d.data.Peers))
 	for _, p := range d.data.Peers {
@@ -192,13 +176,84 @@ func (d *daemon) refreshPresence(ctx context.Context) {
 	}
 }
 
+// peekNearby learns which device answers at each address and what it is called.
+func (d *daemon) peekNearby(ctx context.Context, nearby []discovery.Candidate) {
+	l := &d.live
+	slots := make(chan struct{}, homeProbes)
+	var wg sync.WaitGroup
+	for _, c := range nearby {
+		l.mu.Lock()
+		old, ok := l.peeked[c.Address]
+		l.mu.Unlock()
+		keep := peekRetention
+		if old.pin == "" {
+			keep = peekRetry
+		}
+		if ok && time.Since(old.at) < keep {
+			continue
+		}
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			pin := d.peekPin(ctx, c.Address)
+			about := nearbyAbout{}
+			if pin != "" {
+				about = d.aboutPeer(ctx, c.Address, pin)
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			if l.peeked == nil {
+				l.peeked = map[string]peekedPin{}
+			}
+			l.peeked[c.Address] = peekedPin{pin, time.Now(), about}
+		})
+	}
+	wg.Wait()
+}
+
+// setPresence must be called without d.mu held. A device that becomes ready
+// makes its queued retries due now, so a send waiting for it goes out at once.
 func (d *daemon) setPresence(pin string, v presence) {
 	d.live.mu.Lock()
-	defer d.live.mu.Unlock()
 	if d.live.presence == nil {
 		d.live.presence = map[string]presence{}
 	}
+	wasReady := d.live.presence[pin].ready
 	d.live.presence[pin] = v
+	d.live.mu.Unlock()
+	if !v.ready || wasReady {
+		return
+	}
+	// Lock order is d.mu, then d.live.mu, so live.mu is released first.
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	now := time.Now()
+	type prior struct {
+		idx  int
+		next time.Time
+	}
+	changed := []prior{}
+	for i := range d.data.Queue {
+		j := &d.data.Queue[i]
+		if j.Status != "queued" || !j.networkRetryEligible || j.TargetFingerprint != pin || j.elapsed(now) || !now.Before(j.Next) || d.jobCancels[j.ID] != nil {
+			continue
+		}
+		changed = append(changed, prior{i, j.Next})
+		j.Next = now
+	}
+	if len(changed) == 0 {
+		return
+	}
+	if err := d.save(); err != nil {
+		for _, old := range changed {
+			d.data.Queue[old.idx].Next = old.next
+		}
+		return
+	}
+	d.signalQueueLocked()
 }
 
 // forgetRoute drops what was learned about a device whose record was edited,
@@ -267,7 +322,7 @@ func (d *daemon) peekPin(ctx context.Context, address string) string {
 	if !permittedProbeEndpoint(address) {
 		return ""
 	}
-	conn, err := d.routePolicy.Dialer(800*time.Millisecond)(ctx, "tcp", address)
+	conn, err := d.routePolicy.Dialer(peekTimeout)(ctx, "tcp", address)
 	if err != nil {
 		return ""
 	}
@@ -340,20 +395,28 @@ func (d *daemon) homeView(name string) homeView {
 		return strings.Compare(strings.ToLower(a.Name)+a.Fingerprint, strings.ToLower(b.Name)+b.Fingerprint)
 	})
 	offer := func(c discovery.Candidate, needsAnswer bool) {
-		pin := d.live.peeked[c.Address].pin
+		seen := d.live.peeked[c.Address]
+		pin := seen.pin
 		if hidden[pin] || paired[c.Address] || needsAnswer && pin == "" {
 			return
 		}
 		if pin != "" {
 			hidden[pin] = true // one tile per device, however it is connected
 		}
-		v.Nearby = append(v.Nearby, homeNearby{c.Name, c.Address})
+		name, device := discovery.DisplayLabel(c.Name), ""
+		if seen.about.name != "" {
+			name, device = seen.about.name, seen.about.device
+		}
+		v.Nearby = append(v.Nearby, homeNearby{Name: name, Address: c.Address, Device: device})
 	}
 	for _, c := range announced {
 		offer(c, false)
 	}
 	for _, c := range d.live.mesh {
 		offer(c.Candidate, true)
+	}
+	for _, c := range d.live.scanned {
+		offer(c, true)
 	}
 	d.sweepIncomingApprovalsLocked(now)
 	for _, n := range d.incomingApprovals {
@@ -370,7 +433,7 @@ func (d *daemon) homeView(name string) homeView {
 				continue
 			}
 		}
-		row := homeSend{ID: j.ID, Peer: j.Peer, Fingerprint: j.TargetFingerprint, Kind: j.Kind, Files: len(j.Files), State: jobState(j), Error: j.Error}
+		row := homeSend{ID: j.ID, Peer: j.Peer, Fingerprint: j.TargetFingerprint, Kind: j.Kind, Files: len(j.Files), State: jobState(j), Error: j.Error, Skipped: j.Skipped}
 		for _, f := range j.Files {
 			row.Bytes += f.Size
 		}
@@ -399,8 +462,12 @@ func (d *daemon) controlHome(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	since := r.URL.Query().Get("since")
+	// Nobody is looking, only waiting to be notified. Ask no other device.
+	background := r.URL.Query().Get("background") == "1"
 	for deadline := time.Now().Add(homeWait); ; {
-		d.refreshLive()
+		if !background {
+			d.refreshLive()
+		}
 		v := d.homeView(d.label)
 		raw, err := json.Marshal(v)
 		if err != nil {
@@ -415,6 +482,9 @@ func (d *daemon) controlHome(w http.ResponseWriter, r *http.Request) {
 		tick := homeTick
 		if slices.ContainsFunc(v.Sending, func(s homeSend) bool { return s.State == "sending" }) {
 			tick = homeActiveTick
+		}
+		if background {
+			tick = homeBackgroundTick
 		}
 		select {
 		case <-r.Context().Done():

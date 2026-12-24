@@ -18,9 +18,13 @@ import (
 
 // Home returns the whole screen. With the last revision it waits until
 // something changes. The engine answers within ten seconds either way.
-func (a *App) Home(since string) (json.RawMessage, error) {
+func (a *App) Home(since string, hidden bool) (json.RawMessage, error) {
+	path := "home?since=" + url.QueryEscape(since)
+	if hidden {
+		path += "&background=1"
+	}
 	var out json.RawMessage
-	err := a.call(context.Background(), http.MethodGet, "home?since="+url.QueryEscape(since), nil, &out, requestOptions{timeout: 14 * time.Second, replyLimit: 8 << 20})
+	err := a.call(context.Background(), http.MethodGet, path, nil, &out, requestOptions{timeout: 14 * time.Second, replyLimit: 8 << 20})
 	return out, err
 }
 

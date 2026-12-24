@@ -5,12 +5,17 @@ const view = {
   self: {name: 'helios', fingerprint: pin('e')}, listening: {asked: false, on: false, reachable: false},
   people: [], nearby: [], incoming: [], sending: [], received: [], folder: '',
 };
-let revision = 1, dropFiles, picked = ['/synthetic/report.pdf'], down = '', engineStarts = 0;
+let revision = 1, dropFiles, handOver, picked = ['/synthetic/report.pdf'], down = '', engineStarts = 0;
 const set = patch => { Object.assign(view, patch); revision++; };
 const log = (name, reply) => async (...args) => { calls.push([name, ...args]); return typeof reply === 'function' ? reply(...args) : reply; };
 const called = name => calls.filter(c => c[0] === name).map(c => c.slice(1));
 
-window.runtime = {OnFileDrop: fn => { dropFiles = fn; }, OnFileDropOff() {}};
+window.runtime = {OnFileDrop: fn => { dropFiles = fn; }, OnFileDropOff() {}, EventsOn: (name, fn) => { if (name === 'share-selection') handOver = fn; return () => {}; }};
+const inboxTexts = {
+  'inbox/x': '\u202ehttps://example.com/share?a=1&b=2\nsecond line',
+  'inbox/y': '<script>alert(1)</script>\n\u0007rest of note',
+};
+let shareMenuState = {supported: true, installed: false};
 window.go = {main: {App: {
   Home: async since => {
     if (down) throw Error(down);
@@ -27,12 +32,14 @@ window.go = {main: {App: {
   PairingCode: async () => ({card: 'deviceshare://pair?x', qr_png: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aHRsAAAAASUVORK5CYII='}),
   AnswerIncoming: log('AnswerIncoming', () => set({incoming: view.incoming.slice(1)})),
   SetMine: log('SetMine', (peer, _pin, mine) => set({people: view.people.map(p => p.name === peer ? {...p, mine} : p)})),
-  ShowReceived: log('ShowReceived'), InboxText: log('InboxText', 'hello'), CopyText: log('CopyText'),
+  ShowReceived: log('ShowReceived'), InboxText: log('InboxText', p => inboxTexts[p] ?? 'hello'), CopyText: log('CopyText'),
   Send: log('Send'), ChooseFiles: async () => picked, ChooseFolder: async () => '',
   QueueAction: log('QueueAction', id => set({sending: view.sending.filter(s => s.id !== id)})),
   Revoke: log('Revoke', name => set({people: view.people.filter(p => p.name !== name)})),
   InitialShareSelection: async () => [], Notify: log('Notify'), NativePairingCameraAvailable: async () => false,
   GetAutostart: async () => ({supported: true, installed: false}), InstallAutostart: log('InstallAutostart'), RemoveAutostart: log('RemoveAutostart'),
+  GetShareMenu: log('GetShareMenu', async () => ({...shareMenuState})),
+  SetShareMenu: log('SetShareMenu', async on => { shareMenuState = {...shareMenuState, installed: on}; }),
 }}};
 
 async function until(fn, label) {
@@ -67,18 +74,26 @@ addEventListener('load', async () => {
     check(called('SetReceiving')[0][0] === true, 'receiving not turned on');
     await shot('home-02-nobody');
 
-    // Pairing: tap it, compare, one tap.
-    set({nearby: [{name: 'Pixel 9', address: '192.168.1.8:49821'}]});
+    // Pairing: tap it, compare, Return must NOT confirm, one tap.
+    set({nearby: [{name: 'Pixel 9', address: '192.168.1.8:49821', device: 'phone'}]});
     (await tile('Pixel 9')).click();
     await text('Connecting');
     check(called('PairWith')[0].join() === 'Pixel 9,192.168.1.8:49821,', 'wrong device');
     set({pairing: {...view.pairing, state: 'compare', code: '482913'}});
     await text('482 913');
+    await new Promise(r => setTimeout(r, 550));
+    dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
+    await new Promise(r => setTimeout(r, 50));
+    check(called('ConfirmPairing').length === 0, 'Return confirmed pairing');
     await shot('home-03-code');
     await click('Yes, it’s mine');
     await text('Now say yes on the other one');
     check(called('ConfirmPairing')[0].join() === 'p1,true', 'wrong confirmation');
-    set({pairing: {...view.pairing, state: 'done'}, nearby: [{name: 'Ravi’s laptop', address: '192.168.1.9:49821'}], people: [
+    set({pairing: {...view.pairing, state: 'done'}, nearby: [
+      {name: 'Ravi’s laptop', address: '192.168.1.9:49821', device: 'computer'},
+      {name: 'Maya’s phone', address: '192.168.1.10:49821', device: 'phone'},
+      {name: 'Unknown box', address: '192.168.1.11:49821'},
+    ], people: [
       {name: 'Pixel 9', device: 'phone', fingerprint: pin('a'), mine: true, presence: 'ready'},
       {name: 'pontus', device: 'computer', fingerprint: pin('b'), mine: true, presence: 'ready'},
       {name: 'studio', device: 'computer', fingerprint: pin('c'), mine: true, presence: 'away'},
@@ -87,17 +102,36 @@ addEventListener('load', async () => {
     await text('Connected');
     await gone('Connected');
     await text('Drop files on a device');
+    check(!!(await tile('Ravi’s laptop')).querySelector('.badge'), 'computer nearby missing badge');
+    check(!!(await tile('Maya’s phone')).querySelector('.badge'), 'phone nearby missing badge');
+    check(!(await tile('Unknown box')).querySelector('.badge'), 'unknown nearby should have bare plus');
 
-    // Sending: drop on a device, or anywhere and then choose.
+    // Sending: drop on a device, or hold and send to several.
     drop(await tile('pontus'), ['/synthetic/a.png']);
     await until(() => called('Send').length === 1, 'drop sends');
     check(called('Send')[0].join() === `pontus,${pin('b')},/synthetic/a.png,`, 'drop went elsewhere');
     drop(document.querySelector('header'), ['/synthetic/a.png', '/synthetic/b.png']);
     await text('Choose who gets it');
+    await button('Don’t send');
     check(called('Send').length === 1, 'sent without choosing');
     (await tile('Asha')).click();
-    await until(() => called('Send').length === 2, 'held files sent');
+    await until(() => called('Send').length === 2, 'held files sent to first');
     check(called('Send')[1][0] === 'Asha' && called('Send')[1][2].length === 2, 'wrong held send');
+    await text('Choose who gets it');
+    await button('Done');
+    (await tile('Asha')).click();
+    await click('Close');
+    check(called('Send').length === 2, 'a second tap sent it twice');
+    (await tile('pontus')).click();
+    await until(() => called('Send').length === 3, 'held files sent to second');
+    check(called('Send')[2][0] === 'pontus' && called('Send')[2][2].length === 2, 'wrong second held send');
+    await shot('home-04a-held-narrow', 620, 700);
+    handOver(['/synthetic/c.png']); // right-clicked while the app is open
+    await text('c.png');
+    await button('Don’t send');
+    handOver(['/synthetic/d.png']);
+    await text('2 items');
+    await click('Don’t send');
     await gone('Choose who gets it');
 
     const send = {peer: 'pontus', fingerprint: pin('b'), kind: 'file', name: 'a.png', files: 1, bytes: 1000};
@@ -108,37 +142,58 @@ addEventListener('load', async () => {
         {transfer_key: pin('a') + '-' + pin('1') + '-0', name: 'IMG_2041.jpg', path: '/synthetic/Downloads/IMG_2041.jpg', kind: 'file', size: 9, sender: 'Pixel 9', received: at(2)},
         {transfer_key: pin('a') + '-' + pin('1') + '-1', name: 'IMG_2042.jpg', path: '/synthetic/Downloads/IMG_2042.jpg', kind: 'file', size: 9, sender: 'Pixel 9', received: at(2)},
         {transfer_key: pin('a') + '-' + pin('2') + '-0', name: 'url.txt', path: 'inbox/x', kind: 'url', size: 9, sender: 'pontus', received: at(14)},
-        {transfer_key: pin('a') + '-' + pin('3') + '-0', name: 'trip-budget-with-a-very-long-name-2026.xlsx', path: '/synthetic/Downloads/t.xlsx', kind: 'file', size: 9, sender: 'Asha', received: at(30)},
+        {transfer_key: pin('a') + '-' + pin('3') + '-0', name: 'note.txt', path: 'inbox/y', kind: 'text', size: 9, sender: 'Asha', received: at(20)},
+        {transfer_key: pin('a') + '-' + pin('4') + '-0', name: 'trip-budget-with-a-very-long-name-2026.xlsx', path: '/synthetic/Downloads/t.xlsx', kind: 'file', size: 9, sender: 'Asha', received: at(30)},
       ],
     });
     await text('64%');
     await text('Waiting for a yes');
-    check(document.querySelectorAll('.received').length === 3, 'one row per transfer');
+    await text('https://example.com/share?a=1&b=2');
+    await text('<script>alert(1)</script>');
+    check(!document.body.innerText.includes('\u202e'), 'control char not stripped');
+    check(!document.body.innerText.includes('second line'), 'multiline text leaked');
+    check(!document.querySelector('aside a'), 'link should never be an anchor');
+    check(document.querySelectorAll('.received').length === 4, 'one row per transfer');
     await shot('home-04-devices');
     await shot('home-05-wide', 1280, 800);
     await shot('home-06-narrow', 620, 700);
     theme('dark');
     await shot('home-07-dark');
+    await shot('home-07b-dark-narrow', 620, 700);
     theme('light');
     await click('Show IMG_2041.jpg');
-    await click('Copy Link');
+    await click('Copy https://example.com/share?a=1&b=2');
     await text('Copied');
-    check(called('ShowReceived')[0][0].endsWith('IMG_2041.jpg') && called('CopyText')[0][0] === 'hello', 'received actions');
+    check(called('ShowReceived')[0][0].endsWith('IMG_2041.jpg') && called('CopyText')[0][0] === inboxTexts['inbox/x'], 'received actions');
 
-    // The ring closes only when the receiver has it.
+    // The ring closes only when the receiver has it; skipped shortcuts are noted.
     check(!document.querySelector('[data-done]'), 'ring closed early');
-    set({sending: [{...send, id: 's1', sent: 1000, state: 'done'}, view.sending[1]]});
-    await text('Sent');
+    set({sending: [{...send, id: 's1', sent: 1000, state: 'done', skipped: 2}, view.sending[1]]});
+    await text('Sent, 2 skipped');
     check((await tile('pontus')).querySelector('[data-done]'), 'ring not closed');
     set({sending: [{...send, id: 's3', sent: 0, state: 'failed', error: 'dial tcp 10.0.0.1:1: connect: refused'}, ...view.sending]});
-    await gone('Sent');
+    await gone('Sent, 2 skipped');
     await text('Can’t reach it');
     check(!document.body.innerText.includes('10.0.0.1'), 'address shown');
 
-    // One device.
+    // One device, including speed and ETA after 1s of progress.
+    const big = {...send, id: 's4', name: 'archive.tar', bytes: 470_400_000};
+    const savedSending = view.sending;
+    set({sending: [{...big, sent: 0, state: 'sending'}, ...savedSending]});
     (await tile('pontus')).click();
     await button('Files');
+    await new Promise(r => setTimeout(r, 400));
+    set({sending: [{...big, sent: 16_800_000, state: 'sending'}, ...savedSending]});
+    await new Promise(r => setTimeout(r, 200));
+    check(!document.querySelector('dialog').innerText.includes('/s'), 'rate shown before 1s');
+    await new Promise(r => setTimeout(r, 600));
+    set({sending: [{...big, sent: 50_400_000, state: 'sending'}, ...savedSending]});
+    await until(() => /MB\/s, \d+ s/.test(document.querySelector('dialog').innerText), 'speed and eta');
     await shot('home-08-device');
+    theme('dark');
+    await shot('home-08b-device-dark', 620, 700);
+    theme('light');
+    set({sending: savedSending});
     await click('Try again');
     check(called('QueueAction')[0].join() === 's3,retry', 'retry');
     await click('Someone else’s');
@@ -148,14 +203,35 @@ addEventListener('load', async () => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(area, 'hi there');
     area.dispatchEvent(new Event('input', {bubbles: true}));
 
-    // A request on top keeps what was being written.
+    // A request on top keeps what was being written; keyboard guarded by 500ms + focus.
     set({incoming: [{id: 'q1', peer: 'Asha', fingerprint: pin('d'), name: 'beach.jpg', kind: 'file', size: 5, files: 12, bytes: 48200000}]});
     await text('12 files');
+    dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
+    dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
+    await new Promise(r => setTimeout(r, 50));
+    check(called('AnswerIncoming').length === 0, 'stray key answered incoming');
     await shot('home-09-ask');
-    await click('Accept');
+    await new Promise(r => setTimeout(r, 520));
+    // With a text field focused, Return/Escape do nothing.
+    const tmpInput = document.createElement('input');
+    scope().appendChild(tmpInput);
+    tmpInput.focus();
+    tmpInput.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
+    tmpInput.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
+    tmpInput.remove();
+    scope().focus();
+    check(called('AnswerIncoming').length === 0, 'key in text field answered incoming');
+    dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true, cancelable: true}));
     await gone('12 files');
-    check(called('AnswerIncoming')[0].join() === 'q1,true', 'accept');
+    check(called('AnswerIncoming')[0].join() === 'q1,true', 'Return accept');
     check(document.querySelector('textarea').value === 'hi there', 'text lost');
+    // Escape declines after 500ms.
+    set({incoming: [{id: 'q2', peer: 'Asha', fingerprint: pin('d'), name: 'notes.txt', kind: 'file', size: 120}]});
+    await text('notes.txt');
+    await new Promise(r => setTimeout(r, 550));
+    dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
+    await gone('notes.txt');
+    check(called('AnswerIncoming')[1].join() === 'q2,false', 'Escape decline');
     await click('Send');
     await until(() => !document.querySelector('dialog'), 'sheet closed');
     check(called('Send').at(-1)[3] === 'hi there', 'text not sent');
@@ -179,9 +255,31 @@ addEventListener('load', async () => {
 
     await click('Settings');
     await text('Open at login');
+    await text('Right-click menu');
+    const menuSwitch = [...scope().querySelectorAll('label')].find(l => l.textContent.includes('Right-click menu')).querySelector('input');
+    check(!menuSwitch.checked, 'share menu should start off');
+    menuSwitch.click();
+    await until(() => menuSwitch.checked, 'share menu turned on');
+    check(called('SetShareMenu')[0][0] === true, 'SetShareMenu not called');
     await shot('home-11-settings');
     theme('dark');
     await shot('home-12-settings-dark');
+    await shot('home-12b-settings-dark-narrow', 620, 700);
+    await click('Close');
+    // Hidden when unsupported or absent.
+    shareMenuState = {supported: false, installed: false};
+    await click('Settings');
+    await text('Open at login');
+    await new Promise(r => setTimeout(r, 50));
+    check(!document.querySelector('dialog').innerText.includes('Right-click menu'), 'unsupported share menu shown');
+    await click('Close');
+    const origGetShareMenu = window.go.main.App.GetShareMenu;
+    delete window.go.main.App.GetShareMenu;
+    await click('Settings');
+    await text('Open at login');
+    await new Promise(r => setTimeout(r, 50));
+    check(!document.querySelector('dialog').innerText.includes('Right-click menu'), 'absent share menu shown');
+    window.go.main.App.GetShareMenu = origGetShareMenu;
     await click('Close');
 
     // The engine is started once by itself, then a person decides.

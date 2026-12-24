@@ -49,6 +49,8 @@ func TestHiddenSendOptIn(t *testing.T) {
 		t.Fatalf("explicit hidden file: %v", got)
 	}
 	if err := os.Symlink(filepath.Join(src, "visible"), filepath.Join(src, ".link")); err == nil {
-		submit(src, true, 400)
+		if got := submit(src, true, 202); len(got.Files) != 3 || got.Skipped != 1 {
+			t.Fatalf("link in a folder: %+v", got)
+		}
 	}
 }

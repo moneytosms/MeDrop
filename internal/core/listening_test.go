@@ -94,3 +94,12 @@ func TestHomeWaitsForAChange(t *testing.T) {
 		t.Fatal("a new transfer did not wake the client")
 	}
 }
+
+func TestHomeInTheBackgroundAsksNobody(t *testing.T) {
+	a, _ := startDaemonPair(t)
+	v := controlJSON[homeView](t, a, "/v1/home?background=1")
+	time.Sleep(time.Second)
+	if v = controlJSON[homeView](t, a, "/v1/home?background=1"); v.People[0].Presence != "unknown" {
+		t.Fatalf("looked for devices while nobody was watching: %+v", v.People)
+	}
+}
