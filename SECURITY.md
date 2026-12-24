@@ -23,7 +23,8 @@ This source is not an independently audited production release.
 ## Receiving and nearby devices
 
 - Receiving is one switch. On, it listens only on private IPv4 addresses of
-  Wi-Fi/Ethernet and Tailscale (100.64.0.0/10). Other VPN tunnels, public,
+  Wi-Fi/Ethernet and Tailscale (100.64.0.0/10). On Android the addresses come
+  from the app's reported networks, filtered the same way. Other VPN tunnels, public,
   IPv6 and virtual addresses are not used. This includes public Wi-Fi: a
   private address there is still listened on. Off, no peer port is open.
 - Before pairing, a device reaches only the pairing steps and `about`, which
@@ -35,9 +36,10 @@ This source is not an independently audited production release.
 - Nearby devices are hints. Their names come from their own answers and are
   not trusted. Asking a device uses a certificate made for that one request.
 - The Nearby scan connects to port 49821 on up to 254 hosts per local network
-  (at most 3). It runs only when no announcement arrives and only while the
-  desktop home screen is polling. It repeats at most once a minute, or at
-  once when the local networks change.
+  (at most 3). It runs only when no announcement arrives and only while a
+  visible home screen (desktop, Android or terminal) is polling. It repeats at
+  most once a minute, or at once when the local networks change. A background
+  watcher uses `/v1/home?background=1`, which never contacts another device.
 - A large file (16 MiB and up) is published only after its whole-file SHA-256
   matches the digest the sender sends after the content.
 

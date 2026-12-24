@@ -29,8 +29,9 @@ share? Do not make the home page a scrollable control panel. Everything older
   Use contextual descriptions or details instead of long explanatory paragraphs
   on the primary screens.
 
-Android and the terminal still have their earlier layout (see the README). They
-should move to this flow, not gain a second one.
+Android and the terminal app open on this flow too. Their older screens stay
+under Settings → Advanced (Android) and `A` (terminal), and must not become a
+second flow.
 
 Desktop favors a roomy device stage with stable sidebar or top navigation;
 Android favors thumb-friendly navigation, a focused device grid and native

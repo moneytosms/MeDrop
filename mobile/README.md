@@ -42,13 +42,36 @@ These are build checks, not a substitute for testing on a device whose
 
 ## Interface
 
+The app opens on the home screen. On first run it asks **Receive files here?**
+with **Turn on** or **Not now**. The screen then shows **My devices**,
+**People**, **Nearby** and **Received**. Tap a person to send Files, a folder or
+text. **Turn on receiving** and pairing sit on the same screen.
+
+Pairing starts from a **Nearby** device, **Scan its code** or **Show my code**.
+Both phones show the same six-digit code. **Yes, it’s mine** saves the device
+without asking again. **Yes, it’s someone else’s** asks before every transfer.
+Accept and Decline cover a whole transfer. Nearby devices come from the engine's
+scan when announcements do not arrive, and from Android's local network service
+browsing while Home is visible and the local-network permission is granted.
+Neither grants trust.
+
+The Android 17 **Local network** permission (`ACCESS_LOCAL_NETWORK`) gates
+turning on Receiving and nearby pairing. Without it, the app asks first.
+
+### Older screens (Settings → Advanced)
+
+The Preview 5 screens (Devices, Compose, Transfers, Received, Settings) are under
+**Settings → Advanced**. They are not the default, and their behaviour is
+unchanged.
+
+
 The Android app opens on **Devices**, with discovered unpaired hints in a separate
 Nearby group. Tap a paired device to enter its focused send screen. **Compose**,
 **Transfers**, and **Received** are independent pages; tap **Settings** for the
 connection and receiving settings. A file shared from another app returns to
 the device picker without a preselected recipient.
 
-**Pair a device** opens a dedicated method chooser. **Scan QR** recognizes
+**Pair a device** (older screens) opens a dedicated method chooser. **Scan QR** recognizes
 both identity QR formats and the time-limited private QR. A legacy local-only
 offer previews the identity but cannot be redeemed remotely. On a private
 Wi-Fi or VPN listener, **Pair with a private QR** can display a new temporary
@@ -149,7 +172,7 @@ channel, then explicitly confirm and tap **Trust verified peer**.
 ### Private pairing on Android
 
 A private pairing card differs from a standard device QR. On both devices,
-start sharing on an explicit reachable private address. On Android open
+start sharing on an explicit reachable private address. Under **Settings → Advanced**, open
 **Pair a device → Pair with a private QR**. Tap **Show my one-time QR** on the
 issuing device, then **Scan QR** on the receiving phone; a local
 preview appears. The private pairing screen also supports **Scan private pairing QR**. To import a saved private QR PNG, use the advanced import route.
