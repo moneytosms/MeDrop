@@ -90,8 +90,8 @@ try {
       viewport:innerWidth, page:document.documentElement.scrollWidth,
       images:[...document.images].every(x=>x.complete&&x.naturalWidth>0) && document.querySelector(".app-preview img").naturalWidth===1200 && document.querySelector(".app-preview img").naturalHeight===800,
       nav:[...document.querySelectorAll('a[href^="#"]')].every(a=>document.querySelector(a.hash)),
-      target:document.querySelector('.download-apk').href.endsWith('/releases/download/v0.1.0-preview.6/MeDrop-0.1.0-preview.6-debug.apk') && [...document.querySelectorAll('.hero .primary,.closing .primary')].every(a=>a.hash==='#platforms'),
-      androidQualification:document.querySelector('#download-android').textContent.includes('Android 11+ to receive.') && document.querySelector('#download-android').textContent.includes('Published APK: private QR, text and binary transfers, and file pickers passed on an API 35 emulator.') && document.querySelector('#download-android').textContent.includes('use disposable data only.') && document.querySelector('.download-apk').textContent.includes('test APK') && document.querySelector('.download-apk').classList.contains('primary'),
+      target:document.querySelector('.download-apk').href.endsWith('/releases/download/v0.1.0-preview.7/MeDrop-0.1.0-preview.7-debug.apk') && [...document.querySelectorAll('.hero .primary,.closing .primary')].every(a=>a.hash==='#platforms'),
+      androidQualification:document.querySelector('#download-android').textContent.includes('Android 11+ to receive.') && document.querySelector('#download-android').textContent.includes('Preview 7 gate and APK proof: to be filled after publication.') && document.querySelector('#download-android').textContent.includes('use disposable data only.') && document.querySelector('.download-apk').textContent.includes('test APK') && document.querySelector('.download-apk').classList.contains('primary'),
       theme:getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(),
       disclaimer:document.querySelector('.disclosure').textContent.toLowerCase().includes('not a stable v1')
     })`);

@@ -1,16 +1,15 @@
-# Download MeDrop preview 6
+# Download MeDrop preview 7
 
 [Project site](https://moneytosms.github.io/MeDrop/) ·
-[Release assets](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.6) ·
-[SHA-256 checksums](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.6/SHA256SUMS) ·
-[Release provenance](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.6/release-provenance.json)
+[Release assets](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.7) ·
+[SHA-256 checksums](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/SHA256SUMS) ·
+[Release provenance](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/release-provenance.json)
 
 This is a testing preview, not stable V1 or a production-signed release.
-Use devices you own, private networks and replaceable data. The
-[release workflow](https://github.com/moneytosms/MeDrop/actions/runs/51533107308) qualified all 12 packages.
-Hosted builds and emulators do not establish physical-device acceptance.
-These immutable packages come from source `c659d428` and include the
-simpler UI, authorized Tailscale suggestions and queue/receipt speedups.
+Use devices you own, private networks and replaceable data. Preview 7 opens
+on one home screen, uses matching-code pairing, one Receiving switch and
+desktop right-click sharing. Release workflow, CI and checksum details are to
+be filled after publication. These release links will work after publication.
 
 ## Choose your platform
 
@@ -20,13 +19,13 @@ GUI and all four matching terminal tools (`share`, `shared`, `share-lan`,
 
 | Platform | Desktop app and tools | Terminal only |
 | --- | --- | --- |
-| Android 8+ (receive 11+) | [Universal test APK](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.6/MeDrop-0.1.0-preview.6-debug.apk) | Not needed |
-| macOS Apple silicon (ARM64) | [Desktop ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.6/device-share-desktop-0.1.0-preview.6-darwin-arm64.zip) | [Terminal ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.6/device-share-0.1.0-preview.6-darwin-arm64.zip) |
-| macOS Intel (x64) | [Desktop ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.6/device-share-desktop-0.1.0-preview.6-darwin-amd64.zip) | [Terminal ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.6/device-share-0.1.0-preview.6-darwin-amd64.zip) |
-| Windows x64 | [Desktop ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.6/device-share-desktop-0.1.0-preview.6-windows-amd64.zip) | [Terminal ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.6/device-share-0.1.0-preview.6-windows-amd64.zip) |
-| Windows ARM64 | Not packaged | [Terminal ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.6/device-share-0.1.0-preview.6-windows-arm64.zip) |
-| Linux x64 | [Desktop ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.6/device-share-desktop-0.1.0-preview.6-linux-amd64.zip) | [Terminal TAR.GZ](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.6/device-share-0.1.0-preview.6-linux-amd64.tar.gz) |
-| Linux ARM64 | [Desktop ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.6/device-share-desktop-0.1.0-preview.6-linux-arm64.zip) | [Terminal TAR.GZ](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.6/device-share-0.1.0-preview.6-linux-arm64.tar.gz) |
+| Android 8+ (receive 11+) | [Universal test APK](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/MeDrop-0.1.0-preview.7-debug.apk) | Not needed |
+| macOS Apple silicon (ARM64) | [Desktop ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/device-share-desktop-0.1.0-preview.7-darwin-arm64.zip) | [Terminal ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/device-share-0.1.0-preview.7-darwin-arm64.zip) |
+| macOS Intel (x64) | [Desktop ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/device-share-desktop-0.1.0-preview.7-darwin-amd64.zip) | [Terminal ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/device-share-0.1.0-preview.7-darwin-amd64.zip) |
+| Windows x64 | [Desktop ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/device-share-desktop-0.1.0-preview.7-windows-amd64.zip) | [Terminal ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/device-share-0.1.0-preview.7-windows-amd64.zip) |
+| Windows ARM64 | Not packaged | [Terminal ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/device-share-0.1.0-preview.7-windows-arm64.zip) |
+| Linux x64 | [Desktop ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/device-share-desktop-0.1.0-preview.7-linux-amd64.zip) | [Terminal TAR.GZ](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/device-share-0.1.0-preview.7-linux-amd64.tar.gz) |
+| Linux ARM64 | [Desktop ZIP](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/device-share-desktop-0.1.0-preview.7-linux-arm64.zip) | [Terminal TAR.GZ](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/device-share-0.1.0-preview.7-linux-arm64.tar.gz) |
 
 On macOS, choose Apple silicon or Intel in About This Mac; on Windows, look
 under Settings → System → About for the system type; on Linux, `uname -m`
@@ -65,22 +64,16 @@ identifier. Android 8+ can install and send, but native receiving requires
 Android 11+ (API 30). Explicit overwrite is not available on Android;
 use reject, rename, skip or compare.
 
-The [exact published APK gate](https://github.com/moneytosms/MeDrop/actions/runs/51533107308/job/159264187219)
-passed on API 35: private QR lifecycle, mutual pairing, bidirectional text
-and binary transfer, clipboard safety, system Save As and outbound picker
-cancellation/selection and paired-source Tailscale suggestions grant/revocation
-with a synthetic roster. The [APK-bound proof](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.6/android-preview-provenance.json)
-and [verification report](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.6/android-preview-verification.txt)
-record the actual package. Physical phone acceptance remains pending.
+Preview 7's exact Android gate, APK-bound proof and verification report are
+to be filled after publication. Desktop window, right-click menus and phones
+were not checked by hand; two real devices were not checked.
 Preview 4's [earlier paired proof](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/android-preview-provenance.json)
 is separate. Use disposable data only.
 
-The APK has debug/test signing and version `0.1.0-preview.6` (code 6).
-Its exact SHA-256 is
-`28c9d5d3b80984d1ca3f20bd00890cda8025e52d2fc72cc72eb48c8d3cf6e98d`.
-The signing certificate SHA-256 is
-`49797da8267bdbf0eac9feb2b4886c217585f4e3cf91a169c04f9b524831ca09`,
-which differs from Preview 5; an in-place update is not possible.
+The APK uses debug/test signing and version `0.1.0-preview.7` (code 7).
+Preview 7 is built on a fresh CI runner with a generated debug certificate;
+Android will reject it as an update over Preview 6. APK checksum and
+certificate fingerprint are to be filled after publication.
 Uninstalling deletes private identity, trust, inbox and queue data. Export
 important received files first and do not uninstall an everyday app merely
 to work around a signature error.
@@ -144,7 +137,7 @@ On Linux or macOS with the supported CPU, download the release-pinned script
 to a user-owned directory:
 
 ```sh
-curl -fL --proto '=https' https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.6/install.sh -o install.sh
+curl -fL --proto '=https' https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/install.sh -o install.sh
 ```
 
 Read the script and compare its digest (`sha256sum install.sh` on Linux or

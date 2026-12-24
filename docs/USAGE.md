@@ -1,6 +1,6 @@
 # Usage guide
 
-[Project site](https://moneytosms.github.io/MeDrop/) · [Preview release](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.6) · [Testing guide](TESTING.md) · [First preview record](RELEASE-PREVIEW.md)
+[Project site](https://moneytosms.github.io/MeDrop/) · [Preview release](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.7) · [Testing guide](TESTING.md) · [First preview record](RELEASE-PREVIEW.md)
 
 MeDrop sends files, text, links and selected clipboard content to your own
 devices directly over a reachable IP network. No account, hosted relay or
@@ -14,8 +14,8 @@ before relying on any particular feature.
 
 ### Android (8.0 and newer)
 
-The [preview release](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.6)
-is the download location. Download `MeDrop-0.1.0-preview.6-debug.apk` and compare its
+The [preview release](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.7)
+is the download location. Download `MeDrop-0.1.0-preview.7-debug.apk` and compare its
 SHA-256 against `SHA256SUMS`; do not use somebody else's APK mirror.
 A checksum detects a mismatch with the published artifact; it is not
 independent authentication of the publisher.
@@ -36,25 +36,21 @@ Get-FileHash -Algorithm SHA256 C:\path\to\downloaded.apk
 
 This APK is for sideloading and testing, not a production-signed Play Store
 release. It uses a test/debug signing identity. The tag and app version are
-`0.1.0-preview.6` (version code 6). Preview 6 uses a different debug
-certificate from Preview 5, so it cannot upgrade that APK in place. Export
-important received files before any deliberate reinstall. Uninstalling deletes
-app-private data, including device identity, trust, inbox and queue; do not
-uninstall an everyday installation merely to get around a signature error.
+`0.1.0-preview.7` (version code 7). Preview 7 uses a CI-generated debug
+certificate and cannot install over Preview 6. Export important received files
+before any deliberate reinstall. Uninstalling deletes app-private data,
+including device identity, trust, inbox and queue; do not uninstall an
+everyday installation merely to get around a signature error.
 
 Open the checked APK on Android and review the system install prompt. If the
 browser or file manager requires permission to install unknown apps, grant
 that source temporary permission only if you intend to install this verified
 APK; revoke the permission after installing. Launch **MeDrop** from the app
 drawer. The Android package identifier remains `dev.deviceshare.android`.
-The [exact Preview 6 native release gate](https://github.com/moneytosms/MeDrop/actions/runs/51533107308/job/159264187219)
-passed on API 35: cold launch/restart, private QR lifecycle, mutual verified
-pairing, text and binary in both directions, explicit clipboard copy/paste,
-system Save As export, outbound picker cancellation/selection and paired-source
-Tailscale grant/revocation using a synthetic roster. The
-[APK-bound verification record](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.6/android-preview-provenance.json)
-contains the released artifact SHA-256 and digests. This is not physical-phone
-validation. Earlier Preview 4 fixed confirmed launch/receive crashes; its
+Preview 7's exact Android gate, APK-bound verification record, checksums and
+CI run links are to be filled after publication. Desktop window, right-click
+menus and phones were not checked by hand; two real devices were not checked.
+Earlier Preview 4 fixed confirmed launch/receive crashes; its
 [own Android proof](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/android-preview-provenance.json)
 belongs to that earlier release.
 
@@ -82,7 +78,7 @@ module/toolchain:
 ```sh
 git clone https://github.com/moneytosms/MeDrop.git
 cd MeDrop
-git checkout v0.1.0-preview.6
+git checkout v0.1.0-preview.7
 go build -buildvcs=false -o share ./cmd/share
 go build -buildvcs=false -o shared ./cmd/shared
 ```
@@ -105,9 +101,9 @@ establish device trust.
    Tailscale addresses that Android reports.
 2. Pair as on desktop (see [section 3](#3-pair-both-devices)). Tap a **Nearby**
    device, or use **Scan its code** or **Show my code**.
-3. The older screens (Devices, Send, Pair, Inbox, Settings) are under
-   **Settings → Advanced**. They keep the address chooser, **Start on** and the
-   private QR route. Preview 6 packages have only these screens.
+3. The home screen is the first screen. The older screens (Devices, Send,
+   Pair, Inbox, Settings) remain under **Settings → Advanced** and keep the
+   address chooser, **Start on** and private QR route.
 
 ### Desktop
 
