@@ -5,10 +5,10 @@ import {NativePairCamera, type NativePairingCameraAPI} from './native-pair-camer
 import {PairCamera} from './pair-camera';
 
 type Person = {name: string, device?: string, fingerprint: string, mine: boolean, presence: 'ready' | 'away' | 'unknown'};
-type Nearby = {name: string, address: string};
+type Nearby = {name: string, address: string, device?: string};
 type Pairing = {id: string, name: string, device?: string, code?: string, state: 'connecting' | 'compare' | 'waiting' | 'done' | 'declined' | 'failed', reason?: string, incoming: boolean};
 type Ask = {id: string, peer: string, fingerprint: string, name: string, kind: string, size: number, files?: number, bytes?: number};
-type Sending = {id: string, peer: string, fingerprint: string, kind: string, name: string, files: number, bytes: number, sent: number, state: string, error?: string};
+type Sending = {id: string, peer: string, fingerprint: string, kind: string, name: string, files: number, bytes: number, sent: number, state: string, error?: string, skipped?: number};
 type Received = {transfer_key: string, name: string, path: string, kind: string, size: number, sender: string, received: string};
 type HomeView = {
   revision: string, self: {name: string, fingerprint: string}, listening: {asked: boolean, on: boolean, reachable: boolean, fixed?: boolean},
@@ -25,6 +25,7 @@ type API = NativePairingCameraAPI & {
   QueueAction(id: string, action: string): Promise<void>; Revoke(name: string, pin: string): Promise<void>;
   InitialShareSelection(): Promise<string[] | null>; Notify(title: string, body: string): Promise<void>;
   GetAutostart(): Promise<{supported: boolean, installed: boolean}>; InstallAutostart(): Promise<void>; RemoveAutostart(): Promise<void>;
+  GetShareMenu?(): Promise<{supported: boolean, installed: boolean}>; SetShareMenu?(on: boolean): Promise<void>;
 };
 type Runtime = {OnFileDrop?(fn: (x: number, y: number, paths: string[]) => void, targetOnly: boolean): void, OnFileDropOff?(): void};
 
@@ -36,6 +37,14 @@ const count = (n: number, one: string) => n === 1 ? '1 ' + one : n + ' ' + one +
 const baseName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) || path;
 // Names come from other devices. Drop anything that could disguise them.
 const clean = (s: string) => s.replace(/[\p{Cc}\p{Cf}]/gu, '');
+const firstLine = (s: string) => {
+  for (const line of s.split(/\r\n|\r|\n|\u2028|\u2029/)) {
+    const t = clean(line).trim();
+    if (t) return t.slice(0, 512);
+  }
+  return '';
+};
+const isTextField = (el: EventTarget | null) => el instanceof Element && (el.matches('input, textarea, select') || (el as HTMLElement).isContentEditable);
 const active = (s: Sending) => ['waiting', 'asking', 'sending', 'paused'].includes(s.state);
 const stopped = (s: Sending) => ['failed', 'declined', 'expired'].includes(s.state);
 
@@ -50,6 +59,60 @@ function size(n: number) {
   const step = n < 1 ? 0 : Math.min(units.length - 1, Math.floor(Math.log10(n) / 3));
   return new Intl.NumberFormat(undefined, {maximumSignificantDigits: 3}).format(n / 1000 ** step) + ' ' + units[step];
 }
+function eta(seconds: number) {
+  const s = Math.max(1, Math.ceil(seconds));
+  if (s < 60) return s + ' s';
+  if (s < 3600) {
+    const m = Math.floor(s / 60), r = s % 60;
+    return r ? m + ' min ' + r + ' s' : m + ' min';
+  }
+  const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
+  return m ? h + ' h ' + m + ' min' : h + ' h';
+}
+type RateSample = {firstAt: number, firstSent: number, at: number, sent: number, progressAt: number, bps: number};
+function updateRates(samples: Map<string, RateSample>, sending: Sending[], now: number): Record<string, string> {
+  const seen = new Set<string>();
+  const out: Record<string, string> = {};
+  for (const s of sending) {
+    if (s.state !== 'sending') continue;
+    seen.add(s.id);
+    const prev = samples.get(s.id);
+    if (!prev || s.sent < prev.sent) {
+      samples.set(s.id, {firstAt: now, firstSent: s.sent, at: now, sent: s.sent, progressAt: now, bps: 0});
+      continue;
+    }
+    if (s.sent > prev.sent) {
+      prev.progressAt = now;
+      const totalDt = now - prev.firstAt;
+      if (totalDt >= 1000) {
+        const dt = now - prev.at;
+        if (prev.bps === 0) {
+          prev.bps = (s.sent - prev.firstSent) / (totalDt / 1000);
+          prev.at = now;
+          prev.sent = s.sent;
+        } else if (dt >= 200) {
+          const inst = (s.sent - prev.sent) / (dt / 1000);
+          prev.bps = prev.bps * 0.65 + inst * 0.35;
+          prev.at = now;
+          prev.sent = s.sent;
+        }
+      } else {
+        prev.at = now;
+        prev.sent = s.sent;
+      }
+    }
+    if (prev.bps > 0 && now - prev.firstAt >= 1000 && now - prev.progressAt <= 3000) {
+      const speed = size(prev.bps) + '/s', remaining = s.bytes - s.sent;
+      out[s.id] = remaining > 0 ? speed + ', ' + eta(remaining / prev.bps) : speed;
+    }
+  }
+  for (const id of samples.keys()) if (!seen.has(id)) samples.delete(id);
+  return out;
+}
+const sameRates = (a: Record<string, string>, b: Record<string, string>) => {
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every(k => a[k] === b[k]);
+};
 function when(stamp: string) {
   const at = new Date(stamp), minutes = Math.floor((Date.now() - at.getTime()) / 60_000);
   if (minutes < 1) return 'now';
@@ -99,10 +162,11 @@ function Icon({name, size = 18}: {name: string, size?: number}) {
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
 }
 // The ring closes only when the other device has checked and kept everything.
-function Avatar({icon, name, progress, size = 48}: {icon?: string, name: string, progress?: number, size?: number}) {
+function Avatar({icon, badge, name, progress, size = 48}: {icon?: string, badge?: string, name: string, progress?: number, size?: number}) {
   const r = size / 2 - 1.5, around = 2 * Math.PI * r;
   return <span className="avatar" style={{width: size, height: size}} data-done={progress === 1 || undefined}>
     {progress === 1 ? <Icon name="check" size={size / 2}/> : icon ? <Icon name={icon} size={size / 2}/> : <span style={{fontSize: size * .4}}>{[...clean(name).trim()][0]?.toUpperCase() || '?'}</span>}
+    {badge && <span className="badge"><Icon name={badge} size={12}/></span>}
     {progress !== undefined && <svg className="ring" width={size} height={size} aria-hidden="true">
       <circle cx={size / 2} cy={size / 2} r={r} strokeDasharray={around} strokeDashoffset={around * (1 - progress)}/>
     </svg>}
@@ -140,7 +204,10 @@ function status(p: Person, sending: Sending[], sent: boolean): {note?: string, b
     if (now.every(s => s.state === 'paused')) return {progress, note: 'Paused'};
     return {progress, note: p.presence === 'away' ? 'Away, sends later' : 'Waiting'};
   }
-  if (sent) return {progress: 1, note: 'Sent'};
+  if (sent) {
+    const skipped = Math.max(0, Math.floor(jobs.find(s => s.state === 'done')?.skipped || 0));
+    return {progress: 1, note: skipped > 0 ? 'Sent, ' + skipped + ' skipped' : 'Sent'};
+  }
   if (jobs[0] && stopped(jobs[0])) return {note: sendProblem(jobs[0]), bad: true};
   return p.presence === 'away' ? {note: 'Away'} : {};
 }
@@ -156,8 +223,16 @@ function transfers(items: Received[]) {
 }
 function ReceivedRow({items, onError}: {items: Received[], onError: (e: unknown) => void}) {
   const [copied, setCopied] = useState(false);
+  const [preview, setPreview] = useState('');
   const item = items[0]!, isText = item.kind !== 'file';
-  const title = item.kind === 'url' ? 'Link' : isText ? 'Text' : clean(item.name);
+  useEffect(() => {
+    setPreview('');
+    if (!isText) return;
+    let live = true;
+    void api().InboxText(item.path).then(raw => { if (live) setPreview(firstLine(raw)); }).catch(() => {});
+    return () => { live = false; };
+  }, [item.path, isText]);
+  const title = isText ? (preview || (item.kind === 'url' ? 'Link' : 'Text')) : clean(item.name);
   const act = async () => {
     try {
       if (!isText) return await api().ShowReceived(item.path);
@@ -199,8 +274,25 @@ function PairingSheet({pairing, error, run}: {pairing: Pairing, error?: string, 
 
 function AskSheet({ask, error, run}: {ask: Ask, error?: string, run: (f: () => Promise<unknown>) => void}) {
   const [answered, setAnswered] = useState(false);
+  const answeredRef = useRef(false);
+  const readyAt = useRef(0);
   const files = ask.files || 1, name = clean(ask.peer);
-  const answer = (accept: boolean) => { setAnswered(true); run(() => api().AnswerIncoming(ask.id, accept).catch(e => { setAnswered(false); throw e; })); };
+  const answer = (accept: boolean) => { if (answeredRef.current) return; answeredRef.current = true; setAnswered(true); run(() => api().AnswerIncoming(ask.id, accept).catch(e => { answeredRef.current = false; setAnswered(false); throw e; })); };
+  const onKey = useEffectEvent((e: KeyboardEvent) => {
+    if (e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+    if (e.key !== 'Enter' && e.key !== 'Escape') return;
+    if (isTextField(e.target) || isTextField(document.activeElement)) return;
+    if (Date.now() < readyAt.current) { e.preventDefault(); return; }
+    if (e.key === 'Escape') { e.preventDefault(); answer(false); return; }
+    if (document.activeElement instanceof HTMLButtonElement) return;
+    e.preventDefault();
+    answer(true);
+  });
+  useEffect(() => {
+    readyAt.current = Date.now() + 500;
+    addEventListener('keydown', onKey);
+    return () => removeEventListener('keydown', onKey);
+  }, [ask.id]);
   return <Sheet title={name} error={error}>
     <div className="center">
       <Avatar name={name} size={64}/>
@@ -213,8 +305,8 @@ function AskSheet({ask, error, run}: {ask: Ask, error?: string, run: (f: () => P
   </Sheet>;
 }
 
-function PersonSheet({person, sending, error, run, send, onClose}: {
-  person: Person, sending: Sending[], error?: string, run: (f: () => Promise<unknown>) => void, send: (p: Person, paths: string[], text?: string) => void, onClose: () => void,
+function PersonSheet({person, sending, rates, error, run, send, onClose}: {
+  person: Person, sending: Sending[], rates: Record<string, string>, error?: string, run: (f: () => Promise<unknown>) => void, send: (p: Person, paths: string[], text?: string) => void, onClose: () => void,
 }) {
   const [text, setText] = useState<string>();
   const [removing, setRemoving] = useState(false);
@@ -233,7 +325,10 @@ function PersonSheet({person, sending, error, run, send, onClose}: {
       <button onClick={() => run(async () => { const picked = await api().ChooseFolder(); if (picked) send(person, [picked]); })}><Icon name="folder" size={24}/>Folder</button>
       <button onClick={() => setText('')}><Icon name="text" size={24}/>Text</button>
     </div>
-    {jobs.filter(active).map(s => <div className="row" key={s.id}><span className="cut"><bdi>{s.kind !== 'file' ? 'Text' : s.files > 1 ? count(s.files, 'file') : clean(s.name)}</bdi></span><button className="link" onClick={() => run(() => api().QueueAction(s.id, 'cancel'))}>Cancel</button></div>)}
+    {jobs.filter(active).map(s => {
+      const rate = rates[s.id];
+      return <div className="row" key={s.id}><span className="send-info"><span className="cut"><bdi>{s.kind !== 'file' ? 'Text' : s.files > 1 ? count(s.files, 'file') : clean(s.name)}</bdi></span>{rate && <small>{rate}</small>}</span><button className="link" onClick={() => run(() => api().QueueAction(s.id, 'cancel'))}>Cancel</button></div>;
+    })}
     {failed && <div className="row"><span className="cut error">{sendProblem(failed)}</span>
       <button className="link" onClick={() => run(() => api().QueueAction(failed.id, 'discard'))}>Clear</button>
       <button className="link" onClick={() => run(() => api().QueueAction(failed.id, 'retry'))}>Try again</button></div>}
@@ -274,15 +369,24 @@ function AddSheet({home, error, run, onClose}: {home: HomeView, error?: string, 
 
 function SettingsSheet({home, error, run, onClose}: {home: HomeView, error?: string, run: (f: () => Promise<unknown>) => void, onClose: () => void}) {
   const [login, setLogin] = useState<{supported: boolean, installed: boolean}>();
+  const [menu, setMenu] = useState<{supported: boolean, installed: boolean}>();
   const [notify, setNotify] = useState(store.get(NOTIFY) !== '0');
   const [theme, setTheme] = useState(document.documentElement.dataset.theme || 'system');
-  useEffect(() => { void api().GetAutostart().then(setLogin).catch(() => {}); }, []);
+  useEffect(() => {
+    let live = true;
+    void api().GetAutostart().then(v => { if (live) setLogin(v); }).catch(() => {});
+    if (typeof api().GetShareMenu === 'function') {
+      void api().GetShareMenu!().then(v => { if (live) setMenu(v); }).catch(() => {});
+    }
+    return () => { live = false; };
+  }, []);
   return <Sheet title="Settings" onClose={onClose} error={error}>
     <div className="rows">
       <Switch label="Receiving" on={home.listening.on || !!home.listening.fixed} disabled={home.listening.fixed} onChange={on => run(() => api().SetReceiving(on))}/>
       <div className="row"><span>Save to</span><button className="link folder" title={home.folder} onClick={() => run(() => api().ChooseSaveFolder())}>{home.folder ? baseName(home.folder) : 'Choose'}</button></div>
       <Switch label="Notifications" on={notify} onChange={on => { setNotify(on); store.set(NOTIFY, on ? '1' : '0'); }}/>
       {login?.supported && <Switch label="Open at login" on={login.installed} onChange={on => run(async () => { await (on ? api().InstallAutostart() : api().RemoveAutostart()); setLogin(await api().GetAutostart()); })}/>}
+      {menu?.supported && typeof api().SetShareMenu === 'function' && <Switch label="Right-click menu" on={menu.installed} onChange={on => run(async () => { await api().SetShareMenu!(on); setMenu(await api().GetShareMenu!()); })}/>}
       <label className="row"><span>Appearance</span><select value={theme} onChange={e => { setTheme(e.target.value); document.documentElement.dataset.theme = e.target.value; store.set(THEME, e.target.value); }}>
         <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
       </select></label>
@@ -292,7 +396,8 @@ function SettingsSheet({home, error, run, onClose}: {home: HomeView, error?: str
 }
 
 function NearbyTile({nearby, run}: {nearby: Nearby, run: (f: () => Promise<unknown>) => void}) {
-  return <button className="tile" onClick={() => run(() => api().PairWith(nearby.name, nearby.address, ''))}><Avatar name={nearby.name} icon="plus"/><strong><bdi>{clean(nearby.name)}</bdi></strong></button>;
+  const icon = nearby.device === 'phone' || nearby.device === 'computer' ? nearby.device : undefined;
+  return <button className="tile" onClick={() => run(() => api().PairWith(nearby.name, nearby.address, ''))}><Avatar name={nearby.name} icon={icon || 'plus'} badge={icon ? 'plus' : undefined}/><strong><bdi>{clean(nearby.name)}</bdi></strong></button>;
 }
 
 function notifyNew(before: HomeView, now: HomeView) {
@@ -311,8 +416,11 @@ function Home() {
   const [down, setDown] = useState('');
   const [error, setError] = useState('');
   const [held, setHeld] = useState<string[]>([]);
+  const [heldSent, setHeldSent] = useState<string[]>([]); // who already got them
   const [sheet, setSheet] = useState(''); // add, settings or a device's identity
   const [sent, setSent] = useState<Record<string, number>>({});
+  const [rates, setRates] = useState<Record<string, string>>({});
+  const rateSamples = useRef(new Map<string, RateSample>());
   const last = useRef<HomeView>(undefined);
 
   const arrived = useEffectEvent((next: HomeView) => {
@@ -320,6 +428,8 @@ function Home() {
     last.current = next;
     setHome(next);
     setDown('');
+    const nextRates = updateRates(rateSamples.current, next.sending, Date.now());
+    setRates(old => sameRates(old, nextRates) ? old : nextRates);
     if (next.pairing && sheet === 'add') setSheet('');
     if (!before || before.revision === next.revision) return;
     notifyNew(before, next);
@@ -355,13 +465,15 @@ function Home() {
   }, [sent]);
 
   const run = (f: () => Promise<unknown>) => { setError(''); f().catch(e => setError(problem(e))); };
-  const send = (p: Person, files: string[], text = '') => run(async () => {
-    await api().Send(p.name, p.fingerprint, files, text);
-    setHeld([]);
-    setSheet('');
+  const clearHeld = () => { setHeld([]); setHeldSent([]); };
+  const send = (p: Person, files: string[], text = '', keepHeld = false) => run(async () => {
+    if (keepHeld) setHeldSent(old => [...old, p.fingerprint]);
+    try { await api().Send(p.name, p.fingerprint, files, text); }
+    catch (e) { setHeldSent(old => old.filter(pin => pin !== p.fingerprint)); throw e; }
+    if (!keepHeld) { clearHeld(); setSheet(''); }
   });
   const open = (name: string) => { setError(''); setSheet(name); };
-  const hold = (files: string[]) => setHeld(old => [...new Set([...old, ...files])]);
+  const hold = (files: string[]) => { setHeld(old => [...new Set([...old, ...files])]); setHeldSent([]); };
   const dropped = useEffectEvent((x: number, y: number, files: string[]) => {
     const pin = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-pin]')?.dataset.pin;
     const person = home?.people.find(p => p.fingerprint === pin);
@@ -390,7 +502,7 @@ function Home() {
   const {people, nearby, pairing, incoming, sending, received, listening} = home;
   const group = (title: string, list: Person[]) => list.length > 0 && <section aria-label={title}><h2>{title}</h2><div className="tiles">{list.map(p => {
     const {note, bad, progress} = status(p, sending, p.fingerprint in sent);
-    return <button className="tile" key={p.fingerprint} data-pin={p.fingerprint} data-away={p.presence === 'away' || undefined} style={dropTarget} onClick={() => held.length ? send(p, held) : open(p.fingerprint)}>
+    return <button className="tile" key={p.fingerprint} data-pin={p.fingerprint} data-away={p.presence === 'away' || undefined} style={dropTarget} onClick={() => held.length && !heldSent.includes(p.fingerprint) ? send(p, held, '', true) : open(p.fingerprint)}>
       <Avatar name={p.name} icon={personIcon(p)} progress={progress}/>
       <span><strong><bdi>{clean(p.name)}</bdi></strong>{note && <small className={bad ? 'error' : undefined}>{note}</small>}</span>
     </button>;
@@ -408,7 +520,7 @@ function Home() {
     </header>
     <div className="columns">
       <main>
-        {held.length > 0 && <div className="held" role="status"><Icon name="file"/><span className="cut"><strong>{held.length > 1 ? count(held.length, 'item') : baseName(held[0]!)}</strong><small>Choose who gets it</small></span><button className="icon" aria-label="Don’t send" onClick={() => setHeld([])}><Icon name="close"/></button></div>}
+        {held.length > 0 && <div className="held" role="status"><Icon name="file"/><span className="cut"><strong>{held.length > 1 ? count(held.length, 'item') : baseName(held[0]!)}</strong><small>Choose who gets it</small></span>{heldSent.length ? <button onClick={clearHeld}>Done</button> : <button className="icon" aria-label="Don’t send" onClick={clearHeld}><Icon name="close"/></button>}</div>}
         {group('My devices', people.filter(p => p.mine))}
         {group('People', people.filter(p => !p.mine))}
         {nearby.length > 0 && <section aria-label="Nearby"><h2>Nearby</h2><div className="tiles">{nearby.map(n => <NearbyTile key={n.address} nearby={n} run={run}/>)}</div></section>}
@@ -418,7 +530,7 @@ function Home() {
       </main>
       {groups.length > 0 && <aside aria-label="Received"><h2>Received</h2><ul>{groups.map(([key, items]) => <ReceivedRow key={key} items={items} onError={e => setError(problem(e))}/>)}</ul></aside>}
     </div>
-    {person ? <PersonSheet key={sheet} person={person} sending={sending} error={error} run={run} send={send} onClose={close}/>
+    {person ? <PersonSheet key={sheet} person={person} sending={sending} rates={rates} error={error} run={run} send={send} onClose={close}/>
       : sheet === 'add' ? <AddSheet home={home} error={error} run={run} onClose={close}/>
       : sheet === 'settings' ? <SettingsSheet home={home} error={error} run={run} onClose={close}/> : null}
     {/* Requests open on top, so nothing being written is lost. */}

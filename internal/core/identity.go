@@ -365,14 +365,14 @@ func loadExistingIdentityKey(dir string, certPEM []byte, fp string, kc keychainB
 	return tls.Certificate{}, fmt.Errorf("identity key missing for existing certificate %s; refusing to generate a new identity", fp)
 }
 
-func generateIdentity(dir string, kc keychainBackend) (tls.Certificate, error) {
+func newCertificate() ([]byte, ed25519.PrivateKey, error) {
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
-		return tls.Certificate{}, err
+		return nil, nil, err
 	}
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	if err != nil {
-		return tls.Certificate{}, err
+		return nil, nil, err
 	}
 	now := time.Now()
 	template := &x509.Certificate{
@@ -384,6 +384,11 @@ func generateIdentity(dir string, kc keychainBackend) (tls.Certificate, error) {
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, pub, priv)
+	return der, priv, err
+}
+
+func generateIdentity(dir string, kc keychainBackend) (tls.Certificate, error) {
+	der, priv, err := newCertificate()
 	if err != nil {
 		return tls.Certificate{}, err
 	}

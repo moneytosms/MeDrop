@@ -90,6 +90,7 @@ type nearbyPairing struct {
 	mu      sync.Mutex
 	session *pairSession
 	strikes []time.Time // requests nobody here accepted
+	aboutAt map[string]time.Time
 }
 
 type pairHello struct {
@@ -233,6 +234,43 @@ func (d *daemon) receivePairing(w http.ResponseWriter, r *http.Request, pin stri
 	now := time.Now()
 	p := &d.nearby
 	switch strings.TrimPrefix(r.URL.Path, pairPathPrefix) {
+	case "about":
+		if r.ContentLength > 0 {
+			http.Error(w, "request body not allowed", http.StatusBadRequest)
+			return
+		}
+		if !d.listeningView().On {
+			http.Error(w, "receiving is off", http.StatusForbidden)
+			return
+		}
+		p.mu.Lock()
+		if p.aboutAt == nil {
+			p.aboutAt = map[string]time.Time{}
+		}
+		if old := p.aboutAt[pin]; now.Sub(old) < time.Second {
+			p.mu.Unlock()
+			http.Error(w, "too many identity requests", http.StatusTooManyRequests)
+			return
+		}
+		if len(p.aboutAt) >= 512 {
+			for identity, at := range p.aboutAt {
+				if now.Sub(at) > time.Minute {
+					delete(p.aboutAt, identity)
+				}
+			}
+		}
+		if len(p.aboutAt) >= 512 {
+			p.mu.Unlock()
+			http.Error(w, "too many identity requests", http.StatusTooManyRequests)
+			return
+		}
+		p.aboutAt[pin] = now
+		p.mu.Unlock()
+		w.Header().Set("Cache-Control", "no-store")
+		emit(w, struct {
+			Name   string `json:"name"`
+			Device string `json:"device"`
+		}{d.label, ownDevice()})
 	case "start":
 		var q pairHello
 		if !decode(w, r, &q) {
