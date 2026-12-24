@@ -27,7 +27,7 @@ let extraPeers = false;
 let disconnected = false, startApproved = false, inventoryReads=0;
 const privateStarts=[];
 let localStarts=0, grantEnabled=false;
-const grantCalls=[];
+const grantCalls=[];let capturePairs=false,grantSupported=true;const pairedFixtures=[];const fixtureGrants=new Map();
 
 const discoveryFixture = {available:true,message:'Unverified address hints',candidates:[
  {name:'<Remote Lab>',address:'100.64.3.8:49821',alternate_addresses:['[fd00::8]:49821']},
@@ -95,14 +95,14 @@ window.go = { main: { App: {
       ...(extraPeers ? [
         { name: 'Left', address: '127.0.0.1:3457', fingerprint: 'c'.repeat(64) },
         { name: 'Beta', address: '127.0.0.1:3458', fingerprint: 'd'.repeat(64) },
-      ] : [])],
+      ] : []),...pairedFixtures],
     inbox: clone(inboxItems),
     queue: [{ id: 'p1', status: 'paused', name: 'Paused sample' }, ...(transfer ? [transfer] : [])],
   })},
   TailscaleCandidates: async()=>{inventoryReads++;return clone(discoveryFixture)},
   NearbyCandidates:async()=>({available:true,candidates:[{name:'Nearby test',address:'192.168.1.8:49821'}]}),
-  TailscaleGrants:async()=>[{peer:'Right',fingerprint:'b'.repeat(64),enabled:grantEnabled}],
-  SetTailscaleGrant:async(peer,pin,enabled)=>{grantCalls.push([peer,pin,enabled]);grantEnabled=enabled;return {peer,fingerprint:pin,enabled}},
+  TailscaleGrants:async()=>{if(!grantSupported)throw Error('old daemon');return [{peer:'Right',fingerprint:'b'.repeat(64),enabled:grantEnabled},...pairedFixtures.map(p=>({peer:p.name,fingerprint:p.fingerprint,enabled:fixtureGrants.get(p.name)||false}))]},
+  SetTailscaleGrant:async(peer,pin,enabled)=>{grantCalls.push([peer,pin,enabled]);if(peer==='Right')grantEnabled=enabled;else fixtureGrants.set(peer,enabled);return {peer,fingerprint:pin,enabled}},
   StartLocalDaemon:async()=>{localStarts++;disconnected=false},
   PrivateInterfaces:async()=>[{name:'tailscale0',address:'100.64.3.2',vpn:true},{name:'lan',address:'192.168.1.4',vpn:false}],
   StartPrivateDaemon:async(address)=>{privateStarts.push(address);if(startApproved)disconnected=false;return startApproved},
@@ -179,7 +179,7 @@ window.go = { main: { App: {
     }
     return {name:f.get('name'),address:f.get('addr'),fingerprint:f.get('sha256')};
   },
-  Pair: async (...args) => { actions.push(['pair', ...args]); },
+  Pair: async (...args) => { actions.push(['pair', ...args]);if(capturePairs)pairedFixtures.push({name:args[0],address:args[1],fingerprint:args[2]}); },
   CanStartDaemon: async () => true,
   QuickShare: async () => true,
   InitialShareSelection: async()=>["/synthetic/handoff note.txt","/synthetic/handoff folder"],
@@ -1307,6 +1307,49 @@ addEventListener('load', async () => {
     modal.dispatchEvent(new Event('cancel',{cancelable:true}));
     await waitFor(()=>!document.querySelector('dialog[open]'),'Escape pairing closes modal');
     if(document.querySelector('.peer-list').textContent.includes('Remote Lab')||actions.length!==countBefore||inventoryReads<1)throw Error('candidate cancel saved trust');
+
+    // A post-pair shortcut is available only with both local inventory and the
+    // new exact pinned grant API; saving itself never enables the grant.
+    capturePairs=true;
+    const saveFixturePeer=async(name,pin,address)=>{
+      await click('+ Pair');
+      await click('Manual or card');
+      await click('Enter address and fingerprint manually');
+      const dialog=await waitFor(()=>document.querySelector('dialog[open]'),'manual shortcut pair');
+      setInput(fieldIn(dialog,'Device name'),name);setInput(fieldIn(dialog,'Address and port'),address);setInput(fieldIn(dialog,'Certificate fingerprint'),pin);
+      dialog.querySelector('.pair-review input[type=checkbox]').click();
+      await clickIn(dialog,'Save trusted device');
+      await waitFor(()=>!document.querySelector('dialog[open]')&&document.querySelector('.peer-list').textContent.includes(name),'paired fixture receipt');
+    };
+    const shortcut=()=>document.querySelector('.pair-suggestion-shortcut');
+    const baseGrants=grantCalls.length;
+    grantSupported=false;
+    await saveFixturePeer('Old daemon peer','1'.repeat(64),'192.168.1.11:49821');
+    await new Promise(r=>setTimeout(r,200));
+    if(shortcut()||grantCalls.length!==baseGrants)throw Error('old daemon showed or enabled suggestion shortcut');
+    grantSupported=true;discoveryFixture.available=false;
+    await saveFixturePeer('No VPN peer','2'.repeat(64),'192.168.1.12:49821');
+    await new Promise(r=>setTimeout(r,200));
+    if(shortcut()||grantCalls.length!==baseGrants)throw Error('unavailable inventory showed or enabled suggestion shortcut');
+    discoveryFixture.available=true;
+    await saveFixturePeer('Test phone','3'.repeat(64),'100.64.3.17:49821');
+    await waitFor(()=>visible(shortcut())&&!shortcut().disabled,'post-pair shortcut');
+    if(grantCalls.length!==baseGrants)throw Error('saving paired peer silently granted suggestions');
+    let consentText='';window.confirm=text=>{consentText=text;return false};
+    shortcut().click();
+    if(grantCalls.length!==baseGrants||!consentText.includes('Test phone')||!consentText.includes('names and IP addresses'))throw Error('declined or unclear suggestion disclosure');
+    window.confirm=()=>true;
+    shortcut().click();
+    await waitFor(()=>grantCalls.length===baseGrants+1&&document.body.innerText.includes('Device suggestions shared with Test phone'),'explicit shortcut grant');
+    if(JSON.stringify(grantCalls.at(-1))!==JSON.stringify(['Test phone','3'.repeat(64),true]))throw Error('post-pair grant not exact pinned identity');
+    await click('Manage Test phone');
+    const phoneGrant=await waitFor(()=>[...document.querySelectorAll('.device-settings .setting-row')].find(r=>r.textContent.includes('Test phone')&&r.querySelector('button')?.textContent==='Stop sharing'),'post-pair grant reflected in Manage');
+    await clickIn(phoneGrant,'Stop sharing');
+    await waitFor(()=>grantCalls.length===baseGrants+2&&phoneGrant.querySelector('button').textContent==='Allow sharing','post-pair grant revoked');
+    if(JSON.stringify(grantCalls.at(-1))!==JSON.stringify(['Test phone','3'.repeat(64),false]))throw Error('post-pair revoke not pinned');
+    pairedFixtures.length=0;capturePairs=false;
+    await navigateUI('devices');
+    await waitFor(()=>!document.querySelector('.peer-list').textContent.includes('Test phone'),'fixture removed');
 
     // Private sharing selection requires an explicit address and valid port.
     disconnected=true;
