@@ -35,9 +35,10 @@ identity fingerprint over a separate trusted channel and pair **both** peers
 before sending. A known name does not prove identity.
 
 `shared --listen` takes an explicit `IP:PORT`, or `auto`. `share daemon start`
-defaults to `auto`: it opens a peer port only after Receiving is turned on
-through the local `POST /v1/listening`. No terminal command turns it on yet, so
-a terminal-only peer that should receive needs `--listen IP:PORT`.
+defaults to `auto`: it opens a peer port only after Receiving is turned on. The
+terminal app does that (`share tui`: first question, then `r`), as do the
+desktop and Android apps and the local `POST /v1/listening`. A headless daemon
+with no app needs that call or `--listen IP:PORT`.
 
 Invoke `./share` from the checkout or put the binary on PATH. The CLI uses the matching daemon state directory (default or explicit). Example
 commands, after the daemon is running:

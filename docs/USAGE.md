@@ -72,8 +72,8 @@ the Linux/macOS terminal installer. Desktop ZIPs bundle the GUI and matching
 terminal tools; terminal-only archives are smaller and do not include a GUI.
 Windows ARM64 has the terminal package only. These are portable test builds,
 not platform-native installers. Keep the bundled GUI and matching tools
-together. Turn on Receiving in the desktop app, or start the terminal engine
-explicitly. See the [download guide](DOWNLOADS.md) for runtime dependencies.
+together. Turn on Receiving in the desktop or Android app, or in the terminal
+app (`share tui`). See the [download guide](DOWNLOADS.md) for runtime dependencies.
 
 To build from source instead, use Go 1.25 or later, matching the release
 module/toolchain:
@@ -98,14 +98,15 @@ establish device trust.
 
 ### Android
 
-1. Open **Devices** → **Pair a device** → **Pair with a private QR**. If
-   the engine is off, this opens the private address chooser.
-2. Choose the phone's actual private address and tap its **Start on** button
-   (default port `49821`).
-   If sharing is already running, finish/pause any transfers and tap **Stop**
-   before switching addresses. Manual address entry is under **Settings** →
-   **Connection settings**; keep the original app state.
-3. Return to **Pair a device** when ready to pair or scan.
+1. Open MeDrop. Answer **Receive files here?** with **Turn on**. On Android 17
+   and newer, MeDrop first asks for **Local network** access. Receiving and
+   nearby pairing wait for it. Receiving uses the Wi-Fi, Ethernet, hotspot and
+   Tailscale addresses that Android reports.
+2. Pair as on desktop (see [section 3](#3-pair-both-devices)). Tap a **Nearby**
+   device, or use **Scan its code** or **Show my code**.
+3. The older screens (Devices, Send, Pair, Inbox, Settings) are under
+   **Settings → Advanced**. They keep the address chooser, **Start on** and the
+   private QR route. Preview 5 packages have only these screens.
 
 ### Desktop
 
@@ -148,9 +149,10 @@ uses loopback with an allocated port and only serves the current computer.
 Android's default local-only endpoint is `127.0.0.1:49821`.
 
 `share daemon start` defaults to `--listen auto`. It opens a peer port only
-after Receiving is turned on, and no terminal command turns it on yet (the
-local `POST /v1/listening` does). For a fixed listener, pass
-`--listen IP:PORT`.
+after Receiving is turned on: in the terminal app (`share tui`, see
+[Terminal UI](#terminal-ui)), in the desktop or Android app, or through the
+local `POST /v1/listening`. A headless daemon with no app needs that call or a
+fixed `--listen IP:PORT`.
 
 ## 3. Pair both devices
 
@@ -168,15 +170,24 @@ home screen and in the **Add** sheet.
 Your own devices then save without asking again. Someone else's device asks
 before each transfer. Scanning or connecting never approves trust by itself.
 
-The Android app does not use this flow yet, and pairing between Android and
-this desktop source has not been verified. See the
+The Android home screen uses the same flow. Pairing between Android and the
+desktop app has not been verified on devices. See the
 [verification log](TEST-EVIDENCE.md).
 
-### Pair with a private QR on Android
+### Pair in the terminal
 
-This flow is unchanged. It needs a reachable private listener on both devices.
+In `share tui`, move to a **Nearby** device and press Enter. Both screens show
+the same 6-digit code. Press `m` for **Yes, it’s mine**, `s` for **Yes, it’s
+someone else’s**, or `n` to cancel. For an incoming request, `a` accepts and `d`
+declines. Enter never answers a pairing or a request.
 
-1. On Android, open **Pair a device** and the **Private QR pairing** panel. Tap
+### Older private QR pairing on Android
+
+This older route is under **Settings → Advanced**. It needs a reachable private
+listener on both devices.
+
+1. On Android, open **Settings → Advanced**, then **Pair a device** and the
+   **Private QR pairing** panel. Tap
    **Show my one-time QR** on one device. On the other, tap **Scan private
    pairing QR**. The card expires after three minutes; do not share it publicly.
    If camera access is unavailable, use **Choose private QR PNG** or paste the
@@ -199,9 +210,10 @@ This flow is unchanged. It needs a reachable private listener on both devices.
 - No discovery results? Use the manual option. Do not scan a whole VPN or
   forward public ports to make discovery work.
 
-### Nearby devices on the desktop app
+### Nearby devices
 
-A device shows up only while it has Receiving on. Nearby lists:
+A device shows up only while it has Receiving on. The desktop, Android and
+terminal home screens run these checks while they are open. Nearby lists:
 
 1. Devices that announce themselves on the local network.
 2. If none announce, up to 254 addresses on each of at most three local
@@ -212,9 +224,12 @@ A device shows up only while it has Receiving on. Nearby lists:
 
 A check asks only whether MeDrop answers and what it is called. Nearby lists
 devices that answer as MeDrop. A device in Nearby is still unpaired and cannot
-receive anything until you pair it.
+receive anything until you pair it. Android also browses local network
+announcements while Home is visible and the local-network permission is granted.
 
 ### Tailscale on Android
+
+These steps use the older Android screens, under **Settings → Advanced**.
 
 Android's separate Tailscale VPN app does not offer other apps a supported
 peer-list API. Instead, pair one computer or server you own via QR or address.
@@ -243,8 +258,8 @@ route or another private network; MeDrop is not a public relay.
 
 ### Manual pairing or an existing card
 
-Open Android **Enter address or import QR**, or on desktop **Settings → Advanced**
-→ **Manual or card**.
+Open **Settings → Advanced**, then Android **Enter address or import QR** or
+desktop **Manual or card**.
 Fill the peer's name, private host and port, and its full 64-hex-digit SHA-256
 certificate fingerprint. You can read Android's own details through
 **My address and fingerprint** in pairing. On desktop look under the device
@@ -271,6 +286,9 @@ for advanced details. Manage existing permissions in device controls or in
 TUI trust (`T`), not by silently replacing the paired identity.
 
 ## 4. Send and receive on Android
+
+The home screen sends and receives as in sections 1 and 3. The steps below use
+the older screens, under **Settings → Advanced**.
 
 ### Send files or text
 
@@ -375,14 +393,16 @@ launch need explicit setup. For source builds or custom engine paths use
 ./share --state "$STATE" tui
 ```
 
-Press `?` for the scrollable keyboard guide. Main actions include `p` for
-Devices, `f` for file/folder send, uppercase `M` for text/clipboard,
-uppercase `V` for reviewed selected-device send, `i` for Inbox, `q`
-for Queue, uppercase `P` for pairing and `T` for trust. Use `j/k` or
-arrow keys to move and Enter to select. Read the current view's confirmation
-instructions, especially when writing, accepting offers or changing trust.
-The same pinned recipient remains selected when navigating. Feature coverage
-is broader than the GUI's basic send panel but is **not full CLI parity**.
+The first screen asks **Receive files here?**. `y` turns Receiving on and `n`
+leaves it off for now. The home screen then lists **My devices**, **People**,
+**Nearby** and **Received**, with sends below them. Keys: `j/k` or arrow keys
+move, Enter selects (a person opens Files, Folder or Text; a Nearby device
+starts pairing), `r` turns Receiving on or off, `q` quits. `A` opens the older
+screens, which keep their keys: `p` Devices, `f` send, `i` Inbox, `q` Queue,
+`M` text, `V` reviewed send, `P` pairing and `T` trust. Press `?` for the
+scrollable keyboard guide. The same pinned recipient remains selected when
+navigating. Feature coverage is broader than the home screen but is **not full
+CLI parity**.
 
 ### CLI cookbook
 

@@ -407,3 +407,23 @@ for the matched queue wakeup and incremental receipt measurements, exact
 candidate reconstruction, independent byte/receipt checks, merged-main
 source confirmation and the separate HTTP/2 no-go experiment. These are
 synthetic loopback results, not physical-device throughput claims.
+
+## Simple-sharing rework, one Mac (Dec 24)
+
+Loopback between two local daemons on one Mac (macOS arm64). This measures the
+queue and local disk path, not network speed, and says nothing about LAN, VPN
+or phone hardware. "Before" is `main` at the branch point (`585c074`). "After"
+is `8a109a4`. Each row lists the median, then every raw run in order.
+
+```sh
+python3 benchmarks/loopback.py --daemon DAEMON --cli CLI --mib 100 1000
+python3 benchmarks/small_corpus.py --daemon DAEMON --count 300 --file-bytes 4096
+```
+
+| Workload | Before, median (raw runs) | After, median (raw runs) |
+| --- | ---: | ---: |
+| 1000 MiB, 5 alternating runs | 2263 ms (2485, 2226, 2263, 2529, 2082) | 1769 ms (1672, 1781, 1769, 1826, 1659) |
+| 100 MiB, 5 runs | 237 ms (331, 237, 221, 250, 228) | 217 ms (224, 217, 227, 211, 207), within noise |
+| 300 files of 4 KiB, 3 runs | 5112 ms (4564, 5607, 5112) | 1529 ms (1518, 1529, 2051) |
+
+Three or five runs are too few for a p95 or a regression claim.

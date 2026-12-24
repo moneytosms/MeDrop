@@ -103,7 +103,7 @@ interface parity are not fully qualified; consult the
 
 ## Quick start
 
-**Desktop app (current source, not in the Preview 5 packages)**
+**Current source (not in the Preview 5 packages)**
 
 1. **Turn on receiving.** The first open asks "Receive files here?". Turn it on
    once. Receiving listens on your private Wi-Fi/Ethernet and Tailscale
@@ -119,8 +119,10 @@ interface parity are not fully qualified; consult the
    with files and click who gets them. Your own devices save by themselves.
    For other people, **Accept** or **Decline** covers the whole transfer.
 
-Android and the terminal are not changed yet. They keep explicit listen
-addresses and QR pairing. See [USAGE](docs/USAGE.md#2-put-two-devices-on-the-same-private-route).
+The desktop app, Android and the terminal app (`share tui`) open on this flow.
+The Preview 5 packages have only the older screens and explicit listen
+addresses. In the current source those screens sit under **Settings → Advanced**.
+See [USAGE](docs/USAGE.md#2-put-two-devices-on-the-same-private-route).
 
 **Already using Tailscale?** The desktop Nearby list checks each device on your
 tailnet once (32 at most) and shows only those that answer as MeDrop. Pairing

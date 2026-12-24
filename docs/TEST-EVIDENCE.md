@@ -841,3 +841,49 @@ Not verified:
 - Pairing between the desktop app on this source and Android.
 - Right-click menus in a real Finder, Explorer or Linux file manager.
 - Android on a real phone, including the Android 17 local-network permission.
+
+## Merged simple sharing, 8a109a4 (Dec 24, 2026)
+
+macOS arm64 with Go 1.27.4, one Mac, loopback daemons. Scratch binaries and
+`TMPDIR` were under `~/.cache/medrop-tmp`.
+
+- `go test -race -count=1 -v -timeout 40m ./internal/core/`: 196 top-level
+  tests, 194 passed, exit 1 after 50 s. The two failures are
+  `TestDarwinGuardedCreateFDCloneNoOverwrite` and
+  `TestDarwinGuardedCreatePairedGrantAndCollision`, both listed as failing on
+  macOS before this work. The second reports status 501 for a reviewed create on
+  this filesystem. `TestLocalCreateBatchBrokerPinnedForwardingAndAmbiguousStop`,
+  also listed as a flake before, passed in this run.
+- Built `cmd/share` and `cmd/shared` at `8a109a4`, then ran each script with
+  `--cli` and `--daemon` pointing at those binaries. All exited 0:
+  - `tests/smoke.py --native-sync`: local authorization, bilateral pairing,
+    verified file, reverse text, sync dry-run and apply, offline queue across
+    restart, inbox export and refusals, remote sync grants and revocation.
+  - `tests/group_delivery.py`: confirmed group send, byte-exact on both daemons.
+  - `tests/route_fallback.py`: exact pinned identity on an alternate route; no
+    delivery to a different peer.
+  - `tests/clipboard_offer.py`: pinned one-time offers, opt-in history, PNG save
+    without overwrite; no OS clipboard access.
+  - `tests/peer_book.py`: favorites and groups, unknown-peer rejection,
+    revoke and re-pair cleanup, no auto-send.
+  - `tests/browser_share.py`: limited preview, concurrency cap, one-use upload,
+    origin checks.
+  - `tests/interrupted_transfer.py`: real TCP disconnect and resume to exact
+    8 MiB. This is a functional check, not a timed benchmark.
+  - `tests/tui_trust_pty.py`: device-first PTY send to a pinned second daemon,
+    pairing confirmation, permission save and revoke.
+- GitHub Actions run `51554123375` ("Android build checks", workflow dispatch)
+  completed with conclusion `success` at `959110e`, which is in this branch.
+- The benchmark table in [BENCHMARKS.md](../BENCHMARKS.md#simple-sharing-rework-one-mac-dec-24)
+  comes from a separate single-Mac run and was not repeated in this pass.
+
+Not verified at `8a109a4`:
+
+- Two real devices: discovery (announcements, the Nearby scan, Tailscale
+  suggestions), pairing between Android and the desktop app, and transfers
+  over a real Wi-Fi or tailnet.
+- Android on a real phone, including the Android 17 local-network permission.
+- The Android background watcher. The `HomeQuiet` binding exists, but app code
+  does not call it yet.
+- A person using `share tui` and the Android home by hand. The PTY scripts above drive the terminal, not a person.
+- Right-click menus in a real Finder, Explorer or Linux file manager.
