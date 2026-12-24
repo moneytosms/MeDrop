@@ -54,6 +54,7 @@ func TestOnlyPrivateNetworksAreUsed(t *testing.T) {
 		{"en0", "203.0.113.4/24", "", false},
 		{"rmnet_data0", "10.1.2.3/30", "", false},
 		{"docker0", "172.17.0.1/16", "", false},
+		{"tap0", "192.168.1.8/24", "", false},
 		{"en0", "fe80::1/64", "", false},
 	} {
 		n, ok := describeNetwork(c.name, c.tunnel, netip.MustParsePrefix(c.prefix))
