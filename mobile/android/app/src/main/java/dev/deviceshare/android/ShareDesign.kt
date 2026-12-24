@@ -38,35 +38,37 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
-private val Blue = Color(0xFF1D60AE)
-private val Screen = Color(0xFFF6F8FB)
-private val Ink = Color(0xFF172536)
-private val MutedInk = Color(0xFF4D5E71)
+private val Blue = Color(0xFF245FC4)
+private val Screen = Color(0xFFF4F6F8)
+private val Ink = Color(0xFF18212B)
+private val MutedInk = Color(0xFF5C6875)
 
 @Composable
-internal fun DeviceShareTheme(content: @Composable () -> Unit) {
-    val colors = if (isSystemInDarkTheme()) darkColorScheme(
-        primary = Color(0xFFA9CAFF), onPrimary = Color(0xFF10345E),
-        primaryContainer = Color(0xFF203A5C), onPrimaryContainer = Color(0xFFDDEAFF),
-        background = Color(0xFF101820), onBackground = Color(0xFFE7EEF7),
-        surface = Color(0xFF17212D), onSurface = Color(0xFFE7EEF7),
-        surfaceVariant = Color(0xFF25313F), onSurfaceVariant = Color(0xFFBCCBDC),
-        outline = Color(0xFF8193A8), outlineVariant = Color(0xFF344354),
-        secondary = Color(0xFFB8CBE2), onSecondary = Color(0xFF203346),
-        secondaryContainer = Color(0xFF354659), onSecondaryContainer = Color(0xFFDCE8F6),
+internal fun DeviceShareTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
+    val colors = if (darkTheme) darkColorScheme(
+        primary = Color(0xFF85B2F7), onPrimary = Color(0xFF10243E),
+        primaryContainer = Color(0xFF1E324C), onPrimaryContainer = Color(0xFFE9EEF4),
+        background = Color(0xFF12181F), onBackground = Color(0xFFE9EEF4),
+        surface = Color(0xFF1B232C), onSurface = Color(0xFFE9EEF4),
+        surfaceVariant = Color(0xFF232D38), onSurfaceVariant = Color(0xFF9AA7B5),
+        outline = Color(0xFF5C6875), outlineVariant = Color(0x1CE9EEF4),
+        secondary = Color(0xFF9AA7B5), onSecondary = Color(0xFF10243E),
+        secondaryContainer = Color(0xFF253241), onSecondaryContainer = Color(0xFFE9EEF4),
+        error = Color(0xFFFFB3AD),
     ) else lightColorScheme(
         primary = Blue, onPrimary = Color.White,
-        primaryContainer = Color(0xFFE7F0FD), onPrimaryContainer = Color(0xFF164775),
+        primaryContainer = Color(0xFFE7F0FD), onPrimaryContainer = Color(0xFF18212B),
         background = Screen, onBackground = Ink,
         surface = Color.White, onSurface = Ink,
-        surfaceVariant = Color(0xFFEBF0F6), onSurfaceVariant = MutedInk,
-        outline = Color(0xFF6B7D90), outlineVariant = Color(0xFFD7E0EA),
-        secondary = Color(0xFF45627F), onSecondary = Color.White,
-        secondaryContainer = Color(0xFFE1EAF4), onSecondaryContainer = Ink,
+        surfaceVariant = Color(0xFFEBEEF2), onSurfaceVariant = MutedInk,
+        outline = Color(0xFF5C6875), outlineVariant = Color(0x1C18212B),
+        secondary = MutedInk, onSecondary = Color.White,
+        secondaryContainer = Color(0xFFE7EEF6), onSecondaryContainer = Ink,
+        error = Color(0xFFB3261E),
     )
     MaterialTheme(colorScheme = colors, shapes = Shapes(
-        small = RoundedCornerShape(10.dp), medium = RoundedCornerShape(16.dp),
-        large = RoundedCornerShape(22.dp), extraLarge = RoundedCornerShape(28.dp),
+        small = RoundedCornerShape(8.dp), medium = RoundedCornerShape(12.dp),
+        large = RoundedCornerShape(16.dp), extraLarge = RoundedCornerShape(20.dp),
     ), content = content)
 }
 

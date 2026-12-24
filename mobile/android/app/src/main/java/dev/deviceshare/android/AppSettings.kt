@@ -13,6 +13,8 @@ object AppSettings {
     private const val KEY_ADVERTISE = "advertise"
     private const val KEY_BOOT_START = "boot_start"
     private const val KEY_BOOT_ERROR = "boot_error"
+    private const val KEY_NOTIFICATIONS = "notifications"
+    private const val KEY_APPEARANCE = "appearance"
     private const val KEY_TAILNET_SOURCE_NAME = "tailnet_source_name"
     private const val KEY_TAILNET_SOURCE_PIN = "tailnet_source_pin"
 
@@ -68,5 +70,20 @@ object AppSettings {
 
     fun setBootError(context: Context, value: String) {
         prefs(context).edit().putString(KEY_BOOT_ERROR, value.take(300)).apply()
+    }
+
+    fun notifications(context: Context): Boolean = prefs(context).getBoolean(KEY_NOTIFICATIONS, true)
+
+    fun setNotifications(context: Context, value: Boolean) {
+        prefs(context).edit().putBoolean(KEY_NOTIFICATIONS, value).apply()
+    }
+
+    /** "system", "light" or "dark". */
+    fun appearance(context: Context): String =
+        prefs(context).getString(KEY_APPEARANCE, "system")?.takeIf { it in setOf("system", "light", "dark") } ?: "system"
+
+    fun setAppearance(context: Context, value: String) {
+        val safe = value.takeIf { it in setOf("system", "light", "dark") } ?: "system"
+        prefs(context).edit().putString(KEY_APPEARANCE, safe).apply()
     }
 }
