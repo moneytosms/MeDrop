@@ -71,14 +71,16 @@ class ReleaseFixture(unittest.TestCase):
         self.assertEqual(len(list(self.dest.iterdir())), 17)
         output = self.root / "notes.md"
         release.notes(self.dest, COMMIT, TREE, "moneytosms/MeDrop", "123", output)
-        self.assertIn("debug APK", output.read_text())
-        self.assertIn("Windows ARM64 is cross-compiled", output.read_text())
-        self.assertIn("device-first workspace", output.read_text())
-        self.assertIn("The native driver also verifies a user-selected private listener", output.read_text())
-        self.assertIn("never grants trust", output.read_text())
-        self.assertIn("picker cancellation without submission", output.read_text())
-        self.assertIn("byte-exact 2,050-byte outbound binary transfer", output.read_text())
-        self.assertNotIn("SAF export and outbound picker are not covered", output.read_text())
+        body = output.read_text()
+        for text in (
+                "Android universal debug APK", "Windows ARM64 CLI is cross-compiled and architecture-checked, not native-smoked",
+                "One home screen", "matching code", "Your own devices are saved automatically",
+                "other people are asked to approve", "One Receiving switch", "right-click menu on desktop",
+                "loopback test on one Mac", "1 GB was about 22% faster", "300 small files about 3 times faster",
+                "Desktop window, right-click menus and phones were not checked by hand", "Two real devices were not checked",
+                "test-signed"):
+            with self.subTest(text=text):
+                self.assertIn(text, body)
 
     def test_skipped_native_runtime_blocks_release(self):
         stage = self.downloads / f"android-preview-{COMMIT}"

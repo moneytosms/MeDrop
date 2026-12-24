@@ -189,7 +189,51 @@ class PreviewInventoryTests(unittest.TestCase):
         self.assertEqual((data["version_code"], data["version_name"]), (6, "0.1.0-preview.6"))
         self.assertEqual(data["paired_transfer"], proof)
         # No historical asset or weaker Preview.4 evidence can qualify a
-        # Preview.5 release even with correctly recomputed checksums.
+        # Preview.6 release even with correctly recomputed checksums.
+        with self.assertRaises(ValueError):
+            preview.verify(self.out, "v0.1.0-preview.4", SHA)
+        data["paired_transfer"] = old_proof
+        (self.out / preview.PROVENANCE).write_text(json.dumps(data))
+        (self.out / preview.SUMS).write_text(preview.expected_checksum_text(self.out, tag))
+        with self.assertRaises(ValueError):
+            preview.verify(self.out, tag, SHA)
+
+    def test_preview7_requires_actual_picker_and_export_workflows(self):
+        tag = "v0.1.0-preview.7"
+        name, code = preview.VERSIONS[tag]
+        (self.out / preview.APK).rename(self.out / name)
+        self.native.write_text(preview.NATIVE_REQUIRED)
+        paired_file = Path(self.scratch.name) / "paired.json"
+        old_proof = {"schema": 1, "apk_sha256": preview.digest(self.out / name),
+                     **dict.fromkeys(preview.PAIRED_REQUIRED_FLAGS, True), **preview.PAIRED_REQUIRED_DIGESTS,
+                     "saf_export_sha256": None, "small_file_from_android_sha256": None,
+                     "persisted_jobs": 1, "persisted_inbox": 2}
+        paired_file.write_text(json.dumps(old_proof))
+        with self.assertRaisesRegex(ValueError, "required SAF/picker"):
+            preview.stage(self.out, tag, SHA, "b" * 64, self.native, paired_file)
+        proof = {**old_proof, **preview.PAIRED_PICKER_DIGESTS,
+                 **dict.fromkeys(preview.PAIRED_PICKER_FLAGS, True), "persisted_jobs": 2}
+        for key in (*preview.PAIRED_PICKER_FLAGS, *preview.PAIRED_PICKER_DIGESTS):
+            with self.subTest(omitted=key):
+                paired_file.write_text(json.dumps({k: v for k, v in proof.items() if k != key}))
+                with self.assertRaises(ValueError):
+                    preview.stage(self.out, tag, SHA, "b" * 64, self.native, paired_file)
+        for key, bad in [(key, False) for key in preview.PAIRED_PICKER_FLAGS] + [
+                (key, "0" * 64) for key in preview.PAIRED_PICKER_DIGESTS] + [
+                ("persisted_jobs", 1), ("persisted_jobs", True), ("persisted_inbox", 3),
+                ("apk_sha256", "f" * 64), ("explicit_mutual_pin", False)]:
+            with self.subTest(invalid=key):
+                paired_file.write_text(json.dumps({**proof, key: bad}))
+                with self.assertRaises(ValueError):
+                    preview.stage(self.out, tag, SHA, "b" * 64, self.native, paired_file)
+        paired_file.write_text(json.dumps(proof))
+        preview.stage(self.out, tag, SHA, "b" * 64, self.native, paired_file)
+        preview.verify(self.out, tag, SHA)
+        data = json.loads((self.out / preview.PROVENANCE).read_text())
+        self.assertEqual((data["version_code"], data["version_name"]), (7, "0.1.0-preview.7"))
+        self.assertEqual(data["paired_transfer"], proof)
+        # No historical asset or weaker Preview.4 evidence can qualify a
+        # Preview.7 release even with correctly recomputed checksums.
         with self.assertRaises(ValueError):
             preview.verify(self.out, "v0.1.0-preview.4", SHA)
         data["paired_transfer"] = old_proof
