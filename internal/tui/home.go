@@ -1690,9 +1690,9 @@ func homeErrorText(err error) string {
 		return "That code isn't from MeDrop"
 	case strings.Contains(lower, "unsupported source"), strings.Contains(lower, "not a regular file"), strings.Contains(lower, "invalid filename"), strings.Contains(lower, "no regular files"):
 		return "Some of that can't be sent"
-	case strings.Contains(lower, "daemon"), strings.Contains(lower, "dial"), strings.Contains(lower, "connection refused"), strings.Contains(lower, "control address"):
+	case strings.HasPrefix(lower, "daemon address"), strings.HasPrefix(lower, "daemon token"), strings.Contains(lower, "dial tcp"):
 		return "MeDrop is not running"
-	case strings.Contains(lower, "http "), strings.Contains(lower, "peer "):
+	case strings.HasPrefix(lower, "daemon "), strings.HasPrefix(lower, "peer "), strings.Contains(lower, "\"http://"):
 		return "That didn't work"
 	}
 	return msg

@@ -753,16 +753,17 @@ func TestHomeSmallTerminalsKeepOptionsAndInputVisible(t *testing.T) {
 	}
 }
 
-func TestHomeErrorTextHidesNetworkJargon(t *testing.T) {
-	for raw, forbidden := range map[string]string{
-		"dial tcp 127.0.0.1:49821: connection refused": "127.0.0.1",
-		"daemon address: file does not exist":          "daemon",
-		"daemon rejected request (HTTP 409)":           "HTTP",
-		"peer foo not reachable":                       "peer",
+func TestHomeErrorTextSaysWhatHappened(t *testing.T) {
+	for raw, want := range map[string]string{
+		`Post "http://127.0.0.1:49821/v1/x": dial tcp 127.0.0.1:49821: connection refused`: "MeDrop is not running",
+		"daemon address: file does not exist":                                              "MeDrop is not running",
+		"daemon 409 Conflict: finish the current request":                                  "Finish the other request first",
+		"daemon 500 Internal Server Error: disk":                                           "That didn't work",
+		"peer foo not reachable":                                                           "That didn't work",
+		"open /tmp/daemon peer dial.txt: no such file":                                     "open /tmp/daemon peer dial.txt: no such file",
 	} {
-		got := homeErrorText(fmt.Errorf("%s", raw))
-		if strings.Contains(strings.ToLower(got), strings.ToLower(forbidden)) {
-			t.Fatalf("homeErrorText(%q) = %q still contains %q", raw, got, forbidden)
+		if got := homeErrorText(fmt.Errorf("%s", raw)); got != want {
+			t.Errorf("homeErrorText(%q) = %q, want %q", raw, got, want)
 		}
 	}
 }

@@ -324,6 +324,13 @@ addEventListener('load', async () => {
     await click('Close');
     await click('Don’t send');
 
+    // Files handed over come into view even with Settings open.
+    await (await button('Settings')).click();
+    await until(() => document.querySelector('dialog[open]'), 'settings open');
+    handOver(['/synthetic/seen.pdf']);
+    await until(() => !document.querySelector('dialog[open]'), 'settings gave way to files');
+    await click('Don’t send');
+
     // Regression: 375px width with long unbroken device and sender names does not overflow.
     const unbroken = 'SupercalifragilisticexpialidociousUnbrokenDeviceName1234567890';
     set({

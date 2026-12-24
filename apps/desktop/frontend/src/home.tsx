@@ -488,7 +488,7 @@ function Home() {
   const open = (name: string) => { setError(''); setSheet(name); };
   // More files join those still held, unless somebody already got them.
   const hold = (files: string[]) => { setHeld([...new Set([...(heldSent.length ? [] : held), ...files])]); setHeldSent([]); };
-  const handed = useEffectEvent((files: string[] | null) => { if (files?.length) hold(files); });
+  const handed = useEffectEvent((files: string[] | null) => { if (!files?.length) return; hold(files); setSheet(old => old === 'add' || old === 'settings' ? '' : old); }); // a half-written text stays
   const dropped = useEffectEvent((x: number, y: number, files: string[]) => {
     const pin = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-pin]')?.dataset.pin;
     const person = home?.people.find(p => p.fingerprint === pin);
