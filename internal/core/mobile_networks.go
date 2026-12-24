@@ -11,6 +11,7 @@ type MobileNetwork struct {
 	Kind      string `json:"kind"` // "lan" or "mesh"
 	Interface string `json:"interface"`
 	Address   string `json:"address"`
+	Prefix    int    `json:"prefix"` // CIDR prefix length in 8..32
 }
 
 var (
@@ -36,6 +37,9 @@ func SetMobileNetworks(list []MobileNetwork) {
 		if len(filtered) >= maxListenNets {
 			break
 		}
+		if entry.Prefix < 8 || entry.Prefix > 32 {
+			continue
+		}
 		addr, err := netip.ParseAddr(entry.Address)
 		if err != nil {
 			continue
@@ -44,7 +48,7 @@ func SetMobileNetworks(list []MobileNetwork) {
 		if !addr.Is4() {
 			continue
 		}
-		prefix := netip.PrefixFrom(addr, 32)
+		prefix := netip.PrefixFrom(addr, entry.Prefix)
 		isTunnel := entry.Kind == "mesh"
 		if n, ok := describeNetwork(entry.Interface, isTunnel, prefix); ok {
 			filtered = append(filtered, n)

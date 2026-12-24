@@ -100,11 +100,23 @@ class TransferService : Service() {
     private fun start(intent: Intent): Int {
         val listen = (intent.getStringExtra("listen") ?: AppSettings.listen(this)).trim()
         val name = intent.getStringExtra("name")?.trim().orEmpty().ifEmpty { AppSettings.name(this) }
-        if (owned != null) {
-            // A repeated start must not replace the live engine or its queue.
-            if (ownedListen == "auto") AndroidLocalNetworks.push(this)
-            if (intent.hasExtra("advertise")) configureAdvertising(intent.getBooleanExtra("advertise", false))
-            return START_NOT_STICKY
+        val existing = owned
+        if (existing != null) {
+            if (!existing.ended()) {
+                // A repeated start must not replace the live engine or its queue.
+                if (ownedListen == "auto") AndroidLocalNetworks.push(this)
+                if (intent.hasExtra("advertise")) configureAdvertising(intent.getBooleanExtra("advertise", false))
+                return START_NOT_STICKY
+            }
+            // The previous engine exited on its own; drop it so Start again works.
+            stopHomeWatcher()
+            unregisterNetworkCallback()
+            clearAllTransientNotifications()
+            advertisedPort = null
+            discovery?.stopAdvertising()
+            discovery = null
+            owned = null
+            if (current.value === existing) current.value = null
         }
         // Guard all entry points (including Quick Settings and opt-in boot).
         // Old saved wildcard/public values must not silently restart a listener.
@@ -116,6 +128,7 @@ class TransferService : Service() {
         AppSettings.setListen(this, listen)
         AppSettings.setName(this, name)
         val nm = requireNotNull(getSystemService(NotificationManager::class.java))
+        clearLeftoverIncomingNotifications(nm)
         val channel = NotificationChannel(CHANNEL, getString(R.string.transfer_channel_name), NotificationManager.IMPORTANCE_LOW)
         nm.createNotificationChannel(channel)
         val incomingChannel = NotificationChannel(
@@ -184,12 +197,45 @@ class TransferService : Service() {
         runCatching { connectivity?.unregisterNetworkCallback(networkCallback) }
     }
 
+    private fun clearLeftoverIncomingNotifications(nm: NotificationManager) {
+        runCatching {
+            for (active in nm.activeNotifications) {
+                if (active.id != 1 && (active.id == PAIRING_NOTIFICATION_ID || active.id >= 3000)) {
+                    nm.cancel(active.id)
+                }
+            }
+        }
+        postedIncomingIds.clear()
+        pairingNotifiedId = ""
+    }
+
     private fun handleIncomingDecision(requestId: String?, approve: Boolean) {
         if (!isSafeHexId(requestId)) return
-        val session = owned ?: return
-        cancelIncomingNotification(requestId!!)
+        val id = requestId!!
+        val nm = getSystemService(NotificationManager::class.java)
+        postedIncomingIds.remove(id)
+        runCatching { nm?.cancel(incomingNotificationId(id)) }
+        val session = owned
+        if (session == null || session.ended()) {
+            // Process was killed or engine ended; remove the stale notification
+            // and open the app via a PendingIntent (respecting BAL restrictions).
+            val openPending = PendingIntent.getActivity(
+                this,
+                incomingNotificationId(id),
+                Intent(this, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            runCatching { openPending.send() }
+            if (session != null && owned === session) {
+                owned = null
+                if (current.value === session) current.value = null
+            }
+            stopSelf()
+            return
+        }
         Thread {
-            runCatching { session.answerIncoming(requestId, approve) }
+            runCatching { session.answerIncoming(id, approve) }
         }.start()
     }
 
@@ -199,8 +245,15 @@ class TransferService : Service() {
         val thread = Thread({
             var since = ""
             while (!watcherStop.get() && owned === session) {
+                if (session.ended()) {
+                    if (owned === session) {
+                        owned = null
+                        if (current.value === session) current.value = null
+                    }
+                    break
+                }
                 try {
-                    val raw = session.home(since)
+                    val raw = session.homeQuiet(since)
                     if (watcherStop.get() || owned !== session) break
                     val view = parseHomeView(raw)
                     since = view.revision
@@ -209,6 +262,13 @@ class TransferService : Service() {
                     syncBackgroundNotifications(view)
                 } catch (_: Exception) {
                     since = ""
+                    if (session.ended()) {
+                        if (owned === session) {
+                            owned = null
+                            if (current.value === session) current.value = null
+                        }
+                        break
+                    }
                     if (watcherStop.get() || owned !== session) break
                     try {
                         Thread.sleep(1500)
@@ -278,7 +338,7 @@ class TransferService : Service() {
         }
         for (ask in view.incoming) {
             if (!isSafeHexId(ask.id) || postedIncomingIds.containsKey(ask.id)) continue
-            val notifId = 3000 + (ask.id.hashCode() and 0x0fffffff)
+            val notifId = incomingNotificationId(ask.id)
             val sender = cleanUntrustedText(ask.peer).ifBlank { "Someone" }
             val itemLabel = when {
                 ask.kind != "file" -> "A message"

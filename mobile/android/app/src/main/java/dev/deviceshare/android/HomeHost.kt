@@ -631,11 +631,14 @@ private fun stageDocumentTree(context: Context, treeUri: Uri): File {
             DocumentsContract.Document.COLUMN_MIME_TYPE,
         )
         resolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+            val usedNames = HashSet<String>()
             while (cursor.moveToNext()) {
                 val childId = cursor.getString(0) ?: continue
-                val childName = sanitizeFileSegment(cursor.getString(1).orEmpty())
+                val baseName = sanitizeFileSegment(cursor.getString(1).orEmpty())
                 val mime = cursor.getString(2).orEmpty()
-                if (childName.startsWith(".")) continue
+                if (baseName.startsWith(".")) continue
+                val childName = uniqueSanitizedFilename(baseName, usedNames)
+                usedNames.add(childName)
                 if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
                     val sub = File(targetDir, childName)
                     if (!sub.exists()) sub.mkdir()
@@ -644,7 +647,6 @@ private fun stageDocumentTree(context: Context, treeUri: Uri): File {
                     require(++fileCount <= MAX_TREE_FILES) { "Too many files in folder" }
                     val fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId)
                     val dstFile = File(targetDir, childName)
-                    if (dstFile.exists()) continue
                     val input = resolver.openInputStream(fileUri) ?: continue
                     input.use { src ->
                         dstFile.outputStream().use { dst ->

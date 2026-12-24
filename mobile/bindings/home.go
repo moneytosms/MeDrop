@@ -52,12 +52,39 @@ func SetLocalNetworks(jsonList string) error {
 // Home returns the /v1/home snapshot as JSON. Passing the previous revision
 // long-polls up to 10s until something changes, or until Stop() cancels s.ctx.
 func (s *Session) Home(since string) (string, error) {
-	op := "home"
+	return s.home(since, false)
+}
+
+// HomeQuiet long-polls /v1/home?background=1 without contacting any other
+// device, for background notification watchers.
+func (s *Session) HomeQuiet(since string) (string, error) {
+	return s.home(since, true)
+}
+
+func (s *Session) home(since string, background bool) (string, error) {
+	q := url.Values{}
+	if background {
+		q.Set("background", "1")
+	}
 	if since != "" {
-		op = "home?since=" + url.QueryEscape(since)
+		q.Set("since", since)
+	}
+	op := "home"
+	if encoded := q.Encode(); encoded != "" {
+		op = "home?" + encoded
 	}
 	data, err := s.callResponse(s.ctx, http.MethodGet, op, "", homeReplyLimit, homeLongPollTimeout)
 	return string(data), err
+}
+
+// Ended reports whether the daemon goroutine has exited (stopped or failed).
+func (s *Session) Ended() bool {
+	select {
+	case <-s.done:
+		return true
+	default:
+		return false
+	}
 }
 
 // SetListening toggles the single Receiving switch for ListenAuto.

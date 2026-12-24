@@ -113,6 +113,7 @@ internal data class ReceivedGroup(
 internal data class AndroidNetCandidate(
     val interfaceName: String,
     val address: String,
+    val prefix: Int = 0,
     val isWifi: Boolean = false,
     val isEthernet: Boolean = false,
     val isVpn: Boolean = false,
@@ -125,6 +126,7 @@ internal data class LocalNetEntry(
     val kind: String, // "lan" or "mesh"
     val iface: String,
     val address: String,
+    val prefix: Int,
 )
 
 private val BLOCKED_IFACE_PREFIXES = listOf(
@@ -354,6 +356,27 @@ internal fun parseEndpointHost(endpoint: String): String {
 internal fun isSafeHexId(id: String?): Boolean =
     id != null && HEX_64.matches(id)
 
+internal fun incomingNotificationId(requestId: String): Int =
+    3000 + (requestId.hashCode() and 0x0fffffff)
+
+/**
+ * Ensures sanitized filenames in one directory never collide or silently drop.
+ * Duplicate names are numbered like "a_ (1)" or "photo_ (1).jpg".
+ */
+internal fun uniqueSanitizedFilename(target: String, used: Set<String>): String {
+    if (target !in used) return target
+    val dot = target.lastIndexOf('.')
+    val hasExt = dot > 0 && dot < target.length - 1
+    val stem = if (hasExt) target.substring(0, dot) else target
+    val ext = if (hasExt) target.substring(dot) else ""
+    var n = 1
+    while (true) {
+        val candidate = "$stem ($n)$ext"
+        if (candidate !in used) return candidate
+        n++
+    }
+}
+
 internal fun extractDirectShareFingerprint(shortcutId: String?): String? {
     if (shortcutId == null || !shortcutId.startsWith(SHORTCUT_PEER_PREFIX)) return null
     val pin = shortcutId.removePrefix(SHORTCUT_PEER_PREFIX)
@@ -425,14 +448,14 @@ internal fun filterAndroidLocalNetworks(candidates: List<AndroidNetCandidate>): 
         if (out.size >= 64) break
         val iface = c.interfaceName.trim()
         val ip = c.address.trim()
-        if (iface.isEmpty() || ip.isEmpty() || isBlockedInterfaceName(iface)) continue
+        if (iface.isEmpty() || ip.isEmpty() || c.prefix !in 8..32 || isBlockedInterfaceName(iface)) continue
         if (c.isCellular && !c.isHotspot) continue
 
         val isTunnel = c.isVpn || isTunnelInterfaceName(iface)
         val entry = when {
-            isTunnel && isTailscaleIpv4(ip) -> LocalNetEntry("mesh", iface, ip)
+            isTunnel && isTailscaleIpv4(ip) -> LocalNetEntry("mesh", iface, ip, c.prefix)
             !isTunnel && (c.isWifi || c.isEthernet || c.isHotspot) && isPrivateLanIpv4(ip) ->
-                LocalNetEntry("lan", iface, ip)
+                LocalNetEntry("lan", iface, ip, c.prefix)
             else -> null
         } ?: continue
         if (seen.add(entry.address)) out.add(entry)

@@ -99,28 +99,48 @@ class HomeViewStateTest {
     fun filtersAndroidLocalNetworksStrictly() {
         val filtered = filterAndroidLocalNetworks(
             listOf(
-                AndroidNetCandidate("wlan0", "192.168.1.50", isWifi = true),
-                AndroidNetCandidate("eth0", "10.0.0.4", isEthernet = true),
-                AndroidNetCandidate("ap0", "192.168.43.1", isHotspot = true),
-                AndroidNetCandidate("tun0", "100.88.1.2", isVpn = true),
-                AndroidNetCandidate("tun1", "10.8.0.2", isVpn = true),
-                AndroidNetCandidate("rmnet_data0", "10.10.10.1", isCellular = true),
-                AndroidNetCandidate("wlan0", "203.0.113.9", isWifi = true),
-                AndroidNetCandidate("wlan0", "100.88.1.9", isWifi = true),
-                AndroidNetCandidate("wlan0", "fe80::1", isWifi = true),
-                AndroidNetCandidate("docker0", "172.17.0.1", isEthernet = true),
-                AndroidNetCandidate("wlan0", "192.168.1.50", isWifi = true),
+                AndroidNetCandidate("wlan0", "192.168.1.50", prefix = 24, isWifi = true),
+                AndroidNetCandidate("eth0", "10.0.0.4", prefix = 16, isEthernet = true),
+                AndroidNetCandidate("ap0", "192.168.43.1", prefix = 24, isHotspot = true),
+                AndroidNetCandidate("tun0", "100.88.1.2", prefix = 32, isVpn = true),
+                AndroidNetCandidate("wlan1", "192.168.9.1", prefix = 7, isWifi = true),
+                AndroidNetCandidate("wlan2", "192.168.9.2", prefix = 33, isWifi = true),
+                AndroidNetCandidate("wlan3", "192.168.9.3", prefix = 0, isWifi = true),
+                AndroidNetCandidate("tun1", "10.8.0.2", prefix = 24, isVpn = true),
+                AndroidNetCandidate("rmnet_data0", "10.10.10.1", prefix = 30, isCellular = true),
+                AndroidNetCandidate("wlan0", "203.0.113.9", prefix = 24, isWifi = true),
+                AndroidNetCandidate("wlan0", "100.88.1.9", prefix = 24, isWifi = true),
+                AndroidNetCandidate("wlan0", "fe80::1", prefix = 64, isWifi = true),
+                AndroidNetCandidate("docker0", "172.17.0.1", prefix = 16, isEthernet = true),
+                AndroidNetCandidate("wlan0", "192.168.1.50", prefix = 24, isWifi = true),
             ),
         )
         assertEquals(
             listOf(
-                LocalNetEntry("lan", "wlan0", "192.168.1.50"),
-                LocalNetEntry("lan", "eth0", "10.0.0.4"),
-                LocalNetEntry("lan", "ap0", "192.168.43.1"),
-                LocalNetEntry("mesh", "tun0", "100.88.1.2"),
+                LocalNetEntry("lan", "wlan0", "192.168.1.50", 24),
+                LocalNetEntry("lan", "eth0", "10.0.0.4", 16),
+                LocalNetEntry("lan", "ap0", "192.168.43.1", 24),
+                LocalNetEntry("mesh", "tun0", "100.88.1.2", 32),
             ),
             filtered,
         )
+    }
+
+    @Test
+    fun numbersDuplicateSanitizedFilenames() {
+        val used = mutableSetOf<String>()
+        val first = uniqueSanitizedFilename("a_", used)
+        used.add(first)
+        val second = uniqueSanitizedFilename("a_", used)
+        used.add(second)
+        val third = uniqueSanitizedFilename("a_", used)
+        assertEquals("a_", first)
+        assertEquals("a_ (1)", second)
+        assertEquals("a_ (2)", third)
+
+        val extUsed = mutableSetOf("photo_.jpg")
+        assertEquals("photo_ (1).jpg", uniqueSanitizedFilename("photo_.jpg", extUsed))
+        assertEquals("other.jpg", uniqueSanitizedFilename("other.jpg", extUsed))
     }
 
     @Test
@@ -144,5 +164,7 @@ class HomeViewStateTest {
         assertNull(extractDirectShareFingerprint("peer-nothex"))
         assertTrue(isSafeHexId(pin))
         assertFalse(isSafeHexId("1234"))
+        assertEquals(incomingNotificationId(pin), incomingNotificationId(pin))
+        assertTrue(incomingNotificationId(pin) >= 3000)
     }
 }

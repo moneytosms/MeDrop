@@ -97,7 +97,8 @@ internal fun encodeLocalNetworksJson(entries: List<LocalNetEntry>): String {
             JSONObject()
                 .put("kind", entry.kind)
                 .put("interface", entry.iface)
-                .put("address", entry.address),
+                .put("address", entry.address)
+                .put("prefix", entry.prefix),
         )
     }
     return arr.toString()

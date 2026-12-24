@@ -13,30 +13,35 @@ func TestSetLocalNetworksAndAutoListening(t *testing.T) {
 	if err := SetLocalNetworks("not json"); err == nil {
 		t.Fatal("expected invalid JSON error")
 	}
-	if err := SetLocalNetworks(`[{"kind":"lan","interface":"wlan0","address":"192.168.1.5","extra":1}]`); err == nil {
+	if err := SetLocalNetworks(`[{"kind":"lan","interface":"wlan0","address":"192.168.1.5","prefix":24,"extra":1}]`); err == nil {
 		t.Fatal("expected unknown field error")
 	}
-	// Mobile data, public IP, non-Tailscale VPN and IPv6 are dropped; only
-	// private loopback/LAN/Tailscale candidates pass core validation.
+	// Mobile data, public IP, non-Tailscale VPN, bad prefixes and IPv6 are dropped;
+	// only private loopback/LAN/Tailscale candidates pass core validation.
 	if err := SetLocalNetworks(`[
-		{"kind":"lan","interface":"rmnet_data0","address":"10.1.2.3"},
-		{"kind":"lan","interface":"wlan0","address":"203.0.113.5"},
-		{"kind":"mesh","interface":"tun0","address":"10.8.0.2"},
-		{"kind":"mesh","interface":"tun0","address":"100.101.2.3"}
+		{"kind":"lan","interface":"rmnet_data0","address":"10.1.2.3","prefix":24},
+		{"kind":"lan","interface":"wlan0","address":"203.0.113.5","prefix":24},
+		{"kind":"lan","interface":"wlan0","address":"192.168.1.5","prefix":7},
+		{"kind":"lan","interface":"wlan0","address":"192.168.1.5","prefix":33},
+		{"kind":"mesh","interface":"tun0","address":"10.8.0.2","prefix":24},
+		{"kind":"mesh","interface":"tun0","address":"100.101.2.3","prefix":32}
 	]`); err != nil {
 		t.Fatalf("SetLocalNetworks: %v", err)
 	}
-	if err := SetLocalNetworks(`[{"kind":"mesh","interface":"test0","address":"127.0.0.1"}]`); err != nil {
+	if err := SetLocalNetworks(`[{"kind":"mesh","interface":"test0","address":"127.0.0.1","prefix":32}]`); err != nil {
 		t.Fatalf("SetLocalNetworks test loopback: %v", err)
 	}
 
 	s := Start(t.TempDir(), "auto", "phone")
 	defer s.Stop()
 	awaitStatus(t, s)
+	if s.Ended() {
+		t.Fatal("running session reported Ended() == true")
+	}
 
-	raw, err := s.Home("")
+	raw, err := s.HomeQuiet("")
 	if err != nil {
-		t.Fatalf("Home initial: %v", err)
+		t.Fatalf("HomeQuiet initial: %v", err)
 	}
 	var first struct {
 		Revision  string `json:"revision"`
@@ -60,10 +65,10 @@ func TestSetLocalNetworksAndAutoListening(t *testing.T) {
 		t.Fatalf("unexpected self name: %q", first.Self.Name)
 	}
 
-	// Long-poll returns immediately when listening flips on.
+	// Long-poll returns immediately when listening flips on (quiet mode).
 	ch := make(chan string, 1)
 	go func() {
-		next, err := s.Home(first.Revision)
+		next, err := s.HomeQuiet(first.Revision)
 		if err == nil {
 			ch <- next
 		}
@@ -85,11 +90,34 @@ func TestSetLocalNetworksAndAutoListening(t *testing.T) {
 			t.Fatalf("decode updated home: %v", err)
 		}
 		if next.Revision == first.Revision || !next.Listening.Asked || !next.Listening.On {
-			t.Fatalf("long poll did not reflect listening=true: %+v", next)
+			t.Fatalf("HomeQuiet long poll did not wake: %+v", next)
 		}
 	case <-time.After(4 * time.Second):
-		t.Fatal("Home long poll did not wake after SetListening(true)")
+		t.Fatal("HomeQuiet long poll did not wake after SetListening(true)")
 	}
+	s.Stop()
+	if !s.Ended() {
+		t.Fatal("stopped session reported Ended() == false")
+	}
+}
+
+func TestSessionEndedAfterSelfStop(t *testing.T) {
+	s := Start(t.TempDir(), "127.0.0.1:0", "self-stop")
+	awaitStatus(t, s)
+	if s.Ended() {
+		t.Fatal("running session reported Ended() == true")
+	}
+	if _, err := s.call("POST", "stop", "{}"); err != nil {
+		t.Fatalf("POST /v1/stop: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if s.Ended() {
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatal("session did not report Ended() after engine exited")
 }
 
 func TestNearbyPairAndIncomingBindings(t *testing.T) {

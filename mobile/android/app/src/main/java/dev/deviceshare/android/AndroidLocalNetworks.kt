@@ -40,6 +40,7 @@ internal object AndroidLocalNetworks {
                         AndroidNetCandidate(
                             interfaceName = iface,
                             address = ip,
+                            prefix = linkAddr.prefixLength,
                             isWifi = isWifi,
                             isEthernet = isEthernet,
                             isVpn = isVpn,
@@ -62,15 +63,15 @@ internal object AndroidLocalNetworks {
                 if (!runCatching { nic.isUp && !nic.isLoopback }.getOrDefault(false)) continue
                 if (isBlockedInterfaceName(name) || isTunnelInterfaceName(name)) continue
                 if (!isLikelyHotspotInterface(name)) continue
-                val addrs = nic.inetAddresses
-                while (addrs.hasMoreElements()) {
-                    val addr = addrs.nextElement()
+                for (ifaceAddr in nic.interfaceAddresses) {
+                    val addr = ifaceAddr.address
                     if (addr !is Inet4Address) continue
                     val ip = addr.hostAddress.orEmpty()
                     candidates.add(
                         AndroidNetCandidate(
                             interfaceName = name,
                             address = ip,
+                            prefix = ifaceAddr.networkPrefixLength.toInt(),
                             isHotspot = true,
                         ),
                     )
