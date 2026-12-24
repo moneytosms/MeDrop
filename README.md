@@ -9,7 +9,7 @@
 A local-first way to share files, text and clipboard content across the
 devices you already own. No mandatory account, cloud relay or network provider.
 
-[**Download preview**](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.5)
+[**Download preview**](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.6)
  · [Project site](https://moneytosms.github.io/MeDrop/)
  · [Quick start](docs/USAGE.md)
  · [Specification](SPEC.md)
@@ -23,28 +23,28 @@ Not a capture of an installed native desktop session.</sub>
 
 ## Download the testing preview
 
-**0.1.0-preview.5** includes Android, portable desktop and terminal packages.
-Use [release assets](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.5) and verify [SHA-256](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.5/SHA256SUMS).
+**0.1.0-preview.6** includes Android, portable desktop and terminal packages.
+Use [release assets](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.6) and verify [SHA-256](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.6/SHA256SUMS).
 Android is test/debug-signed; desktop packages are not production-signed or
 notarized. Physical device and native installation acceptance remain pending.
-Preview 5 puts Devices, Send, Pair, Transfers/Activity, Inbox and Settings
-in separate views. Select a trusted device to send, or use a private QR to
-pair. Desktop discovers unverified Tailscale candidates where the local CLI
-is available. See [release provenance](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.5/release-provenance.json)
-and [Android verification](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.5/android-preview-provenance.json).
+Preview 6 brings nearby, paired and Tailscale suggestions into one Devices
+list. Select a trusted device to send, or an unpaired device to review and
+pair. Desktop reads its connected local Tailscale CLI; Android can get
+suggestions from an explicitly authorized paired computer. See [release provenance](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.6/release-provenance.json)
+and [Android verification](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.6/android-preview-provenance.json).
 
 **Android support:** Android 8+ can install and send; Android 11+ is needed
 to receive. No explicit overwrite. Use disposable test data. The APK is
-debug-signed with a different certificate from Preview 4. It cannot update
-that APK in place. Export important files before any deliberate reinstall;
+debug-signed. Preview 6 uses a different certificate from Preview 5 and cannot
+upgrade it in place. Export important files before any deliberate reinstall;
 uninstalling deletes app-private identity, trust, queue and inbox.
 
 | Platform | App and tools | Terminal only |
 | --- | --- | --- |
-| Android 8+ (receive 11+) | [Universal test APK](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.5/MeDrop-0.1.0-preview.5-debug.apk) | Not needed on Android |
-| macOS | [ARM64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.5/device-share-desktop-0.1.0-preview.5-darwin-arm64.zip) · [x64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.5/device-share-desktop-0.1.0-preview.5-darwin-amd64.zip) | [ARM64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.5/device-share-0.1.0-preview.5-darwin-arm64.zip) · [x64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.5/device-share-0.1.0-preview.5-darwin-amd64.zip) |
-| Windows | [x64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.5/device-share-desktop-0.1.0-preview.5-windows-amd64.zip) | [x64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.5/device-share-0.1.0-preview.5-windows-amd64.zip) · [ARM64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.5/device-share-0.1.0-preview.5-windows-arm64.zip) |
-| Linux | [x64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.5/device-share-desktop-0.1.0-preview.5-linux-amd64.zip) · [ARM64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.5/device-share-desktop-0.1.0-preview.5-linux-arm64.zip) | [x64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.5/device-share-0.1.0-preview.5-linux-amd64.tar.gz) · [ARM64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.5/device-share-0.1.0-preview.5-linux-arm64.tar.gz) |
+| Android 8+ (receive 11+) | [Universal test APK](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.6/MeDrop-0.1.0-preview.6-debug.apk) | Not needed on Android |
+| macOS | [ARM64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.6/device-share-desktop-0.1.0-preview.6-darwin-arm64.zip) · [x64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.6/device-share-desktop-0.1.0-preview.6-darwin-amd64.zip) | [ARM64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.6/device-share-0.1.0-preview.6-darwin-arm64.zip) · [x64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.6/device-share-0.1.0-preview.6-darwin-amd64.zip) |
+| Windows | [x64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.6/device-share-desktop-0.1.0-preview.6-windows-amd64.zip) | [x64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.6/device-share-0.1.0-preview.6-windows-amd64.zip) · [ARM64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.6/device-share-0.1.0-preview.6-windows-arm64.zip) |
+| Linux | [x64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.6/device-share-desktop-0.1.0-preview.6-linux-amd64.zip) · [ARM64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.6/device-share-desktop-0.1.0-preview.6-linux-arm64.zip) | [x64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.6/device-share-0.1.0-preview.6-linux-amd64.tar.gz) · [ARM64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.6/device-share-0.1.0-preview.6-linux-arm64.tar.gz) |
 
 **Desktop includes the matching daemon and terminal tools.** Extract the
 complete ZIP, keep `bin` beside the GUI, and use the in-app Connection
@@ -55,7 +55,7 @@ See [installation steps and runtime dependencies](docs/DOWNLOADS.md).
 ### Install terminal tools with curl (Linux and macOS)
 
 ```sh
-curl -fL --proto '=https' https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.5/install.sh -o install.sh
+curl -fL --proto '=https' https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.6/install.sh -o install.sh
 ```
 
 Review the downloaded script and compare its SHA-256 with the release
@@ -68,7 +68,7 @@ sh install.sh
 The installer selects the supported OS and CPU, verifies the archive and installs
 into `~/.local/bin` for your user. It refuses conflicting existing files and
 does not edit PATH or start the daemon. Use a fresh absolute directory with
-`sh install.sh --bin-dir "$HOME/.local/bin/medrop-preview5"` if needed.
+`sh install.sh --bin-dir "$HOME/.local/bin/medrop-preview6"` if needed.
 See [installer details](docs/DOWNLOADS.md#terminal-installer).
 Windows users can extract the matching terminal ZIP without an installer.
 
@@ -101,10 +101,10 @@ interface parity are not fully qualified; consult the
 
 ## Quick start
 
-1. **Connect.** Open Android's **Pair a device** or desktop's **Settings →
-   Connection**. Select the device's own private Wi-Fi/VPN address and
-   explicitly start sharing. Use the default peer port `49821` unless you
-   have a custom setup. Loopback is only for same-machine tests.
+1. **Find devices.** Open Devices and tap **Find devices**. To receive files
+   from other devices, explicitly choose your device's own private Wi-Fi/VPN
+   address via **Enable** in the **Receive files** card or desktop Connection settings. Use peer
+   port `49821` unless you have a custom setup.
 2. **Pair.** Show a private QR on one device, scan it on the other and review
    both full fingerprints. Approve reciprocal trust before sending.
 3. **Send.** Tap a trusted device, choose files or text, review the recipient
@@ -114,13 +114,11 @@ interface parity are not fully qualified; consult the
 **Already using Tailscale?** Desktop's Devices view automatically presents
 unverified hints from the running local Tailscale CLI. Pair a candidate
 explicitly; it must have MeDrop listening on its suggested private endpoint.
-Android cannot enumerate the separate Tailscale app's peer inventory; use
-QR, a private IP or a working MagicDNS address instead. No auto-trust.
-
-The [newer source build discovery flow](docs/USAGE.md#device-discovery-in-the-newer-source-build)
-adds a unified device list and optional Tailscale suggestions on Android via
-one explicitly authorized paired computer. These changes are not in the
-immutable Preview 5 packages.
+Android cannot directly enumerate the separate Tailscale app's peer inventory.
+Pair one computer and explicitly grant session-scoped suggestions; select it
+as the Android source. QR, private IP and MagicDNS remain alternatives.
+See the [discovery setup](docs/USAGE.md#device-discovery-in-the-newer-source-build).
+No discovery mechanism grants trust.
 
 For servers/headless peers, start the terminal engine with your actual
 private address (example only):
@@ -135,26 +133,28 @@ shared --name laptop --listen 192.168.1.20:49821
 
 ## Validation, not marketing
 
-The [exact published Preview 5 runtime gate](https://github.com/moneytosms/MeDrop/actions/runs/51390761330/job/158784848040)
+The [exact published Preview 6 runtime gate](https://github.com/moneytosms/MeDrop/actions/runs/51533107308/job/159264187219)
 passed Android API 35 cold launch/restart, private QR pairing and mutual
 trust, bidirectional text and binary file transfer, clipboard safety, system
-SAF Save As and outbound picker cancellation/selection. Its
-[release workflow](https://github.com/moneytosms/MeDrop/actions/runs/51390761330) qualified all 12 platform packages;
-[Core](https://github.com/moneytosms/MeDrop/actions/runs/51390761346) and [Android](https://github.com/moneytosms/MeDrop/actions/runs/51390761217)
-main CI also passed. [Release provenance](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.5/release-provenance.json)
-and [APK-bound proof](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.5/android-preview-provenance.json)
-record the actual artifact hashes and release source `c662299`. All 17
+SAF Save As, outbound picker cancellation/selection and paired-source
+Tailscale grant/revocation using a synthetic roster. Its
+[release workflow](https://github.com/moneytosms/MeDrop/actions/runs/51533107308) qualified all 12 platform packages;
+[Core](https://github.com/moneytosms/MeDrop/actions/runs/51533107240) and [Android](https://github.com/moneytosms/MeDrop/actions/runs/51533107232)
+main CI also passed. [Release provenance](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.6/release-provenance.json)
+and [APK-bound proof](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.6/android-preview-provenance.json)
+record the actual artifact hashes and release source `c659d428`. All 17
 public files were downloaded again and verified; a fresh non-root Linux
-terminal installation reported the exact preview version. Later main
-queue-wakeup and indexed receipt improvements are not in these Preview 5
-packages; [benchmarks](BENCHMARKS.md) describe their separate evidence.
-The separate [qualification candidate](https://github.com/moneytosms/MeDrop/pull/305)
+terminal installation reported the exact preview version. Preview 6 includes faster queue wake-up and indexed receipt persistence.
+Controlled loopback medians improved from 467 to 17 ms for 1 KiB and
+7.82 to 2.56 s for 1,000 small files. [Benchmarks](BENCHMARKS.md) document
+that evidence; these are not LAN or Tailscale throughput claims.
+The separate [qualification candidate](https://github.com/moneytosms/MeDrop/pull/320)
 passed before publication. Emulator/build checks do not establish physical
 phone, installed native desktop or live Tailscale network acceptance.
 
 Earlier, Preview 4 resolved the launch/receive crashes. Its [paired release
 provenance](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.4/android-preview-provenance.json)
-records the prior artifact, not Preview 5.
+records that earlier artifact, not Preview 6.
 
 **Still open:** physical LAN/VPN and Android/desktop device acceptance;
 provenance-safe OS-wide clipboard capture; atomic existing-file sync
