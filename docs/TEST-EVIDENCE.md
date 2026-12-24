@@ -883,7 +883,7 @@ Not verified at `8a109a4`:
   suggestions), pairing between Android and the desktop app, and transfers
   over a real Wi-Fi or tailnet.
 - Android on a real phone, including the Android 17 local-network permission.
-- The Android background watcher. The `HomeQuiet` binding exists, but app code
-  does not call it yet.
+- The Android background watcher (`TransferService.kt`, through `HomeQuiet`) on
+  a phone. Only its Go binding has a test.
 - A person using `share tui` and the Android home by hand. The PTY scripts above drive the terminal, not a person.
 - Right-click menus in a real Finder, Explorer or Linux file manager.
