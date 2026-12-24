@@ -37,6 +37,29 @@ func cleanLabel(s string) bool {
 	return strings.TrimSpace(s) == s
 }
 
+// DisplayLabel turns any device name into one that can be shown and announced.
+func DisplayLabel(name string) string {
+	name = strings.TrimSuffix(name, ".local")
+	out := strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsLetter(r), unicode.IsNumber(r), r == ' ', r == '-', r == '_':
+			return r
+		case r == '\'', r == '’', !unicode.IsPrint(r):
+			return -1
+		}
+		return ' '
+	}, strings.ToValidUTF8(name, ""))
+	out = strings.Join(strings.Fields(out), " ")
+	for len(out) > 48 {
+		_, n := utf8.DecodeLastRuneInString(out)
+		out = strings.TrimSpace(out[:len(out)-n])
+	}
+	if !cleanLabel(out) {
+		return "Device"
+	}
+	return out
+}
+
 func localAddress(a netip.Addr) bool { return a.IsValid() && a.Unmap().IsPrivate() }
 
 // Link-local IPv6 is usable only with an explicitly selected local interface.

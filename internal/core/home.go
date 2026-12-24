@@ -1,0 +1,421 @@
+package core
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"net/netip"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"deviceshare/internal/discovery"
+)
+
+// GET /v1/home is everything one screen needs, in one answer. Passing the
+// last revision back makes it wait until something is different, so clients
+// follow changes without asking over and over.
+const (
+	homeWait       = 10 * time.Second // below the client's own timeout
+	homeTick       = 400 * time.Millisecond
+	homeActiveTick = 150 * time.Millisecond
+	homeRefresh    = 10 * time.Second
+	homeReceived   = 50
+	homeFinished   = 8
+	homeProbes     = 8
+	peekRetention  = time.Minute
+)
+
+type homeView struct {
+	Revision  string           `json:"revision"`
+	Self      homeSelf         `json:"self"`
+	Listening listeningView    `json:"listening"`
+	People    []homePeer       `json:"people"`
+	Nearby    []homeNearby     `json:"nearby"`
+	Tailscale []homeNearby     `json:"tailscale"`
+	Pairing   *pairView        `json:"pairing,omitempty"`
+	Incoming  []incomingNotice `json:"incoming"`
+	Sending   []homeSend       `json:"sending"`
+	Received  []Item           `json:"received"`
+	Folder    string           `json:"folder"` // empty means the private inbox
+}
+type homeSelf struct {
+	Name        string `json:"name"`
+	Fingerprint string `json:"fingerprint"`
+	Address     string `json:"address"`
+}
+type homePeer struct {
+	Name        string `json:"name"`
+	Fingerprint string `json:"fingerprint"`
+	Mine        bool   `json:"mine"`     // saves without asking
+	Presence    string `json:"presence"` // ready, away or unknown
+}
+type homeNearby struct {
+	Name    string `json:"name"`
+	Address string `json:"address"`
+}
+type homeSend struct {
+	ID          string `json:"id"`
+	Peer        string `json:"peer"`
+	Fingerprint string `json:"fingerprint"`
+	Kind        string `json:"kind"`
+	Name        string `json:"name"`
+	Files       int    `json:"files"`
+	Bytes       int64  `json:"bytes"`
+	Sent        int64  `json:"sent"`
+	State       string `json:"state"` // waiting, asking, sending, paused, done, declined, failed or cancelled
+	Error       string `json:"error,omitempty"`
+}
+
+type presence struct {
+	ready bool
+	known bool
+	route string // the address that answered
+}
+type peekedPin struct {
+	pin string
+	at  time.Time
+}
+
+// liveState is in-memory only and refreshed only while a client is watching.
+type liveState struct {
+	mu        sync.Mutex
+	busy      bool
+	refreshed time.Time
+	presence  map[string]presence  // by pinned identity
+	peeked    map[string]peekedPin // nearby address to the identity it claims
+	tailscale []discovery.TailscaleCandidate
+}
+
+func (d *daemon) refreshLive() {
+	l := &d.live
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.busy || time.Since(l.refreshed) < homeRefresh || d.runCtx.Err() != nil {
+		return
+	}
+	l.busy = true
+	d.background.Go(func() {
+		ctx, cancel := context.WithTimeout(d.runCtx, 8*time.Second)
+		defer cancel()
+		d.refreshPresence(ctx)
+		l.mu.Lock()
+		l.busy, l.refreshed = false, time.Now()
+		l.mu.Unlock()
+	})
+}
+
+func (d *daemon) refreshPresence(ctx context.Context) {
+	l := &d.live
+	slots := make(chan struct{}, homeProbes)
+	var wg sync.WaitGroup
+	limited := func(f func()) {
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			f()
+		})
+	}
+	wg.Go(func() {
+		inventory := d.tailscaleInventory.read(ctx, time.Now, discovery.TailscaleDevices)
+		l.mu.Lock()
+		l.tailscale = inventory.Candidates
+		l.mu.Unlock()
+	})
+	nearby := d.discoveryStatus().Candidates
+	var peeks sync.WaitGroup
+	for _, c := range nearby {
+		l.mu.Lock()
+		old, ok := l.peeked[c.Address]
+		l.mu.Unlock()
+		if ok && time.Since(old.at) < peekRetention {
+			continue
+		}
+		peeks.Add(1)
+		limited(func() {
+			defer peeks.Done()
+			pin := d.peekPin(ctx, c.Address)
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			if l.peeked == nil {
+				l.peeked = map[string]peekedPin{}
+			}
+			l.peeked[c.Address] = peekedPin{pin, time.Now()}
+		})
+	}
+	peeks.Wait()
+	d.mu.Lock()
+	peers := make([]Peer, 0, len(d.data.Peers))
+	for _, p := range d.data.Peers {
+		peers = append(peers, p)
+	}
+	d.mu.Unlock()
+	for _, p := range peers {
+		wg.Go(func() {
+			result := d.probePeer(ctx, d.peerRoutes(p), p.Fingerprint, limited)
+			if ctx.Err() != nil && !result.ready {
+				return
+			}
+			d.setPresence(p.Fingerprint, result)
+		})
+	}
+	wg.Wait()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for address, v := range l.peeked {
+		if time.Since(v.at) > 2*peekRetention {
+			delete(l.peeked, address)
+		}
+	}
+	for pin := range l.presence {
+		if !slices.ContainsFunc(peers, func(p Peer) bool { return p.Fingerprint == pin }) {
+			delete(l.presence, pin)
+		}
+	}
+}
+
+func (d *daemon) setPresence(pin string, v presence) {
+	d.live.mu.Lock()
+	defer d.live.mu.Unlock()
+	if d.live.presence == nil {
+		d.live.presence = map[string]presence{}
+	}
+	d.live.presence[pin] = v
+}
+
+// forgetRoute drops what was learned about a device whose record was edited,
+// so the addresses just entered are used first.
+func (d *daemon) forgetRoute(pin string) {
+	d.live.mu.Lock()
+	defer d.live.mu.Unlock()
+	delete(d.live.presence, pin)
+	d.live.refreshed = time.Time{}
+}
+
+// probePeer asks every address at once and takes the first that answers with
+// the pinned certificate.
+func (d *daemon) probePeer(ctx context.Context, routes []string, pin string, run func(func())) presence {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	answers := make(chan routeObservation, len(routes))
+	for _, route := range routes {
+		run(func() {
+			answers <- probeReachabilityEndpoint(ctx, route, pin, d.cert, d.routePolicy.Dialer(800*time.Millisecond))
+		})
+	}
+	var out presence
+	for range routes {
+		a := <-answers
+		if a.Status == "reachable" {
+			return presence{ready: true, known: true, route: a.Endpoint}
+		}
+		out.known = out.known || a.Status != "not_probed"
+	}
+	return out
+}
+
+// peerRoutes orders a paired device's addresses: the one that last answered,
+// those exchanged at pairing, then any nearby address claiming its identity.
+// The pinned certificate is still checked on every connection.
+func (d *daemon) peerRoutes(p Peer) []string {
+	var routes []string
+	add := func(ep string) {
+		if ep != "" && !slices.Contains(routes, ep) {
+			routes = append(routes, ep)
+		}
+	}
+	d.live.mu.Lock()
+	defer d.live.mu.Unlock()
+	if v := d.live.presence[p.Fingerprint]; v.ready {
+		add(v.route)
+	}
+	add(p.Address)
+	for _, ep := range p.Endpoints {
+		add(ep)
+	}
+	for address, v := range d.live.peeked {
+		if v.pin == p.Fingerprint && time.Since(v.at) < 2*peekRetention {
+			add(address)
+		}
+	}
+	return routes
+}
+
+var errPeeked = errors.New("certificate seen")
+
+// peekPin reads which certificate a nearby device presents and hangs up
+// before sending this device's own. It is a hint for display only.
+func (d *daemon) peekPin(ctx context.Context, address string) string {
+	if !permittedProbeEndpoint(address) {
+		return ""
+	}
+	conn, err := d.routePolicy.Dialer(800*time.Millisecond)(ctx, "tcp", address)
+	if err != nil {
+		return ""
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(1500 * time.Millisecond))
+	pin := ""
+	_ = tls.Client(conn, &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true,
+		VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
+			if validCert(raw) == nil {
+				pin = fingerprint(raw[0])
+			}
+			return errPeeked
+		}}).HandshakeContext(ctx)
+	return pin
+}
+
+func jobState(j Job) string {
+	switch j.Status {
+	case "queued":
+		if j.Error == errAwaitingApproval.Error() {
+			return "asking"
+		}
+		return "waiting"
+	case "sending":
+		// The receiver's person is asked again every few seconds. Do not
+		// flicker between the two states.
+		if !j.awaitingSince.IsZero() {
+			return "asking"
+		}
+		return "sending"
+	case "complete":
+		return "done"
+	case "failed":
+		if j.Error == errDeclined.Error() {
+			return "declined"
+		}
+	}
+	return j.Status
+}
+
+func (d *daemon) homeView(name string) homeView {
+	v := homeView{Self: homeSelf{name, d.ownPin(), d.selfAddress()}, Listening: d.listeningView(), Pairing: d.pairingView(),
+		People: []homePeer{}, Nearby: []homeNearby{}, Tailscale: []homeNearby{}, Incoming: []incomingNotice{}, Sending: []homeSend{}, Received: []Item{}}
+	candidates := d.discoveryStatus().Candidates
+	now := time.Now()
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.live.mu.Lock()
+	defer d.live.mu.Unlock()
+	hidden := map[string]bool{v.Self.Fingerprint: true}
+	paired := map[string]bool{} // every address a paired device uses
+	for pin := range d.data.BlockedPeers {
+		hidden[pin] = true
+	}
+	for _, p := range d.data.Peers {
+		hidden[p.Fingerprint] = true
+		for _, ep := range append([]string{p.Address}, p.Endpoints...) {
+			paired[ep] = true
+			if ap, err := netip.ParseAddrPort(ep); err == nil && pairingMeshRange.Contains(ap.Addr()) {
+				paired[ap.Addr().String()] = true
+			}
+		}
+		row := homePeer{Name: p.Name, Fingerprint: p.Fingerprint, Mine: !d.requiresIncomingApprovalLocked(p.Name, p.Fingerprint), Presence: "unknown"}
+		if seen := d.live.presence[p.Fingerprint]; seen.ready {
+			row.Presence = "ready"
+		} else if seen.known {
+			row.Presence = "away"
+		}
+		v.People = append(v.People, row)
+	}
+	slices.SortFunc(v.People, func(a, b homePeer) int {
+		return strings.Compare(strings.ToLower(a.Name)+a.Fingerprint, strings.ToLower(b.Name)+b.Fingerprint)
+	})
+	for _, c := range candidates {
+		pin := d.live.peeked[c.Address].pin
+		if hidden[pin] || paired[c.Address] {
+			continue
+		}
+		if pin != "" {
+			hidden[pin] = true // one tile per device
+		}
+		v.Nearby = append(v.Nearby, homeNearby{c.Name, c.Address})
+	}
+	for _, c := range d.live.tailscale {
+		known := false
+		for _, address := range append([]string{c.Address}, c.AlternateAddresses...) {
+			host, _, _ := net.SplitHostPort(address)
+			known = known || paired[host]
+		}
+		if !known {
+			v.Tailscale = append(v.Tailscale, homeNearby{c.Name, c.Address})
+		}
+	}
+	d.sweepIncomingApprovalsLocked(now)
+	for _, n := range d.incomingApprovals {
+		if n.State == "pending" {
+			v.Incoming = append(v.Incoming, n)
+		}
+	}
+	slices.SortFunc(v.Incoming, func(a, b incomingNotice) int { return a.Expires.Compare(b.Expires) })
+	finished := 0
+	for i := len(d.data.Queue) - 1; i >= 0; i-- {
+		j := d.data.Queue[i]
+		if j.terminal() {
+			if finished++; finished > homeFinished {
+				continue
+			}
+		}
+		row := homeSend{ID: j.ID, Peer: j.Peer, Fingerprint: j.TargetFingerprint, Kind: j.Kind, Files: len(j.Files), State: jobState(j), Error: j.Error}
+		for _, f := range j.Files {
+			row.Bytes += f.Size
+		}
+		if len(j.Files) > 0 {
+			row.Name = j.Files[0].Name
+		}
+		if p := d.outbound[j.ID]; p != nil {
+			row.Sent = p.snapshot(now).StreamedBytes
+		}
+		v.Sending = append(v.Sending, row)
+	}
+	for i := len(d.data.Inbox) - 1; i >= 0 && len(v.Received) < homeReceived; i-- {
+		if !d.data.Inbox[i].Dismissed {
+			v.Received = append(v.Received, d.data.Inbox[i])
+		}
+	}
+	v.Folder = d.data.Config.Receiving.DefaultDir
+	return v
+}
+
+func (d *daemon) controlHome(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	since := r.URL.Query().Get("since")
+	for deadline := time.Now().Add(homeWait); ; {
+		d.refreshLive()
+		v := d.homeView(d.label)
+		raw, err := json.Marshal(v)
+		if err != nil {
+			http.Error(w, "state unavailable", http.StatusInternalServerError)
+			return
+		}
+		sum := sha256.Sum256(raw)
+		if v.Revision = hex.EncodeToString(sum[:8]); v.Revision != since || !time.Now().Before(deadline) {
+			emit(w, v)
+			return
+		}
+		tick := homeTick
+		if slices.ContainsFunc(v.Sending, func(s homeSend) bool { return s.State == "sending" }) {
+			tick = homeActiveTick
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(tick):
+		}
+	}
+}

@@ -36,6 +36,7 @@ type DaemonConfig struct {
 	Receiving            ReceivingSettings             `json:"receiving"`
 	PerPeer              map[string]PeerReceiving      `json:"per_peer"`
 	IncomingPeerPolicies map[string]IncomingPeerPolicy `json:"incoming_peer_policies,omitempty"`
+	Listening            ListeningSettings             `json:"listening,omitzero"`
 }
 
 func defaultDaemonConfig() DaemonConfig {
@@ -58,6 +59,7 @@ func cloneConfig(c DaemonConfig) DaemonConfig {
 	out := c
 	out.PerPeer = make(map[string]PeerReceiving, len(c.PerPeer))
 	out.IncomingPeerPolicies = maps.Clone(c.IncomingPeerPolicies)
+	out.Listening.Networks = slices.Clone(c.Listening.Networks)
 	out.Clipboard.ExcludedApps = slices.Clone(c.Clipboard.ExcludedApps)
 	for name, value := range c.PerPeer {
 		out.PerPeer[name] = value
@@ -138,6 +140,9 @@ func validateStoredConfig(c DaemonConfig) error {
 		if validConfigPeerName(name) != nil || !validReceivingFingerprint(policy.Fingerprint) || (policy.Mode != "manual" && policy.Mode != "automatic") {
 			return errors.New("invalid stored incoming peer policy")
 		}
+	}
+	if len(c.Listening.Networks) > maxListenNets || slices.ContainsFunc(c.Listening.Networks, func(s string) bool { return !validListenNetwork(s) }) {
+		return errors.New("invalid listening networks")
 	}
 	return validateClipboardConfig(c.Clipboard)
 }

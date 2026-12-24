@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -117,6 +118,13 @@ type db struct {
 	Config       DaemonConfig `json:"Config,omitempty"`
 }
 type daemon struct {
+	label                   string // this device's name as others see it
+	fixedAddress            string // set unless auto chooses the addresses
+	auto                    *autoListener
+	nearby                  nearbyPairing
+	live                    liveState
+	runCtx                  context.Context
+	background              sync.WaitGroup
 	routePolicy             routepolicy.Policy
 	reachabilityMu          sync.Mutex
 	reachabilityGeneration  uint64
@@ -316,16 +324,20 @@ func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInter
 	if listen == "" {
 		listen = "127.0.0.1:0"
 	}
-	host, _, splitErr := net.SplitHostPort(listen)
-	ip := net.ParseIP(strings.SplitN(host, "%", 2)[0])
-	if splitErr != nil || host == "" || (ip != nil && ip.IsUnspecified()) {
-		return errors.New("peer listener requires an explicit bind address; wildcard prohibited")
+	d.label = discovery.DisplayLabel(name)
+	var pl net.Listener
+	if listen != ListenAuto {
+		host, _, splitErr := net.SplitHostPort(listen)
+		ip := net.ParseIP(strings.SplitN(host, "%", 2)[0])
+		if splitErr != nil || host == "" || (ip != nil && ip.IsUnspecified()) {
+			return errors.New("peer listener requires an explicit bind address; wildcard prohibited")
+		}
+		if pl, e = net.Listen("tcp", listen); e != nil {
+			return e
+		}
+		defer pl.Close()
+		d.fixedAddress = pl.Addr().String()
 	}
-	pl, e := net.Listen("tcp", listen)
-	if e != nil {
-		return e
-	}
-	defer pl.Close()
 	cl, e := net.Listen("tcp", "127.0.0.1:0")
 	if e != nil {
 		return e
@@ -335,6 +347,7 @@ func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInter
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	d.remotePairing.ctx = ctx
+	d.runCtx = ctx
 	if discoveryInterface != "" {
 		d.scopedDiscovery, e = discovery.StartScopedDiscovery(ctx, name, pl.Addr().String(), discoveryInterface)
 		if e != nil {
@@ -342,16 +355,22 @@ func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInter
 		}
 		defer d.scopedDiscovery.Stop()
 	}
-	ts := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{d.cert}, ClientAuth: tls.RequireAnyClientCert, VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
-		if e := validCert(raw); e != nil {
-			return e
+	servePeer := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The one gate for every peer request. Trust is read again here, so a
+		// removed device loses access on connections it already has open.
+		if r.TLS == nil || len(r.TLS.PeerCertificates) != 1 {
+			http.NotFound(w, r)
+			return
 		}
-		if _, ok := d.peerByFingerprint(fingerprint(raw[0])); !ok {
-			return errors.New("untrusted peer certificate")
+		pin := fingerprint(r.TLS.PeerCertificates[0].Raw)
+		if strings.HasPrefix(r.URL.Path, pairPathPrefix) {
+			d.receivePairing(w, r, pin)
+			return
 		}
-		return nil
-	}}
-	peer := &http.Server{BaseContext: func(net.Listener) context.Context { return ctx }, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := d.peerByFingerprint(pin); !ok {
+			http.Error(w, "not paired", http.StatusForbidden)
+			return
+		}
 		if r.URL.Path == peerTailscaleHintsPath {
 			d.receiveTailscaleHints(w, r)
 			return
@@ -409,7 +428,15 @@ func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInter
 			return
 		}
 		d.receive(w, r)
-	}), ReadHeaderTimeout: 8 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 8192, TLSConfig: ts}
+	})
+	newPeerServer := func() *http.Server {
+		return &http.Server{BaseContext: func(net.Listener) context.Context { return ctx }, Handler: servePeer, ErrorLog: log.New(io.Discard, "", 0),
+			ReadHeaderTimeout: 8 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 8192, TLSConfig: d.peerTLS()}
+	}
+	peer := newPeerServer()
+	if pl == nil {
+		d.auto = &autoListener{open: map[string]*openListener{}, kick: make(chan struct{}, 1), label: d.label, serve: newPeerServer}
+	}
 	control := &http.Server{BaseContext: func(net.Listener) context.Context { return ctx }, ReadHeaderTimeout: 5 * time.Second, MaxHeaderBytes: 8192, IdleTimeout: 15 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != cl.Addr().String() || r.Header.Get("Origin") != "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
 			http.Error(w, "forbidden", 403)
@@ -420,7 +447,7 @@ func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInter
 			cancel()
 			return
 		}
-		d.control(w, r, Peer{Name: name, Address: pl.Addr().String(), Fingerprint: fingerprint(d.cert.Certificate[0])})
+		d.control(w, r, Peer{Name: name, Address: d.selfAddress(), Fingerprint: d.ownPin()})
 	})}
 	for k, v := range map[string]string{"control.token": token, "control.addr": cl.Addr().String()} {
 		p := filepath.Join(dir, k)
@@ -430,7 +457,13 @@ func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInter
 		defer os.Remove(p)
 	}
 	done := make(chan error, 2)
-	go func() { done <- peer.ServeTLS(pl, "", "") }()
+	autoDone := make(chan struct{})
+	if pl != nil {
+		close(autoDone)
+		go func() { done <- peer.ServeTLS(pl, "", "") }()
+	} else {
+		go func() { defer close(autoDone); d.auto.run(ctx, d) }()
+	}
 	go func() { done <- control.Serve(cl) }()
 	jobs := make(chan struct{})
 	watchDone := make(chan struct{})
@@ -462,6 +495,8 @@ func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInter
 	<-sharedTailscaleDone
 	<-historyDone
 	<-createResultsDone
+	<-autoDone
+	d.background.Wait()
 	d.mu.Lock()
 	d.clearClipboardOffer()
 	d.resetClipboardSourceReceiveLocked()
@@ -550,6 +585,15 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		return
 	}
 	switch r.URL.Path {
+	case "/v1/home":
+		d.controlHome(w, r)
+		return
+	case "/v1/listening":
+		d.controlListening(w, r)
+		return
+	case "/v1/pair/nearby/start", "/v1/pair/nearby/confirm", "/v1/pair/nearby/cancel", "/v1/pair/nearby/card":
+		d.controlNearbyPairing(w, r)
+		return
 	case "/v1/pair/remote/start", "/v1/pair/remote/redeem", "/v1/pair/remote/status", "/v1/pair/remote/cancel":
 		d.controlRemotePairing(w, r, self)
 		return
@@ -659,7 +703,7 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		d.controlTailscaleInventory(w, r)
 	case "GET /v1/discovery":
 		w.Header().Set("Cache-Control", "no-store")
-		emit(w, d.scopedDiscovery.Status())
+		emit(w, d.discoveryStatus())
 	case "GET /v1/peers":
 		d.mu.Lock()
 		defer d.mu.Unlock()
@@ -832,6 +876,7 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		d.signalQueueLocked()
 		d.invalidateClipboardAutoLocked(oldClipboard)
 		d.invalidateReachabilityLocked(p.Name)
+		d.forgetRoute(p.Fingerprint)
 		if revoking || !exists || old.Fingerprint != p.Fingerprint {
 			delete(d.tailscaleShareGrants, p.Name)
 		}
@@ -1207,12 +1252,7 @@ func (d *daemon) workLane(ctx context.Context, smallOnly bool) {
 		networkOnly := p.Address != ""
 		var outcomes []FileResult
 		if p.Address != "" {
-			seen := map[string]bool{}
-			for _, ep := range append([]string{p.Address}, p.Endpoints...) {
-				if seen[ep] {
-					continue
-				}
-				seen[ep] = true
+			for _, ep := range d.peerRoutes(p) {
 				route := p
 				route.Address = ep
 				outcomes, e = d.send(runCtx, j, route, progress)
@@ -1221,6 +1261,7 @@ func (d *daemon) workLane(ctx context.Context, smallOnly bool) {
 				}
 				if e == nil {
 					success = ep
+					d.setPresence(p.Fingerprint, presence{ready: true, known: true, route: ep})
 					break
 				}
 				if runCtx.Err() != nil || errors.Is(e, errAwaitingApproval) || errors.Is(e, errDeclined) {

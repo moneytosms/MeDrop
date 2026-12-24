@@ -21,11 +21,14 @@ import (
 	"deviceshare/internal/client"
 )
 
-const daemonUsage = "usage: daemon status | daemon stop | daemon start [--state DIR] [--listen IP:PORT] [--name NAME] [--discovery-interface IFACE] [--peer-allow-cidrs CIDRS] [--peer-block-cidrs CIDRS] [--foreground]"
+const daemonUsage = "usage: daemon status | daemon stop | daemon start [--state DIR] [--listen auto|IP:PORT] [--name NAME] [--discovery-interface IFACE] [--peer-allow-cidrs CIDRS] [--peer-block-cidrs CIDRS] [--foreground]"
 
 var daemonMesh = netip.MustParsePrefix("100.64.0.0/10")
 
 func daemonListen(raw string) (string, error) {
+	if raw == "auto" {
+		return raw, nil // only networks the user has approved
+	}
 	host, port, err := net.SplitHostPort(raw)
 	if err != nil {
 		return "", errors.New("listen requires a literal loopback or private IP and port")
@@ -114,7 +117,7 @@ func startDaemonCommand(ctx context.Context, state string, machine bool, args []
 	f := flag.NewFlagSet("daemon start", flag.ContinueOnError)
 	f.SetOutput(out)
 	f.Usage = func() { fmt.Fprintln(out, daemonUsage) }
-	listen := f.String("listen", "127.0.0.1:0", "peer listen address")
+	listen := f.String("listen", "auto", "peer listen address, or auto for approved networks")
 	name, _ := os.Hostname()
 	if name == "" {
 		name = "Device"
@@ -122,7 +125,7 @@ func startDaemonCommand(ctx context.Context, state string, machine bool, args []
 	label := f.String("name", name, "local device name")
 	dir := f.String("state", state, "private state directory")
 	fg := f.Bool("foreground", false, "keep the daemon in the current session")
-	discoveryInterface := f.String("discovery-interface", "", "opt in to strict Linux IPv4 discovery on this exact private interface")
+	discoveryInterface := f.String("discovery-interface", "", "opt in to strict Linux or macOS IPv4 discovery on this exact private interface")
 	allow := f.String("peer-allow-cidrs", "", "native outbound destination allowlist (comma-separated CIDRs)")
 	block := f.String("peer-block-cidrs", "", "native outbound destination blocklist (comma-separated CIDRs)")
 	if err := f.Parse(args); err != nil {

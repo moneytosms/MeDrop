@@ -35,9 +35,10 @@ func TestClipboardPendingPairedPeekDeclineAndStale(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res, err := other.Do(unpaired); err == nil {
-		res.Body.Close()
-		t.Fatal("unpaired certificate bypassed the established mTLS trust gate")
+	if res, err := other.Do(unpaired); err != nil {
+		t.Fatal(err)
+	} else if res.Body.Close(); res.StatusCode != http.StatusForbidden {
+		t.Fatalf("unpaired certificate got %d past the trust gate", res.StatusCode)
 	}
 	post(t, b, "/v1/peers", Peer{Name: "C", Address: "127.0.0.1:12345", Fingerprint: fingerprint(otherCert.Certificate[0])}, 200)
 
