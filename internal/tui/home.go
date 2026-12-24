@@ -132,6 +132,7 @@ type homeRow struct {
 	nearby      homeNearby
 	received    homeReceived
 	extraFiles  int
+	totalSize   int64
 	displayName string
 }
 
@@ -200,6 +201,7 @@ type homeModel struct {
 	targetPeer      homePeer
 	targetReceived  homeReceived
 	receivedCount   int
+	receivedSize    int64
 	input           string
 	completions     []string
 	firstRunBusy    bool
@@ -339,7 +341,7 @@ func (m homeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case homePairAutoCloseMsg:
-		if m.view.Pairing != nil && m.view.Pairing.ID == x.id && m.view.Pairing.State == "done" {
+		if p := m.activePairing(); p != nil && p.ID == x.id && p.State == "done" {
 			m.dismissedPairID = x.id
 			return m, m.postAction("pair-cancel", x.id, "pair/nearby/cancel", map[string]string{"id": x.id}, false)
 		}
@@ -411,6 +413,9 @@ func (m homeModel) onAction(x homeActionMsg) (homeModel, tea.Cmd) {
 		m.pairBusy = false
 		if x.err != nil {
 			m.actionErr = homeErrorText(x.err)
+			if m.view.Pairing != nil && m.view.Pairing.ID == x.id && isTerminalPairing(m.view.Pairing.State) {
+				m.dismissedPairID = x.id
+			}
 		} else {
 			m.actionErr = ""
 			m.dismissedPairID = x.id
@@ -439,6 +444,7 @@ func (m homeModel) onAction(x homeActionMsg) (homeModel, tea.Cmd) {
 			m.closePrompt()
 		}
 	}
+	m.keepCursorVisible()
 	return m, nil
 }
 
@@ -650,21 +656,17 @@ func groupReceived(items []homeReceived) []homeRow {
 	for _, key := range order {
 		list := grouped[key]
 		first := list[0]
-		name := cleanText(first.Name)
-		if name == "" {
-			if first.Kind == "url" {
-				name = "Link"
-			} else if first.Kind != "file" {
-				name = "Text"
-			} else {
-				name = "File"
-			}
+		name := receivedTitle(first)
+		var totalSize int64
+		for _, item := range list {
+			totalSize += item.Size
 		}
 		rows = append(rows, homeRow{
 			kind:        rowReceived,
 			key:         "received:" + key,
 			received:    first,
 			extraFiles:  len(list) - 1,
+			totalSize:   totalSize,
 			displayName: name,
 		})
 	}
@@ -742,6 +744,7 @@ func (m *homeModel) closePrompt() {
 	m.targetPeer = homePeer{}
 	m.targetReceived = homeReceived{}
 	m.receivedCount = 0
+	m.receivedSize = 0
 	m.input = ""
 	m.completions = nil
 }
@@ -939,6 +942,7 @@ func (m homeModel) activateSelected() (tea.Model, tea.Cmd) {
 		m.prompt = promptReceived
 		m.targetReceived = row.received
 		m.receivedCount = row.extraFiles + 1
+		m.receivedSize = row.totalSize
 		return m, nil
 	}
 	return m, nil
@@ -1128,10 +1132,10 @@ func (m homeModel) View() string {
 		body = m.renderSendMenuBody(width)
 		footer = "f Files  t Text  esc Cancel"
 	case m.prompt == promptFiles:
-		body = m.renderFilesBody(width)
+		body = m.renderFilesBody(width, height)
 		footer = "tab Complete  enter Send  esc Cancel"
 	case m.prompt == promptText:
-		body = m.renderTextBody(width)
+		body = m.renderTextBody(width, height)
 		footer = "enter Send  esc Cancel"
 	case m.prompt == promptReceived:
 		body = m.renderReceivedBody(width)
@@ -1284,7 +1288,11 @@ func (m homeModel) renderPairingBody(width, height int) ([]string, string) {
 	lines = append(lines, m.accent(truncateWidth(name, width)))
 	if p.Code != "" && (p.State == "compare" || p.State == "waiting") {
 		lines = append(lines, "")
-		for _, row := range renderPairCode(p.Code, width, height) {
+		codeHeight := height - len(m.noticeLines())
+		if width < 28 {
+			codeHeight = 0
+		}
+		for _, row := range renderPairCode(p.Code, width, codeHeight) {
 			lines = append(lines, m.accent(truncateWidth(row, width)))
 		}
 	}
@@ -1382,11 +1390,13 @@ func (m homeModel) renderSendMenuBody(width int) []string {
 	return lines
 }
 
-func (m homeModel) renderFilesBody(width int) []string {
+func (m homeModel) renderFilesBody(width, height int) []string {
 	var lines []string
 	lines = append(lines, m.accent(truncateWidth("Send files to "+cleanText(m.targetPeer.Name), width)))
-	lines = append(lines, truncateWidth("Enter a file or folder path", width))
-	lines = append(lines, "")
+	if height > 8+len(m.noticeLines()) {
+		lines = append(lines, truncateWidth("Enter a file or folder path", width))
+		lines = append(lines, "")
+	}
 	lines = append(lines, inputLine(m.input, width))
 	if len(m.completions) > 0 {
 		lines = append(lines, "")
@@ -1401,24 +1411,30 @@ func (m homeModel) renderFilesBody(width int) []string {
 	return lines
 }
 
-func (m homeModel) renderTextBody(width int) []string {
+func (m homeModel) renderTextBody(width, height int) []string {
 	var lines []string
 	lines = append(lines, m.accent(truncateWidth("Send text to "+cleanText(m.targetPeer.Name), width)))
-	lines = append(lines, "")
+	if height > 6+len(m.noticeLines()) {
+		lines = append(lines, "")
+	}
 	lines = append(lines, inputLine(m.input, width))
 	return lines
 }
 
 func (m homeModel) renderReceivedBody(width int) []string {
 	item := m.targetReceived
+	total := m.receivedSize
+	if total <= 0 {
+		total = item.Size
+	}
 	var lines []string
-	lines = append(lines, m.accent(truncateWidth(cleanText(item.Name), width)))
+	lines = append(lines, m.accent(truncateWidth(receivedTitle(item), width)))
 	lines = append(lines, "")
 	lines = append(lines, wrapWidth("From: "+cleanText(item.Sender), width)...)
 	if m.receivedCount > 1 {
 		lines = append(lines, truncateWidth(fmt.Sprintf("Files: %d", m.receivedCount), width))
 	}
-	lines = append(lines, truncateWidth("Size: "+formatBytes(item.Size), width))
+	lines = append(lines, truncateWidth("Size: "+formatBytes(total), width))
 	if item.Path != "" {
 		lines = append(lines, wrapWidth("Saved: "+cleanText(item.Path), width)...)
 	}
@@ -1643,9 +1659,40 @@ func sendProblemText(s homeSend) string {
 	}
 }
 
+func isTerminalPairing(state string) bool {
+	return state == "done" || state == "declined" || state == "failed"
+}
+
+func receivedTitle(item homeReceived) string {
+	if name := cleanText(item.Name); name != "" {
+		return name
+	}
+	if item.Kind == "url" {
+		return "Link"
+	}
+	if item.Kind != "file" {
+		return "Text"
+	}
+	return "File"
+}
+
 func homeErrorText(err error) string {
 	msg := cleanText(err.Error())
-	if msg == "" {
+	lower := strings.ToLower(msg)
+	switch {
+	case msg == "":
+		return "That didn't work"
+	case strings.Contains(lower, "receiving is off"):
+		return "Turn on receiving first"
+	case strings.Contains(lower, "finish the current request"):
+		return "Finish the other request first"
+	case strings.Contains(lower, "not a pairing code"), strings.Contains(lower, "invalid address"):
+		return "That code isn't from MeDrop"
+	case strings.Contains(lower, "unsupported source"), strings.Contains(lower, "not a regular file"), strings.Contains(lower, "invalid filename"), strings.Contains(lower, "no regular files"):
+		return "Some of that can't be sent"
+	case strings.HasPrefix(lower, "daemon address"), strings.HasPrefix(lower, "daemon token"), strings.Contains(lower, "dial tcp"):
+		return "MeDrop is not running"
+	case strings.HasPrefix(lower, "daemon "), strings.HasPrefix(lower, "peer "), strings.Contains(lower, "\"http://"):
 		return "That didn't work"
 	}
 	return msg

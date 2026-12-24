@@ -692,3 +692,78 @@ func TestHomeQuestionsWaitWhileTyping(t *testing.T) {
 		t.Fatal("the question can no longer be answered")
 	}
 }
+
+func TestHomeTerminalCancelFailureDoesNotTrapUser(t *testing.T) {
+	m := newHomeModel(context.Background(), t.TempDir(), false)
+	m.hasView = true
+	v := testHomeView()
+	v.Pairing = &homePairing{ID: "p-done", Name: "Phone", State: "failed", Reason: "not reachable"}
+	m.applyView(v)
+	next, _ := m.Update(homeActionMsg{kind: "pair-cancel", id: "p-done", err: fmt.Errorf("daemon address: missing")})
+	m = next.(homeModel)
+	if m.activePairing() != nil {
+		t.Fatal("user trapped in finished pairing screen after cancel error")
+	}
+	if strings.Contains(strings.ToLower(m.actionErr), "daemon") {
+		t.Fatalf("raw jargon leaked into notice: %q", m.actionErr)
+	}
+}
+
+func TestHomeReceivedFallbackTitleAndTotalSize(t *testing.T) {
+	m := newHomeModel(context.Background(), t.TempDir(), false)
+	m.hasView = true
+	v := testHomeView()
+	v.Received = []homeReceived{
+		{TransferKey: "abc-0", Name: "", Kind: "file", Size: 1000, Sender: "Alice", Path: "/a"},
+		{TransferKey: "abc-1", Name: "", Kind: "file", Size: 2000, Sender: "Alice", Path: "/b"},
+	}
+	m.applyView(v)
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = next.(homeModel)
+	view := m.View()
+	if !strings.Contains(view, "File") || !strings.Contains(view, "Files: 2") || !strings.Contains(view, "3 KB") {
+		t.Fatalf("expected fallback title and total size 3 KB:\n%s", view)
+	}
+}
+
+func TestHomeSmallTerminalsKeepOptionsAndInputVisible(t *testing.T) {
+	m := newHomeModel(context.Background(), t.TempDir(), false)
+	m.hasView = true
+	m.width, m.height = 27, 16
+	m.actionErr = "Try again"
+	v := testHomeView()
+	v.Pairing = &homePairing{ID: "p", Name: "Phone", Code: "482913", State: "compare"}
+	m.applyView(v)
+	pairView := m.View()
+	for _, want := range []string{"482 913", "m  Yes, it's mine", "n  No"} {
+		if !strings.Contains(pairView, want) {
+			t.Fatalf("missing %q on small pairing screen:\n%s", want, pairView)
+		}
+	}
+
+	m2 := newHomeModel(context.Background(), t.TempDir(), false)
+	m2.hasView = true
+	m2.applyView(testHomeView())
+	m2.width, m2.height = 40, 6
+	m2.prompt = promptFiles
+	m2.targetPeer = homePeer{Name: "Alice", Fingerprint: strings.Repeat("a", 64)}
+	m2.input = "/tmp/hi.txt"
+	if !strings.Contains(m2.View(), "> /tmp/hi.txt") {
+		t.Fatalf("file input hidden on 40x6 screen:\n%s", m2.View())
+	}
+}
+
+func TestHomeErrorTextSaysWhatHappened(t *testing.T) {
+	for raw, want := range map[string]string{
+		`Post "http://127.0.0.1:49821/v1/x": dial tcp 127.0.0.1:49821: connection refused`: "MeDrop is not running",
+		"daemon address: file does not exist":                                              "MeDrop is not running",
+		"daemon 409 Conflict: finish the current request":                                  "Finish the other request first",
+		"daemon 500 Internal Server Error: disk":                                           "That didn't work",
+		"peer foo not reachable":                                                           "That didn't work",
+		"open /tmp/daemon peer dial.txt: no such file":                                     "open /tmp/daemon peer dial.txt: no such file",
+	} {
+		if got := homeErrorText(fmt.Errorf("%s", raw)); got != want {
+			t.Errorf("homeErrorText(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}

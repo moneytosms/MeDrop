@@ -177,10 +177,11 @@ const personIcon = (p: {mine?: boolean, device?: string}) => p.mine ? p.device =
 function Sheet({title, onClose, error, pin, children}: {title: string, onClose?: () => void, error?: string, pin?: string, children: ReactNode}) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const dialog = ref.current!;
     dialog.showModal();
     dialog.focus(); // no button is one stray Enter away
-    return () => dialog.close();
+    return () => { dialog.close(); if (opener?.isConnected) opener.focus(); };
   }, []);
   return <dialog ref={ref} tabIndex={-1} aria-label={title} data-pin={pin} onCancel={e => { e.preventDefault(); onClose?.(); }} onClick={e => { if (e.target === e.currentTarget) onClose?.(); }}>
     <div className="sheet">
@@ -204,11 +205,11 @@ function status(p: Person, sending: Sending[], sent: boolean): {note?: string, b
     if (now.every(s => s.state === 'paused')) return {progress, note: 'Paused'};
     return {progress, note: p.presence === 'away' ? 'Away, sends later' : 'Waiting'};
   }
-  if (sent) {
-    const skipped = Math.max(0, Math.floor(jobs.find(s => s.state === 'done')?.skipped || 0));
+  if (jobs[0] && stopped(jobs[0])) return {note: sendProblem(jobs[0]), bad: true};
+  if (sent && jobs[0]?.state === 'done') {
+    const skipped = Math.max(0, Math.floor(jobs[0].skipped || 0));
     return {progress: 1, note: skipped > 0 ? 'Sent, ' + skipped + ' skipped' : 'Sent'};
   }
-  if (jobs[0] && stopped(jobs[0])) return {note: sendProblem(jobs[0]), bad: true};
   return p.presence === 'away' ? {note: 'Away'} : {};
 }
 
@@ -349,19 +350,21 @@ function PersonSheet({person, sending, rates, error, run, send, onClose}: {
 function AddSheet({home, error, run, onClose}: {home: HomeView, error?: string, run: (f: () => Promise<unknown>) => void, onClose: () => void}) {
   const {on, reachable, fixed} = home.listening, ready = (on || !!fixed) && reachable;
   const [qr, setQR] = useState('');
+  const [qrError, setQRError] = useState('');
   const [scan, setScan] = useState<'' | 'web' | 'native'>('');
   useEffect(() => {
     if (!ready) return;
     let live = true;
-    void api().PairingCode().then(c => { if (live) setQR(c.qr_png); }).catch(() => {});
+    setQRError('');
+    void api().PairingCode().then(c => { if (live) setQR(c.qr_png); }).catch(() => { if (live) setQRError('Couldn’t load the code'); });
     return () => { live = false; };
   }, [ready]);
   const found = (card: string) => { setScan(''); run(() => api().PairWith('', '', card)); };
-  return <Sheet title="Add a device" onClose={onClose} error={error}>
+  return <Sheet title="Add a device" onClose={onClose} error={error || qrError}>
     {home.nearby.length > 0 && <div className="stack">{home.nearby.map(n => <NearbyTile key={n.address} nearby={n} run={run}/>)}</div>}
     {scan ? scan === 'native' ? <NativePairCamera getAPI={api} onCard={found}/> : <PairCamera onCard={found} fallback="Scan from the other device instead"/>
       : ready ? <div className="center">{qr && <img className="qr" src={'data:image/png;base64,' + qr} alt="Code to scan with the other device"/>}<p>Scan with MeDrop on the other device</p></div>
-      : on ? <p className="center">Connect to Wi-Fi first</p>
+      : (on || fixed) ? <p className="center">Connect to Wi-Fi first</p>
       : <div className="center"><p>Others can’t find this device</p><button className="primary" onClick={() => run(() => api().SetReceiving(true))}>Turn on receiving</button></div>}
     <button onClick={() => { if (scan) setScan(''); else void api().NativePairingCameraAvailable().catch(() => false).then(yes => setScan(yes ? 'native' : 'web')); }}>{scan ? 'Show my code' : 'Scan its code'}</button>
   </Sheet>;
@@ -383,7 +386,7 @@ function SettingsSheet({home, error, run, onClose}: {home: HomeView, error?: str
   return <Sheet title="Settings" onClose={onClose} error={error}>
     <div className="rows">
       <Switch label="Receiving" on={home.listening.on || !!home.listening.fixed} disabled={home.listening.fixed} onChange={on => run(() => api().SetReceiving(on))}/>
-      <div className="row"><span>Save to</span><button className="link folder" title={home.folder} onClick={() => run(() => api().ChooseSaveFolder())}>{home.folder ? baseName(home.folder) : 'Choose'}</button></div>
+      <div className="row"><span>Save to</span><button className="link folder" title={clean(home.folder)} onClick={() => run(() => api().ChooseSaveFolder())}>{home.folder ? <bdi>{clean(baseName(home.folder))}</bdi> : 'Choose'}</button></div>
       <Switch label="Notifications" on={notify} onChange={on => { setNotify(on); store.set(NOTIFY, on ? '1' : '0'); }}/>
       {login?.supported && <Switch label="Open at login" on={login.installed} onChange={on => run(async () => { await (on ? api().InstallAutostart() : api().RemoveAutostart()); setLogin(await api().GetAutostart()); })}/>}
       {menu?.supported && typeof api().SetShareMenu === 'function' && <Switch label="Right-click menu" on={menu.installed} onChange={on => run(async () => { await api().SetShareMenu!(on); setMenu(await api().GetShareMenu!()); })}/>}
@@ -467,10 +470,17 @@ function Home() {
     return () => { live = false; document.removeEventListener('visibilitychange', back); document.removeEventListener('visibilitychange', reportVisibility); window.removeEventListener('focus', reportVisibility); window.removeEventListener('blur', reportVisibility); };
   }, []);
   useEffect(() => {
-    if (!Object.keys(sent).length) return;
-    const timer = setTimeout(() => setSent({}), 4000);
+    const times = Object.values(sent);
+    if (!times.length) return;
+    const wait = Math.max(0, Math.min(...times) + 4000 - Date.now());
+    const timer = setTimeout(() => {
+      const now = Date.now();
+      setSent(old => Object.fromEntries(Object.entries(old).filter(([, at]) => now - at < 4000)));
+    }, wait);
     return () => clearTimeout(timer);
   }, [sent]);
+  const pairingID = home?.pairing?.id, incomingID = home?.incoming[0]?.id;
+  useEffect(() => { setError(''); }, [sheet, pairingID, incomingID]);
 
   const run = (f: () => Promise<unknown>) => { setError(''); f().catch(e => setError(problem(e))); };
   const clearHeld = () => { setHeld([]); setHeldSent([]); };
@@ -478,12 +488,12 @@ function Home() {
     if (keepHeld) setHeldSent(old => [...old, p.fingerprint]);
     try { await api().Send(p.name, p.fingerprint, files, text); }
     catch (e) { setHeldSent(old => old.filter(pin => pin !== p.fingerprint)); throw e; }
-    if (!keepHeld) { clearHeld(); setSheet(''); }
+    if (!keepHeld) setSheet('');
   });
   const open = (name: string) => { setError(''); setSheet(name); };
   // More files join those still held, unless somebody already got them.
   const hold = (files: string[]) => { setHeld([...new Set([...(heldSent.length ? [] : held), ...files])]); setHeldSent([]); };
-  const handed = useEffectEvent((files: string[] | null) => { if (files?.length) { setSheet(''); hold(files); } });
+  const handed = useEffectEvent((files: string[] | null) => { if (!files?.length) return; hold(files); setSheet(old => old === 'add' || old === 'settings' ? '' : old); }); // a half-written text stays
   const dropped = useEffectEvent((x: number, y: number, files: string[]) => {
     const pin = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-pin]')?.dataset.pin;
     const person = home?.people.find(p => p.fingerprint === pin);
@@ -506,7 +516,7 @@ function Home() {
   if (!home.listening.asked && !home.listening.fixed) return <main className="home blank" style={dropTarget}>
     <img src="/mark.svg" width="64" height="64" alt=""/>
     <h1>Receive files here?</h1>
-    <p>People nearby will see “<bdi>{home.self.name}</bdi>”. Only devices you add can send.</p>
+    <p>People nearby will see “<bdi>{clean(home.self.name)}</bdi>”. Only devices you add can send.</p>
     <div className="stack"><button className="primary" onClick={() => run(() => api().SetReceiving(true))}>Turn on</button><button className="quiet" onClick={() => run(() => api().SetReceiving(false))}>Not now</button></div>
     {error && <p role="alert" className="error">{error}</p>}
   </main>;
@@ -524,7 +534,7 @@ function Home() {
   const groups = transfers(received);
   return <div className="home" style={dropTarget}>
     <header>
-      <img src="/mark.svg" width="24" height="24" alt=""/><strong><bdi>{home.self.name}</bdi></strong>
+      <img src="/mark.svg" width="24" height="24" alt=""/><strong><bdi>{clean(home.self.name)}</bdi></strong>
       {!listening.on && !listening.fixed ? <button className="link" onClick={() => run(() => api().SetReceiving(true))}>Receiving is off</button> : !listening.reachable && <small>No network</small>}
       <span className="space"/>
       <button onClick={() => open('add')}><Icon name="plus" size={16}/>Add</button>
@@ -532,7 +542,7 @@ function Home() {
     </header>
     <div className="columns">
       <main>
-        {held.length > 0 && <div className="held" role="status"><Icon name="file"/><span className="cut"><strong>{held.length > 1 ? count(held.length, 'item') : baseName(held[0]!)}</strong><small>Choose who gets it</small></span>{heldSent.length ? <button onClick={clearHeld}>Done</button> : <button className="icon" aria-label="Don’t send" onClick={clearHeld}><Icon name="close"/></button>}</div>}
+        {held.length > 0 && <div className="held" role="status"><Icon name="file"/><span className="cut"><strong>{held.length > 1 ? count(held.length, 'item') : <bdi>{clean(baseName(held[0]!))}</bdi>}</strong><small>Choose who gets it</small></span>{heldSent.length ? <button onClick={clearHeld}>Done</button> : <button className="icon" aria-label="Don’t send" onClick={clearHeld}><Icon name="close"/></button>}</div>}
         {group('My devices', people.filter(p => p.mine))}
         {group('People', people.filter(p => !p.mine))}
         {nearby.length > 0 && <section aria-label="Nearby"><h2>Nearby</h2><div className="tiles">{nearby.map(n => <NearbyTile key={n.address} nearby={n} run={run}/>)}</div></section>}
