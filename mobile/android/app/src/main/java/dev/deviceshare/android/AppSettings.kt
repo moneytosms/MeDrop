@@ -13,6 +13,25 @@ object AppSettings {
     private const val KEY_ADVERTISE = "advertise"
     private const val KEY_BOOT_START = "boot_start"
     private const val KEY_BOOT_ERROR = "boot_error"
+    private const val KEY_TAILNET_SOURCE_NAME = "tailnet_source_name"
+    private const val KEY_TAILNET_SOURCE_PIN = "tailnet_source_pin"
+
+    internal data class TailnetSource(val name: String, val pin: String)
+
+    /** Local opt-in is bound to both the saved name and exact peer identity. */
+    internal fun tailnetSource(context: Context): TailnetSource? {
+        val saved = prefs(context)
+        val name = saved.getString(KEY_TAILNET_SOURCE_NAME, "").orEmpty()
+        val pin = saved.getString(KEY_TAILNET_SOURCE_PIN, "").orEmpty()
+        return if (name.isNotBlank() && pin.matches(Regex("[0-9a-f]{64}"))) TailnetSource(name, pin) else null
+    }
+
+    internal fun setTailnetSource(context: Context, source: TailnetSource?) {
+        val edit = prefs(context).edit()
+        if (source == null) edit.remove(KEY_TAILNET_SOURCE_NAME).remove(KEY_TAILNET_SOURCE_PIN)
+        else edit.putString(KEY_TAILNET_SOURCE_NAME, source.name).putString(KEY_TAILNET_SOURCE_PIN, source.pin)
+        edit.apply()
+    }
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)

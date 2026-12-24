@@ -20,4 +20,17 @@ fun main() {
         check(reviewedDeviceLiteral(input) == expected) { "shared helper mismatch" }
     }
     println("Incoming review literal checks passed: " + cases.size)
+    val meshHints = listOf(
+        "100.64.0.1" to true, "100.127.255.254" to true,
+        "100.63.255.255" to false, "100.128.0.0" to false,
+        "127.0.0.1" to false, "192.168.1.1" to false,
+        "fd7a:115c:a1e0::1" to true, "fd7a:115c:a1e1::1" to false,
+        "fd00::1" to false, "fe80::1" to false
+    )
+    meshHints.forEach { (literal, expected) ->
+        check(isTailscaleRangeAddress(java.net.InetAddress.getByName(literal)) == expected) {
+            "unexpected contextual address classification"
+        }
+    }
+    println("Contextual Tailscale address-range checks passed: " + meshHints.size)
 }
