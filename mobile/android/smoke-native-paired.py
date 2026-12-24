@@ -376,6 +376,33 @@ def capture_dark_and_scaled_ui(adb, ui, pid):
     print("PASS synthetic dark theme and 1.3x text Send/Pair reachability; restored settings",flush=True)
 
 
+def verify_tailnet_suggestions(ui, cli, guest_pin):
+    """Synthetic source executable, actual authenticated transport and native
+    UI. Discovery is not permission to connect or send to the suggested IP."""
+    ui.tap("Find Tailscale devices","down")
+    ui.tap(host.HOST_PEER)
+    ui.find("Tailscale suggestions unavailable","down")
+    require(native.find_control(ui.tree(),"Fixture Tailnet Peer") is None, "denied source disclosed hints")
+    cli("networks","--tailscale-share","Android","--fingerprint",guest_pin)
+    # Refresh follows explicit local source choice. No external target is dialled.
+    ui.tap("Refresh devices","up")
+    host.eventually(lambda: native.find_control(ui.tree(),"Fixture Tailnet Peer") is not None,
+                    "granted synthetic Tailscale candidate never appeared",timeout=45)
+    native.capture_ui(ui.adb,"15-tailnet-candidate")
+    ui.tap("Fixture Tailnet Peer","down")
+    ui.find("Verified full fingerprint","down")
+    ui.disabled("Trust verified peer","down")
+    require(len(cli("peers")) == 1, "candidate changed source trust")
+    ui.tap("Back","up")
+    cli("networks","--tailscale-unshare","Android","--fingerprint",guest_pin)
+    ui.tap("Refresh devices","up")
+    ui.find("Tailscale suggestions unavailable","down")
+    require(native.find_control(ui.tree(),"Fixture Tailnet Peer") is None, "revocation left stale hints")
+    ui.tap("Tailscale source","down")
+    ui.tap("Turn off")
+    print("PASS native paired-source Tailscale suggestions grant, exact untrusted review, revoke clears hints",flush=True)
+
+
 def exercise(adb,args):
     ui=UI(adb)
     pid=native.verify_process_alive(adb)
@@ -441,7 +468,11 @@ def exercise(adb,args):
     ui.find("No devices found","down")
     with tempfile.TemporaryDirectory(prefix="medrop-paired-ci-") as temp:
         state=Path(temp)/"host"
-        with host.host_daemon(str(args.daemon.resolve()),state):
+        fixture=Path(temp)/"tailscale"
+        fixture.write_text("#!/bin/sh\n[ \"$1\" = status ] && [ \"$2\" = --json ] || exit 1\n" +
+            "printf '%s\\n' '{\"BackendState\":\"Running\",\"Peer\":{\"fixture\":{\"HostName\":\"Fixture Tailnet Peer\",\"Online\":true,\"TailscaleIPs\":[\"100.64.255.254\"]}}}'\n")
+        fixture.chmod(0o700)
+        with host.host_daemon(str(args.daemon.resolve()),state,env={**os.environ,"PATH":str(Path(temp))+os.pathsep+os.environ["PATH"]}):
             def cli(*parts):
                 return json.loads(host.output(str(args.cli.resolve()),"--state",str(state),*parts))
             local=cli("status")
@@ -478,6 +509,7 @@ def exercise(adb,args):
                 ui.tap("Trust verified peer","down")
                 ui.find(host.HOST_PEER,"down")
                 native.capture_ui(adb, "08-paired-devices")
+                verify_tailnet_suggestions(ui, cli, guest_pin)
                 ui.tap(host.HOST_PEER,"down")
                 ui.find("Trusted · delivery not yet confirmed")
                 ui.disabled("Send now")  # sticky CTA is visible before any scroll
@@ -644,7 +676,7 @@ def exercise(adb,args):
                 host.eventually(lambda:probe("127.0.0.1")==b"closed","guest listener did not stop",timeout=20)
                 expected_jobs=2 if args.outbound_file else 1
                 require(len(cli("inbox"))==expected_jobs,"unexpected host receipt after Stop")
-                jobs,inbox_count=verify_stopped_synthetic_metadata(adb,expected_jobs,2)
+                jobs,inbox_count=verify_stopped_synthetic_metadata(adb,expected_jobs,2,expected_peers=1)
                 args.proof["persisted_no_extra_jobs"]=True
                 args.proof["persisted_jobs"]=jobs
                 args.proof["persisted_inbox"]=inbox_count

@@ -9,6 +9,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.LinkProperties
 import android.net.nsd.NsdManager
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
@@ -111,6 +114,14 @@ class MainActivity : ComponentActivity() {
     private val lan by lazy { LanDiscovery(requireNotNull(getSystemService(NsdManager::class.java))) }
     private var sharedText by mutableStateOf("")
     private var foreground by mutableStateOf(false)
+    private var networkEpoch by mutableLongStateOf(0)
+    private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
+    private val networkChanges = object : ConnectivityManager.NetworkCallback() {
+        private fun changed() = runOnUiThread { if (foreground) networkEpoch++ }
+        override fun onAvailable(network: Network) = changed()
+        override fun onLost(network: Network) = changed()
+        override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) = changed()
+    }
     private var privatePairResumed by mutableStateOf(false)
     private var privatePairEpoch = 0L
     private var closePrivatePairing: (() -> Unit)? = null
@@ -142,6 +153,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         foreground = true
+        runCatching { connectivity?.registerDefaultNetworkCallback(networkChanges) }
     }
 
     override fun onResume() {
@@ -161,6 +173,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         foreground = false
+        runCatching { connectivity?.unregisterNetworkCallback(networkChanges) }
         lan.stop()
         super.onStop()
     }
@@ -457,6 +470,13 @@ class MainActivity : ComponentActivity() {
         var privateSeedPreview by mutableStateOf<String?>(null)
         var readingQr by mutableStateOf(false)
         var candidates by mutableStateOf<List<LanCandidate>>(emptyList())
+        var tailnetSource by mutableStateOf(AppSettings.tailnetSource(this@MainActivity))
+        var tailnetHints by mutableStateOf<List<TailnetHint>>(emptyList())
+        var hintsNetworkEpoch by mutableLongStateOf(-1L)
+        var tailnetStatus by mutableStateOf("")
+        var tailnetPicker by mutableStateOf(false)
+        var tailnetAddressEpoch by mutableLongStateOf(-1L)
+        var tailnetAddressHint by mutableStateOf(false)
         var searchNumber by mutableIntStateOf(0)
         var allowFiles by mutableStateOf(true)
         var allowText by mutableStateOf(true)
@@ -523,6 +543,14 @@ class MainActivity : ComponentActivity() {
             }
             if (next == ShareSection.Offer) clipboardOpen = true
             page = next
+        }
+
+        fun selectTailnetSource(source: AppSettings.TailnetSource?) {
+            tailnetHints = emptyList()
+            tailnetStatus = ""
+            tailnetSource = source
+            AppSettings.setTailnetSource(this@MainActivity, source)
+            tailnetPicker = false
         }
 
         fun findNearby() {
@@ -993,6 +1021,60 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(foreground, page, listening) {
             if (foreground && page == ShareSection.Devices) findNearby()
         }
+        // This is just a local address-range hint, never proof Tailscale is
+        // installed or connected. Inspect assigned interfaces off the UI thread.
+        LaunchedEffect(foreground, page, networkEpoch) {
+            tailnetAddressHint = false
+            if (!foreground || page != ShareSection.Devices) return@LaunchedEffect
+            val epoch = networkEpoch
+            val detected = withContext(Dispatchers.IO) {
+                hasAssignedTailscaleRangeAddress() || runCatching {
+                    connectivity?.let { manager ->
+                        manager.activeNetwork?.let { manager.getLinkProperties(it) }
+                    }?.linkAddresses?.any { isTailscaleRangeAddress(it.address) } == true
+                }.getOrDefault(false)
+            }
+            if (foreground && page == ShareSection.Devices && networkEpoch == epoch) {
+                tailnetAddressEpoch = epoch
+                tailnetAddressHint = detected
+            }
+        }
+        // No cloud or key. Ask only the explicitly selected, exact pinned source
+        // while Devices is visible. Never keep a stale roster after a failed query.
+        LaunchedEffect(foreground, page, controls.session, tailnetSource, searchNumber, networkEpoch) {
+            tailnetHints = emptyList()
+            tailnetStatus = ""
+            val source = tailnetSource
+            val engine = controls.session
+            if (!foreground || page != ShareSection.Devices || source == null || engine == null) return@LaunchedEffect
+            val epoch = networkEpoch
+            fun current() = foreground && page == ShareSection.Devices && networkEpoch == epoch &&
+                TransferService.sessions.value === engine && tailnetSource == source
+            while (current()) {
+                tailnetStatus = "Checking Tailscale suggestions…"
+                tailnetHints = emptyList()
+                try {
+                    val hints = withContext(Dispatchers.IO) {
+                        val peers = list(engine.call("GET", "peers", ""))
+                        require(peers.any {
+                            it.optString("name") == source.name && it.optString("fingerprint") == source.pin
+                        })
+                        parseTailnetHints(engine.tailscaleCandidatesFromPeer(source.name, source.pin), privateNetworkEndpoints())
+                    }
+                    if (!current()) break
+                    hintsNetworkEpoch = epoch
+                    tailnetHints = hints
+                    tailnetStatus = if (hints.isEmpty()) "No Tailscale suggestions" else ""
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    if (!current()) break
+                    tailnetHints = emptyList()
+                    tailnetStatus = "Tailscale suggestions unavailable"
+                }
+                delay(15_000)
+            }
+        }
         // A newly received item shouldn't require a trip to connection settings.
         LaunchedEffect(foreground, listening, busy, page) {
             if (foreground && listening && !busy && page == ShareSection.Inbox) {
@@ -1048,6 +1130,32 @@ class MainActivity : ComponentActivity() {
             }
         }
         if (networkDialog) NetworkDialog(listening)
+        if (tailnetPicker) TailnetSourceDialog()
+    }
+
+    @Composable
+    private fun ScreenState.TailnetSourceDialog() {
+        AlertDialog(onDismissRequest = { tailnetPicker = false },
+            title = { Text("Find Tailscale devices") },
+            text = {
+                Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Choose a paired computer with Tailscale. Enable suggestions there; its permission ends when MeDrop restarts.")
+                    if (trustedPeers.isEmpty()) Text("Pair one computer by QR or address first. No API key needed.")
+                    for (saved in trustedPeers.take(32)) {
+                        val source = AppSettings.TailnetSource(saved.optString("name"), saved.optString("fingerprint"))
+                        OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                            selectTailnetSource(source)
+                            navigate(ShareSection.Devices)
+                        }) { Text(incomingLiteral(source.name).removeSurrounding("\"") + if (tailnetSource == source) " (selected)" else "") }
+                    }
+                }
+            },
+            confirmButton = {
+                if (tailnetSource != null) TextButton(onClick = { selectTailnetSource(null) }) { Text("Turn off") }
+                else TextButton(onClick = { tailnetPicker = false }) { Text("Done") }
+            },
+            dismissButton = { TextButton(onClick = { tailnetPicker = false }) { Text("Cancel") } })
     }
 
     @Composable
@@ -1245,9 +1353,19 @@ class MainActivity : ComponentActivity() {
     private fun ScreenState.DevicesSection(controls: ScreenControls) {
         val listening = controls.session != null
         val receiving = listening && isPrivatePairEndpoint(status.substringBefore('\n'))
-        val discovered = candidates.filter { candidate ->
-            candidate.address != status.substringBefore('\n') &&
-                trustedPeers.none { it.optString("address") == candidate.address }
+        val savedEndpoints = buildSet {
+            add(status.substringBefore('\n'))
+            for (saved in trustedPeers) {
+                add(saved.optString("address"))
+                val alternatives = saved.optJSONArray("endpoints")
+                if (alternatives != null) for (i in 0 until alternatives.length()) add(alternatives.optString(i))
+            }
+        }
+        val discovered = candidates.filter { it.address !in savedEndpoints }.distinctBy { it.address }
+        val visibleEndpoints = savedEndpoints + discovered.map { it.address }
+        val suggested = tailnetHints.filter { hint ->
+            foreground && listening && hintsNetworkEpoch == networkEpoch &&
+                hint.addresses.none { it in visibleEndpoints }
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween) {
@@ -1262,7 +1380,7 @@ class MainActivity : ComponentActivity() {
             Text("Choose a device to send your draft.", style = MaterialTheme.typography.bodyMedium)
             if (sharedUris.isNotEmpty()) DraftFileCount(sharedUris.size)
         }
-        if (trustedPeers.isEmpty() && discovered.isEmpty()) {
+        if (trustedPeers.isEmpty() && discovered.isEmpty() && suggested.isEmpty()) {
             DeviceStageEmpty(listening)
         }
         if (!listening) {
@@ -1289,6 +1407,23 @@ class MainActivity : ComponentActivity() {
                 manualPairOpen = true
                 if (!listening) startForSending()
             }
+        }
+        for (hint in suggested.take(32)) {
+            DeviceListRow(hint.name, "Tailscale · not paired\n" + incomingLiteral(hint.addresses.first()), "Pair", !busy) {
+                invalidateCard()
+                peer = hint.name
+                address = hint.addresses.first()
+                fingerprint = ""
+                navigate(ShareSection.Pair)
+                manualPairOpen = true
+            }
+        }
+        if (tailnetSource != null) {
+            if (tailnetStatus.isNotBlank()) Text(tailnetStatus, style = MaterialTheme.typography.bodySmall)
+            TextButton(onClick = { tailnetPicker = true }) { Text("Tailscale source") }
+        } else if (trustedPeers.isNotEmpty() ||
+            (foreground && tailnetAddressEpoch == networkEpoch && tailnetAddressHint)) {
+            TextButton(onClick = { tailnetPicker = true }) { Text("Find Tailscale devices") }
         }
         ShareCard {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
@@ -1343,6 +1478,7 @@ class MainActivity : ComponentActivity() {
             OutlinedButton(onClick = { manualPairOpen = true; if (!listening) startForSending() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                 Text("Enter address or import QR")
             }
+            TextButton(onClick = { tailnetPicker = true }) { Text("Find Tailscale devices") }
             if (listening) TextButton(onClick = { navigate(ShareSection.Settings) }) { Text("My address and fingerprint") }
             return
         }

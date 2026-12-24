@@ -69,3 +69,20 @@ internal fun isSafeSharingEndpoint(endpoint: String): Boolean {
     val port = endpoint.substringAfterLast(':').toIntOrNull() ?: return false
     return port in 1..65535 && host in listOf("127.0.0.1", "[::1]")
 }
+
+/** A contextual hint only: a CGNAT or ULA address does not identify the VPN
+ * provider, a tailnet membership, a peer or trust. No DNS or network probes. */
+internal fun isTailscaleRangeAddress(ip: InetAddress): Boolean {
+    val b = ip.address.map { it.toInt() and 255 }
+    return when (ip) {
+        is Inet4Address -> b.size == 4 && b[0] == 100 && b[1] in 64..127
+        is Inet6Address -> b.size == 16 && b.take(6) == listOf(0xfd, 0x7a, 0x11, 0x5c, 0xa1, 0xe0)
+        else -> false
+    }
+}
+
+internal fun hasAssignedTailscaleRangeAddress(): Boolean = runCatching {
+    NetworkInterface.getNetworkInterfaces()?.toList().orEmpty().any { nic ->
+        nic.isUp && !nic.isLoopback && nic.inetAddresses.toList().any(::isTailscaleRangeAddress)
+    }
+}.getOrDefault(false)

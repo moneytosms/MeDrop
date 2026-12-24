@@ -98,9 +98,9 @@ def require_no_submission(before, after, host_inbox):
 
 
 @contextmanager
-def host_daemon(binary, state):
+def host_daemon(binary, state, env=None):
     with subprocess.Popen([binary, "--state", str(state), "--listen", "127.0.0.1:0",
-                           "--name", HOST_PEER], stdout=subprocess.DEVNULL) as daemon:
+                           "--name", HOST_PEER], stdout=subprocess.DEVNULL, env=env) as daemon:
         try:
             eventually(lambda: daemon.poll() is not None or
                        all((state / path).is_file() for path in ("control.token", "control.addr")),
