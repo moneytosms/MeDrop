@@ -114,7 +114,7 @@ type Backend = PrivatePairAPI & FileRequestAPI & PNGReviewAPI & IncomingAPI & So
 };
 declare global { interface Window {
  go?:{main:{App:Backend}};
- runtime?:{OnFileDrop?(fn:(x:number,y:number,paths:string[])=>void, targetOnly:boolean):void;OnFileDropOff?():void};
+ runtime?:{OnFileDrop?(fn:(x:number,y:number,paths:string[])=>void, targetOnly:boolean):void;OnFileDropOff?():void;EventsOn?(name:string,fn:(files:string[])=>void):()=>void};
 }}
 const bridge=()=>{const b=window.go?.main.App;if(!b)throw new Error('Open the installed desktop application to connect to the local daemon.');return b};
 const displayPath=(s:string)=>s.split(/[\\/]/).at(-1)||s;
@@ -699,7 +699,8 @@ function App(){
  },[]);
  useEffect(()=>{let active=true;let task:ReturnType<typeof setTimeout>;const loop=async()=>{await update();if(active) task=setTimeout(loop,fastQueue.current&&document.visibilityState==='visible'?600:1800);};void loop();return()=>{active=false;clearTimeout(task);}},[update]);
  useEffect(()=>{window.runtime?.OnFileDrop?.((_x,_y,dropped)=>add(dropped),true);
-   return()=>window.runtime?.OnFileDropOff?.();},[add]);
+  const off=window.runtime?.EventsOn?.('share-selection',add);
+   return()=>{off?.();window.runtime?.OnFileDropOff?.();};},[add]);
  async function act(operation:()=>Promise<void>){
   if(busy)return;setBusy(true);setActionError('');setAnnouncement('');setPairedReceipt(undefined);
   try{await operation();await update()}catch(e){setActionError(errorText(e))}finally{setBusy(false)}

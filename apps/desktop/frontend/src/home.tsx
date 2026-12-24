@@ -27,7 +27,7 @@ type API = NativePairingCameraAPI & {
   GetAutostart(): Promise<{supported: boolean, installed: boolean}>; InstallAutostart(): Promise<void>; RemoveAutostart(): Promise<void>;
   GetShareMenu?(): Promise<{supported: boolean, installed: boolean}>; SetShareMenu?(on: boolean): Promise<void>;
 };
-type Runtime = {OnFileDrop?(fn: (x: number, y: number, paths: string[]) => void, targetOnly: boolean): void, OnFileDropOff?(): void};
+type Runtime = {OnFileDrop?(fn: (x: number, y: number, paths: string[]) => void, targetOnly: boolean): void, OnFileDropOff?(): void, EventsOn?(name: string, fn: (files: string[]) => void): () => void};
 
 const api = () => (window as unknown as {go: {main: {App: API}}}).go.main.App;
 const wails = () => (window as unknown as {runtime?: Runtime}).runtime;
@@ -473,16 +473,20 @@ function Home() {
     if (!keepHeld) { clearHeld(); setSheet(''); }
   });
   const open = (name: string) => { setError(''); setSheet(name); };
-  const hold = (files: string[]) => { setHeld(old => [...new Set([...old, ...files])]); setHeldSent([]); };
+  // More files join those still held, unless somebody already got them.
+  const hold = (files: string[]) => { setHeld([...new Set([...(heldSent.length ? [] : held), ...files])]); setHeldSent([]); };
+  const handed = useEffectEvent((files: string[] | null) => { if (files?.length) { setSheet(''); hold(files); } });
   const dropped = useEffectEvent((x: number, y: number, files: string[]) => {
     const pin = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-pin]')?.dataset.pin;
     const person = home?.people.find(p => p.fingerprint === pin);
     if (person) send(person, files); else hold(files);
   });
   useEffect(() => {
-    void api().InitialShareSelection().then(files => { if (files?.length) hold(files); }).catch(() => {});
+    void api().InitialShareSelection().then(files => handed(files)).catch(() => {});
     wails()?.OnFileDrop?.((x, y, files) => dropped(x, y, files), true);
-    return () => wails()?.OnFileDropOff?.();
+    // Files chosen in the file manager while the app is already open.
+    const off = wails()?.EventsOn?.('share-selection', files => handed(files));
+    return () => { off?.(); wails()?.OnFileDropOff?.(); };
   }, []);
 
   if (down || !home) return <main className="home blank" style={dropTarget}>

@@ -5,12 +5,12 @@ const view = {
   self: {name: 'helios', fingerprint: pin('e')}, listening: {asked: false, on: false, reachable: false},
   people: [], nearby: [], incoming: [], sending: [], received: [], folder: '',
 };
-let revision = 1, dropFiles, picked = ['/synthetic/report.pdf'], down = '', engineStarts = 0;
+let revision = 1, dropFiles, handOver, picked = ['/synthetic/report.pdf'], down = '', engineStarts = 0;
 const set = patch => { Object.assign(view, patch); revision++; };
 const log = (name, reply) => async (...args) => { calls.push([name, ...args]); return typeof reply === 'function' ? reply(...args) : reply; };
 const called = name => calls.filter(c => c[0] === name).map(c => c.slice(1));
 
-window.runtime = {OnFileDrop: fn => { dropFiles = fn; }, OnFileDropOff() {}};
+window.runtime = {OnFileDrop: fn => { dropFiles = fn; }, OnFileDropOff() {}, EventsOn: (name, fn) => { if (name === 'share-selection') handOver = fn; return () => {}; }};
 const inboxTexts = {
   'inbox/x': '\u202ehttps://example.com/share?a=1&b=2\nsecond line',
   'inbox/y': '<script>alert(1)</script>\n\u0007rest of note',
@@ -126,7 +126,12 @@ addEventListener('load', async () => {
     await until(() => called('Send').length === 3, 'held files sent to second');
     check(called('Send')[2][0] === 'pontus' && called('Send')[2][2].length === 2, 'wrong second held send');
     await shot('home-04a-held-narrow', 620, 700);
-    await click('Done');
+    handOver(['/synthetic/c.png']); // right-clicked while the app is open
+    await text('c.png');
+    await button('Don’t send');
+    handOver(['/synthetic/d.png']);
+    await text('2 items');
+    await click('Don’t send');
     await gone('Choose who gets it');
 
     const send = {peer: 'pontus', fingerprint: pin('b'), kind: 'file', name: 'a.png', files: 1, bytes: 1000};
