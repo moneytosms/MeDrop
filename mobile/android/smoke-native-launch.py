@@ -115,17 +115,18 @@ def verify_app_ui(adb, exercise_engine=False):
 
     try:
         print("Native smoke stage: confirm device-first home", flush=True)
-        find("Settings", forbidden=("Peer name", "Listen address", "Text or link", "Clear staged files"))
+        find("Settings", forbidden=("Peer name", "Listen address", "Text or link", "Clear staged files",
+                                      "Start sharing", "Receive on Wi-Fi or VPN", "Compose"))
         capture_ui(adb, "01-devices-first-run")
         if exercise_engine:
-            find("Sharing is off")
+            find("Sharing paused")
             tap("Settings")
             find("127.0.0.1:49821", scroll=True)
             capture_ui(adb, "02-connection-settings")
             tap("Devices")
             print("Native smoke stage: start default loopback engine", flush=True)
-            tap("Start sharing", scroll=True)
-            find("Sharing is on")
+            tap("Find devices", scroll=True)
+            find("Ready to send")
             print("Native smoke stage: engine reports sharing is on", flush=True)
             tap("Settings")
             status_node, _ = find("verified default loopback status", scroll=True, predicate=lambda n: bool(re.fullmatch(
@@ -133,28 +134,28 @@ def verify_app_ui(adb, exercise_engine=False):
             first_status = status_node.get("text", "")
             print("Native smoke stage: loopback engine status verified", flush=True)
             tap("Devices")
-            find("No trusted devices yet")
+            find("No devices found")
         print("Native smoke stage: dedicated navigation and blank send/trust controls", flush=True)
-        tap("Compose")
-        label, send = find("Send", scroll=True, forbidden=("Peer name", "Listen address", "Clear staged files"))
+        tap("Send")
+        label, send = find("Send now", scroll=True, forbidden=("Peer name", "Listen address", "Clear staged files"))
         require(label.get("enabled") == "false" or send.get("enabled") == "false",
                 "empty unpaired draft unexpectedly enabled sending")
         capture_ui(adb, "03-compose-empty")
-        tap("Transfers")
+        tap("Activity")
         find("Nothing queued", forbidden=("Text or link", "Peer name", "Listen address"))
         capture_ui(adb, "04-transfers-empty")
-        tap("Received")
+        tap("Inbox")
         find("Your inbox is clear", forbidden=("Peer name", "Text or link", "Listen address"))
         capture_ui(adb, "05-inbox-empty")
         tap("Devices")
         if exercise_engine:
-            find("No trusted devices yet")
+            find("No devices found")
         else:
             find("Settings")
-        tap("Pair a device", scroll=True)
-        find("Pair with a private QR", forbidden=("Text or link", "Peer name", "Listen address"))
+        tap("Add device", scroll=True)
+        find("My pairing QR", forbidden=("Text or link", "Peer name", "Listen address"))
         capture_ui(adb, "06-pairing-methods")
-        tap("Enter details or import QR")
+        tap("Enter address or import QR")
         label, trust = find("Trust verified peer", scroll=True)
         require(label.get("enabled") == "false" or trust.get("enabled") == "false",
                 "blank pairing draft permitted approval")
@@ -163,17 +164,17 @@ def verify_app_ui(adb, exercise_engine=False):
         if exercise_engine:
             print("Native smoke stage: stop engine", flush=True)
             tap("Stop", scroll=True)
-            find("Sharing is off")
+            find("Sharing paused")
             print("Native smoke stage: restart existing local engine/database", flush=True)
-            tap("Start sharing", scroll=True)
-            find("Sharing is on")
+            tap("Find devices", scroll=True)
+            find("Ready to send")
             tap("Settings")
             find("unchanged local loopback identity after restart", scroll=True,
                  predicate=lambda n: n.get("text", "") == first_status)
             tap("Devices")
-            find("No trusted devices yet")
+            find("No devices found")
             tap("Stop", scroll=True)
-            find("Sharing is off")
+            find("Sharing paused")
             print("Native smoke stage: existing local engine/database restarted safely", flush=True)
     finally:
         try:

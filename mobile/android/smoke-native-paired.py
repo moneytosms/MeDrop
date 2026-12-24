@@ -271,7 +271,7 @@ def private_card_claim_port(raw, expected_endpoint, expected_pin):
         raise RuntimeError("invalid synthetic private pairing data") from None
 
 
-def verify_private_network_pairing(adb, ui, proposed, pid):
+def verify_private_network_pairing(adb, ui, proposed, pid, picker_open=False):
     """Activate only an address assigned to the disposable guest, prove QR lease closes on Back."""
     assigned_raw=adb("shell","ip","-4","addr","show").decode()
     assigned={str(ipaddress.IPv4Address(x)) for x in re.findall(r"\binet (\d+\.\d+\.\d+\.\d+)/",assigned_raw)}
@@ -284,19 +284,20 @@ def verify_private_network_pairing(adb, ui, proposed, pid):
         require(address==ip or address=="127.0.0.1","non-fixture probe prohibited")
         require(type(port) is int and 1<=port<=65535,"invalid fixture port")
         return adb("shell",f"if toybox nc -z -w 1 {address} {port} >/dev/null 2>&1; then echo open; else echo closed; fi").strip()
-    ui.tap("Receive on Wi-Fi or VPN","down")
+    if not picker_open:
+        ui.tap("Enable","down")
     ui.tap("Start on "+endpoint)
-    ui.find("Sharing is on")
+    ui.find("Ready to receive")
     ui.tap("Settings")
     current,_=ui.find("exact assigned private listener and identity","down",predicate=lambda n:
         re.fullmatch(re.escape(endpoint)+r"\s+[0-9a-fA-F]{64}",n.get("text","")) is not None)
     pin=current.get("text").split()[-1].lower()
     require(probe(ip)==b"open" and probe("127.0.0.1")==b"closed","private bind is not confined to its selected address")
     ui.tap("Devices")
-    ui.find("No trusted devices yet")
-    ui.tap("Pair a device")
+    ui.find("No devices found")
+    ui.tap("Add device")
     ui.find("Scan QR")
-    ui.tap("Pair with a private QR")
+    ui.tap("My pairing QR")
     ui.find("Show my one-time QR")
     require(native.find_control(ui.tree(),"One-time private pairing QR code") is None,
             "private QR created without explicit user action")
@@ -310,11 +311,11 @@ def verify_private_network_pairing(adb, ui, proposed, pid):
             "temporary QR claim socket is not confined to its private address")
     # Back closes the review/lease; don't reveal the code in screenshots or logs.
     ui.tap("Back")
-    ui.find("No trusted devices yet")
+    ui.find("No devices found")
     host.eventually(lambda:probe(ip,claim_port)==b"closed","private QR listener survived Back",timeout=20)
     require(probe(ip)==b"open","closing pairing interrupted the transfer listener")
     ui.tap("Stop")
-    ui.find("Sharing is off")
+    ui.find("Sharing paused")
     host.eventually(lambda:probe(ip)==b"closed","private listener survived Stop",timeout=20)
     verify_stopped_synthetic_metadata(adb,0,0,expected_peers=0)
     native.verify_process_alive(adb,pid,diagnostic=True)
@@ -322,7 +323,7 @@ def verify_private_network_pairing(adb, ui, proposed, pid):
     ui.tap("Use loopback only","down")
     ui.find("127.0.0.1:49821","up")
     ui.tap("Devices")
-    ui.find("Sharing is off")
+    ui.find("Sharing paused")
     print("PASS actual selected private listener, explicit QR claim listener, Back cancellation, zero trust/jobs/inbox, loopback restored",flush=True)
     return pin
 
@@ -348,14 +349,14 @@ def capture_dark_and_scaled_ui(adb, ui, pid):
         require("Night mode: yes" in adb("shell","cmd","uimode","night").decode() and
                 adb("shell","settings","get","system","font_scale").decode().strip()=="1.3",
                 "dark/scaled configuration did not apply")
-        ui.find("Sharing is off")
-        ui.find("Pair a device","down")
+        ui.find("Sharing paused")
+        ui.find("Add device","down")
         native.capture_ui(adb,"12-dark-scaled-devices")
-        ui.tap("Compose")
-        ui.disabled("Send")  # fixed CTA must remain reachable at larger text
+        ui.tap("Send")
+        ui.disabled("Send now")  # fixed CTA must remain reachable at larger text
         native.capture_ui(adb,"13-dark-scaled-send")
         ui.tap("Devices")
-        ui.tap("Pair a device","down")
+        ui.tap("Add device","down")
         ui.find("Scan QR","down")
         native.capture_ui(adb,"14-dark-scaled-pair")
         # Leave the child Pair screen using its actual Back action while the
@@ -370,7 +371,7 @@ def capture_dark_and_scaled_ui(adb, ui, pid):
         adb("shell","cmd","uimode","night",mode.group(1))
         time.sleep(1.5)
     ui.find("Settings")
-    ui.find("Sharing is off")
+    ui.find("Sharing paused")
     native.verify_process_alive(adb,pid,diagnostic=True)
     print("PASS synthetic dark theme and 1.3x text Send/Pair reachability; restored settings",flush=True)
 
@@ -380,8 +381,8 @@ def exercise(adb,args):
     pid=native.verify_process_alive(adb)
     capture_dark_and_scaled_ui(adb,ui,pid)
     print("Paired smoke: initial app and default listener",flush=True)
-    ui.find("Sharing is off","up")
-    ui.tap("Receive on Wi-Fi or VPN","down")
+    ui.find("Sharing paused","up")
+    ui.tap("Enable","down")
     ui.find("Receive on your network")
     # On this fresh AVD, the picker must offer only real numeric private endpoints.
     chooser = ui.tree()
@@ -396,14 +397,20 @@ def exercise(adb,args):
                 else ip in ipaddress.IPv6Network("fc00::/7")), "unsafe network chooser endpoint")
     native.capture_ui(adb, "11-private-network-choice")
     ui.tap("Cancel")
-    ui.find("Sharing is off")
+    ui.find("Sharing paused")
     print("PASS private network choices, explicit cancellation did not start sharing", flush=True)
-    private_pin=verify_private_network_pairing(adb,ui,proposed,pid)
+    ui.tap("Find devices","down")
+    ui.find("Ready to send","up")
+    ui.tap("Enable","down")
+    ui.find("Stop and choose network")
+    ui.tap("Stop and choose network")
+    ui.find("Start on "+next(x for x in proposed if "." in x))
+    private_pin=verify_private_network_pairing(adb,ui,proposed,pid,picker_open=True)
     ui.tap("Settings")
     ui.find("127.0.0.1:49821","down")
     ui.tap("Devices")
-    ui.tap("Start sharing","down")
-    ui.find("Sharing is on","up")
+    ui.tap("Find devices","down")
+    ui.find("Ready to send","up")
     ui.tap("Settings")
     guest_pin=ui.status()
     require(guest_pin==private_pin,"identity changed when restoring loopback")
@@ -431,7 +438,7 @@ def exercise(adb,args):
     require(supported and bool(ips),"actual loopback-only socket probe unavailable")
     args.proof["verified_loopback_bind"]=True
     ui.tap("Devices")
-    ui.find("No trusted devices yet","down")
+    ui.find("No devices found","down")
     with tempfile.TemporaryDirectory(prefix="medrop-paired-ci-") as temp:
         state=Path(temp)/"host"
         with host.host_daemon(str(args.daemon.resolve()),state):
@@ -454,15 +461,15 @@ def exercise(adb,args):
                 cli("pair","Android",f"127.0.0.1:{forwarded}",guest_pin)
                 peers=cli("peers")
                 require(len(peers)==1 and peers[0]["fingerprint"]==guest_pin,"host did not pin exact guest")
-                ui.find("No trusted devices yet", "up")
+                ui.find("No devices found", "up")
                 # The sender may connect, but no receiver trusts it solely due to loopback.
-                ui.tap("Compose")
-                ui.disabled("Send","down")
+                ui.tap("Send")
+                ui.disabled("Send now","down")
                 ui.tap("Devices")
                 args.proof["one_sided_no_trust"]=True
                 print("Paired smoke: one-sided host trust did not trust Android peer",flush=True)
-                ui.tap("Pair a device","down")
-                ui.tap("Enter details or import QR","down")
+                ui.tap("Add device","down")
+                ui.tap("Enter address or import QR","down")
                 ui.enter("Peer name",host.HOST_PEER)
                 ui.enter("Peer host and port",host_endpoint)
                 ui.enter("Verified full fingerprint",host_pin)
@@ -473,10 +480,10 @@ def exercise(adb,args):
                 native.capture_ui(adb, "08-paired-devices")
                 ui.tap(host.HOST_PEER,"down")
                 ui.find("Trusted · delivery not yet confirmed")
-                ui.disabled("Send")  # sticky CTA is visible before any scroll
+                ui.disabled("Send now")  # sticky CTA is visible before any scroll
                 native.capture_ui(adb, "09-focused-send")
                 ui.enter("Text or link",TO_HOST.decode())
-                ui.tap("Send","down")
+                ui.tap("Send now","down")
                 receipt=host.eventually(lambda: (cli("inbox") or [None])[0],
                                        "Android text never reached host",timeout=60)
                 require(len(cli("inbox"))==1 and receipt["sender"]=="Android" and receipt["kind"]=="text","unexpected host receipt")
@@ -560,7 +567,7 @@ def exercise(adb,args):
                 host.require_equal(INCOMING_BYTES,wait_guest_receipt(file_job,INCOMING_FILE,INCOMING_BYTES))
                 ui.tap("Devices")
                 ui.tap("Refresh devices")
-                ui.tap("Received")
+                ui.tap("Inbox")
                 ui.find(INCOMING_FILE)
                 ui.find("Received · 4.0 KiB")  # actual 4099-byte receipt, not 4.0 MB
                 native.capture_ui(adb, "10-received-file")
@@ -577,20 +584,20 @@ def exercise(adb,args):
                 # of tapping through a system overlay.
                 time.sleep(6)
                 native.verify_process_alive(adb,pid,diagnostic=True)
-                ui.tap("Compose")
+                ui.tap("Send")
                 ui.find("Text or link","down")
                 ui.tap("Paste clipboard","down")
                 ui.find("exact copied synthetic text","up",predicate=lambda n:
                         n.get("class")=="android.widget.EditText" and n.get("text")==TO_GUEST.decode())
                 require(len(cli("inbox"))==1,"clipboard paste submitted a transfer")
                 ui.tap("Clear draft","down")
-                ui.disabled("Send","up")
+                ui.disabled("Send now","up")
                 args.proof["explicit_copy"]=True
                 args.proof["clipboard_paste_no_submission"]=True
                 print("PASS explicit Android Copy/Paste exact text and no auto submission",flush=True)
 
                 if args.saf:
-                    ui.tap("Received")
+                    ui.tap("Inbox")
                     ui.find(INCOMING_FILE,"down")
                     ui.tap_card_action(INCOMING_FILE,"Save as…")
                     ui.saf_export(INCOMING_FILE,INCOMING_BYTES)
@@ -608,17 +615,17 @@ def exercise(adb,args):
                     try:
                         ui.tap("Devices")
                         ui.tap(host.HOST_PEER,"down")
-                        ui.disabled("Send","down")
+                        ui.disabled("Send now","down")
                         ui.tap("Choose files","up")
                         ui.saf_find(("Show roots","Open navigation drawer","Show navigation drawer"))
                         adb("shell","input","keyevent","KEYCODE_BACK")
-                        ui.disabled("Send","down")
+                        ui.disabled("Send now","down")
                         require(len(cli("inbox"))==1,"cancelled picker submitted transfer")
                         ui.tap("Choose files","up")
                         ui.saf_choose(OUTGOING_FILE)
                         ui.find("1 documents selected","down")
                         require(len(cli("inbox"))==1,"document selection submitted transfer")
-                        ui.tap("Send","down")
+                        ui.tap("Send now","down")
                         receipt=host.eventually(lambda:host.expected_item(cli("inbox") or [],OUTGOING_FILE,"Android",len(OUTGOING_BYTES)),
                                                 "Android outgoing file not received",timeout=60)
                         stored=(state/receipt["path"]).resolve()
@@ -632,7 +639,7 @@ def exercise(adb,args):
                         adb("shell","rm","-f","--",remote)
                 ui.tap("Devices")
                 ui.tap("Stop","up")
-                ui.find("Sharing is off","up")
+                ui.find("Sharing paused","up")
                 native.verify_process_alive(adb,pid,diagnostic=True)
                 host.eventually(lambda:probe("127.0.0.1")==b"closed","guest listener did not stop",timeout=20)
                 expected_jobs=2 if args.outbound_file else 1
