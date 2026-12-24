@@ -179,7 +179,13 @@ internal fun RefreshDevicesButton(onClick: () -> Unit) {
 }
 
 @Composable
-internal fun ShareHeader(listening: Boolean, receiving: Boolean, onSettings: () -> Unit, onBack: (() -> Unit)?) {
+internal fun ShareHeader(
+    listening: Boolean,
+    receiving: Boolean,
+    onSettings: () -> Unit,
+    onBack: (() -> Unit)?,
+    showSettings: Boolean = onBack == null,
+) {
     Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 12.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -196,7 +202,7 @@ internal fun ShareHeader(listening: Boolean, receiving: Boolean, onSettings: () 
                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            if (onBack == null) TextButton(onClick = onSettings) { Text("Settings") }
+            if (showSettings) TextButton(onClick = onSettings) { Text("Settings") }
         }
     }
 }
