@@ -81,6 +81,7 @@ type Job struct {
 	Expires              *time.Time   `json:"expires,omitempty"`
 	Files                []File       `json:"files,omitempty"`
 	Results              []FileResult `json:"results,omitempty"`
+	Skipped              int          `json:"skipped,omitempty"` // symlinks and other non-regular files left out of folders
 }
 type File struct {
 	ExpectedSHA256 string `json:"expected_sha256,omitempty"` // Immutable snapshot commitment, not the source mtime.
@@ -1079,8 +1080,12 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		j.Created = j.Next
 		j.Expires = nil
 		j.Files = nil
+		j.Skipped = 0
 		if len(j.Paths) > 0 {
 			j.Kind = "file"
+			// Final relative path -> the name as it was on disk. Cleaning can
+			// make two different names equal; the later one gets " (n)".
+			taken := map[string]string{}
 			for _, p := range j.Paths {
 				abs, e := filepath.Abs(p)
 				if e != nil {
@@ -1105,29 +1110,61 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 					if f.IsDir() {
 						return nil
 					}
-					if f.Type()&os.ModeSymlink != 0 || len(j.Files) >= 10000 {
-						return errors.New("unsupported source")
-					}
-					n := filepath.Base(path)
-					if !safeName(n) {
-						return errors.New("invalid filename")
+					if len(j.Files) >= 10000 {
+						return errors.New("too many files")
 					}
 					i, e := f.Info()
-					if e != nil || !i.Mode().IsRegular() {
+					if e != nil {
 						return errors.New("not a regular file")
 					}
+					if !i.Mode().IsRegular() {
+						// Inside a folder, links and devices are left out and counted.
+						// A path the user chose directly is still refused.
+						if path != abs {
+							j.Skipped++
+							return nil
+						}
+						if f.Type()&os.ModeSymlink != 0 {
+							return errors.New("unsupported source")
+						}
+						return errors.New("not a regular file")
+					}
+					shown := filepath.Base(path)
+					name := sendableName(shown)
+					key, raw := name, shown
 					rel := ""
 					if info.IsDir() {
 						r, e := filepath.Rel(abs, path)
 						if e != nil {
 							return e
 						}
-						rel = filepath.ToSlash(filepath.Join(filepath.Base(abs), r))
-						if !safeRelative(rel) {
+						raw = filepath.ToSlash(filepath.Join(filepath.Base(abs), r))
+						parts := strings.Split(raw, "/")
+						for k := range parts {
+							parts[k] = sendableName(parts[k])
+						}
+						key = strings.Join(parts, "/")
+						if !safeRelative(key) {
 							return errors.New("invalid relative path")
 						}
 					}
-					j.Files = append(j.Files, File{Path: path, Name: n, Relative: rel, Size: i.Size(), Digest: strconv.FormatInt(i.ModTime().UnixNano(), 10)})
+					if prev, dup := taken[key]; dup && prev != raw {
+						// Only cleaning made these equal. Identical raw names keep
+						// their existing behavior.
+						dir := key[:len(key)-len(name)]
+						for n := 1; ; n++ {
+							if _, used := taken[dir+renameCandidate(name, n)]; !used {
+								name = renameCandidate(name, n)
+								key = dir + name
+								break
+							}
+						}
+					}
+					taken[key] = raw
+					if info.IsDir() {
+						rel = key
+					}
+					j.Files = append(j.Files, File{Path: path, Name: name, Relative: rel, Size: i.Size(), Digest: strconv.FormatInt(i.ModTime().UnixNano(), 10)})
 					return nil
 				})
 				if e != nil {
@@ -1341,7 +1378,9 @@ func (d *daemon) workLane(ctx context.Context, smallOnly bool) {
 				wait = 8
 			}
 			v.Next = time.Now().Add(time.Second << wait)
-			if v.Attempts >= 16 || p.Address == "" {
+			// A device that could not be dialled is away, not refusing. Its job
+			// keeps the capped backoff until expiry, cancel or success.
+			if p.Address == "" || v.Attempts >= 16 && !networkOnly {
 				v.Status = "failed"
 			}
 		}
