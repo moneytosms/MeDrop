@@ -82,12 +82,12 @@ func TestNetworkRetryWakePreservesQueueSemantics(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		d.data.Queue = append(d.data.Queue, job(string(rune('a'+i)), "queued"))
 	}
-	extras := []Job{job("paused", "paused"), job("failed", "failed"), job("cancelled", "cancelled"), job("complete", "complete"), job("expired", "queued"), job("unclassified", "queued"), job("active", "queued"), job("replaced", "queued"), job("ready", "queued"), job("exhausted", "queued")}
+	extras := []Job{job("paused", "paused"), job("failed", "failed"), job("cancelled", "cancelled"), job("complete", "complete"), job("expired", "queued"), job("unclassified", "queued"), job("active", "queued"), job("replaced", "queued"), job("ready", "queued")}
 	extras[4].Expires = &past
 	extras[5].networkRetryEligible = false
 	extras[7].TargetFingerprint = strings.Repeat("b", 64)
 	extras[8].Next = past
-	extras[9].Attempts = 16
+	d.data.Queue[0].Attempts = 40 // away for a long time still counts
 	d.jobCancels["active"] = func() {}
 	d.data.Queue = append(d.data.Queue, extras...)
 	if err := d.save(); err != nil {

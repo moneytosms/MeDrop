@@ -182,7 +182,7 @@ func (d *daemon) advanceNetworkRetries(now time.Time) int {
 	for i := range d.data.Queue {
 		j := &d.data.Queue[i]
 		peer, paired := d.data.Peers[j.Peer]
-		if j.Status != "queued" || !j.networkRetryEligible || j.Attempts < 1 || j.Attempts >= 16 || j.elapsed(now) || !now.Before(j.Next) || d.jobCancels[j.ID] != nil || !paired || peer.Fingerprint != j.TargetFingerprint || peer.Address == "" {
+		if j.Status != "queued" || !j.networkRetryEligible || j.Attempts < 1 || j.elapsed(now) || !now.Before(j.Next) || d.jobCancels[j.ID] != nil || !paired || peer.Fingerprint != j.TargetFingerprint || peer.Address == "" {
 			continue
 		}
 		changed = append(changed, prior{i, j.Next})
