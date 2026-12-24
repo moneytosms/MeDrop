@@ -122,7 +122,7 @@ internal fun HomeScreen(
     Column(Modifier.fillMaxSize().background(scheme.background).safeDrawingPadding()) {
         // Header bar
         Row(
-            Modifier.fillMaxWidth().height(56.dp).padding(start = 16.dp, end = 8.dp),
+            Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -131,35 +131,35 @@ internal fun HomeScreen(
                 contentDescription = null,
                 modifier = Modifier.size(24.dp),
             )
-            Text(
-                text = cleanUntrustedText(home.self.name).ifBlank { "MeDrop" },
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-            when {
-                !home.listening.on && !home.listening.fixed -> {
-                    Text(
-                        text = "Receiving is off",
-                        color = scheme.primary,
-                        style = MaterialTheme.typography.labelLarge,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(role = Role.Button) { callbacks.onSetReceiving(true) }
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
-                    )
-                }
-                !home.listening.reachable -> {
-                    Text(
-                        text = "No network",
-                        color = scheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelMedium,
-                    )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = cleanUntrustedText(home.self.name).ifBlank { "MeDrop" },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                when {
+                    !home.listening.on && !home.listening.fixed -> {
+                        Text(
+                            text = "Receiving is off",
+                            color = scheme.primary,
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable(role = Role.Button) { callbacks.onSetReceiving(true) }
+                                .padding(vertical = 2.dp),
+                        )
+                    }
+                    !home.listening.reachable -> {
+                        Text(
+                            text = "No network",
+                            color = scheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
                 }
             }
-            Spacer(Modifier.weight(1f))
             OutlinedButton(
                 onClick = { callbacks.onDismissError(); onSheetChange(HomeSheetState.Add) },
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
@@ -585,33 +585,29 @@ private fun DeviceTile(
 private fun NobodyEmptyState() {
     val scheme = MaterialTheme.colorScheme
     val lineColor = scheme.outlineVariant
-    Box(
-        Modifier.fillMaxWidth().heightIn(min = 280.dp),
-        contentAlignment = Alignment.Center,
+    Column(
+        Modifier.fillMaxWidth().padding(vertical = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Canvas(Modifier.size(240.dp).clearAndSetSemantics {}) {
-            val s = Stroke(width = 1.5.dp.toPx())
-            drawCircle(lineColor, 48.dp.toPx(), style = s)
-            drawCircle(lineColor, 80.dp.toPx(), style = s)
-            drawCircle(lineColor, 112.dp.toPx(), style = s)
-        }
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Spacer(Modifier.height(24.dp))
+        Box(Modifier.size(240.dp), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.size(240.dp).clearAndSetSemantics {}) {
+                val s = Stroke(width = 1.5.dp.toPx())
+                drawCircle(lineColor, 48.dp.toPx(), style = s)
+                drawCircle(lineColor, 80.dp.toPx(), style = s)
+                drawCircle(lineColor, 112.dp.toPx(), style = s)
+            }
             Image(
                 painter = painterResource(R.drawable.ic_medrop_mark),
                 contentDescription = null,
                 modifier = Modifier.size(48.dp),
             )
-            Spacer(Modifier.height(64.dp))
-            Text(
-                "Open MeDrop on your other device",
-                style = MaterialTheme.typography.bodyMedium,
-                color = scheme.onSurfaceVariant,
-            )
         }
+        Text(
+            "Open MeDrop on your other device",
+            style = MaterialTheme.typography.bodyMedium,
+            color = scheme.onSurfaceVariant,
+        )
     }
 }
 

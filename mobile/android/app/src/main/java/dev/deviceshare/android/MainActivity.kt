@@ -1147,7 +1147,7 @@ class MainActivity : ComponentActivity() {
         }
         Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), horizontalAlignment = Alignment.CenterHorizontally) {
             ShareHeader(listening, receiving = listening && isPrivatePairEndpoint(status.substringBefore('\n')), onSettings = { navigate(ShareSection.Settings) },
-                onBack = if (topLevel) onBackToHome else ({ goBack() }))
+                onBack = if (topLevel) onBackToHome else ({ goBack() }), showSettings = topLevel)
             if (controls.serviceError.isNotBlank()) ShareNotice(controls.serviceError, error = true)
             if (!AndroidReceiveCapability.supportsNativeReceive(Build.VERSION.SDK_INT) && page == ShareSection.Settings)
                 ShareNotice(AndroidReceiveCapability.UNSUPPORTED_VERSION)
