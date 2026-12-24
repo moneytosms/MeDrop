@@ -292,6 +292,61 @@ addEventListener('load', async () => {
     await text('MeDrop was updated');
     await click('Finish updating');
     await tile('pontus');
+
+    // Regression: focus returns to the opening tile when a sheet closes.
+    const pontusTile = await tile('pontus');
+    pontusTile.focus();
+    pontusTile.click();
+    await button('Close');
+    await click('Close');
+    await until(() => !document.querySelector('dialog[open]'), 'sheet closed for focus return');
+    check(document.activeElement === pontusTile, 'focus did not return to opening tile');
+
+    // Regression: a newer failed send must not stay hidden behind an older Sent status.
+    set({sending: [{...send, id: 'd-ok', sent: 1000, state: 'done'}]});
+    await text('Sent');
+    set({sending: [
+      {...send, id: 'd-fail', sent: 0, state: 'failed', error: 'dial tcp 10.0.0.1:1: refused'},
+      {...send, id: 'd-ok', sent: 1000, state: 'done'},
+    ]});
+    await text('Can’t reach it');
+    check(!pontusTile.querySelector('[data-done]'), 'stale done ring stayed after failure');
+
+    // Regression: handOver while typing must not wipe unsent text draft.
+    pontusTile.click();
+    await click('Text');
+    const draftBox = await until(() => document.querySelector('textarea'), 'draft box');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(draftBox, 'keep me');
+    draftBox.dispatchEvent(new Event('input', {bubbles: true}));
+    handOver(['/synthetic/handoff.pdf']);
+    await new Promise(r => setTimeout(r, 80));
+    check(document.querySelector('textarea')?.value === 'keep me', 'handOver wiped unsent draft');
+    await click('Close');
+    await click('Don’t send');
+
+    // Regression: 375px width with long unbroken device and sender names does not overflow.
+    const unbroken = 'SupercalifragilisticexpialidociousUnbrokenDeviceName1234567890';
+    set({
+      people: [...view.people, {name: unbroken, device: 'computer', fingerprint: pin('f'), mine: true, presence: 'ready'}],
+      received: [{transfer_key: pin('f') + '-0', name: 'long-file-name-without-spaces-2026.tar.gz', path: '/synthetic/Downloads/l.tar.gz', kind: 'file', size: 9, sender: unbroken, received: new Date().toISOString()}],
+    });
+    await text(unbroken);
+    await shot('home-13-375-long', 375, 700);
+    // Regression: sheet h1 does not clip or overflow with a long unbroken name.
+    (await tile(unbroken)).click();
+    await until(() => document.querySelector('dialog[open]'), 'long name sheet');
+    await shot('home-14-375-long-sheet', 375, 700);
+    const dlg = document.querySelector('dialog[open]');
+    check(dlg.querySelector('h1').scrollWidth <= dlg.querySelector('h1').clientWidth + 1, 'sheet h1 overflowed');
+    await click('Close');
+
+    // Regression: fixed listener never offers "Turn on receiving".
+    set({listening: {asked: true, on: false, reachable: false, fixed: true}});
+    await click('Add');
+    await text('Connect to Wi-Fi first');
+    check(!scope().innerText.includes('Turn on receiving'), 'fixed listener offered Turn on receiving');
+    await click('Close');
+
     document.body.dataset.qa = 'pass';
   } catch (error) {
     document.body.dataset.qa = 'fail:' + error.message;
