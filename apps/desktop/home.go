@@ -19,11 +19,11 @@ import (
 // Home returns the whole screen. With the last revision it waits until
 // something changes. The engine answers within ten seconds either way.
 func (a *App) Home(since string, hidden bool) (json.RawMessage, error) {
-	raw, err := a.fetchHome(context.Background(), since, hidden)
-	if err == nil && !hidden && a.background != nil && !a.background.hidden.Load() && a.ctx != nil && !platformWindowHidden(a.ctx) {
+	raw, err := a.fetchHome(context.Background(), since, hidden || a.WindowIsHidden())
+	if err == nil && a.notificationsEnabled.Load() && !a.notificationsAsked() {
 		var view backgroundHome
-		if json.Unmarshal(raw, &view) == nil {
-			a.background.observeVisible(view)
+		if json.Unmarshal(raw, &view) == nil && view.Listening.On {
+			go a.prepareNotifications()
 		}
 	}
 	return raw, err
@@ -73,13 +73,7 @@ func (a *App) SetReceiving(on bool) error {
 			_ = a.saveFolder(filepath.Join(home, "Downloads"))
 		}
 	}
-	if err := a.request(context.Background(), http.MethodPost, "listening", map[string]bool{"on": on}, nil); err != nil {
-		return err
-	}
-	if on && a.notificationsEnabled.Load() {
-		a.prepareNotifications()
-	}
-	return nil
+	return a.request(context.Background(), http.MethodPost, "listening", map[string]bool{"on": on}, nil)
 }
 
 func (a *App) saveFolder(dir string) error {

@@ -80,6 +80,8 @@ type App struct {
 	notificationMu              sync.Mutex
 	notificationsReady          bool
 	notificationPermissionAsked bool
+	notificationsDenied         bool
+	startedEngine               atomic.Bool
 }
 type Overview struct {
 	Status json.RawMessage `json:"status"`
@@ -634,6 +636,7 @@ func (a *App) startDaemonAt(listen string, exact bool) error {
 						return errors.New("The active engine did not confirm the selected address. Do not assume private sharing is enabled.")
 					}
 				}
+				a.startedEngine.Store(true)
 				return nil
 			}
 		case <-done:
@@ -1480,8 +1483,11 @@ func (a *App) Notify(title, body string) error {
 	cleanTitle, _ := cleanNotificationText(title, 100)
 	cleanBody, _ := cleanNotificationText(body, 320)
 	a.notificationMu.Lock()
-	ready := a.notificationsReady
+	ready, denied := a.notificationsReady, a.notificationsDenied
 	a.notificationMu.Unlock()
+	if denied {
+		return nil // the person said no to the system prompt
+	}
 	if ready && a.ctx != nil {
 		if err := wailsruntime.SendNotification(a.ctx, wailsruntime.NotificationOptions{ID: makeNotificationID(), Title: cleanTitle, Body: cleanBody}); err == nil {
 			return nil
@@ -1494,13 +1500,24 @@ func (a *App) Notify(title, body string) error {
 }
 
 func (a *App) SetWindowHidden(hidden bool) bool {
-	if a.background != nil {
+	if a.background != nil && a.ctx != nil {
 		a.background.setHidden(hidden)
 		if !hidden {
 			return a.background.consumeResume()
 		}
 	}
 	return false
+}
+
+// closeWindow and windowShown bracket the time a closed window is kept running.
+func (a *App) closeWindow() {
+	a.background.closed.Store(true)
+	a.background.setHidden(true)
+}
+
+func (a *App) windowShown() {
+	a.background.closed.Store(false)
+	a.background.setHidden(false)
 }
 
 func (a *App) WindowIsHidden() bool { return a.background != nil && a.background.hidden.Load() }
@@ -1514,9 +1531,6 @@ func (a *App) RememberRequestNotification(id string) {
 
 func (a *App) SetRequestNotifications(enabled bool) {
 	a.notificationsEnabled.Store(enabled)
-	if enabled {
-		a.prepareNotifications()
-	}
 }
 
 func (a *App) sendRequestNotification(id, title, body string) {
@@ -1547,13 +1561,15 @@ func makeNotificationID() string {
 	return hex.EncodeToString(id[:])
 }
 
+func (a *App) notificationsAsked() bool {
+	a.notificationMu.Lock()
+	defer a.notificationMu.Unlock()
+	return a.notificationPermissionAsked
+}
+
+// prepareNotifications asks once, and only after Receiving is on.
 func (a *App) prepareNotifications() {
-	if a.ctx == nil || !a.notificationsEnabled.Load() {
-		return
-	}
-	var current backgroundHome
-	raw, err := a.fetchHome(a.ctx, "", true)
-	if err != nil || json.Unmarshal(raw, &current) != nil || !current.Listening.On {
+	if a.ctx == nil {
 		return
 	}
 	a.notificationMu.Lock()
@@ -1573,7 +1589,13 @@ func (a *App) prepareNotifications() {
 	if !allowed {
 		allowed, err = wailsruntime.RequestNotificationAuthorization(a.ctx)
 	}
-	if err != nil || !allowed {
+	if err != nil {
+		return
+	}
+	if !allowed {
+		a.notificationMu.Lock()
+		a.notificationsDenied = true
+		a.notificationMu.Unlock()
 		return
 	}
 	a.notificationMu.Lock()
@@ -1583,7 +1605,7 @@ func (a *App) prepareNotifications() {
 		if result.Error != nil || result.Response.ID == "" {
 			return
 		}
-		a.background.setHidden(false)
+		a.windowShown()
 		wailsruntime.WindowUnminimise(a.ctx)
 		wailsruntime.Show(a.ctx)
 		wailsruntime.WindowExecJS(a.ctx, `if (location.hash === '#advanced') { location.hash = ''; location.reload(); }`)

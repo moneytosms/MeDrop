@@ -75,6 +75,8 @@ type Diagnostics = {
 type AutostartStatus = {supported:boolean,installed:boolean,path:string,platform:string,message:string};
 type Backend = PrivatePairAPI & FileRequestAPI & PNGReviewAPI & IncomingAPI & SourceInboxAPI & FanoutAPI & ArchiveAPI & {
  SetRequestNotifications?(enabled:boolean):Promise<void>;
+ SetWindowHidden?(hidden:boolean):Promise<boolean>;
+ WindowIsHidden?():Promise<boolean>;
  ClipboardHistory():Promise<ClipboardHistoryView>;
  ClearClipboardHistory():Promise<ClipboardHistoryClear>;
  RemoveClipboardHistoryEntry(key:string):Promise<ClipboardHistoryRemoval>;
@@ -547,7 +549,7 @@ function NativePanel({notifyEnabled,onNotifyChange,nativeMessage}:{
   <summary>Notifications, file manager and login launch</summary>
   <p className="muted">Native notification and file manager appearance must be verified on each operating system.</p>
   <label className="check-line"><input type="checkbox" checked={notifyEnabled} onChange={e=>onNotifyChange(e.target.checked)}/> Show desktop notifications for requests and received items</label>
-   <p className="muted">Notifications use this computer's operating system and are requested only while Receiving is on.</p>
+  <p className="muted">Notifications use this computer's operating system and are requested only while Receiving is on.</p>
   {nativeMessage&&<p role="status" className="announcement">{nativeMessage}</p>}
   {autoError&&<p role="alert" className="error">{autoError}</p>}
   {auto&&<div className="autostart">
@@ -686,7 +688,8 @@ function App(){
     }else{
      const fresh=inbox.filter(item=>!seenInbox.current!.has(inboxKey(item)));
      keys.forEach(k=>seenInbox.current!.add(k));
-     if(notificationsRef.current&&fresh.length){
+     // While the window is hidden the app itself sends the notifications.
+     if(notificationsRef.current&&fresh.length&&!(await bridge().WindowIsHidden?.())){
       for(const item of fresh){
        const title='New item received';
        const body=[entryLabel(item),item.sender?'from '+item.sender:'',item.kind?'('+item.kind+')':''].filter(Boolean).join(' ');
@@ -699,6 +702,11 @@ function App(){
    catch(e){if(id===refreshId.current){fastQueue.current=false;setConnectionError(errorText(e));}}
  },[]);
  useEffect(()=>{let active=true;let task:ReturnType<typeof setTimeout>;const loop=async()=>{await update();if(active) task=setTimeout(loop,fastQueue.current&&document.visibilityState==='visible'?600:1800);};void loop();return()=>{active=false;clearTimeout(task);}},[update]);
+ useEffect(()=>{
+  const report=()=>{void window.go?.main.App?.SetWindowHidden?.(document.hidden);};
+  window.addEventListener('focus',report);window.addEventListener('blur',report);document.addEventListener('visibilitychange',report);
+  return()=>{window.removeEventListener('focus',report);window.removeEventListener('blur',report);document.removeEventListener('visibilitychange',report);};
+ },[]);
  useEffect(()=>{window.runtime?.OnFileDrop?.((_x,_y,dropped)=>add(dropped),true);
   const off=window.runtime?.EventsOn?.('share-selection',add);
    return()=>{off?.();window.runtime?.OnFileDropOff?.();};},[add]);

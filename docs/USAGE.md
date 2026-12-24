@@ -386,7 +386,11 @@ Enter accepts and Escape declines.
 the right-click menu and appearance. **Settings → Advanced** holds the older
 features: sync, diagnostics, clipboard tools, fingerprints and connection.
 
-On desktop, closing hides MeDrop on macOS and while Receiving is on for Windows/Linux; use Quit in the app menu or Settings to exit. For source builds or custom engine paths use
+Closing the window keeps MeDrop running: always on a Mac, and while Receiving
+is on under Windows and Linux. Requests then show as system notifications, and
+clicking one opens MeDrop. If you see none, open MeDrop again. Quit from the
+app menu on a Mac, or from Settings elsewhere. That also stops the engine if
+the app started it. For source builds or custom engine paths use
 [Desktop instructions](../apps/desktop/README.md).
 
 ### Terminal UI

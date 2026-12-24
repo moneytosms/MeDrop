@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"flag"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -87,6 +88,11 @@ func main() {
 		Linux:             &linux.Options{Icon: appIcon, WebviewGpuPolicy: linux.WebviewGpuPolicyNever},
 		OnStartup:         app.startup, OnShutdown: func(ctx context.Context) {
 			app.background.stop()
+			if stopEngineOnExit(app.startedEngine.Load(), app.quitRequested.Load(), runtime.GOOS) {
+				stop, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				_ = app.request(stop, http.MethodPost, "stop", map[string]string{}, nil)
+				cancel()
+			}
 			app.stopNativeQR()
 			wailsruntime.CleanupNotifications(ctx)
 		}, Bind: []interface{}{app},
@@ -98,7 +104,7 @@ func main() {
 }
 
 func (a *App) beforeClose(ctx context.Context) bool {
-	if runtime.GOOS == "darwin" || a.quitRequested.Swap(false) {
+	if runtime.GOOS == "darwin" || a.quitRequested.Load() {
 		return false
 	}
 	var view backgroundHome
@@ -109,7 +115,7 @@ func (a *App) beforeClose(ctx context.Context) bool {
 	if !hideOnClose(false, true, view.Listening.On) {
 		return false
 	}
-	a.SetWindowHidden(true)
+	a.closeWindow()
 	wailsruntime.WindowHide(ctx)
 	return true
 }
@@ -125,14 +131,12 @@ func (a *App) secondInstanceLaunch(data options.SecondInstanceData) {
 	if a.ctx == nil {
 		return
 	}
-	if a.background != nil {
-		a.background.setHidden(false)
-	}
+	a.windowShown()
 	wailsruntime.WindowUnminimise(a.ctx)
 	wailsruntime.Show(a.ctx)
-	wailsruntime.WindowExecJS(a.ctx, `if (location.hash === '#advanced') { location.hash = ''; location.reload(); }`)
 	paths, err := parseSecondInstanceSelection(data.Args)
 	if err != nil || len(paths) == 0 {
+		wailsruntime.WindowExecJS(a.ctx, `if (location.hash === '#advanced') { location.hash = ''; location.reload(); }`)
 		return
 	}
 	wailsruntime.EventsEmit(a.ctx, "share-selection", paths)

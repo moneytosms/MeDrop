@@ -24,6 +24,7 @@ type requestWatcher struct {
 	home          func(context.Context, string, bool) (json.RawMessage, error)
 	notify        func(string, string, string)
 	hidden        atomic.Bool
+	closed        atomic.Bool // hidden by the close button; some web views never notice
 	resumePending atomic.Bool
 }
 
@@ -58,6 +59,13 @@ type backgroundReceived struct {
 
 func hideOnClose(quit, engine, receiving bool) bool { return !quit && engine && receiving }
 
+// stopEngineOnExit: closing keeps files moving, quitting is off. On a Mac the
+// close button only hides, so every exit is a quit. An engine started from a
+// terminal is not ours to stop.
+func stopEngineOnExit(started, quit bool, goos string) bool {
+	return started && (quit || goos == "darwin")
+}
+
 func newRequestWatcher(app *App) *requestWatcher {
 	return &requestWatcher{app: app, seen: make(map[string]struct{}), home: app.fetchHome, notify: app.sendRequestNotification}
 }
@@ -66,7 +74,7 @@ func (w *requestWatcher) setHidden(hidden bool) {
 	if w.app.ctx == nil {
 		return
 	}
-	hidden = hidden || platformWindowHidden(w.app.ctx)
+	hidden = hidden || w.closed.Load() || platformWindowHidden(w.app.ctx)
 	w.setHiddenKnown(hidden)
 }
 
@@ -101,7 +109,7 @@ func (w *requestWatcher) stop() {
 func (w *requestWatcher) consumeResume() bool { return w.resumePending.Swap(false) }
 
 func (w *requestWatcher) run(ctx context.Context) {
-	since, delay := "", time.Second
+	since, delay, first := "", time.Second, true
 	for {
 		if ctx.Err() != nil {
 			return
@@ -109,6 +117,11 @@ func (w *requestWatcher) run(ctx context.Context) {
 		raw, err := w.home(ctx, since, true)
 		var h backgroundHome
 		if err == nil && json.Unmarshal(raw, &h) == nil {
+			if first {
+				// These arrived while the window was open.
+				w.rememberReceived(h)
+				first = false
+			}
 			w.process(h)
 			since, delay = h.Revision, time.Second
 			continue
@@ -177,7 +190,7 @@ func (w *requestWatcher) process(h backgroundHome) {
 	}
 }
 
-func (w *requestWatcher) observeVisible(h backgroundHome) {
+func (w *requestWatcher) rememberReceived(h backgroundHome) {
 	for _, item := range h.Received {
 		if item.TransferKey != "" {
 			w.remember("received:" + item.TransferKey)
