@@ -19,12 +19,23 @@ import (
 // Home returns the whole screen. With the last revision it waits until
 // something changes. The engine answers within ten seconds either way.
 func (a *App) Home(since string, hidden bool) (json.RawMessage, error) {
+	raw, err := a.fetchHome(context.Background(), since, hidden)
+	if err == nil && !hidden && a.background != nil && !a.background.hidden.Load() && a.ctx != nil && !platformWindowHidden(a.ctx) {
+		var view backgroundHome
+		if json.Unmarshal(raw, &view) == nil {
+			a.background.observeVisible(view)
+		}
+	}
+	return raw, err
+}
+
+func (a *App) fetchHome(ctx context.Context, since string, hidden bool) (json.RawMessage, error) {
 	path := "home?since=" + url.QueryEscape(since)
 	if hidden {
 		path += "&background=1"
 	}
 	var out json.RawMessage
-	err := a.call(context.Background(), http.MethodGet, path, nil, &out, requestOptions{timeout: 14 * time.Second, replyLimit: 8 << 20})
+	err := a.call(ctx, http.MethodGet, path, nil, &out, requestOptions{timeout: 14 * time.Second, replyLimit: 8 << 20})
 	return out, err
 }
 
@@ -62,7 +73,13 @@ func (a *App) SetReceiving(on bool) error {
 			_ = a.saveFolder(filepath.Join(home, "Downloads"))
 		}
 	}
-	return a.request(context.Background(), http.MethodPost, "listening", map[string]bool{"on": on}, nil)
+	if err := a.request(context.Background(), http.MethodPost, "listening", map[string]bool{"on": on}, nil); err != nil {
+		return err
+	}
+	if on && a.notificationsEnabled.Load() {
+		a.prepareNotifications()
+	}
+	return nil
 }
 
 func (a *App) saveFolder(dir string) error {

@@ -15,7 +15,7 @@ type HomeView = {
   people: Person[], nearby: Nearby[], pairing?: Pairing, incoming: Ask[], sending: Sending[], received: Received[], folder: string,
 };
 type API = NativePairingCameraAPI & {
-  Home(since: string, hidden: boolean): Promise<HomeView>; SetWindowHidden?(hidden: boolean): void; StartEngine(): Promise<void>; RestartEngine(): Promise<void>;
+  Home(since: string, hidden: boolean): Promise<HomeView>; SetWindowHidden?(hidden: boolean): Promise<boolean>; WindowIsHidden?(): Promise<boolean>; SetRequestNotifications?(enabled: boolean): Promise<void>; RememberRequestNotification?(id: string): Promise<void>; CanQuit?(): Promise<boolean>; Quit?(): Promise<void>; StartEngine(): Promise<void>; RestartEngine(): Promise<void>;
   SetReceiving(on: boolean): Promise<void>; ChooseSaveFolder(): Promise<void>;
   PairWith(name: string, address: string, card: string): Promise<void>; ConfirmPairing(id: string, mine: boolean): Promise<void>;
   CancelPairing(id: string): Promise<void>; PairingCode(): Promise<{card: string, qr_png: string}>;
@@ -370,10 +370,12 @@ function AddSheet({home, error, run, onClose}: {home: HomeView, error?: string, 
   </Sheet>;
 }
 
-function SettingsSheet({home, error, run, onClose}: {home: HomeView, error?: string, run: (f: () => Promise<unknown>) => void, onClose: () => void}) {
+function SettingsSheet({home, error, run, onClose, onNotificationsChange}: {home: HomeView, error?: string, run: (f: () => Promise<unknown>) => void, onClose: () => void, onNotificationsChange: (enabled: boolean) => void}) {
   const [login, setLogin] = useState<{supported: boolean, installed: boolean}>();
   const [menu, setMenu] = useState<{supported: boolean, installed: boolean}>();
   const [notify, setNotify] = useState(store.get(NOTIFY) !== '0');
+  const [showQuit, setShowQuit] = useState(false);
+  useEffect(() => { let live = true; void api().CanQuit?.().then(value => { if (live) setShowQuit(value); }); return () => { live = false; }; }, []);
   const [theme, setTheme] = useState(document.documentElement.dataset.theme || 'system');
   useEffect(() => {
     let live = true;
@@ -387,13 +389,14 @@ function SettingsSheet({home, error, run, onClose}: {home: HomeView, error?: str
     <div className="rows">
       <Switch label="Receiving" on={home.listening.on || !!home.listening.fixed} disabled={home.listening.fixed} onChange={on => run(() => api().SetReceiving(on))}/>
       <div className="row"><span>Save to</span><button className="link folder" title={clean(home.folder)} onClick={() => run(() => api().ChooseSaveFolder())}>{home.folder ? <bdi>{clean(baseName(home.folder))}</bdi> : 'Choose'}</button></div>
-      <Switch label="Notifications" on={notify} onChange={on => { setNotify(on); store.set(NOTIFY, on ? '1' : '0'); }}/>
+      <Switch label="Notifications" on={notify} onChange={on => { setNotify(on); store.set(NOTIFY, on ? '1' : '0'); onNotificationsChange(on); }}/>
       {login?.supported && <Switch label="Open at login" on={login.installed} onChange={on => run(async () => { await (on ? api().InstallAutostart() : api().RemoveAutostart()); setLogin(await api().GetAutostart()); })}/>}
       {menu?.supported && typeof api().SetShareMenu === 'function' && <Switch label="Right-click menu" on={menu.installed} onChange={on => run(async () => { await api().SetShareMenu!(on); setMenu(await api().GetShareMenu!()); })}/>}
       <label className="row"><span>Appearance</span><select value={theme} onChange={e => { setTheme(e.target.value); document.documentElement.dataset.theme = e.target.value; store.set(THEME, e.target.value); }}>
         <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
       </select></label>
     </div>
+    {showQuit && <button className="quiet" onClick={() => { void api().Quit?.(); }}>Quit MeDrop</button>}
     <button className="quiet" onClick={() => { location.hash = 'advanced'; location.reload(); }}>Advanced</button>
   </Sheet>;
 }
@@ -403,15 +406,23 @@ function NearbyTile({nearby, run}: {nearby: Nearby, run: (f: () => Promise<unkno
   return <button className="tile" onClick={() => run(() => api().PairWith(nearby.name, nearby.address, ''))}><Avatar name={nearby.name} icon={icon || 'plus'} badge={icon ? 'plus' : undefined}/><strong><bdi>{clean(nearby.name)}</bdi></strong></button>;
 }
 
-function notifyNew(before: HomeView, now: HomeView) {
+async function notifyNew(before: HomeView, now: HomeView) {
   if (document.hasFocus() || store.get(NOTIFY) === '0') return;
-  const say = (body: string) => void api().Notify('MeDrop', body).catch(() => {});
+  if (await api().WindowIsHidden?.()) return;
+  const say = async (id: string, body: string) => {
+    if (store.get(NOTIFY) === '0') return;
+    await api().RememberRequestNotification?.(id);
+    void api().Notify('MeDrop', body).catch(() => {});
+  };
   const seen = new Set(before.received.map(r => r.transfer_key));
   for (const [, items] of transfers(now.received.filter(r => !seen.has(r.transfer_key)))) {
-    say((items[0]!.kind !== 'file' ? 'Text' : items.length > 1 ? count(items.length, 'file') : clean(items[0]!.name)) + ' from ' + clean(items[0]!.sender));
+    const item = items[0]!;
+    await say('received:' + item.transfer_key, (item.kind !== 'file' ? 'Text' : count(items.length, 'file')) + ' from ' + clean(item.sender));
   }
-  for (const ask of now.incoming) if (!before.incoming.some(a => a.id === ask.id)) say(clean(ask.peer) + ' wants to send you something');
-  if (now.pairing?.incoming && now.pairing.state === 'compare' && before.pairing?.state !== 'compare') say(clean(now.pairing.name) + ' wants to connect');
+  for (const ask of now.incoming) if (!before.incoming.some(a => a.id === ask.id)) {
+    await say('transfer:' + ask.id, clean(ask.peer) + (ask.files && ask.files > 1 ? ` wants to send ${ask.files} items` : ' wants to send an item'));
+  }
+  if (now.pairing?.incoming && now.pairing.state === 'compare' && before.pairing?.state !== 'compare') await say('pairing:' + now.pairing.id, clean(now.pairing.name) + ' wants to connect');
 }
 
 function Home() {
@@ -435,7 +446,7 @@ function Home() {
     setRates(old => sameRates(old, nextRates) ? old : nextRates);
     if (next.pairing && sheet === 'add') setSheet('');
     if (!before || before.revision === next.revision) return;
-    notifyNew(before, next);
+    void notifyNew(before, next);
     const done = next.sending.filter(s => s.state === 'done' && before.sending.find(b => b.id === s.id)?.state !== 'done');
     if (done.length) setSent(old => ({...old, ...Object.fromEntries(done.map(s => [s.fingerprint, Date.now()]))}));
   });
@@ -460,14 +471,19 @@ function Home() {
       }
     })();
     // Look around at once when the window comes back.
-    const back = () => { if (!document.hidden) void api().Home('', false).catch(() => {}); };
-    document.addEventListener('visibilitychange', back);
-    const reportVisibility = () => api().SetWindowHidden?.(document.hidden || !document.hasFocus());
+    const reportVisibility = () => {
+      void api().SetWindowHidden?.(document.hidden).then(resumed => {
+        if (!live || !resumed || document.hidden) return;
+        void api().Home('', false).then(current => { if (live) { last.current = current; arrived(current); } }).catch(() => {});
+      });
+    };
+    const reportNotifications = () => { void api().SetRequestNotifications?.(store.get(NOTIFY) !== '0'); };
     window.addEventListener('focus', reportVisibility);
     window.addEventListener('blur', reportVisibility);
     document.addEventListener('visibilitychange', reportVisibility);
     reportVisibility();
-    return () => { live = false; document.removeEventListener('visibilitychange', back); document.removeEventListener('visibilitychange', reportVisibility); window.removeEventListener('focus', reportVisibility); window.removeEventListener('blur', reportVisibility); };
+    reportNotifications();
+    return () => { live = false; document.removeEventListener('visibilitychange', reportVisibility); window.removeEventListener('focus', reportVisibility); window.removeEventListener('blur', reportVisibility); };
   }, []);
   useEffect(() => {
     const times = Object.values(sent);
@@ -554,7 +570,7 @@ function Home() {
     </div>
     {person ? <PersonSheet key={sheet} person={person} sending={sending} rates={rates} error={error} run={run} send={send} onClose={close}/>
       : sheet === 'add' ? <AddSheet home={home} error={error} run={run} onClose={close}/>
-      : sheet === 'settings' ? <SettingsSheet home={home} error={error} run={run} onClose={close}/> : null}
+      : sheet === 'settings' ? <SettingsSheet home={home} error={error} run={run} onClose={close} onNotificationsChange={enabled => { void api().SetRequestNotifications?.(enabled); }}/> : null}
     {/* Requests open on top, so nothing being written is lost. */}
     {pairing ? <PairingSheet key={pairing.id} pairing={pairing} error={error} run={run}/>
       : incoming[0] && <AskSheet key={incoming[0].id} ask={incoming[0]} error={error} run={run}/>}

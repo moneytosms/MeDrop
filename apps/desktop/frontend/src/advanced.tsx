@@ -74,6 +74,7 @@ type Diagnostics = {
 };
 type AutostartStatus = {supported:boolean,installed:boolean,path:string,platform:string,message:string};
 type Backend = PrivatePairAPI & FileRequestAPI & PNGReviewAPI & IncomingAPI & SourceInboxAPI & FanoutAPI & ArchiveAPI & {
+ SetRequestNotifications?(enabled:boolean):Promise<void>;
  ClipboardHistory():Promise<ClipboardHistoryView>;
  ClearClipboardHistory():Promise<ClipboardHistoryClear>;
  RemoveClipboardHistoryEntry(key:string):Promise<ClipboardHistoryRemoval>;
@@ -545,8 +546,8 @@ function NativePanel({notifyEnabled,onNotifyChange,nativeMessage}:{
  return <details className="permission-panel feature-panel">
   <summary>Notifications, file manager and login launch</summary>
   <p className="muted">Native notification and file manager appearance must be verified on each operating system.</p>
-  <label className="check-line"><input type="checkbox" checked={notifyEnabled} onChange={e=>onNotifyChange(e.target.checked)}/> Show desktop notifications for new items received while this window is open</label>
-  <p className="muted">Notifications are requested from the operating system notifier for new Inbox items observed while this window is open. Nothing is sent off this computer.</p>
+  <label className="check-line"><input type="checkbox" checked={notifyEnabled} onChange={e=>onNotifyChange(e.target.checked)}/> Show desktop notifications for requests and received items</label>
+   <p className="muted">Notifications use this computer's operating system and are requested only while Receiving is on.</p>
   {nativeMessage&&<p role="status" className="announcement">{nativeMessage}</p>}
   {autoError&&<p role="alert" className="error">{autoError}</p>}
   {auto&&<div className="autostart">
@@ -779,7 +780,8 @@ function App(){
  };
  const changeNotifications=(value:boolean)=>{
   setNotifications(value);
-  setNativeMessage(value?'Desktop notifications enabled for new Inbox items while this window is open.':'Desktop notifications disabled.');
+  void window.go?.main.App?.SetRequestNotifications?.(value);
+  setNativeMessage(value?'Desktop notifications enabled for requests and received items.':'Desktop notifications disabled.');
  };
  const setPermission=(key:keyof Permissions,value:boolean)=>{if(peer)void act(async()=>{
    await bridge().SetPeerPermissions(peer.name,peer.fingerprint,{...permissions,[key]:value});setAnnouncement('Receive permissions updated.');

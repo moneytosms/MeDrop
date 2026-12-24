@@ -35,7 +35,7 @@ This source is not an independently audited production release.
   it is saved. Someone else's device asks every time.
 - Nearby devices are hints. Their names come from their own answers and are
   not trusted. Asking a device uses a certificate made for that one request.
-- Hidden desktop request notifications omit filenames and never accept a request; clicking them may require reopening MeDrop to view it.
+- Native desktop notification clicks open MeDrop for review; notifications omit filenames and never accept a request.
 - The Nearby scan connects to port 49821 on up to 254 hosts per local network
   (at most 3). It runs only while a visible home screen (desktop, Android or
   terminal) is polling. It repeats once a minute when no announcements arrive,

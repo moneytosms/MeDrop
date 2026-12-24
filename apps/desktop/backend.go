@@ -33,6 +33,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 type ClipboardPNGReview struct {
@@ -51,29 +53,33 @@ type stagedPNGReview struct {
 }
 
 type App struct {
-	daemon          string
-	startMu         sync.Mutex
-	approvalMu      sync.Mutex
-	fanoutMu        sync.Mutex
-	pngReviewMu     sync.Mutex
-	pngReview       *stagedPNGReview
-	pngSaveMu       sync.Mutex
-	pngOfferMu      sync.Mutex
-	pairImageMu     sync.Mutex
-	nativeQRMu      sync.Mutex
-	nativeQR        *nativeQRLease
-	historyMu       sync.Mutex
-	historySequence uint64
-	historyEntryIDs map[string]string
-	clip            draftSourceSession
-	quick           bool
-	startupPaths    []string
-	openInbox       bool
-	state           string
-	home            string
-	ctx             context.Context
-	background      *requestWatcher
-	quitRequested   atomic.Bool
+	daemon                      string
+	startMu                     sync.Mutex
+	approvalMu                  sync.Mutex
+	fanoutMu                    sync.Mutex
+	pngReviewMu                 sync.Mutex
+	pngReview                   *stagedPNGReview
+	pngSaveMu                   sync.Mutex
+	pngOfferMu                  sync.Mutex
+	pairImageMu                 sync.Mutex
+	nativeQRMu                  sync.Mutex
+	nativeQR                    *nativeQRLease
+	historyMu                   sync.Mutex
+	historySequence             uint64
+	historyEntryIDs             map[string]string
+	clip                        draftSourceSession
+	quick                       bool
+	startupPaths                []string
+	openInbox                   bool
+	state                       string
+	home                        string
+	ctx                         context.Context
+	background                  *requestWatcher
+	quitRequested               atomic.Bool
+	notificationsEnabled        atomic.Bool
+	notificationMu              sync.Mutex
+	notificationsReady          bool
+	notificationPermissionAsked bool
 }
 type Overview struct {
 	Status json.RawMessage `json:"status"`
@@ -1471,16 +1477,117 @@ func (a *App) Notify(title, body string) error {
 	if err != nil {
 		return err
 	}
+	cleanTitle, _ := cleanNotificationText(title, 100)
+	cleanBody, _ := cleanNotificationText(body, 320)
+	a.notificationMu.Lock()
+	ready := a.notificationsReady
+	a.notificationMu.Unlock()
+	if ready && a.ctx != nil {
+		if err := wailsruntime.SendNotification(a.ctx, wailsruntime.NotificationOptions{ID: makeNotificationID(), Title: cleanTitle, Body: cleanBody}); err == nil {
+			return nil
+		}
+	}
 	if err := notifyRunner(plan); err != nil {
 		return errors.New("could not start the desktop notifier for this platform")
 	}
 	return nil
 }
 
-func (a *App) SetWindowHidden(hidden bool) {
+func (a *App) SetWindowHidden(hidden bool) bool {
 	if a.background != nil {
-		a.background.hidden.Store(hidden)
+		a.background.setHidden(hidden)
+		if !hidden {
+			return a.background.consumeResume()
+		}
 	}
+	return false
+}
+
+func (a *App) WindowIsHidden() bool { return a.background != nil && a.background.hidden.Load() }
+
+func (a *App) RememberRequestNotification(id string) {
+	if a.background == nil || len(id) == 0 || len(id) > 256 {
+		return
+	}
+	a.background.remember(id)
+}
+
+func (a *App) SetRequestNotifications(enabled bool) {
+	a.notificationsEnabled.Store(enabled)
+	if enabled {
+		a.prepareNotifications()
+	}
+}
+
+func (a *App) sendRequestNotification(id, title, body string) {
+	if !a.notificationsEnabled.Load() {
+		return
+	}
+	cleanTitle, okTitle := cleanNotificationText(title, 100)
+	cleanBody, okBody := cleanNotificationText(body, 320)
+	if !okTitle || !okBody {
+		return
+	}
+	a.notificationMu.Lock()
+	ready := a.notificationsReady
+	a.notificationMu.Unlock()
+	if ready && a.ctx != nil {
+		if err := wailsruntime.SendNotification(a.ctx, wailsruntime.NotificationOptions{ID: id, Title: cleanTitle, Body: cleanBody, Data: map[string]interface{}{"request_id": id}}); err == nil {
+			return
+		}
+	}
+	_ = a.Notify(cleanTitle, cleanBody)
+}
+
+func makeNotificationID() string {
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return strconv.FormatInt(time.Now().UnixNano(), 10)
+	}
+	return hex.EncodeToString(id[:])
+}
+
+func (a *App) prepareNotifications() {
+	if a.ctx == nil || !a.notificationsEnabled.Load() {
+		return
+	}
+	var current backgroundHome
+	raw, err := a.fetchHome(a.ctx, "", true)
+	if err != nil || json.Unmarshal(raw, &current) != nil || !current.Listening.On {
+		return
+	}
+	a.notificationMu.Lock()
+	if a.notificationsReady || a.notificationPermissionAsked {
+		a.notificationMu.Unlock()
+		return
+	}
+	a.notificationPermissionAsked = true
+	a.notificationMu.Unlock()
+	if !wailsruntime.IsNotificationAvailable(a.ctx) || wailsruntime.InitializeNotifications(a.ctx) != nil {
+		return
+	}
+	allowed, err := wailsruntime.CheckNotificationAuthorization(a.ctx)
+	if err != nil {
+		return
+	}
+	if !allowed {
+		allowed, err = wailsruntime.RequestNotificationAuthorization(a.ctx)
+	}
+	if err != nil || !allowed {
+		return
+	}
+	a.notificationMu.Lock()
+	a.notificationsReady = true
+	a.notificationMu.Unlock()
+	wailsruntime.OnNotificationResponse(a.ctx, func(result wailsruntime.NotificationResult) {
+		if result.Error != nil || result.Response.ID == "" {
+			return
+		}
+		a.background.setHidden(false)
+		wailsruntime.WindowUnminimise(a.ctx)
+		wailsruntime.Show(a.ctx)
+		wailsruntime.WindowExecJS(a.ctx, `if (location.hash === '#advanced') { location.hash = ''; location.reload(); }`)
+	})
 }
 
 // --- Native integration: reveal a received inbox item ---

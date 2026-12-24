@@ -12,8 +12,6 @@ import (
 	"time"
 
 	"github.com/wailsapp/wails/v2"
-	"github.com/wailsapp/wails/v2/pkg/menu"
-	"github.com/wailsapp/wails/v2/pkg/menu/keys"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/linux"
@@ -83,12 +81,15 @@ func main() {
 	}
 	if err := wails.Run(&options.App{
 		Title: "MeDrop", Width: width, Height: height, MinWidth: 620, MinHeight: 490,
-		HideWindowOnClose: false,
+		HideWindowOnClose: runtime.GOOS == "darwin",
 		OnBeforeClose:     app.beforeClose,
-		Menu:              desktopMenu(app),
 		AssetServer:       &assetserver.Options{Assets: assets},
 		Linux:             &linux.Options{Icon: appIcon, WebviewGpuPolicy: linux.WebviewGpuPolicyNever},
-		OnStartup:         app.startup, OnShutdown: func(_ context.Context) { app.stopNativeQR() }, Bind: []interface{}{app},
+		OnStartup:         app.startup, OnShutdown: func(ctx context.Context) {
+			app.background.stop()
+			app.stopNativeQR()
+			wailsruntime.CleanupNotifications(ctx)
+		}, Bind: []interface{}{app},
 		SingleInstanceLock: &options.SingleInstanceLock{UniqueId: shareMenuInstanceID(*state), OnSecondInstanceLaunch: app.secondInstanceLaunch},
 		DragAndDrop:        &options.DragAndDrop{EnableFileDrop: true, DisableWebViewDrop: true},
 	}); err != nil {
@@ -96,41 +97,40 @@ func main() {
 	}
 }
 
-func desktopMenu(app *App) *menu.Menu {
-	m := menu.NewMenu()
-	file := m.AddSubmenu("File")
-	file.AddText("Quit", keys.CmdOrCtrl("q"), func(_ *menu.CallbackData) {
-		app.quitRequested.Store(true)
-		wailsruntime.Quit(app.ctx)
-	})
-	return m
-}
-
 func (a *App) beforeClose(ctx context.Context) bool {
-	quit := a.quitRequested.Swap(false)
-	var view struct {
-		Listening struct {
-			On bool `json:"on"`
-		} `json:"listening"`
-	}
-	if err := a.call(ctx, "GET", "home", nil, &view, requestOptions{timeout: 2 * time.Second}); err != nil || !hideOnClose(quit, true, view.Listening.On) {
+	if runtime.GOOS == "darwin" || a.quitRequested.Swap(false) {
 		return false
 	}
-	a.background.hidden.Store(true)
-	a.background.start()
+	var view backgroundHome
+	raw, err := a.fetchHome(ctx, "", true)
+	if err != nil || json.Unmarshal(raw, &view) != nil {
+		return false
+	}
+	if !hideOnClose(false, true, view.Listening.On) {
+		return false
+	}
+	a.SetWindowHidden(true)
 	wailsruntime.WindowHide(ctx)
 	return true
 }
+
+func (a *App) Quit() {
+	a.quitRequested.Store(true)
+	wailsruntime.Quit(a.ctx)
+}
+
+func (a *App) CanQuit() bool { return runtime.GOOS == "windows" || runtime.GOOS == "linux" }
 
 func (a *App) secondInstanceLaunch(data options.SecondInstanceData) {
 	if a.ctx == nil {
 		return
 	}
 	if a.background != nil {
-		a.background.hidden.Store(false)
+		a.background.setHidden(false)
 	}
 	wailsruntime.WindowUnminimise(a.ctx)
 	wailsruntime.Show(a.ctx)
+	wailsruntime.WindowExecJS(a.ctx, `if (location.hash === '#advanced') { location.hash = ''; location.reload(); }`)
 	paths, err := parseSecondInstanceSelection(data.Args)
 	if err != nil || len(paths) == 0 {
 		return

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"sync"
@@ -8,56 +9,104 @@ import (
 	"time"
 )
 
+const (
+	requestNotificationCap = 8
+	requestSeenCap         = 512
+)
+
 type requestWatcher struct {
-	mu      sync.Mutex
-	started bool
-	seen    map[string]struct{}
-	sent    []time.Time
-	notify  func(string, string) error
-	app     *App
-	hidden  atomic.Bool
+	mu            sync.Mutex
+	runCancel     context.CancelFunc
+	seen          map[string]struct{}
+	seenOrder     []string
+	sent          []time.Time
+	app           *App
+	home          func(context.Context, string, bool) (json.RawMessage, error)
+	notify        func(string, string, string)
+	hidden        atomic.Bool
+	resumePending atomic.Bool
+}
+
+type backgroundHome struct {
+	Revision  string               `json:"revision"`
+	Listening backgroundListening  `json:"listening"`
+	Incoming  []backgroundIncoming `json:"incoming"`
+	Pairing   *backgroundPairing   `json:"pairing"`
+	Received  []backgroundReceived `json:"received"`
+}
+
+type backgroundListening struct {
+	On bool `json:"on"`
+}
+type backgroundIncoming struct {
+	ID    string `json:"id"`
+	Peer  string `json:"peer"`
+	State string `json:"state"`
+	Files int    `json:"files"`
+}
+type backgroundPairing struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	State    string `json:"state"`
+	Incoming bool   `json:"incoming"`
+}
+type backgroundReceived struct {
+	TransferKey string `json:"transfer_key"`
+	Kind        string `json:"kind"`
+	Sender      string `json:"sender"`
 }
 
 func hideOnClose(quit, engine, receiving bool) bool { return !quit && engine && receiving }
 
 func newRequestWatcher(app *App) *requestWatcher {
-	return &requestWatcher{seen: make(map[string]struct{}), notify: app.Notify, app: app}
+	return &requestWatcher{app: app, seen: make(map[string]struct{}), home: app.fetchHome, notify: app.sendRequestNotification}
 }
 
-func (w *requestWatcher) start() {
-	w.mu.Lock()
-	if w.started {
-		w.mu.Unlock()
+func (w *requestWatcher) setHidden(hidden bool) {
+	if w.app.ctx == nil {
 		return
 	}
-	w.started = true
+	hidden = hidden || platformWindowHidden(w.app.ctx)
+	w.setHiddenKnown(hidden)
+}
+
+func (w *requestWatcher) setHiddenKnown(hidden bool) {
+	w.mu.Lock()
+	wasHidden := w.hidden.Load()
+	w.hidden.Store(hidden)
+	if hidden && w.runCancel == nil {
+		ctx, cancel := context.WithCancel(w.app.ctx)
+		w.runCancel = cancel
+		go w.run(ctx)
+	} else if !hidden && w.runCancel != nil {
+		w.runCancel()
+		w.runCancel = nil
+		if wasHidden {
+			w.resumePending.Store(true)
+		}
+	}
 	w.mu.Unlock()
-	go w.run()
 }
 
-type backgroundHome struct {
-	Revision  string `json:"revision"`
-	Listening struct {
-		On bool `json:"on"`
-	} `json:"listening"`
-	Incoming []struct {
-		ID    string `json:"id"`
-		Peer  string `json:"peer"`
-		State string `json:"state"`
-		Files int    `json:"files"`
-	} `json:"incoming"`
-	Pairing *struct {
-		ID       string `json:"id"`
-		Name     string `json:"name"`
-		State    string `json:"state"`
-		Incoming bool   `json:"incoming"`
-	} `json:"pairing"`
+func (w *requestWatcher) stop() {
+	w.mu.Lock()
+	if w.runCancel != nil {
+		w.runCancel()
+		w.runCancel = nil
+	}
+	w.hidden.Store(false)
+	w.mu.Unlock()
 }
 
-func (w *requestWatcher) run() {
+func (w *requestWatcher) consumeResume() bool { return w.resumePending.Swap(false) }
+
+func (w *requestWatcher) run(ctx context.Context) {
 	since, delay := "", time.Second
 	for {
-		raw, err := w.app.Home(since, true)
+		if ctx.Err() != nil {
+			return
+		}
+		raw, err := w.home(ctx, since, true)
 		var h backgroundHome
 		if err == nil && json.Unmarshal(raw, &h) == nil {
 			w.process(h)
@@ -65,7 +114,7 @@ func (w *requestWatcher) run() {
 			continue
 		}
 		select {
-		case <-w.app.ctx.Done():
+		case <-ctx.Done():
 			return
 		case <-time.After(delay):
 		}
@@ -82,12 +131,9 @@ func nextWatchDelay(delay time.Duration) time.Duration {
 }
 
 func (w *requestWatcher) process(h backgroundHome) {
-	if w.hidden.Load() && h.Listening.On {
-		w.requests(h)
+	if !w.hidden.Load() || !h.Listening.On {
+		return
 	}
-}
-
-func (w *requestWatcher) requests(h backgroundHome) {
 	for _, n := range h.Incoming {
 		if n.State != "pending" {
 			continue
@@ -99,21 +145,71 @@ func (w *requestWatcher) requests(h backgroundHome) {
 		w.send("transfer:"+n.ID, n.Peer, body)
 	}
 	if p := h.Pairing; p != nil && p.Incoming && p.State == "compare" {
-		w.send("pairing:"+p.ID, p.Name, "wants to pair with you")
+		w.send("pairing:"+p.ID, p.Name, "wants to connect")
+	}
+	type receivedGroup struct {
+		sender string
+		files  int
+	}
+	groups := make(map[string]receivedGroup)
+	for _, item := range h.Received {
+		if item.TransferKey == "" {
+			continue
+		}
+		group := groups[item.TransferKey]
+		if group.sender == "" {
+			group.sender = item.Sender
+		}
+		if item.Kind == "file" {
+			group.files++
+		}
+		groups[item.TransferKey] = group
+	}
+	for key, group := range groups {
+		id := "received:" + key
+		message := "sent you text"
+		if group.files > 1 {
+			message = fmt.Sprintf("sent you %d files", group.files)
+		} else if group.files == 1 {
+			message = "sent you a file"
+		}
+		w.send(id, group.sender, message)
 	}
 }
 
+func (w *requestWatcher) observeVisible(h backgroundHome) {
+	for _, item := range h.Received {
+		if item.TransferKey != "" {
+			w.remember("received:" + item.TransferKey)
+		}
+	}
+}
+
+func (w *requestWatcher) remember(id string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if _, ok := w.seen[id]; ok {
+		return false
+	}
+	w.seen[id] = struct{}{}
+	w.seenOrder = append(w.seenOrder, id)
+	if len(w.seenOrder) > requestSeenCap {
+		delete(w.seen, w.seenOrder[0])
+		w.seenOrder = w.seenOrder[1:]
+	}
+	return true
+}
+
 func (w *requestWatcher) send(id, peer, message string) {
+	if !w.app.notificationsEnabled.Load() || !w.remember(id) {
+		return
+	}
 	name, ok := cleanNotificationText(peer, 60)
 	if !ok {
 		name = "A device"
 	}
-	w.mu.Lock()
-	if _, ok := w.seen[id]; ok {
-		w.mu.Unlock()
-		return
-	}
 	now := time.Now()
+	w.mu.Lock()
 	cut := now.Add(-time.Hour)
 	kept := w.sent[:0]
 	for _, at := range w.sent {
@@ -122,12 +218,11 @@ func (w *requestWatcher) send(id, peer, message string) {
 		}
 	}
 	w.sent = kept
-	if len(w.sent) >= 8 {
+	if len(w.sent) >= requestNotificationCap {
 		w.mu.Unlock()
 		return
 	}
-	w.seen[id] = struct{}{}
 	w.sent = append(w.sent, now)
 	w.mu.Unlock()
-	_ = w.notify("MeDrop", name+" "+message)
+	w.notify(id, "MeDrop", name+" "+message)
 }
