@@ -80,7 +80,9 @@ a script. All native clients use the same transfer engine.
 
 **Direct transfer, not a cloud upload.** Send files, text and links over
 reachable LAN or private VPN addresses. Tailscale and WireGuard are optional
-routes, not account requirements. Queued work waits for the peer to become
+routes, not account requirements. Desktop receiving uses Wi-Fi/Ethernet and
+Tailscale addresses on its own. Other VPNs, such as WireGuard, need an explicit
+listen address. Queued work waits for the peer to become
 reachable; there is no central store-and-forward.
 
 **Pair deliberately, then share.** Persistent identities are verified using
@@ -101,26 +103,31 @@ interface parity are not fully qualified; consult the
 
 ## Quick start
 
-1. **Connect.** Open Android's **Pair a device** or desktop's **Settings →
-   Connection**. Select the device's own private Wi-Fi/VPN address and
-   explicitly start sharing. Use the default peer port `49821` unless you
-   have a custom setup. Loopback is only for same-machine tests.
-2. **Pair.** Show a private QR on one device, scan it on the other and review
-   both full fingerprints. Approve reciprocal trust before sending.
-3. **Send.** Tap a trusted device, choose files or text, review the recipient
-   and hit **Send**. Check Activity/Transfers for progress and Inbox/Received
-   on the recipient.
+**Desktop app (current source, not in the Preview 5 packages)**
 
-**Already using Tailscale?** Desktop's Devices view automatically presents
-unverified hints from the running local Tailscale CLI. Pair a candidate
-explicitly; it must have MeDrop listening on its suggested private endpoint.
-Android cannot enumerate the separate Tailscale app's peer inventory; use
-QR, a private IP or a working MagicDNS address instead. No auto-trust.
+1. **Turn on receiving.** The first open asks "Receive files here?". Turn it on
+   once. Receiving listens on your private Wi-Fi/Ethernet and Tailscale
+   addresses and follows network changes. Off means no port is open to other
+   devices. This also applies on public Wi-Fi: a private address there is still
+   listened on.
+2. **Pair.** Click a device under **Nearby**, or use **Add** → **Scan its
+   code** to scan theirs. Both screens show the same 6-digit code. Confirm it
+   matches, then choose **Yes, it’s mine** or **Yes, it’s someone else’s**.
+   Your own devices save without asking again. Someone else's device asks every
+   time.
+3. **Send.** Click a device, then **Files**, **Folder** or **Text**. Or start
+   with files and click who gets them. Your own devices save by themselves.
+   For other people, **Accept** or **Decline** covers the whole transfer.
 
-The [newer source build discovery flow](docs/USAGE.md#device-discovery-in-the-newer-source-build)
-adds a unified device list and optional Tailscale suggestions on Android via
-one explicitly authorized paired computer. These changes are not in the
-immutable Preview 5 packages.
+Android and the terminal are not changed yet. They keep explicit listen
+addresses and QR pairing. See [USAGE](docs/USAGE.md#2-put-two-devices-on-the-same-private-route).
+
+**Already using Tailscale?** The desktop Nearby list checks each device on your
+tailnet once (32 at most) and shows only those that answer as MeDrop. Pairing
+one still needs the matching code on both screens. Android cannot enumerate the separate
+Tailscale app's peer inventory; use QR, a private IP or a working MagicDNS
+address instead. No auto-trust. Android's Tailscale suggestions from a paired
+computer are described in [USAGE](docs/USAGE.md#tailscale-on-android).
 
 For servers/headless peers, start the terminal engine with your actual
 private address (example only):

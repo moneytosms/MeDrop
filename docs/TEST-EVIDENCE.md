@@ -806,3 +806,38 @@ packaged smoke exercised exact 2 MiB transfer, interrupted 8 MiB recovery,
 sync delta and no-overwrite, queue and group behavior, browser loopback
 TLS, terminal PTY, and 17 Android host tests. These are loopback/software
 checks, not physical networking, camera or mobile runtime acceptance.
+
+## Simple sharing, desktop home screen (Dec 24, 2026)
+
+Source `feat/simple-sharing` at `ae93906`, macOS arm64, Go 1.27.4. Temporary
+files went under `~/.cache/medrop-tmp` (`TMPDIR`). These checks are software
+checks on one Mac with loopback daemons, not two-device network tests.
+
+- `go test -count=1 -v -run 'TestReceivingIsOneSwitch|TestOnlyPrivateNetworksAreUsed|TestHomeWaitsForAChange|TestAbout|TestLyingAbout|TestScan|TestAskingAStranger|TestMatchingCode|TestPairingCanBe|TestPairingByScanned|TestStrangers|TestPairCode|TestReachable|TestOneAccept|TestDecline|TestGrantAdmits|TestLargeFile|TestTail|TestOlderReceiver|TestSourceChanged|TestReceiptFor|TestDamaged|TestSendableName|TestFolderSend|TestHomeScreenReports' ./internal/core/`:
+  32 tests passed, `ok` in 16.8 s. Covered: the one Receiving switch and
+  private-only addresses, the home long poll, `about` and its rate limit, the
+  pairing code and refusals, stranger limits, the Nearby scan, parallel folder
+  sends, the tail digest with older receivers, one approval per transfer, odd
+  names and skipped links.
+- `go test -count=1 -v ./internal/discovery/`: 13 tests passed, `ok` in
+  0.36 s, including the bounded /24 host list and the private-only check.
+- `npm ci && npm run build` in `apps/desktop/frontend`: build succeeded.
+  `npx tsc --noEmit` there exited 0.
+- `go test -count=1 -v -run 'TestTurningOnSavesToDownloadsOnce|TestShowReceivedOnlyRevealsListedFiles' ./`
+  in `apps/desktop`: 2 tests passed. This needs the frontend build first.
+- `BROWSER="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" bash tests/run-browser-smoke.sh`
+  in `apps/desktop/frontend`: exit 0, printed `data-qa="pass"` for the home and
+  bridge fixtures. This runs in a browser against fixtures, not in the native app window.
+
+Not run: `./scripts/check.sh`, the full `go test ./internal/core` suite and
+its race run, and the Python integration scripts. Docs changed in this pass
+were checked against the code by reading and by `rg`; no speed numbers were measured.
+
+Not verified:
+
+- Discovery between two real devices: announcements, the Nearby scan and
+  Tailscale suggestions on a real Wi-Fi or tailnet.
+- Receiving on public Wi-Fi, and on a Tailscale interface, on hardware.
+- Pairing between the desktop app on this source and Android.
+- Right-click menus in a real Finder, Explorer or Linux file manager.
+- Android on a real phone, including the Android 17 local-network permission.

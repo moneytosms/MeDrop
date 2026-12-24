@@ -34,6 +34,11 @@ Start the daemon as an ordinary user on each machine. Compare each instance’s
 identity fingerprint over a separate trusted channel and pair **both** peers
 before sending. A known name does not prove identity.
 
+`shared --listen` takes an explicit `IP:PORT`, or `auto`. `share daemon start`
+defaults to `auto`: it opens a peer port only after Receiving is turned on
+through the local `POST /v1/listening`. No terminal command turns it on yet, so
+a terminal-only peer that should receive needs `--listen IP:PORT`.
+
 Invoke `./share` from the checkout or put the binary on PATH. The CLI uses the matching daemon state directory (default or explicit). Example
 commands, after the daemon is running:
 
