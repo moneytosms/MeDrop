@@ -58,6 +58,7 @@ type Peer struct {
 	Fingerprint string       `json:"fingerprint"`
 	Endpoints   []string     `json:"endpoints,omitempty"`
 	Permissions *Permissions `json:"permissions,omitempty"`
+	Device      string       `json:"device,omitempty"` // phone or computer, for its picture only
 }
 type Job struct {
 	// Volatile classification of the last attempt; not persisted or accepted
@@ -435,7 +436,7 @@ func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInter
 	}
 	peer := newPeerServer()
 	if pl == nil {
-		d.auto = &autoListener{open: map[string]*openListener{}, kick: make(chan struct{}, 1), label: d.label, serve: newPeerServer}
+		d.auto = &autoListener{open: map[string]*openListener{}, label: d.label, serve: newPeerServer}
 	}
 	control := &http.Server{BaseContext: func(net.Listener) context.Context { return ctx }, ReadHeaderTimeout: 5 * time.Second, MaxHeaderBytes: 8192, IdleTimeout: 15 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != cl.Addr().String() || r.Header.Get("Origin") != "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
@@ -841,6 +842,9 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 			}
 			if exists && p.Permissions == nil {
 				p.Permissions = old.Permissions
+			}
+			if p.Device = deviceKind(p.Device); exists && p.Device == "" {
+				p.Device = old.Device
 			}
 			d.data.Peers[p.Name] = p
 		}

@@ -8,9 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"net"
 	"net/http"
-	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -30,7 +28,9 @@ const (
 	homeReceived   = 50
 	homeFinished   = 8
 	homeProbes     = 8
+	homeMeshLimit  = 32
 	peekRetention  = time.Minute
+	peekRetry      = 5 * time.Minute // for devices where MeDrop did not answer
 )
 
 type homeView struct {
@@ -39,7 +39,6 @@ type homeView struct {
 	Listening listeningView    `json:"listening"`
 	People    []homePeer       `json:"people"`
 	Nearby    []homeNearby     `json:"nearby"`
-	Tailscale []homeNearby     `json:"tailscale"`
 	Pairing   *pairView        `json:"pairing,omitempty"`
 	Incoming  []incomingNotice `json:"incoming"`
 	Sending   []homeSend       `json:"sending"`
@@ -53,6 +52,7 @@ type homeSelf struct {
 }
 type homePeer struct {
 	Name        string `json:"name"`
+	Device      string `json:"device,omitempty"`
 	Fingerprint string `json:"fingerprint"`
 	Mine        bool   `json:"mine"`     // saves without asking
 	Presence    string `json:"presence"` // ready, away or unknown
@@ -91,7 +91,7 @@ type liveState struct {
 	refreshed time.Time
 	presence  map[string]presence  // by pinned identity
 	peeked    map[string]peekedPin // nearby address to the identity it claims
-	tailscale []discovery.TailscaleCandidate
+	mesh      []discovery.TailscaleCandidate
 }
 
 func (d *daemon) refreshLive() {
@@ -123,25 +123,36 @@ func (d *daemon) refreshPresence(ctx context.Context) {
 			f()
 		})
 	}
-	wg.Go(func() {
-		inventory := d.tailscaleInventory.read(ctx, time.Now, discovery.TailscaleDevices)
-		l.mu.Lock()
-		l.tailscale = inventory.Candidates
-		l.mu.Unlock()
-	})
+	// Devices on the same Wi-Fi announce themselves. Devices on the same
+	// private mesh do not, so ask those that are listed whether MeDrop answers.
+	mesh := d.tailscaleInventory.read(ctx, time.Now, discovery.TailscaleDevices).Candidates
+	mesh = mesh[:min(len(mesh), homeMeshLimit)]
+	l.mu.Lock()
+	l.mesh = mesh
+	l.mu.Unlock()
 	nearby := d.discoveryStatus().Candidates
+	for _, c := range mesh {
+		nearby = append(nearby, c.Candidate)
+	}
 	var peeks sync.WaitGroup
 	for _, c := range nearby {
 		l.mu.Lock()
 		old, ok := l.peeked[c.Address]
 		l.mu.Unlock()
-		if ok && time.Since(old.at) < peekRetention {
+		keep := peekRetention
+		if old.pin == "" {
+			keep = peekRetry
+		}
+		if ok && time.Since(old.at) < keep {
 			continue
 		}
 		peeks.Add(1)
 		limited(func() {
 			defer peeks.Done()
 			pin := d.peekPin(ctx, c.Address)
+			if ctx.Err() != nil {
+				return
+			}
 			l.mu.Lock()
 			defer l.mu.Unlock()
 			if l.peeked == nil {
@@ -170,7 +181,7 @@ func (d *daemon) refreshPresence(ctx context.Context) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for address, v := range l.peeked {
-		if time.Since(v.at) > 2*peekRetention {
+		if time.Since(v.at) > 2*peekRetry {
 			delete(l.peeked, address)
 		}
 	}
@@ -299,8 +310,8 @@ func jobState(j Job) string {
 
 func (d *daemon) homeView(name string) homeView {
 	v := homeView{Self: homeSelf{name, d.ownPin(), d.selfAddress()}, Listening: d.listeningView(), Pairing: d.pairingView(),
-		People: []homePeer{}, Nearby: []homeNearby{}, Tailscale: []homeNearby{}, Incoming: []incomingNotice{}, Sending: []homeSend{}, Received: []Item{}}
-	candidates := d.discoveryStatus().Candidates
+		People: []homePeer{}, Nearby: []homeNearby{}, Incoming: []incomingNotice{}, Sending: []homeSend{}, Received: []Item{}}
+	announced := d.discoveryStatus().Candidates
 	now := time.Now()
 
 	d.mu.Lock()
@@ -316,11 +327,8 @@ func (d *daemon) homeView(name string) homeView {
 		hidden[p.Fingerprint] = true
 		for _, ep := range append([]string{p.Address}, p.Endpoints...) {
 			paired[ep] = true
-			if ap, err := netip.ParseAddrPort(ep); err == nil && pairingMeshRange.Contains(ap.Addr()) {
-				paired[ap.Addr().String()] = true
-			}
 		}
-		row := homePeer{Name: p.Name, Fingerprint: p.Fingerprint, Mine: !d.requiresIncomingApprovalLocked(p.Name, p.Fingerprint), Presence: "unknown"}
+		row := homePeer{Name: p.Name, Device: p.Device, Fingerprint: p.Fingerprint, Mine: !d.requiresIncomingApprovalLocked(p.Name, p.Fingerprint), Presence: "unknown"}
 		if seen := d.live.presence[p.Fingerprint]; seen.ready {
 			row.Presence = "ready"
 		} else if seen.known {
@@ -331,25 +339,21 @@ func (d *daemon) homeView(name string) homeView {
 	slices.SortFunc(v.People, func(a, b homePeer) int {
 		return strings.Compare(strings.ToLower(a.Name)+a.Fingerprint, strings.ToLower(b.Name)+b.Fingerprint)
 	})
-	for _, c := range candidates {
+	offer := func(c discovery.Candidate, needsAnswer bool) {
 		pin := d.live.peeked[c.Address].pin
-		if hidden[pin] || paired[c.Address] {
-			continue
+		if hidden[pin] || paired[c.Address] || needsAnswer && pin == "" {
+			return
 		}
 		if pin != "" {
-			hidden[pin] = true // one tile per device
+			hidden[pin] = true // one tile per device, however it is connected
 		}
 		v.Nearby = append(v.Nearby, homeNearby{c.Name, c.Address})
 	}
-	for _, c := range d.live.tailscale {
-		known := false
-		for _, address := range append([]string{c.Address}, c.AlternateAddresses...) {
-			host, _, _ := net.SplitHostPort(address)
-			known = known || paired[host]
-		}
-		if !known {
-			v.Tailscale = append(v.Tailscale, homeNearby{c.Name, c.Address})
-		}
+	for _, c := range announced {
+		offer(c, false)
+	}
+	for _, c := range d.live.mesh {
+		offer(c.Candidate, true)
 	}
 	d.sweepIncomingApprovalsLocked(now)
 	for _, n := range d.incomingApprovals {

@@ -17,44 +17,41 @@ import (
 	"deviceshare/internal/discovery"
 )
 
-// ListenAuto receives on every network the user has approved and nowhere
-// else. Before the first approval no peer port is open.
+// ListenAuto receives on whichever private network the device is using, once
+// the person has turned receiving on. Until then no peer port is open.
 const ListenAuto = "auto"
 
 const (
-	listenRecheck   = 3 * time.Second
-	maxListenNets   = 64
-	meshNetworkName = "100.64.0.0/10"
+	listenRecheck = 3 * time.Second
+	maxListenNets = 64
 )
 
-// ListeningSettings remembers which networks this device may receive on.
-// A network is known by its address range, so two networks that use the same
-// range count as one.
+// ListeningSettings is one switch. Which networks that means is not something
+// a person should have to know.
 type ListeningSettings struct {
-	Asked    bool     `json:"asked"`
-	Networks []string `json:"networks,omitempty"`
+	Asked bool `json:"asked"`
+	On    bool `json:"on"`
 }
 
 type localNetwork struct {
-	Kind      string `json:"kind"` // lan, tailscale or vpn
-	Interface string `json:"interface"`
-	Network   string `json:"network"`
-	Address   string `json:"address"`
-	Allowed   bool   `json:"allowed"`
+	Kind      string // lan or mesh
+	Interface string
+	Address   string
 }
 
 type listeningView struct {
-	Auto     bool           `json:"auto"`
-	Asked    bool           `json:"asked"`
-	On       bool           `json:"on"`
-	Networks []localNetwork `json:"networks"`
+	Asked bool `json:"asked"`
+	On    bool `json:"on"`
+	// Reachable is false while receiving is on but there is no network.
+	Reachable bool `json:"reachable"`
+	Fixed     bool `json:"fixed,omitempty"` // started on one address by hand
 }
 
 // Replaced in tests, and by platforms where the app must supply addresses.
 var localNetworks = systemNetworks
 
 // systemNetworks lists assigned private addresses. Public addresses, mobile
-// data and virtual bridges are never offered.
+// data, virtual bridges and other VPNs are never used.
 func systemNetworks() ([]localNetwork, error) {
 	links, err := net.Interfaces()
 	if err != nil {
@@ -91,25 +88,11 @@ func describeNetwork(name string, pointToPoint bool, prefix netip.Prefix) (local
 	}
 	tunnel := pointToPoint || strings.HasPrefix(lower, "tailscale") || strings.HasPrefix(lower, "utun") || strings.HasPrefix(lower, "tun")
 	n := localNetwork{Kind: "lan", Interface: name, Address: ip.String()}
-	switch {
-	case !ip.Is4():
-		return localNetwork{}, false
-	case pairingMeshRange.Contains(ip) && tunnel:
-		n.Kind, n.Network = "tailscale", meshNetworkName
-	case ip.IsPrivate():
-		if tunnel {
-			n.Kind = "vpn"
-		}
-		n.Network = prefix.Masked().String()
-	default:
-		return localNetwork{}, false
+	if ip.Is4() && tunnel && pairingMeshRange.Contains(ip) {
+		n.Kind = "mesh"
+		return n, true
 	}
-	return n, true
-}
-
-func validListenNetwork(s string) bool {
-	p, err := netip.ParsePrefix(s)
-	return err == nil && p.Masked().String() == s && p.Addr().Is4() && (p.Addr().IsPrivate() || s == meshNetworkName)
+	return n, ip.Is4() && !tunnel && ip.IsPrivate()
 }
 
 type openListener struct {
@@ -119,20 +102,12 @@ type openListener struct {
 	discovery *discovery.ScopedDiscovery
 }
 
-// autoListener keeps one peer listener open per approved, assigned address.
+// autoListener keeps one peer listener open per assigned private address.
 type autoListener struct {
 	mu    sync.Mutex
 	open  map[string]*openListener // by IP address
-	kick  chan struct{}
 	label string
 	serve func() *http.Server
-}
-
-func (a *autoListener) recheck() {
-	select {
-	case a.kick <- struct{}{}:
-	default:
-	}
 }
 
 func (a *autoListener) run(ctx context.Context, d *daemon) {
@@ -140,15 +115,24 @@ func (a *autoListener) run(ctx context.Context, d *daemon) {
 	defer tick.Stop()
 	defer a.reconcile(ctx, nil)
 	for {
-		if networks, err := localNetworks(); err == nil {
-			a.reconcile(ctx, d.approvedNetworks(networks))
-		}
+		a.follow(ctx, d)
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-		case <-a.kick:
 		}
+	}
+}
+
+// follow opens and closes listeners as networks come and go.
+func (a *autoListener) follow(ctx context.Context, d *daemon) {
+	d.mu.Lock()
+	on := d.data.Config.Listening.On
+	d.mu.Unlock()
+	if !on {
+		a.reconcile(ctx, nil)
+	} else if networks, err := localNetworks(); err == nil {
+		a.reconcile(ctx, networks)
 	}
 }
 
@@ -165,7 +149,7 @@ func (a *autoListener) reconcile(ctx context.Context, want []localNetwork) {
 	for _, n := range want {
 		l := a.open[n.Address]
 		if l == nil {
-			// The usual port lets Tailscale devices be reached by name alone.
+			// The usual port lets devices find each other without a lookup.
 			ln, err := net.Listen("tcp", net.JoinHostPort(n.Address, strconv.Itoa(discovery.DefaultTailscalePeerPort)))
 			if err != nil {
 				if ln, err = net.Listen("tcp", net.JoinHostPort(n.Address, "0")); err != nil {
@@ -182,19 +166,6 @@ func (a *autoListener) reconcile(ctx context.Context, want []localNetwork) {
 			l.discovery, _ = discovery.StartScopedDiscovery(ctx, a.label, l.address, n.Interface)
 		}
 	}
-}
-
-func (d *daemon) approvedNetworks(networks []localNetwork) []localNetwork {
-	d.mu.Lock()
-	allowed := slices.Clone(d.data.Config.Listening.Networks)
-	d.mu.Unlock()
-	var out []localNetwork
-	for _, n := range networks {
-		if n.Allowed = slices.Contains(allowed, n.Network); n.Allowed {
-			out = append(out, n)
-		}
-	}
-	return out
 }
 
 // peerAddresses lists where paired devices can reach this one, nearest first.
@@ -249,24 +220,16 @@ func (d *daemon) discoveryStatus() discovery.ScopedStatus {
 }
 
 func (d *daemon) listeningView() listeningView {
-	v := listeningView{Auto: d.auto != nil, Networks: []localNetwork{}}
 	if d.auto == nil {
 		ip := net.ParseIP(strings.SplitN(d.fixedAddress, ":", 2)[0])
-		v.Asked, v.On = true, ip == nil || !ip.IsLoopback()
-		return v
+		on := ip == nil || !ip.IsLoopback()
+		return listeningView{Asked: true, On: on, Reachable: on, Fixed: true}
 	}
-	v.On = len(d.peerAddresses()) > 0
+	reachable := len(d.peerAddresses()) > 0
 	d.mu.Lock()
+	defer d.mu.Unlock()
 	settings := d.data.Config.Listening
-	allowed := slices.Clone(settings.Networks)
-	d.mu.Unlock()
-	v.Asked = settings.Asked
-	networks, _ := localNetworks()
-	for _, n := range networks {
-		n.Allowed = slices.Contains(allowed, n.Network)
-		v.Networks = append(v.Networks, n)
-	}
-	return v
+	return listeningView{Asked: settings.Asked, On: settings.On, Reachable: reachable}
 }
 
 func (d *daemon) controlListening(w http.ResponseWriter, r *http.Request) {
@@ -274,7 +237,9 @@ func (d *daemon) controlListening(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 	case http.MethodPost:
-		var q ListeningSettings
+		var q struct {
+			On bool `json:"on"`
+		}
 		if !decode(w, r, &q) {
 			return
 		}
@@ -282,19 +247,11 @@ func (d *daemon) controlListening(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "this device was started on one fixed address", http.StatusConflict)
 			return
 		}
-		slices.Sort(q.Networks)
-		q.Networks = slices.Compact(q.Networks)
-		if len(q.Networks) > maxListenNets || slices.ContainsFunc(q.Networks, func(s string) bool { return !validListenNetwork(s) }) {
-			http.Error(w, "invalid network", http.StatusBadRequest)
+		if err := d.saveListening(ListeningSettings{Asked: true, On: q.On}); err != nil {
+			http.Error(w, "could not save the setting", http.StatusInternalServerError)
 			return
 		}
-		q.Asked = true
-		if err := d.saveListening(q); err != nil {
-			http.Error(w, "could not save networks", http.StatusInternalServerError)
-			return
-		}
-		networks, _ := localNetworks()
-		d.auto.reconcile(d.runCtx, d.approvedNetworks(networks))
+		d.auto.follow(d.runCtx, d)
 	default:
 		w.Header().Set("Allow", "GET, POST")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)

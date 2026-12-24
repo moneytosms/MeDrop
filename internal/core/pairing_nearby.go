@@ -17,6 +17,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -75,6 +76,7 @@ type pairSession struct {
 type pairView struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`
+	Device   string `json:"device,omitempty"`
 	Code     string `json:"code,omitempty"`
 	State    string `json:"state"`
 	Reason   string `json:"reason,omitempty"`
@@ -92,6 +94,7 @@ type nearbyPairing struct {
 
 type pairHello struct {
 	Name      string   `json:"name"`
+	Device    string   `json:"device,omitempty"`
 	Endpoints []string `json:"endpoints,omitempty"`
 	Commit    string   `json:"commit,omitempty"`
 	ID        string   `json:"id,omitempty"`
@@ -123,6 +126,21 @@ func pairCode(startPin, answerPin string, startNonce, answerNonce [32]byte) stri
 func parseNonce(s string) (out [32]byte, ok bool) {
 	b, err := hex.DecodeString(s)
 	return [32]byte(append(b, make([]byte, 32)...)[:32]), err == nil && len(b) == 32
+}
+
+// deviceKind keeps only what the interface can draw.
+func deviceKind(s string) string {
+	if s == "phone" || s == "computer" {
+		return s
+	}
+	return ""
+}
+
+func ownDevice() string {
+	if runtime.GOOS == "android" || runtime.GOOS == "ios" {
+		return "phone"
+	}
+	return "computer"
 }
 
 func newNonce() (n [32]byte) {
@@ -167,7 +185,7 @@ func (d *daemon) pairingView() *pairView {
 		return nil
 	}
 	_, known := d.peerByFingerprint(s.peer.Fingerprint)
-	return &pairView{ID: s.id, Name: s.peer.Name, Code: s.code, State: s.state, Reason: s.reason, Incoming: s.incoming, Known: known}
+	return &pairView{ID: s.id, Name: s.peer.Name, Device: s.peer.Device, Code: s.code, State: s.state, Reason: s.reason, Incoming: s.incoming, Known: known}
 }
 
 // reachableEndpoints keeps the private addresses a device says it listens
@@ -248,8 +266,8 @@ func (d *daemon) receivePairing(w http.ResponseWriter, r *http.Request, pin stri
 		}
 		p.clearLocked()
 		p.session = &pairSession{id: random(), incoming: true, state: pairConnecting, commit: commit, nonce: newNonce(), deadline: now.Add(pairRevealTTL),
-			peer: Peer{Name: discovery.DisplayLabel(q.Name), Fingerprint: pin, Address: endpoints[0], Endpoints: endpoints[1:]}}
-		emit(w, pairHello{Name: d.label, Endpoints: d.pairEndpoints(), ID: p.session.id, Nonce: hex.EncodeToString(p.session.nonce[:])})
+			peer: Peer{Name: discovery.DisplayLabel(q.Name), Device: deviceKind(q.Device), Fingerprint: pin, Address: endpoints[0], Endpoints: endpoints[1:]}}
+		emit(w, pairHello{Name: d.label, Device: ownDevice(), Endpoints: d.pairEndpoints(), ID: p.session.id, Nonce: hex.EncodeToString(p.session.nonce[:])})
 	case "reveal":
 		var q pairReveal
 		if !decode(w, r, &q) {
@@ -568,7 +586,7 @@ func (d *daemon) runPairing(ctx context.Context, s *pairSession) {
 	nonce := newNonce()
 	commit := pairCommit(nonce)
 	var hello pairHello
-	status, err := call(ctx, "start", pairHello{Name: d.label, Endpoints: d.pairEndpoints(), Commit: hex.EncodeToString(commit[:])}, &hello)
+	status, err := call(ctx, "start", pairHello{Name: d.label, Device: ownDevice(), Endpoints: d.pairEndpoints(), Commit: hex.EncodeToString(commit[:])}, &hello)
 	theirs, ok := parseNonce(hello.Nonce)
 	if err != nil || !ok || !validReceivingFingerprint(hello.ID) {
 		fail(status, err)
@@ -580,7 +598,7 @@ func (d *daemon) runPairing(ctx context.Context, s *pairSession) {
 	}
 	p.mu.Lock()
 	if p.session == s && s.live() {
-		s.peer.Name, s.peer.Fingerprint = discovery.DisplayLabel(hello.Name), pin
+		s.peer.Name, s.peer.Device, s.peer.Fingerprint = discovery.DisplayLabel(hello.Name), deviceKind(hello.Device), pin
 		host, _, _ := net.SplitHostPort(s.peer.Address)
 		seen, _ := netip.ParseAddr(host)
 		for _, ep := range reachableEndpoints(seen.Unmap(), hello.Endpoints) {

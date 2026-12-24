@@ -7,26 +7,22 @@ import (
 	"time"
 )
 
-func TestAutoListensOnlyOnApprovedNetworks(t *testing.T) {
-	here := []localNetwork{{Kind: "lan", Interface: "test0", Network: "192.168.77.0/24", Address: "127.0.0.1"}}
+func TestReceivingIsOneSwitch(t *testing.T) {
 	old := localNetworks
-	localNetworks = func() ([]localNetwork, error) { return append([]localNetwork(nil), here...), nil }
+	localNetworks = func() ([]localNetwork, error) {
+		return []localNetwork{{Kind: "mesh", Interface: "test0", Address: "127.0.0.1"}}, nil
+	}
+	t.Cleanup(func() { localNetworks = old }) // runs after the daemon has stopped
 	a := startAlone(t, "A", ListenAuto)
-	t.Cleanup(func() { localNetworks = old }) // the daemon stops first
-	v := controlJSON[listeningView](t, a, "/v1/listening")
-	if !v.Auto || v.Asked || v.On || len(v.Networks) != 1 || v.Networks[0].Allowed {
-		t.Fatalf("listening before anyone agreed: %+v", v)
+	if v := controlJSON[listeningView](t, a, "/v1/listening"); v.Asked || v.On || v.Reachable {
+		t.Fatalf("listening before anyone turned it on: %+v", v)
 	}
 	if controlJSON[homeView](t, a, "/v1/home").Self.Address != "127.0.0.1:0" {
 		t.Fatal("an address was offered while receiving is off")
 	}
-	for _, bad := range []string{"0.0.0.0/0", "8.8.8.0/24", "192.168.77.3/24", "100.64.0.0/16", "nope"} {
-		post(t, a, "/v1/listening", map[string]any{"networks": []string{bad}}, 400)
-	}
-	post(t, a, "/v1/listening", map[string]any{"networks": []string{"192.168.77.0/24"}}, 200)
-	v = controlJSON[listeningView](t, a, "/v1/listening")
-	if !v.Asked || !v.On || !v.Networks[0].Allowed {
-		t.Fatalf("not listening after approval: %+v", v)
+	post(t, a, "/v1/listening", map[string]bool{"on": true}, 200)
+	if v := controlJSON[listeningView](t, a, "/v1/listening"); !v.Asked || !v.On || !v.Reachable {
+		t.Fatalf("not listening after it was turned on: %+v", v)
 	}
 	address := controlJSON[homeView](t, a, "/v1/home").Self.Address
 	reachable := func() bool {
@@ -37,31 +33,31 @@ func TestAutoListensOnlyOnApprovedNetworks(t *testing.T) {
 		return err == nil
 	}
 	if !reachable() {
-		t.Fatal("approved address is closed")
+		t.Fatal("the offered address is closed")
 	}
-	post(t, a, "/v1/listening", map[string]any{"networks": []string{}}, 200)
-	if v = controlJSON[listeningView](t, a, "/v1/listening"); v.On || !v.Asked || reachable() {
+	post(t, a, "/v1/listening", map[string]bool{"on": false}, 200)
+	if v := controlJSON[listeningView](t, a, "/v1/listening"); v.On || !v.Asked || v.Reachable || reachable() {
 		t.Fatal("still listening after it was turned off")
 	}
 }
 
-func TestOnlyPrivateNetworksAreOffered(t *testing.T) {
+func TestOnlyPrivateNetworksAreUsed(t *testing.T) {
 	for _, c := range []struct {
-		name, prefix, kind, network string
-		tunnel                      bool
+		name, prefix, kind string
+		tunnel             bool
 	}{
-		{"en0", "192.168.1.7/24", "lan", "192.168.1.0/24", false},
-		{"utun4", "100.101.2.3/32", "tailscale", meshNetworkName, true},
-		{"tailscale0", "100.101.2.3/32", "tailscale", meshNetworkName, false},
-		{"wg0", "10.8.0.2/24", "vpn", "10.8.0.0/24", true},
-		{"en0", "100.101.2.3/24", "", "", false}, // carrier network, not Tailscale
-		{"en0", "203.0.113.4/24", "", "", false},
-		{"rmnet_data0", "10.1.2.3/30", "", "", false},
-		{"docker0", "172.17.0.1/16", "", "", false},
-		{"en0", "fe80::1/64", "", "", false},
+		{"en0", "192.168.1.7/24", "lan", false},
+		{"utun4", "100.101.2.3/32", "mesh", true},
+		{"tailscale0", "100.101.2.3/32", "mesh", false},
+		{"wg0", "10.8.0.2/24", "", true}, // a work VPN is not a room of friends
+		{"en0", "100.101.2.3/24", "", false},
+		{"en0", "203.0.113.4/24", "", false},
+		{"rmnet_data0", "10.1.2.3/30", "", false},
+		{"docker0", "172.17.0.1/16", "", false},
+		{"en0", "fe80::1/64", "", false},
 	} {
 		n, ok := describeNetwork(c.name, c.tunnel, netip.MustParsePrefix(c.prefix))
-		if ok != (c.kind != "") || n.Kind != c.kind && ok || n.Network != c.network {
+		if ok != (c.kind != "") || ok && n.Kind != c.kind {
 			t.Errorf("%s %s: %+v %v", c.name, c.prefix, n, ok)
 		}
 	}
