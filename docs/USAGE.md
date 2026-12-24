@@ -183,6 +183,53 @@ Desktop click **+ Pair** → **Pair with QR**.
 - No discovery results? Use the manual option. Do not scan a whole VPN or
   forward public ports to make discovery work.
 
+### Device discovery in the newer source build
+
+This flow requires a build containing the latest Android and desktop
+discovery changes; the immutable Preview 5 APK and desktop packages above
+do not include them.
+
+1. Open **Devices** and choose **Find devices**. The local engine can send
+   without making a new receiving endpoint available. **Receive files**
+   (Android) or connection settings (desktop) allows you to choose your
+   exact private Wi-Fi or VPN address and explicitly enable receiving.
+   For reciprocal private QR pairing, both devices must enable a reachable
+   private listener as before.
+2. Paired devices, nearby hints and Tailscale hints appear together.
+   Tap a paired device to send, or an unpaired suggestion to review and
+   verify it. **Add device** opens QR or manual pairing for a friend not
+   shown in discovery.
+3. On desktop, a connected installed Tailscale client supplies local
+   suggestions. A suggested device must still have MeDrop running on a
+   reachable private address; a default-port suggestion is not proof.
+
+#### Tailscale on Android
+
+Android's separate Tailscale VPN app does not offer other apps a supported
+peer-list API. Instead, pair one computer or server you own via QR or address.
+On that computer, use the **Share Tailscale suggestions** shortcut after
+pairing, or choose your paired phone in Device settings and enable
+**Share Tailscale device suggestions with this device**. Review the
+disclosure: it shares suggested names and private IP addresses, not keys,
+trust or file access. This grant is session-only and resets on daemon restart.
+
+On Android select **Find Tailscale devices** in Devices when available
+(or **Add device** → **Find Tailscale devices**) and choose the paired computer. While Devices is visible, the phone refreshes suggestions
+from that exact paired identity. A new suggestion still requires explicit
+pairing; disabling the source or a failed refresh removes suggestions.
+For a CLI-based server, run the local command:
+
+```sh
+share networks --tailscale-share PHONE_NAME --fingerprint PHONE_FULL_PIN
+```
+
+See `share networks --help` for listing and revoking the session grant.
+Use the actual paired alias and full verified fingerprint. This works without
+a Tailscale API key, account managed by MeDrop, subnet scan, or separate VPN.
+If no paired source is available, QR or manual address pairing is the
+bootstrap. Friends must be reachable across a shared LAN, allowed tailnet
+route or another private network; MeDrop is not a public relay.
+
 ### Manual pairing or an existing card
 
 Open Android **Enter details or import QR** or Desktop **Manual or card**.
