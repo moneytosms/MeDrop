@@ -77,7 +77,7 @@ class ReleaseFixture(unittest.TestCase):
                 "One home screen", "matching code", "Files from your own devices save by themselves",
                 "files from other people ask first", "Android 11+ to receive", "WebView2", "One Receiving switch", "right-click menu on desktop",
                 "loopback test on one Mac", "1 GB was about 22% faster", "300 small files about 3 times faster",
-                "Desktop window, right-click menus and phones were not checked by hand", "Two real devices were not checked",
+                "Desktop window, right-click menus, notifications and phones were not checked by hand", "Two real devices were not checked",
                 "test-signed"):
             with self.subTest(text=text):
                 self.assertIn(text, body)
