@@ -56,7 +56,7 @@ class ReleaseFixture(unittest.TestCase):
         status.write_text(release.android.NATIVE_REQUIRED)
         evidence = self.root / "paired.json"
         proof = {"schema": 1, "apk_sha256": release.android.digest(android / release.APK),
-                 **dict.fromkeys(release.android.PAIRED_REQUIRED_FLAGS, True), **release.android.PAIRED_REQUIRED_DIGESTS,
+                 **dict.fromkeys(release.android.PAIRED_REQUIRED_FLAGS | release.android.PAIRED_HOME_FLAGS, True), **release.android.PAIRED_REQUIRED_DIGESTS,
                  **dict.fromkeys(release.android.PAIRED_PICKER_FLAGS, True), **release.android.PAIRED_PICKER_DIGESTS,
                  "persisted_jobs": 2, "persisted_inbox": 2}
         evidence.write_text(json.dumps(proof))
