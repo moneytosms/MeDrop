@@ -385,8 +385,7 @@ Enter accepts and Escape declines.
 the right-click menu and appearance. **Settings → Advanced** holds the older
 features: sync, diagnostics, clipboard tools, fingerprints and connection.
 
-Closing the GUI does not stop the daemon. Optional tray, notifications and login
-launch need explicit setup. For source builds or custom engine paths use
+On desktop, closing the window hides MeDrop while the engine is running and Receiving is on; use File → Quit to exit. For source builds or custom engine paths use
 [Desktop instructions](../apps/desktop/README.md).
 
 ### Terminal UI

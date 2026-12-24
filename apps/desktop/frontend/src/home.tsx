@@ -15,7 +15,7 @@ type HomeView = {
   people: Person[], nearby: Nearby[], pairing?: Pairing, incoming: Ask[], sending: Sending[], received: Received[], folder: string,
 };
 type API = NativePairingCameraAPI & {
-  Home(since: string, hidden: boolean): Promise<HomeView>; StartEngine(): Promise<void>; RestartEngine(): Promise<void>;
+  Home(since: string, hidden: boolean): Promise<HomeView>; SetWindowHidden?(hidden: boolean): void; StartEngine(): Promise<void>; RestartEngine(): Promise<void>;
   SetReceiving(on: boolean): Promise<void>; ChooseSaveFolder(): Promise<void>;
   PairWith(name: string, address: string, card: string): Promise<void>; ConfirmPairing(id: string, mine: boolean): Promise<void>;
   CancelPairing(id: string): Promise<void>; PairingCode(): Promise<{card: string, qr_png: string}>;
@@ -459,7 +459,12 @@ function Home() {
     // Look around at once when the window comes back.
     const back = () => { if (!document.hidden) void api().Home('', false).catch(() => {}); };
     document.addEventListener('visibilitychange', back);
-    return () => { live = false; document.removeEventListener('visibilitychange', back); };
+    const reportVisibility = () => api().SetWindowHidden?.(document.hidden || !document.hasFocus());
+    window.addEventListener('focus', reportVisibility);
+    window.addEventListener('blur', reportVisibility);
+    document.addEventListener('visibilitychange', reportVisibility);
+    reportVisibility();
+    return () => { live = false; document.removeEventListener('visibilitychange', back); document.removeEventListener('visibilitychange', reportVisibility); window.removeEventListener('focus', reportVisibility); window.removeEventListener('blur', reportVisibility); };
   }, []);
   useEffect(() => {
     if (!Object.keys(sent).length) return;

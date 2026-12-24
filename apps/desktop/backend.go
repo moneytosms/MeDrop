@@ -29,6 +29,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -71,6 +72,8 @@ type App struct {
 	state           string
 	home            string
 	ctx             context.Context
+	background      *requestWatcher
+	quitRequested   atomic.Bool
 }
 type Overview struct {
 	Status json.RawMessage `json:"status"`
@@ -1472,6 +1475,12 @@ func (a *App) Notify(title, body string) error {
 		return errors.New("could not start the desktop notifier for this platform")
 	}
 	return nil
+}
+
+func (a *App) SetWindowHidden(hidden bool) {
+	if a.background != nil {
+		a.background.hidden.Store(hidden)
+	}
 }
 
 // --- Native integration: reveal a received inbox item ---

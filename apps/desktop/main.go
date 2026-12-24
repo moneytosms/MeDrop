@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/wailsapp/wails/v2"
+	"github.com/wailsapp/wails/v2/pkg/menu"
+	"github.com/wailsapp/wails/v2/pkg/menu/keys"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/linux"
@@ -74,15 +76,19 @@ func main() {
 		}
 	}
 	app := &App{state: *state, quick: *quick || *selection, daemon: daemonPath, startupPaths: paths, openInbox: *openInbox}
+	app.background = newRequestWatcher(app)
 	width, height := 980, 700
 	if app.quick {
 		width, height = 650, 560
 	}
 	if err := wails.Run(&options.App{
 		Title: "MeDrop", Width: width, Height: height, MinWidth: 620, MinHeight: 490,
-		AssetServer: &assetserver.Options{Assets: assets},
-		Linux:       &linux.Options{Icon: appIcon, WebviewGpuPolicy: linux.WebviewGpuPolicyNever},
-		OnStartup:   app.startup, OnShutdown: func(_ context.Context) { app.stopNativeQR() }, Bind: []interface{}{app},
+		HideWindowOnClose: false,
+		OnBeforeClose:     app.beforeClose,
+		Menu:              desktopMenu(app),
+		AssetServer:       &assetserver.Options{Assets: assets},
+		Linux:             &linux.Options{Icon: appIcon, WebviewGpuPolicy: linux.WebviewGpuPolicyNever},
+		OnStartup:         app.startup, OnShutdown: func(_ context.Context) { app.stopNativeQR() }, Bind: []interface{}{app},
 		SingleInstanceLock: &options.SingleInstanceLock{UniqueId: shareMenuInstanceID(*state), OnSecondInstanceLaunch: app.secondInstanceLaunch},
 		DragAndDrop:        &options.DragAndDrop{EnableFileDrop: true, DisableWebViewDrop: true},
 	}); err != nil {
@@ -90,9 +96,38 @@ func main() {
 	}
 }
 
+func desktopMenu(app *App) *menu.Menu {
+	m := menu.NewMenu()
+	file := m.AddSubmenu("File")
+	file.AddText("Quit", keys.CmdOrCtrl("q"), func(_ *menu.CallbackData) {
+		app.quitRequested.Store(true)
+		wailsruntime.Quit(app.ctx)
+	})
+	return m
+}
+
+func (a *App) beforeClose(ctx context.Context) bool {
+	quit := a.quitRequested.Swap(false)
+	var view struct {
+		Listening struct {
+			On bool `json:"on"`
+		} `json:"listening"`
+	}
+	if err := a.call(ctx, "GET", "home", nil, &view, requestOptions{timeout: 2 * time.Second}); err != nil || !hideOnClose(quit, true, view.Listening.On) {
+		return false
+	}
+	a.background.hidden.Store(true)
+	a.background.start()
+	wailsruntime.WindowHide(ctx)
+	return true
+}
+
 func (a *App) secondInstanceLaunch(data options.SecondInstanceData) {
 	if a.ctx == nil {
 		return
+	}
+	if a.background != nil {
+		a.background.hidden.Store(false)
 	}
 	wailsruntime.WindowUnminimise(a.ctx)
 	wailsruntime.Show(a.ctx)
