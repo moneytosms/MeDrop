@@ -141,7 +141,7 @@ shared --name laptop --listen 192.168.1.20:49821
 ## Status and testing
 
 This is a testing preview, not stable V1 or a production-signed release.
-Desktop windows, right-click menus and phones have not yet been tried by hand
+Desktop windows, notifications, right-click menus and phones have not yet been tried by hand
 on two real devices. See [test evidence](docs/TEST-EVIDENCE.md) for current
 records and open items.
 
