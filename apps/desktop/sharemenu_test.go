@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestShareMenuRenderEscapesPathForEachFormat(t *testing.T) {
@@ -121,11 +122,11 @@ func TestDarwinQuickActionRunsSelectionArguments(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("automator: %v: %s", err, out)
 	}
-	got, err := os.ReadFile(record)
-	if err != nil {
-		t.Fatalf("script did not run: %v", err)
-	}
 	want := "--share-selection\n--\n" + selection + "\n"
+	var got []byte
+	for deadline := time.Now().Add(10 * time.Second); string(got) != want && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		got, _ = os.ReadFile(record)
+	}
 	if string(got) != want {
 		t.Fatalf("script argv = %q, want %q", got, want)
 	}
