@@ -117,6 +117,11 @@ explicitly; it must have MeDrop listening on its suggested private endpoint.
 Android cannot enumerate the separate Tailscale app's peer inventory; use
 QR, a private IP or a working MagicDNS address instead. No auto-trust.
 
+The [newer source build discovery flow](docs/USAGE.md#device-discovery-in-the-newer-source-build)
+adds a unified device list and optional Tailscale suggestions on Android via
+one explicitly authorized paired computer. These changes are not in the
+immutable Preview 5 packages.
+
 For servers/headless peers, start the terminal engine with your actual
 private address (example only):
 
