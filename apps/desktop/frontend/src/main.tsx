@@ -19,7 +19,8 @@ type QueueAction = "cancel"|"retry"|"prioritize"|"discard"|"pause"|"resume";
 type Theme = "system"|"light"|"dark";
 type Screen = 'devices'|'share'|'activity'|'inbox'|'settings'|'device-controls';
 type PairMode = 'add'|'show'|'private';
-type TailscaleCandidate = {name:string,address:string,alternate_addresses?:string[]};
+type TailscaleCandidate = {name:string,address:string,alternate_addresses?:string[],source?:'Nearby'|'Tailscale'};
+type TailscaleGrant = {peer:string,fingerprint:string,enabled:boolean};
 type PrivateInterface = {name:string,address:string,vpn:boolean};
 type TailscaleInventory = {available:boolean,candidates:TailscaleCandidate[],message:string};
 const screenNames:Record<Screen,string>={devices:'Devices',share:'Send',activity:'Activity',inbox:'Inbox',settings:'Settings','device-controls':'Device settings'};
@@ -34,7 +35,7 @@ function NavIcon({name}:{name:Screen}){
  };
  return <svg className="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]}/></svg>;
 }
-function PairingDialog({onClose,children}:{onClose:()=>void,children:React.ReactNode}){
+function PairingDialog({onClose,children,title='Pair a device',subtitle='Connect another device once to start sharing.'}:{onClose:()=>void,children:React.ReactNode,title?:string,subtitle?:string}){
  const ref=useRef<HTMLDialogElement>(null);
  const closeRef=useRef(onClose);closeRef.current=onClose;
  useEffect(()=>{
@@ -45,7 +46,7 @@ function PairingDialog({onClose,children}:{onClose:()=>void,children:React.React
  },[]);
  return <dialog className="pair-dialog" ref={ref} aria-labelledby="pair-dialog-title" onCancel={e=>{e.preventDefault();closeRef.current()}} onClick={e=>{if(e.target===e.currentTarget)closeRef.current()}}>
   <div className="dialog-content">
-   <div className="dialog-head"><div><h2 id="pair-dialog-title">Pair a device</h2><p className="muted">Connect another device once to start sharing.</p></div><button className="dialog-close" aria-label="Close pairing" title="Close pairing" onClick={onClose}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
+   <div className="dialog-head"><div><h2 id="pair-dialog-title">{title}</h2><p className="muted">{subtitle}</p></div><button className="dialog-close" aria-label={title==='Pair a device'?'Close pairing':'Close connection setup'} title="Close dialog" onClick={onClose}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
    {children}
   </div>
  </dialog>;
@@ -82,7 +83,7 @@ type Backend = PrivatePairAPI & FileRequestAPI & PNGReviewAPI & IncomingAPI & So
  OfferClipboardPNG(peer:string,pin:string):Promise<OfferReceipt|null>;
  CancelClipboardOffer(id:string):Promise<boolean>; PullClipboardPreview(peer:string,pin:string):Promise<ClipPreview>;
  SaveClipboardPNG(peer:string,pin:string):Promise<{saved:boolean,preview?:ClipPreview}>;
- Snapshot():Promise<Snapshot>; TailscaleCandidates():Promise<TailscaleInventory>; Send(peer:string,pin:string, paths:string[], text:string):Promise<void>;
+ Snapshot():Promise<Snapshot>; TailscaleCandidates():Promise<TailscaleInventory>; NearbyCandidates():Promise<TailscaleInventory>; TailscaleGrants():Promise<TailscaleGrant[]>; SetTailscaleGrant(peer:string,pin:string,enabled:boolean):Promise<TailscaleGrant>; Send(peer:string,pin:string, paths:string[], text:string):Promise<void>;
  SendClipboard(peer:string,pin:string,text:string):Promise<void>;
  StartDraftClipboardForwarding(peer:string,pin:string):Promise<string>; StartDraftClipboardDelivery(peer:string,pin:string):Promise<string>; StopDraftClipboardForwarding(id:string):Promise<void>;
  EnableDraftClipboardPolicy(peer:string,pin:string):Promise<{state:"enabled"|"cancelled"}>; PauseDraftClipboardPolicy(peer:string,pin:string):Promise<{state:"paused"|"cancelled"}>;
@@ -577,6 +578,11 @@ function App(){
  const [privateInitial,setPrivateInitial]=useState('');
  const [toolsOpen,setToolsOpen]=useState(false);
  const [tailscale,setTailscale]=useState<TailscaleInventory>();
+ const [nearby,setNearby]=useState<TailscaleInventory>();
+ const [grantState,setGrantState]=useState<TailscaleGrant[]>();
+ const [discoveryRefresh,setDiscoveryRefresh]=useState(0);
+ const [connectionDialog,setConnectionDialog]=useState(false);
+ const [receiveChoice,setReceiveChoice]=useState(false);
  const [candidate,setCandidate]=useState<TailscaleCandidate>();
  const [interfaceChoices,setInterfaceChoices]=useState<PrivateInterface[]>([]);
  const [interfaceLoaded,setInterfaceLoaded]=useState(false);
@@ -591,7 +597,7 @@ function App(){
   catch{setInterfaceChoices([]);setPrivateIP('')}
   finally{setInterfaceLoaded(true)}
  };
- useEffect(()=>{if(screen==='settings'||connectionError)void refreshInterfaces()},[screen,connectionError]);
+ useEffect(()=>{if(screen==='settings'||screen==='devices'||connectionDialog||connectionError)void refreshInterfaces()},[screen,connectionError,connectionDialog]);
  const [announceRevision,setAnnounceRevision]=useState(0);
  const navigate=(next:Screen)=>{
   setScreen(next);if(next!=='share'){setToolsOpen(false);setClipboardOpen(false)}if(next==='inbox'){setPreview(undefined);setPanel('inbox');}else if(next==='activity'){setPreview(undefined);setPanel('queue');}
@@ -600,12 +606,24 @@ function App(){
  const activeHeading=useRef<HTMLHeadingElement>(null);
  useEffect(()=>{if(announceRevision){activeHeading.current?.focus();window.scrollTo(0,0);}},[announceRevision]);
  useEffect(()=>{
-   if(screen!=='devices'||connectionError)return;
+   if(screen!=='devices'||connectionError||!data){setTailscale(undefined);setNearby(undefined);return;}
    let active=true,timer:ReturnType<typeof setTimeout>|undefined;
-   const poll=async()=>{try{const next=await bridge().TailscaleCandidates();if(active)setTailscale(next)}catch{if(active)setTailscale(undefined)}
-     finally{if(active)timer=setTimeout(poll,15000)}
+   const poll=async()=>{
+    await Promise.allSettled([
+      Promise.resolve().then(()=>bridge().TailscaleCandidates()).then(next=>{if(active)setTailscale(next)},()=>{if(active)setTailscale(undefined)}),
+      Promise.resolve().then(()=>bridge().NearbyCandidates()).then(next=>{if(active)setNearby(next)},()=>{if(active)setNearby(undefined)})
+    ]);
+    if(active)timer=setTimeout(poll,15000);
    };void poll();return()=>{active=false;clearTimeout(timer);};
- },[screen,connectionError]);
+ },[screen,connectionError,!!data,discoveryRefresh]);
+ useEffect(()=>{
+   setGrantState(undefined);
+   if(screen!=='device-controls'||connectionError)return;
+   let active=true,timer:ReturnType<typeof setTimeout>|undefined;
+   const read=async()=>{try{const grants=await bridge().TailscaleGrants();if(active)setGrantState(grants||[])}catch{if(active)setGrantState(undefined)}
+    finally{if(active)timer=setTimeout(read,5000)}
+   };void read();return()=>{active=false;clearTimeout(timer)};
+ },[screen,connectionError,selected,selectedPin]);
  useEffect(()=>{
   let active=true;
   void window.go?.main.App?.OpenInboxOnLaunch?.().then(open=>{if(active&&open){setPanel('inbox');setScreen('inbox');}}).catch(()=>{});
@@ -770,12 +788,23 @@ function App(){
  };
  const selectPairMode=(mode:PairMode)=>{setCamera(false);setPrivateCamera(false);setVerified(false);setPrivateInitial('');setPairMode(mode);};
  const chooseDestination=(p:Peer)=>{choosePeer(p);goScreen('share');};
- const pairCandidates=(tailscale?.available&&!connectionError?tailscale.candidates||[]:[]).filter(c=>!peers.some(p=>[p.address,...(p.endpoints||[])].some(address=>[c.address,...(c.alternate_addresses||[])].includes(address)))).filter(c=>c.name.toLowerCase().includes(filter.trim().toLowerCase()));
- const selectedDevices=visiblePeers.length;
+ const knownAddresses=new Set(peers.flatMap(p=>[p.address,...(p.endpoints||[])]));
+ const pairCandidates:TailscaleCandidate[]=[];
+ if(!connectionError)for(const [inventory,source] of [[nearby,'Nearby'],[tailscale,'Tailscale']] as const){
+  if(!inventory?.available)continue;
+  for(const c of inventory.candidates||[]){
+   const addresses=[c.address,...(c.alternate_addresses||[])];
+   if(addresses.some(address=>knownAddresses.has(address)))continue;
+   addresses.forEach(address=>knownAddresses.add(address));
+   if(c.name.toLowerCase().includes(filter.trim().toLowerCase()))pairCandidates.push({...c,source});
+  }
+ }
+ const selectedGrant=grantState?.find(g=>g.peer===peer?.name&&g.fingerprint===peer?.fingerprint);
  const boundLocal=data?.status.address?.startsWith('127.')||data?.status.address?.startsWith('[::1]');
  const canShare=!!data&&!connectionError;
  const selectedAddress=privateIP.includes(':')?'['+privateIP+']:'+privatePort:privateIP+':'+privatePort;
- const startLocal=()=>{if(window.confirm('Start the local-only engine? '+(daemonPath?'\nExecutable: '+daemonPath:'')+'\nIt may keep running after closing MeDrop.'))void act(async()=>{await bridge().StartLocalDaemon();setAnnouncement('Local engine reachable.')})};
+ const startPrivate=(address:string)=>void act(async()=>{const started=await bridge().StartPrivateDaemon(address);setAnnouncement(started?'Private sharing started on '+address+'.':'Sharing not started.');if(started)setConnectionDialog(false);});
+ const startLocal=()=>{if(window.confirm('Start the local-only engine? '+(daemonPath?'\nExecutable: '+daemonPath:'')+'\nIt may keep running after closing MeDrop.'))void act(async()=>{await bridge().StartLocalDaemon();setAnnouncement('Ready to find devices.');setConnectionDialog(false)})};
  const privatePortValid=/^\d{1,5}$/.test(privatePort)&&Number(privatePort)>0&&Number(privatePort)<=65535;
  const networkSettings=<div className="network-settings">
   <div className="setting-row"><span><strong>{canShare?'Listening address':'Sharing is off'}</strong><small>{canShare?(data?.status.address||'Unknown'):'Choose a private network to receive.'}</small></span><button onClick={()=>void refreshInterfaces()}>Refresh networks</button></div>
@@ -784,37 +813,58 @@ function App(){
     <option value="">Choose a network</option>{interfaceChoices.map(i=><option key={i.address} value={i.address}>{i.name} · {i.address}{i.vpn?' (VPN / mesh)':''}</option>)}
    </select></label>
    <label>Port<input type="number" min="1" max="65535" value={privatePort} disabled={busy||!canStart} onChange={e=>setPrivatePort(e.target.value)}/></label>
-   <div className="actions"><button className="primary" disabled={busy||!canStart||!privateIP||!privatePortValid} onClick={()=>void act(async()=>{const started=await bridge().StartPrivateDaemon(selectedAddress);setAnnouncement(started?'Private sharing started on '+selectedAddress+'.':'Sharing not started.');})}>Start sharing</button><button disabled={busy||!canStart} onClick={startLocal}>Start local only</button></div>
+   <div className="actions"><button className="primary" disabled={busy||!canStart||!privateIP||!privatePortValid} onClick={()=>startPrivate(selectedAddress)}>Start sharing</button><button disabled={busy||!canStart} onClick={startLocal}>Start local only</button></div>
    {interfaceLoaded&&!interfaceChoices.length&&<p className="muted">No assigned private network addresses found.</p>}
    {!canStart&&<p className="muted">Keep the packaged bin folder beside MeDrop, or launch with --daemon /absolute/path/to/shared.</p>}
   </>}
  </div>;
  return <div className="app">
   <header><span className="glyph"><ShareMark/></span><div className="app-title"><h1>MeDrop</h1></div>
-   <span className={'status '+(data&&!connectionError?'online':'')}>{connectionError?'Disconnected':data?'Connected':'Connecting'}</span>
-   <button className="header-pair primary" disabled={busy||!canShare} onClick={()=>openPair()}>+ Pair</button>
+   <span className={'status '+(canShare?'online':'')}>{canShare?(boundLocal?'Send only':'Ready'):'Not started'}</span>
+   {canShare&&<button className="header-pair primary" disabled={busy} onClick={()=>openPair()}>+ Pair</button>}
   </header>
   <div className="app-shell">
    <nav className="app-nav" aria-label="Workspace navigation">{(['devices','share','activity','inbox','settings'] as const).map(item=><a key={item} href={'#'+item} aria-current={screen===item||item==='settings'&&screen==='device-controls'?'page':undefined} onClick={e=>{e.preventDefault();goScreen(item)}}><NavIcon name={item}/><span>{screenNames[item]}</span></a>)}</nav>
    <main className="screen-main">
-    {connectionError&&<aside role="status" className="connection"><span>Sharing engine disconnected.</span><div className="actions"><button onClick={()=>void update()}>Retry</button><button className="primary" onClick={()=>goScreen('settings')}>Start sharing</button></div></aside>}
+    {connectionError&&screen!=='devices'&&<aside role="status" className="connection"><span>Sharing engine disconnected.</span><button onClick={()=>goScreen('devices')}>Find devices</button></aside>}
     {forward&&<aside className="connection" role="status"><span>{forward.deliver?'Draft copies may deliver to '+forward.name+'’s opted-in application inbox. No system clipboard monitoring.':'Draft copies may create a one-time offer to '+forward.name+'. No system clipboard monitoring.'}</span> <button disabled={busy} onClick={()=>void act(stopForward)}>Stop draft offers</button> <button disabled={busy||!!connectionError} onClick={()=>changeDraftPolicy('pause',forward)}>Review and pause policy…</button></aside>}
     {(actionError||announcement)&&!showPair&&<div className="feedback"><p role={actionError?'alert':'status'} className={actionError?'error':'announcement'}>{actionError||announcement}</p><button aria-label="Dismiss message" onClick={()=>{setActionError('');setAnnouncement('')}}>×</button></div>}
     <section className="devices page" aria-labelledby="devices" hidden={screen!=='devices'}>
-    <div className="page-heading"><div><h2 id="devices" tabIndex={-1} ref={screen==='devices'?activeHeading:undefined}>Your devices</h2><p className="muted">Pick a device to send something.</p></div><button onClick={()=>setPaletteOpen(true)} title="Ctrl/⌘ K" disabled={!!connectionError}>Quick palette</button></div>
-    <div className="local-identity device-orbit"><span className="local-mark"><ShareMark/></span><div><strong>{data?.status.name||'This device'}</strong><small>{boundLocal?'Local only · cannot receive remotely':data?.status.address||'This device'}</small></div><button onClick={()=>goScreen('settings')}>Network</button></div>
+    <div className="page-heading"><div><h2 id="devices" tabIndex={-1} ref={screen==='devices'?activeHeading:undefined}>Your devices</h2><p className="muted">Pick a device to send something.</p></div>{canShare&&<button onClick={()=>{setDiscoveryRefresh(x=>x+1);void update()}}>Refresh</button>}</div>
+    <div className="local-identity device-orbit"><span className="local-mark"><ShareMark/></span><div><strong>{data?.status.name||'This device'}</strong><small>{canShare?(boundLocal?'Send only':'Ready to receive'):'Not sharing yet'}</small></div>{canShare&&<button onClick={()=>goScreen('settings')}>Network</button>}</div>
     {paths.length>0&&<div className="draft-note"><span>{paths.length} {paths.length===1?'item':'items'} ready to send</span><button onClick={()=>goScreen('share')}>Review draft</button></div>}
+    {!canShare?<div className="start-card"><h3>Share with your devices</h3><p className="muted">Find devices on your network, or add a friend with their QR code.</p><button className="primary" disabled={busy} onClick={()=>{setReceiveChoice(false);setConnectionDialog(true)}}>Find devices</button></div>:<>
     <label className="sr" htmlFor="device-filter">Find a device</label>
     <input className="filter" type="search" id="device-filter" ref={search} value={filter} onChange={e=>setFilter(e.target.value)} placeholder="Find a device" aria-keyshortcuts="Control+K Meta+K"/>
-    <div className="device-field" style={{'--wails-drop-target':'drop'} as React.CSSProperties}><div className="peer-field-title"><strong>Trusted devices</strong><small>{peers.length} saved</small></div><fieldset className="peer-list"><legend className="sr">Transfer destination</legend>
+    <div className="device-field" style={{'--wails-drop-target':'drop'} as React.CSSProperties}>
+    <div className="peer-field-title"><strong>Devices</strong><small>{visiblePeers.length+pairCandidates.length} shown</small></div>
+    <div className="unified-devices"><fieldset className="peer-list"><legend className="sr">Transfer destination</legend>
     {visiblePeers.map(p=><label key={p.name} className={peer?.name===p.name?'peer active':'peer'}>
       <input type="radio" name="peer" checked={peer?.name===p.name} onChange={()=>chooseDestination(p)} onClick={()=>{if(peer?.name===p.name)goScreen('share')}} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();chooseDestination(p)}}}/>
-      <PeerAvatar name={p.name}/><span className="peer-label"><strong>{p.name}{favorites.includes(p.name)?' ★':''}</strong><small title={p.address}>Trusted</small></span>
-    </label>)}
-    {peers.length>0&&selectedDevices===0&&<p className="muted">No matching devices.</p>}{peers.length===0&&<button className="empty-pair" onClick={()=>openPair()} disabled={busy||!canShare}><span aria-hidden="true">＋</span><strong>Pair a device</strong></button>}</fieldset><p className="device-note">Reachability is checked when you send.</p></div>
-    {tailscale?.available&&!connectionError&&<section className="discovered" aria-label="Tailscale devices"><div className="peer-field-title"><strong>Tailscale</strong><small>{pairCandidates.length} unpaired</small></div>{pairCandidates.length?<ul className="candidate-list">{pairCandidates.map(c=><li key={c.address}><PeerAvatar name={c.name}/><span><strong>{c.name}</strong><small>Unverified · {c.address} (suggested)</small></span><button disabled={busy} onClick={()=>openPair(c)}>Pair</button></li>)}</ul>:<p className="muted">No additional devices found.</p>}</section>}
+      <PeerAvatar name={p.name}/><span className="peer-label"><strong>{p.name}{favorites.includes(p.name)?' ★':''}</strong><small title={p.address}>Paired · Send</small></span>
+    </label>)}</fieldset>
+    <ul className="candidate-list" aria-label="Unpaired device suggestions">{pairCandidates.map(c=><li key={c.address}><button className="peer candidate-peer" disabled={busy} onClick={()=>openPair(c)}><PeerAvatar name={c.name}/><span className="peer-label"><strong>{c.name}</strong><small title={c.address}>{c.source} · Pair</small></span></button></li>)}</ul>
+    </div>
+    {visiblePeers.length+pairCandidates.length===0&&<div className="empty-devices"><p>{filter.trim()?'No matching devices.':'No devices found yet.'}</p>{!filter.trim()&&<button className="primary" disabled={busy} onClick={()=>openPair()}>Add a device</button>}</div>}
+    <p className="device-note">Reachability is checked when you send. Suggestions are not trusted until paired.</p></div>
+    {!tailscale?.available&&interfaceChoices.some(i=>i.vpn)&&<p className="muted compact-note">VPN device list unavailable. <button className="text-button" onClick={()=>openPair()}>Add by QR or address</button></p>}
+    <button className="text-button" onClick={()=>setPaletteOpen(true)} title="Ctrl/⌘ K">Quick palette</button>
+    </>}
     {peer&&<button className="text-button" onClick={()=>goScreen('device-controls')}>Manage {peer.name}</button>}
    </section>
+   {connectionDialog&&<PairingDialog onClose={()=>{setConnectionDialog(false);setPrivateIP('');setReceiveChoice(false)}} title="Find devices" subtitle="Choose how to connect.">
+    <div className="start-options">
+     {!receiveChoice?<><button className="primary" disabled={busy||!canStart} onClick={startLocal}>Find devices (send only)</button>
+      <button disabled={busy||!canStart} onClick={()=>setReceiveChoice(true)}>Find and receive</button></>:<>
+     <label>Network<select value={privateIP} disabled={busy||!canStart} onChange={e=>setPrivateIP(e.target.value)}>
+      <option value="">Choose Wi-Fi or VPN</option>{interfaceChoices.map(i=><option key={i.address} value={i.address}>{i.vpn?'VPN / mesh':i.name} · {i.address}</option>)}
+     </select></label>
+     <button className="primary" disabled={busy||!canStart||!privateIP||!privatePortValid} onClick={()=>startPrivate(selectedAddress)}>Find and receive</button>
+     {interfaceLoaded&&!interfaceChoices.length&&<p className="muted">No private network found.</p>}
+     <button className="text-button" onClick={()=>setReceiveChoice(false)}>Back</button></>}
+     {!canStart&&<p className="muted">Keep the packaged bin folder beside MeDrop, or configure a daemon.</p>}
+    </div>
+   </PairingDialog>}
    {showPair&&<PairingDialog onClose={dismissPair}>
     {boundLocal&&<div className="network-info"><span>Local-only listener. Other devices cannot connect until private sharing is enabled.</span><button onClick={()=>{dismissPair();goScreen('settings')}}>Connection settings</button></div>}
     <div className="switch pair-modes"  role="group" aria-label="Pairing method">
@@ -826,7 +876,7 @@ function App(){
       setName(p.name);setAddr(p.address);setPin(p.fingerprint);setCard('');setCamera(false);setVerified(false);setManualDetails(true);setPairMode('add');
     }}/>}
     {pairMode==='add'&&<form className="pair-form" onSubmit={e=>{e.preventDefault();if(!manualDetails||!verified||camera||privateCamera)return;void act(async()=>{await bridge().Pair(name.trim(),addr.trim(),pin.trim());dismissPair();setSelected(name.trim());setSelectedPin(pin.trim().toLowerCase());setName('');setAddr('');setPin('');setCard('');setVerified(false);navigate('devices');setAnnouncement('Peer saved. Pair back on the other device.');})}}>
-     {candidate&&<div className="saved-state">Discovered via Tailscale. Verify this device before trusting it.</div>}
+     {candidate&&<div className="saved-state">Suggested via {candidate.source||'Tailscale'}. Verify this device before trusting it.</div>}
      <div className="pair-source"><h3>Scan the other device’s QR</h3>
      <div className="actions">
      <button type="button" disabled={!camera&&(busy||!!connectionError)} onClick={()=>{
@@ -966,6 +1016,7 @@ function App(){
     <FanoutPanel api={bridge} peers={peers} disabled={busy||!!connectionError} onQueued={()=>{setAnnouncement('Batch queued. Check the results below or open Activity.');void update()}}/>
     {peer&&book&&<button disabled={busy||!!connectionError} onClick={()=>void act(async()=>{await bridge().SetFavorite(peer.name,peer.fingerprint,!favorites.includes(peer.name));setAnnouncement('Favorite updated.');})}>{favorites.includes(peer.name)?'Remove favorite':'Add favorite'}</button>}
     {peer&&<details className="permission-panel"><summary>Receive permissions</summary><p className="muted">Choose what {peer.name} can send to this device. This does not change what you can send to them.</p><fieldset disabled={busy||!!connectionError}><legend className="sr">Allow incoming content</legend>{(['files','text','clipboard'] as const).map(key=><label key={key}><input type="checkbox" checked={permissions[key]} onChange={e=>setPermission(key,e.target.checked)}/>{key==='files'?'Files and folders':key==='text'?'Text and URLs':'Clipboard'}</label>)}</fieldset></details>}
+    {peer&&grantState&&<div className="setting-row"><span><strong>Share Tailscale device suggestions with this device</strong><small>Allow {peer.name} to see suggested device names and IPs for this session only. This never shares trust.</small></span><button disabled={busy||!!connectionError} onClick={()=>{const target={name:peer.name,pin:peer.fingerprint};const enabled=!selectedGrant?.enabled;if(enabled&&!window.confirm('Share Tailscale device names and IP addresses with '+target.name+' for this session?'))return;void act(async()=>{const receipt=await bridge().SetTailscaleGrant(target.name,target.pin,enabled);if(receipt.peer!==target.name||receipt.fingerprint!==target.pin||receipt.enabled!==enabled)throw Error('The sharing change was not confirmed.');setGrantState(await bridge().TailscaleGrants()||[]);setAnnouncement(enabled?'Device suggestions shared for this session.':'Device suggestions sharing disabled.');});}}>{selectedGrant?.enabled?'Stop sharing':'Allow sharing'}</button></div>}
     {peer&&<button className="danger" disabled={busy||!!connectionError} onClick={()=>{if(window.confirm('Remove trust for '+peer.name+'?'))void act(async()=>{await bridge().Revoke(peer.name,peer.fingerprint);setSelected('');setAnnouncement('Device trust removed.')})}}>Remove trust</button>}
     {data?.status.fingerprint&&<details><summary>This device’s identity</summary><small>{data.status.address}</small><code>{data.status.fingerprint}</code><button onClick={()=>void act(async()=>{await bridge().CopyText(data.status.fingerprint);setAnnouncement('Fingerprint copied.')})}>Copy fingerprint</button></details>}
     </section>

@@ -17,7 +17,7 @@ wails doctor
 wails build
 ```
 
-Start sharing from Settings if MeDrop has a configured or matching packaged daemon. For custom or externally managed daemons, follow the repository root guide and pass the same `--state /absolute/path` to the desktop executable. Both default to the user config directory's `device-share` child. Fingerprints must be independently verified before saving a peer, and both ends must pair.
+Choose **Find devices** on the home screen, then **Find devices (send only)** (local-only engine) or **Find and receive** (explicit private address), if MeDrop has a configured or matching packaged daemon. For custom or externally managed daemons, follow the repository root guide and pass the same `--state /absolute/path` to the desktop executable. Both default to the user config directory's `device-share` child. Fingerprints must be independently verified before saving a peer, and both ends must pair.
 
 ## Validation
 
@@ -53,13 +53,13 @@ running engine is not stopped or rebound: stop it explicitly with
 `share daemon stop` using its state directory, then start from Settings.
 No service is installed and no public or wildcard listening address is offered.
 
-The Devices screen automatically displays unpaired Tailscale address hints
+The Devices screen shows saved peers and available nearby and Tailscale hints in one grid, with distinct Send and Pair actions. Nearby hints come from the explicitly enabled scoped Linux discovery adapter. It automatically displays unpaired Tailscale address hints
 when the local daemon can obtain its local Tailscale inventory. This does
 not probe devices, confirm they run MeDrop, add trust, or mark them online.
 A hint uses the suggested port 49821. The target must explicitly start
 MeDrop sharing on the selected endpoint, and both peers must verify the
 full fingerprints. A QR can provide a different receiver port. Other VPNs
-continue to work through direct address or QR pairing.
+continue to work through direct address or QR pairing. If the matching daemon supports the trusted peer suggestion grant, a per-device control can explicitly disclose candidate names and IPs to that paired device for the current daemon session. It is off by default and grants no transfer trust.
 
 ### Optional tray launchers
 

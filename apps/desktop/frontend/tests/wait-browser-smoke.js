@@ -127,6 +127,11 @@ async function run() {
           await viewport(375,844);await grab('08b-375px-narrow-dark','.devices');
           await click('.candidate-list li button');await grab('09-narrow-pair','dialog[open]');
           await click('dialog button[aria-label="Close pairing"]');
+          await evaluate('disconnected=true');
+          await sleep(2300);
+          await viewport(1200,800);await grab('10-first-use-dark','.start-card');
+          await click('.start-card button');await grab('11-connection-choice','dialog[open]');
+          await click('dialog button[aria-label="Close connection setup"]');
           console.log('Desktop screenshot and trusted keyboard checks passed.');
         }
         return;

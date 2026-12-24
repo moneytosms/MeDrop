@@ -640,6 +640,45 @@ func (a *App) TailscaleCandidates() (TailscaleInventory, error) {
 	return view, nil
 }
 
+// NearbyCandidates reads only the existing explicitly enabled, scoped LAN discovery.
+func (a *App) NearbyCandidates() (TailscaleInventory, error) {
+	var view struct {
+		Enabled    bool                 `json:"enabled"`
+		Candidates []TailscaleCandidate `json:"candidates"`
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := a.request(ctx, http.MethodGet, "discovery", nil, &view)
+	return TailscaleInventory{Available: view.Enabled, Candidates: view.Candidates}, err
+}
+
+type TailscaleGrant struct {
+	Peer        string `json:"peer"`
+	Fingerprint string `json:"fingerprint"`
+	Enabled     bool   `json:"enabled"`
+}
+
+func (a *App) TailscaleGrants() ([]TailscaleGrant, error) {
+	var view struct {
+		Peers []TailscaleGrant `json:"peers"`
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := a.request(ctx, http.MethodGet, "discovery/tailscale-grants", nil, &view)
+	return view.Peers, err
+}
+
+func (a *App) SetTailscaleGrant(peer, pin string, enabled bool) (TailscaleGrant, error) {
+	var view TailscaleGrant
+	if peer == "" || !validBookPin(pin) {
+		return view, errors.New("select a verified peer")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := a.request(ctx, http.MethodPost, "discovery/tailscale-grants", TailscaleGrant{Peer: peer, Fingerprint: pin, Enabled: enabled}, &view)
+	return view, err
+}
+
 type PrivateInterface struct {
 	Name    string `json:"name"`
 	Address string `json:"address"`

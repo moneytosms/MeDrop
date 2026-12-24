@@ -354,3 +354,18 @@ html,body,#app,.app{width:100%;max-width:100%;min-width:0}
  .header-pair{flex:none;min-width:0;padding:6px 9px}
  .devices .peer-list{grid-template-columns:repeat(auto-fit,minmax(min(100%,115px),1fr))}
 }
+
+/* One device grid, distinct pair/send actions; avoid duplicate empty states. */
+.unified-devices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,146px),180px));gap:12px;justify-content:center}
+.unified-devices .peer-list,.unified-devices .candidate-list{display:contents}
+.unified-devices .candidate-list li{display:contents}
+.unified-devices .candidate-peer{width:100%;color:var(--ink);font:inherit;min-width:0;border-style:dashed}
+.unified-devices .candidate-peer .peer-icon{width:48px;height:48px}
+.unified-devices .candidate-peer:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.empty-devices,.start-card{text-align:center;padding:24px 12px}
+.start-card{border:1px solid var(--border);border-radius:13px;background:var(--surface);margin:12px 0}
+.start-card h3{margin-top:0}
+.start-options{display:grid;gap:8px}
+.start-options p{margin:0 0 10px}
+.compact-note{font-size:.82rem}
+@media(max-width:500px){.unified-devices{grid-template-columns:repeat(auto-fit,minmax(min(100%,115px),1fr));gap:8px}}
