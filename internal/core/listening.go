@@ -37,6 +37,7 @@ type localNetwork struct {
 	Kind      string // lan or mesh
 	Interface string
 	Address   string
+	Prefix    netip.Prefix
 }
 
 type listeningView struct {
@@ -87,7 +88,7 @@ func describeNetwork(name string, pointToPoint bool, prefix netip.Prefix) (local
 		}
 	}
 	tunnel := pointToPoint || strings.HasPrefix(lower, "tailscale") || strings.HasPrefix(lower, "utun") || strings.HasPrefix(lower, "tun")
-	n := localNetwork{Kind: "lan", Interface: name, Address: ip.String()}
+	n := localNetwork{Kind: "lan", Interface: name, Address: ip.String(), Prefix: netip.PrefixFrom(ip, prefix.Bits()).Masked()}
 	if ip.Is4() && tunnel && pairingMeshRange.Contains(ip) {
 		n.Kind = "mesh"
 		return n, true

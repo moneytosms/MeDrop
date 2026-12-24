@@ -60,6 +60,7 @@ type homePeer struct {
 type homeNearby struct {
 	Name    string `json:"name"`
 	Address string `json:"address"`
+	Device  string `json:"device,omitempty"`
 }
 type homeSend struct {
 	ID          string `json:"id"`
@@ -93,6 +94,9 @@ type liveState struct {
 	presence  map[string]presence  // by pinned identity
 	peeked    map[string]peekedPin // nearby address to the identity it claims
 	mesh      []discovery.TailscaleCandidate
+	scanned   []discovery.Candidate
+	about     map[string]nearbyAbout
+	scanAt    map[string]time.Time
 }
 
 func (d *daemon) refreshLive() {
@@ -154,12 +158,22 @@ func (d *daemon) refreshPresence(ctx context.Context) {
 			if ctx.Err() != nil {
 				return
 			}
+			name, device, hasAbout := "", "", false
+			if pin != "" {
+				name, device, hasAbout = d.aboutPeer(ctx, c.Address, pin)
+			}
 			l.mu.Lock()
 			defer l.mu.Unlock()
 			if l.peeked == nil {
 				l.peeked = map[string]peekedPin{}
 			}
 			l.peeked[c.Address] = peekedPin{pin, time.Now()}
+			if hasAbout {
+				if l.about == nil {
+					l.about = map[string]nearbyAbout{}
+				}
+				l.about[c.Address] = nearbyAbout{name: name, device: device}
+			}
 		})
 	}
 	peeks.Wait()
@@ -180,16 +194,24 @@ func (d *daemon) refreshPresence(ctx context.Context) {
 	}
 	wg.Wait()
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	for address, v := range l.peeked {
 		if time.Since(v.at) > 2*peekRetry {
 			delete(l.peeked, address)
+			delete(l.about, address)
 		}
 	}
 	for pin := range l.presence {
 		if !slices.ContainsFunc(peers, func(p Peer) bool { return p.Fingerprint == pin }) {
 			delete(l.presence, pin)
 		}
+	}
+	ready := false
+	for _, p := range l.presence {
+		ready = ready || p.ready
+	}
+	l.mu.Unlock()
+	if fallbackScanNeeded(len(d.discoveryStatus().Candidates) > 0, ready) {
+		d.scanNearby(ctx)
 	}
 }
 
@@ -298,15 +320,19 @@ var errPeeked = errors.New("certificate seen")
 // peekPin reads which certificate a nearby device presents and hangs up
 // before sending this device's own. It is a hint for display only.
 func (d *daemon) peekPin(ctx context.Context, address string) string {
+	return d.peekPinTimeout(ctx, address, 800*time.Millisecond)
+}
+
+func (d *daemon) peekPinTimeout(ctx context.Context, address string, timeout time.Duration) string {
 	if !permittedProbeEndpoint(address) {
 		return ""
 	}
-	conn, err := d.routePolicy.Dialer(800*time.Millisecond)(ctx, "tcp", address)
+	conn, err := d.routePolicy.Dialer(timeout)(ctx, "tcp", address)
 	if err != nil {
 		return ""
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(1500 * time.Millisecond))
+	_ = conn.SetDeadline(time.Now().Add(timeout))
 	pin := ""
 	_ = tls.Client(conn, &tls.Config{MinVersion: tls.VersionTLS13, InsecureSkipVerify: true,
 		VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
@@ -381,13 +407,20 @@ func (d *daemon) homeView(name string) homeView {
 		if pin != "" {
 			hidden[pin] = true // one tile per device, however it is connected
 		}
-		v.Nearby = append(v.Nearby, homeNearby{c.Name, c.Address})
+		name, device := discovery.DisplayLabel(c.Name), ""
+		if about := d.live.about[c.Address]; about.name != "" {
+			name, device = about.name, about.device
+		}
+		v.Nearby = append(v.Nearby, homeNearby{Name: name, Address: c.Address, Device: device})
 	}
 	for _, c := range announced {
 		offer(c, false)
 	}
 	for _, c := range d.live.mesh {
 		offer(c.Candidate, true)
+	}
+	for _, c := range d.live.scanned {
+		offer(c, true)
 	}
 	d.sweepIncomingApprovalsLocked(now)
 	for _, n := range d.incomingApprovals {
