@@ -89,9 +89,9 @@ to work around a signature error.
 
 Extract the verified ZIP to a fresh user-owned directory. The package is
 portable rather than an OS installer. Its `bin` directory contains the
-matching terminal tools. Keep `bin` beside the GUI. Use Connection settings
-to start the bundled daemon after an explicit confirmation, or connect to one
-you already started with the same state.
+matching terminal tools. Keep `bin` beside the GUI. The GUI starts the bundled
+daemon if none is running, or connects to one you already started with the same
+state.
 
 - **macOS:** open the extracted `MeDrop.app` with `bin` in the same parent.
   Maintainer production signing/notarization has not been completed; do not treat toolchain ad-hoc
@@ -106,15 +106,19 @@ you already started with the same state.
   preview is not Authenticode-signed by the maintainer; Windows ARM64
   desktop is not included.
 
-Extraction and GUI launch do not start a daemon, register startup, or open
-network listeners automatically.
+Extraction does not start a daemon or register startup. Opening the GUI starts
+the bundled daemon if none is running, but it opens no network listener until
+Receiving is on. Nothing registers at login unless you turn on **Open at login**.
 
-1. In MeDrop open **Settings → Connection**. Choose the assigned private
-   network address, leave port `49821` unless using a custom configuration,
-   and choose **Start sharing**. Confirm the executable and exact endpoint.
-2. Use **Start local only** if testing only on that computer. If an engine is
-   already running, finish active transfers and stop it explicitly before
-   changing the listen address:
+1. In MeDrop, answer **Receive files here?** with **Turn on**. Receiving then
+   listens on your assigned private Wi-Fi/Ethernet and Tailscale addresses and
+   follows network changes. For a specific address or port, use
+   **Settings → Advanced → Connection**, choose the assigned private address,
+   leave port `49821` unless using a custom configuration, and confirm the
+   executable and exact endpoint.
+2. Use **Start local only** in that Connection section if testing only on that
+   computer. If an engine is already running, finish active transfers and stop
+   it explicitly before changing the listen address:
 
    ```sh
    ./bin/share daemon stop

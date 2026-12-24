@@ -8,23 +8,32 @@ To announce, use a bind of the form `[fe80::1234%eth0]:49821` with
 `--interface eth0`. The zone is local to each machine, so a receiver uses its
 own interface name when pairing. Scoped candidates remain unauthenticated.
 
-The optional daemon-managed adapter is **Linux IPv4 only**, explicitly opted in
-at each daemon startup with an assigned private listener and selected multicast
-interface. It uses pinned DNS records and strict per-packet ingress/egress
-interface metadata, TTL 255, and source-subnet validation; it does not install or
-enable a resident service by default. It speaks our service PTR request with a
-bounded complete IPv4 DNS-SD response (legacy incomplete/multicast-only answers
-may not be shown). Never fall back to unscoped sockets or broaden the listener.
-Candidates are bounded, in-memory display hints only; no auto-dial, trust, or
-route mutation. Interface loss disables advertising; restart explicitly.
+The daemon-managed adapter is **Linux and macOS IPv4 only** (`scoped_ipv4.go`).
+It runs in one of two ways: with `--discovery-interface` on a fixed listener,
+opted in at each daemon startup; or automatically on each Wi-Fi/Ethernet
+listener while Receiving is on (`internal/core/listening.go`). It uses pinned
+DNS records and strict per-packet ingress/egress interface metadata, TTL 255,
+and source-subnet validation; it does not install or enable a resident service
+by default. It speaks our service PTR request with a bounded complete IPv4 DNS-SD response (legacy incomplete/multicast-only answers may not be shown). Never
+fall back to unscoped sockets or broaden the listener. Candidates are bounded,
+in-memory display hints only; no auto-dial, trust, or route mutation. Interface
+loss stops advertising. In auto mode the listener loop starts it again when the
+interface returns; a fixed listener needs an explicit restart.
+
+`IPv4ScanHosts` gives the host list for the Nearby scan in core
+(`internal/core/scan.go`): private addresses of one /24 at most (a wider prefix
+narrows to the device's own /24), without the device's own, network and
+broadcast addresses. Core runs the scan only when no announcement arrives.
 
 The authenticated daemon control route `GET /v1/discovery/tailscale` reads
 `tailscale status --json` on demand on Linux, macOS and Windows. It caches
-results for 15 seconds in memory, only polls while a local explicit disclosure
-grant is active, and reports
-unavailable rather than retaining an expired list when the local CLI no
-longer reports a running tailnet. macOS uses the documented installed CLI
-or application bundle in CLI mode. See [Tailscale CLI](https://tailscale.com/docs/reference/tailscale-cli).
+results for 15 seconds in memory. It is read on demand and while the desktop
+home screen is polled; a 5-second timer refreshes it only while a local share
+grant exists. It reports unavailable rather than retaining an expired list when
+the local CLI no longer reports a running tailnet. macOS uses the documented
+installed CLI or application bundle in CLI mode. See [Tailscale
+CLI](https://tailscale.com/docs/reference/tailscale-cli).
+
 The external Android Tailscale app does not provide this CLI. Bootstrap once
 by pairing with a known running device using its private QR or address; the
 source must explicitly grant the paired phone permission to read its local
@@ -44,4 +53,6 @@ A listed address uses 49821 as a pairing hint, not an advertised service
 port, reachability check, identity, or authorization. A receiver must
 explicitly enable MeDrop on its exact private address; a QR card carries its
 actual port and full fingerprint. Inventory never probes listed devices,
-alters a listener, updates trusted endpoints, pairs, or queues sends.
+alters a listener, updates trusted endpoints, pairs, or queues sends. The
+desktop Nearby list makes one connection check per listed device (`internal/core/home.go`),
+never a sweep of the tailnet.

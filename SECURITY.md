@@ -20,6 +20,27 @@ This source is not an independently audited production release.
   shares are a separate permission and need appropriately trusted HTTPS for
   sensitive content.
 
+## Receiving and nearby devices
+
+- Receiving is one switch. On, it listens only on private IPv4 addresses of
+  Wi-Fi/Ethernet and Tailscale (100.64.0.0/10). Other VPN tunnels, public,
+  IPv6 and virtual addresses are not used. This includes public Wi-Fi: a
+  private address there is still listened on. Off, no peer port is open.
+- Before pairing, a device reaches only the pairing steps and `about`, which
+  returns a display name and phone or computer. `about` needs Receiving on
+  and is rate limited. Nothing else is reachable until the pair is trusted.
+- Pairing shows the same 6-digit code on both screens. "My device" trust
+  saves without asking again, so the code check is the only check before
+  it is saved. Someone else's device asks every time.
+- Nearby devices are hints. Their names come from their own answers and are
+  not trusted. Asking a device uses a certificate made for that one request.
+- The Nearby scan connects to port 49821 on up to 254 hosts per local network
+  (at most 3). It runs only when no announcement arrives and only while the
+  desktop home screen is polling. It repeats at most once a minute, or at
+  once when the local networks change.
+- A large file (16 MiB and up) is published only after its whole-file SHA-256
+  matches the digest the sender sends after the content.
+
 Review these defensive cases before exposing a release to other devices:
 unregistered peers, revocation, malformed manifests, path confinement and
 filename collisions, queue restarts and changed files, canceled/partial

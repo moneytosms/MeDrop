@@ -72,8 +72,8 @@ the Linux/macOS terminal installer. Desktop ZIPs bundle the GUI and matching
 terminal tools; terminal-only archives are smaller and do not include a GUI.
 Windows ARM64 has the terminal package only. These are portable test builds,
 not platform-native installers. Keep the bundled GUI and matching tools
-together; start sharing explicitly from the GUI Connection settings or the
-terminal. See the [download guide](DOWNLOADS.md) for runtime dependencies.
+together. Turn on Receiving in the desktop app, or start the terminal engine
+explicitly. See the [download guide](DOWNLOADS.md) for runtime dependencies.
 
 To build from source instead, use Go 1.25 or later, matching the release
 module/toolchain:
@@ -110,14 +110,17 @@ establish device trust.
 ### Desktop
 
 1. Extract the complete desktop ZIP, keeping its bundled `bin` directory
-   beside the GUI (beside `MeDrop.app` on macOS). Open MeDrop.
-2. Open **Settings** → **Connection** (or **Network** on Devices). Select your
-   private **Network address**, leave port `49821` unless you need a custom
-   port, and click **Start sharing**.
-3. Review and confirm the native dialog's actual address and daemon
-   executable. **Start local only** is for same-machine testing, not sending
-   between devices. If a daemon is already running, stop it explicitly using
-   `share daemon stop` with the same state after finishing active transfers.
+   beside the GUI (beside `MeDrop.app` on macOS). Open MeDrop. If no engine is
+   running, the app starts its bundled one.
+2. Answer **Receive files here?** with **Turn on**. Receiving listens on your
+   private Wi-Fi/Ethernet and Tailscale addresses and follows network changes.
+   Until you turn it on, no port is open to other devices. The first time it is
+   on, received files go to Downloads. Existing files are never replaced.
+3. For one specific address or port, open **Settings** → **Advanced** →
+   **Connection**. Choose the actual private address, keep port `49821` unless
+   you need another, and confirm the native dialog's address and executable.
+   **Start local only** is for same-machine testing, not sending between
+   devices. To stop an engine, use `share daemon stop` with the same state.
 
 ### CLI and headless peers
 
@@ -144,37 +147,50 @@ On Windows PowerShell, use `.\shared.exe` and `.\share.exe`, and set
 uses loopback with an allocated port and only serves the current computer.
 Android's default local-only endpoint is `127.0.0.1:49821`.
 
+`share daemon start` defaults to `--listen auto`. It opens a peer port only
+after Receiving is turned on, and no terminal command turns it on yet (the
+local `POST /v1/listening` does). For a fixed listener, pass
+`--listen IP:PORT`.
+
 ## 3. Pair both devices
 
-### Pair with a private QR
+### Pair on the desktop app
 
-The usual GUI flow requires both devices running on reachable private
-addresses. On Android open **Pair a device** → **Pair with a private QR**; on
-Desktop click **+ Pair** → **Pair with QR**.
+Both devices need Receiving on. Nearby devices appear under **Nearby** on the
+home screen and in the **Add** sheet.
 
-1. Show the one-time QR on one device (**Show my one-time QR** on Android,
-   **Show my QR** on desktop). On the other device, select **Scan QR**.
-   Desktop also offers **Import QR image**. The one-time card
-   expires after three minutes; do not share it publicly.
-2. Review/inspect the card, then explicitly connect using it (**Connect** on
-   desktop). If camera access is unavailable, use supported PNG import or
-   paste the card privately.
-3. Compare the full fingerprints on both actual device screens. Continue to
-   the trust review (desktop: **Continue to trust review**) and choose
-   allowed incoming content where offered. On Android tap
-   **Trust verified peer**; on desktop **Save trusted device**. Both devices
-   must approve the other before transferring. Discovery, scanning or merely
-   connecting never approves trust.
+1. Click the other device under **Nearby**. Or click **Add**, then **Scan its
+   code** to scan the QR shown on the other device's **Add** sheet.
+2. Both screens show the same 6-digit code. Check that the two match.
+3. Click **Yes, it’s mine** on both screens for your own device, or **Yes, it’s
+   someone else’s**. A "no" on either side cancels.
+
+Your own devices then save without asking again. Someone else's device asks
+before each transfer. Scanning or connecting never approves trust by itself.
+
+The Android app does not use this flow yet, and pairing between Android and
+this desktop source has not been verified. See the
+[verification log](TEST-EVIDENCE.md).
+
+### Pair with a private QR on Android
+
+This flow is unchanged. It needs a reachable private listener on both devices.
+
+1. On Android, open **Pair a device** and the **Private QR pairing** panel. Tap
+   **Show my one-time QR** on one device. On the other, tap **Scan private
+   pairing QR**. The card expires after three minutes; do not share it publicly.
+   If camera access is unavailable, use **Choose private QR PNG** or paste the
+   card under **Paste a pairing card**.
+2. Compare the full fingerprints on both actual device screens, then tap
+   **Trust verified peer**. Both devices must approve the other before
+   transferring. Discovery, scanning or merely connecting never approves trust.
 
 ### Tailscale and nearby devices
 
-- Desktop **Devices** automatically shows available Tailscale inventory
-  hints when the local Tailscale CLI is present and connected. Click **Pair**
-  by an unverified device to prefill its name and suggested address (port
-  `49821` by default, editable). You must independently obtain and verify its
-  complete fingerprint. The peer also needs MeDrop listening on that private
-  endpoint and reciprocal trust. Tailscale membership is not a reachability
-  test and cannot prove the other device is running MeDrop.
+- Desktop **Nearby** checks each device on your tailnet once (32 at most)
+  and lists those that answer as MeDrop. Pair one with the same code check. It
+  still needs MeDrop listening on its Tailscale address. Tailscale membership is
+  not a reachability test and cannot prove the other device runs MeDrop.
 - Android cannot read the separate Tailscale VPN app's peer inventory. With
   that VPN connected, pair using a private QR or the endpoint (private IP
   or a working MagicDNS name) and verified fingerprint. **Refresh devices**
@@ -183,27 +199,22 @@ Desktop click **+ Pair** → **Pair with QR**.
 - No discovery results? Use the manual option. Do not scan a whole VPN or
   forward public ports to make discovery work.
 
-### Device discovery in the newer source build
+### Nearby devices on the desktop app
 
-This flow requires a build containing the latest Android and desktop
-discovery changes; the immutable Preview 5 APK and desktop packages above
-do not include them.
+A device shows up only while it has Receiving on. Nearby lists:
 
-1. Open **Devices** and choose **Find devices**. The local engine can send
-   without making a new receiving endpoint available. **Receive files**
-   (Android) or connection settings (desktop) allows you to choose your
-   exact private Wi-Fi or VPN address and explicitly enable receiving.
-   For reciprocal private QR pairing, both devices must enable a reachable
-   private listener as before.
-2. Paired devices, nearby hints and Tailscale hints appear together.
-   Tap a paired device to send, or an unpaired suggestion to review and
-   verify it. **Add device** opens QR or manual pairing for a friend not
-   shown in discovery.
-3. On desktop, a connected installed Tailscale client supplies local
-   suggestions. A suggested device must still have MeDrop running on a
-   reachable private address; a default-port suggestion is not proof.
+1. Devices that announce themselves on the local network.
+2. If none announce, up to 254 addresses on each of at most three local
+   networks (a wider network is narrowed to its /24). The check runs at most once
+   a minute, and only while the home screen is open. Nothing else is scanned.
+3. Each Tailscale-listed device, one check each (32 at most). The tailnet is not
+   swept.
 
-#### Tailscale on Android
+A check asks only whether MeDrop answers and what it is called. Nearby lists
+devices that answer as MeDrop. A device in Nearby is still unpaired and cannot
+receive anything until you pair it.
+
+### Tailscale on Android
 
 Android's separate Tailscale VPN app does not offer other apps a supported
 peer-list API. Instead, pair one computer or server you own via QR or address.
@@ -232,7 +243,8 @@ route or another private network; MeDrop is not a public relay.
 
 ### Manual pairing or an existing card
 
-Open Android **Enter details or import QR** or Desktop **Manual or card**.
+Open Android **Enter address or import QR**, or on desktop **Settings → Advanced**
+→ **Manual or card**.
 Fill the peer's name, private host and port, and its full 64-hex-digit SHA-256
 certificate fingerprint. You can read Android's own details through
 **My address and fingerprint** in pairing. On desktop look under the device
@@ -343,16 +355,19 @@ There is no guarantee of always-on background delivery.
 
 ### Native desktop GUI
 
-Use the [desktop network setup](#2-put-two-devices-on-the-same-private-route)
-and pairing steps above. Click a trusted device to open **Send**. Choose
-Files, Text or Clipboard, review the destination and click **Send**.
-**Activity** and **Inbox** are separate views. **Settings** keeps connection,
-receiving, sync, device permissions and diagnostics out of the send flow.
+The home screen has four parts: **My devices**, **People**, **Nearby** and
+**Received**. Click a device to send Files, a Folder or Text to it. Its status
+shows on the same screen. Your own devices save by themselves. For other people,
+**Accept** or **Decline** covers a whole transfer. While a request is waiting,
+Enter accepts and Escape declines.
 
-Command+K/Control+K opens the Quick palette while the window is focused. It
-is not an OS-wide hotkey. Closing the GUI does not stop the daemon. Optional
-tray, notifications and login launch need explicit setup. For source builds
-or custom engine paths use [Desktop instructions](../apps/desktop/README.md).
+**Settings** (gear icon) holds Receiving, Save to, notifications, login launch,
+the right-click menu and appearance. **Settings → Advanced** holds the older
+features: sync, diagnostics, clipboard tools, fingerprints and connection.
+
+Closing the GUI does not stop the daemon. Optional tray, notifications and login
+launch need explicit setup. For source builds or custom engine paths use
+[Desktop instructions](../apps/desktop/README.md).
 
 ### Terminal UI
 
@@ -488,7 +503,7 @@ limitations and device tests; refer to [CLI reference](CLI-REFERENCE.md#optional
 | Symptom | What to check |
 |---|---|
 | Trust button disabled | Engine running; valid unique peer name/address; full 64-hex fingerprint; comparison checkbox; optional scanner closed. |
-| No discovery results | On desktop check the connected Tailscale CLI; on Android use QR/private IP/MagicDNS for routed VPNs. For LAN discovery check subnet, client isolation and advertising. |
+| No discovery results | Both devices need Receiving on. On desktop check the connected Tailscale CLI; on Android use QR/private IP/MagicDNS for routed VPNs. For LAN discovery check subnet, client isolation and advertising. |
 | Peer unreachable | Verify both own listen IP/ports and the private route; ensure receiving engine is running. Keep loopback only for local testing. |
 | Fingerprint differs | Stop. Check the real other device's displayed fingerprint. A new install or cleared state can create a new identity. Revoke stale trust and re-pair explicitly, never accept an unexplained change. |
 | Queued but no delivery | Check recipient permissions, pending incoming approvals, active network route, expiry and queue status. Avoid blind retries after ambiguous receipts. |
