@@ -62,6 +62,8 @@ type Job struct {
 	// Volatile classification of the last attempt; not persisted or accepted
 	// from callers. A restart waits for ordinary backoff and reclassifies.
 	networkRetryEligible bool
+	awaitingSince        time.Time // first time the receiver asked its user
+	sums                 *sumCache
 	Spooled              bool         `json:"spooled,omitempty"`
 	TargetFingerprint    string       `json:"target_fingerprint"`
 	ID                   string       `json:"id"`
@@ -161,6 +163,7 @@ type daemon struct {
 	incomingApprovalGeneration uint64
 	incomingPolicyRevision     string
 	incomingApprovals          map[string]incomingNotice
+	incomingGrants             map[string]*incomingGrant // by sender and transfer
 }
 
 func fingerprint(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
@@ -1181,6 +1184,9 @@ func (d *daemon) workLane(ctx context.Context, smallOnly bool) {
 			}
 			continue
 		}
+		if d.data.Queue[idx].sums == nil {
+			d.data.Queue[idx].sums = &sumCache{}
+		}
 		j := d.data.Queue[idx]
 		p := d.data.Peers[j.Peer]
 		if p.Fingerprint != j.TargetFingerprint {
@@ -1217,7 +1223,7 @@ func (d *daemon) workLane(ctx context.Context, smallOnly bool) {
 					success = ep
 					break
 				}
-				if runCtx.Err() != nil {
+				if runCtx.Err() != nil || errors.Is(e, errAwaitingApproval) || errors.Is(e, errDeclined) {
 					break
 				}
 			}
@@ -1268,7 +1274,19 @@ func (d *daemon) workLane(ctx context.Context, smallOnly bool) {
 			if v.Kind != "file" && !v.Spooled {
 				_ = os.Remove(v.Files[0].Path)
 			}
+		} else if errors.Is(e, errDeclined) {
+			v.Status, v.Error = "failed", e.Error()
+		} else if now := time.Now(); errors.Is(e, errAwaitingApproval) {
+			// A person is deciding. That is not a failed attempt.
+			if v.awaitingSince.IsZero() {
+				v.awaitingSince = now
+			}
+			v.Status, v.Error, v.Next = "queued", e.Error(), now.Add(approvalPoll)
+			if now.Sub(v.awaitingSince) > incomingNoticeTTL {
+				v.Status, v.Error = "failed", "no answer"
+			}
 		} else {
+			v.awaitingSince = time.Time{}
 			v.Attempts++
 			v.networkRetryEligible = networkOnly
 			v.Status = "queued"
@@ -1297,6 +1315,8 @@ const (
 	// Up to this size a file is sent without first asking for a resume offset.
 	directSendLimit = 64 << 10
 	busyRetries     = 5
+	// How often a sender checks whether the other person has decided.
+	approvalPoll = 2 * time.Second
 )
 
 func (d *daemon) send(ctx context.Context, j Job, p Peer, progress *transferProgress) ([]FileResult, error) {
@@ -1406,17 +1426,25 @@ func sendFile(ctx context.Context, c *http.Client, p Peer, j Job, i int, x File,
 	if e != nil || !os.SameFile(info, actual) {
 		return sendResult{}, errors.New("source replaced")
 	}
-	h := sha256.New()
-	n, e := io.Copy(h, contextReader{ctx: ctx, Reader: io.LimitReader(f, x.Size)})
-	if e != nil {
-		return sendResult{}, e
+	sum, cached := j.sums.get(i, info)
+	if !cached {
+		h := sha256.New()
+		n, e := io.Copy(h, contextReader{ctx: ctx, Reader: io.LimitReader(f, x.Size)})
+		if e != nil {
+			return sendResult{}, e
+		}
+		if n != x.Size {
+			return sendResult{}, errors.New("source truncated during verification")
+		}
+		sum = hex.EncodeToString(h.Sum(nil))
+		j.sums.put(i, info, sum)
 	}
-	if n != x.Size {
-		return sendResult{}, errors.New("source truncated during verification")
-	}
-	sum := hex.EncodeToString(h.Sum(nil))
 	if x.ExpectedSHA256 != "" && sum != x.ExpectedSHA256 {
 		return sendResult{}, errors.New("snapshotted bytes changed since queueing")
+	}
+	var jobBytes int64
+	for _, f := range j.Files {
+		jobBytes += f.Size
 	}
 	endpoint := peerURL(p.Address, "/peer/v1/"+j.ID+"-"+strconv.Itoa(i))
 	mtimeHeader := strconv.FormatInt(info.ModTime().UnixNano(), 10)
@@ -1433,6 +1461,8 @@ func sendFile(ctx context.Context, c *http.Client, p Peer, j Job, i int, x File,
 		req.Header.Set("X-SHA256", sum)
 		req.Header.Set("X-Total", strconv.FormatInt(x.Size, 10))
 		req.Header.Set("X-Kind", j.Kind)
+		req.Header.Set("X-Job-Files", strconv.Itoa(len(j.Files)))
+		req.Header.Set("X-Job-Bytes", strconv.FormatInt(jobBytes, 10))
 		req.Header.Set("X-Mtime", mtimeHeader)
 		req.Header.Set("X-Mode", modeHeader)
 		return req, nil
@@ -1511,6 +1541,9 @@ func sendFile(ctx context.Context, c *http.Client, p Peer, j Job, i int, x File,
 		if head.StatusCode == http.StatusTooEarly {
 			return sendResult{}, errAwaitingApproval
 		}
+		if head.StatusCode == http.StatusForbidden && head.Header.Get("X-Receive-Result") == "declined" {
+			return sendResult{}, errDeclined
+		}
 		if head.StatusCode != 200 {
 			return sendResult{}, fmt.Errorf("receiver status %d", head.StatusCode)
 		}
@@ -1529,10 +1562,58 @@ func sendFile(ctx context.Context, c *http.Client, p Peer, j Job, i int, x File,
 			return finish(res, stream), nil
 		}
 		progress.discard(stream)
+		if res.StatusCode == http.StatusUnprocessableEntity {
+			j.sums.drop(i) // read the source again before the next attempt
+		}
 		if res.StatusCode != http.StatusTooManyRequests || busy >= busyRetries {
 			return sendResult{}, fmt.Errorf("receiver status %d", res.StatusCode)
 		}
 	}
 }
 
-var errAwaitingApproval = errors.New("waiting for recipient approval")
+var (
+	errAwaitingApproval = errors.New("waiting for recipient approval")
+	errDeclined         = errors.New("declined")
+)
+
+// sumCache keeps a job's source digests between attempts and routes, so a
+// large file is not read in full again each time. The receiver still checks
+// every byte, and a changed size or time discards the entry.
+type sumCache struct {
+	mu   sync.Mutex
+	sums map[int]cachedSum
+}
+type cachedSum struct {
+	size  int64
+	mtime time.Time
+	sum   string
+}
+
+func (c *sumCache) get(i int, info os.FileInfo) (string, bool) {
+	if c == nil {
+		return "", false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s, ok := c.sums[i]
+	return s.sum, ok && s.size == info.Size() && s.mtime.Equal(info.ModTime())
+}
+func (c *sumCache) put(i int, info os.FileInfo, sum string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.sums == nil {
+		c.sums = map[int]cachedSum{}
+	}
+	c.sums[i] = cachedSum{info.Size(), info.ModTime(), sum}
+}
+func (c *sumCache) drop(i int) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.sums, i)
+}

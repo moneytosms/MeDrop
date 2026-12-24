@@ -82,8 +82,9 @@ func (dst *receiveDestination) itemPath(storedRel string) string {
 	return storedRel
 }
 
-func openReceiveDestination(d *daemon, settings receiveSettings, fp, id, jobHex, name, relative string) (*receiveDestination, error) {
-	if settings.configuredDir == "" {
+func openReceiveDestination(d *daemon, settings receiveSettings, kind, fp, id, jobHex, name, relative string) (*receiveDestination, error) {
+	// Text and links are read in the app, so they never land in a folder.
+	if settings.configuredDir == "" || kind != "file" {
 		var targetRel string
 		if relative != "" {
 			targetRel = filepath.Join("inbox", fp, jobHex+"-tree", filepath.FromSlash(relative))
@@ -136,6 +137,22 @@ func parseReceiveMetadata(r *http.Request) (receiveMetadata, error) {
 		meta.perm = os.FileMode(v)
 	}
 	return meta, nil
+}
+
+// parseJobSize reads how many files and bytes the whole transfer holds. The
+// sender's word is only used to describe the request and to cap what one
+// approval admits.
+func parseJobSize(r *http.Request, index int, size int64) (int, int64, error) {
+	rawFiles, rawBytes := r.Header.Get("X-Job-Files"), r.Header.Get("X-Job-Bytes")
+	if rawFiles == "" && rawBytes == "" {
+		return 0, 0, nil
+	}
+	files, e := strconv.Atoi(rawFiles)
+	bytes, be := strconv.ParseInt(rawBytes, 10, 64)
+	if e != nil || be != nil || files <= index || files > 10000 || bytes < size {
+		return 0, 0, errors.New("invalid transfer size")
+	}
+	return files, bytes, nil
 }
 
 func effectiveReceiveMode(meta receiveMetadata, settings receiveSettings) os.FileMode {
@@ -561,14 +578,18 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	settings := d.snapshotReceiveSettings(p.Name, fp)
-	dst, e := openReceiveDestination(d, settings, fp, id, a, string(name), relative)
+	dst, e := openReceiveDestination(d, settings, kind, fp, id, a, string(name), relative)
 	if e != nil {
 		http.Error(w, "receiving directory unavailable", 507)
 		return
 	}
 	defer dst.close()
 	transferKey := fp + "-" + id
-	notice := incomingNotice{Peer: p.Name, Fingerprint: fp, TransferKey: transferKey, Name: string(name), Relative: relative, Kind: kind, Digest: hex.EncodeToString(sum), Size: total, Mtime: r.Header.Get("X-Mtime"), Mode: r.Header.Get("X-Mode"), ConflictPolicy: settings.conflictPolicy, ReceivingDirectory: settings.configuredDir, PreserveTimes: settings.preserveTimes, PreservePermissions: settings.preservePermissions}
+	notice := incomingNotice{Peer: p.Name, Fingerprint: fp, TransferKey: transferKey, Name: string(name), Relative: relative, Kind: kind, Digest: hex.EncodeToString(sum), Size: total, Mtime: r.Header.Get("X-Mtime"), Mode: r.Header.Get("X-Mode"), ConflictPolicy: settings.conflictPolicy, ReceivingDirectory: dst.configuredDir, PreserveTimes: settings.preserveTimes, PreservePermissions: settings.preservePermissions}
+	if notice.Files, notice.Bytes, e = parseJobSize(r, n, total); e != nil {
+		http.Error(w, e.Error(), 400)
+		return
+	}
 	d.mu.Lock()
 	if item, sameKey, conflict := d.receipts.firstConflict(d.data.Inbox, transferKey, dst.targetRel, !dst.external); conflict {
 		available := sameKey && sameTransferItem(item, transferKey, sum, total, kind) && d.storedItemAvailable(item, total)

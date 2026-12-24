@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"sort"
+	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -19,23 +20,27 @@ const incomingApprovalTTL = time.Hour
 // receiving directory is visible only on the authenticated control API.
 // Approvals are process-local, expire, and are never restored after restart.
 type incomingNotice struct {
-	ID                  string    `json:"id"`
-	Peer                string    `json:"peer"`
-	Fingerprint         string    `json:"fingerprint"`
-	TransferKey         string    `json:"transfer_key"`
-	Name                string    `json:"name"`
-	Relative            string    `json:"relative,omitempty"`
-	Kind                string    `json:"kind"`
-	Digest              string    `json:"sha256"`
-	Size                int64     `json:"size"`
-	Mtime               string    `json:"mtime,omitempty"`
-	Mode                string    `json:"mode,omitempty"`
-	ConflictPolicy      string    `json:"conflict_policy"`
-	ReceivingDirectory  string    `json:"receiving_directory,omitempty"`
-	PreserveTimes       bool      `json:"preserve_times"`
-	PreservePermissions bool      `json:"preserve_permissions"`
-	State               string    `json:"state"`
-	Expires             time.Time `json:"expires"`
+	ID                  string `json:"id"`
+	Peer                string `json:"peer"`
+	Fingerprint         string `json:"fingerprint"`
+	TransferKey         string `json:"transfer_key"`
+	Name                string `json:"name"`
+	Relative            string `json:"relative,omitempty"`
+	Kind                string `json:"kind"`
+	Digest              string `json:"sha256"`
+	Size                int64  `json:"size"`
+	Mtime               string `json:"mtime,omitempty"`
+	Mode                string `json:"mode,omitempty"`
+	ConflictPolicy      string `json:"conflict_policy"`
+	ReceivingDirectory  string `json:"receiving_directory,omitempty"`
+	PreserveTimes       bool   `json:"preserve_times"`
+	PreservePermissions bool   `json:"preserve_permissions"`
+	// Files and Bytes describe the whole transfer this item belongs to.
+	// Zero when an older sender does not say.
+	Files   int       `json:"files,omitempty"`
+	Bytes   int64     `json:"bytes,omitempty"`
+	State   string    `json:"state"`
+	Expires time.Time `json:"expires"`
 }
 
 func (n incomingNotice) equalManifest(o incomingNotice) bool {
@@ -45,11 +50,47 @@ func (n incomingNotice) equalManifest(o incomingNotice) bool {
 	return n == o
 }
 
+// job is the transfer an item belongs to, without its file index.
+func (n incomingNotice) job() string {
+	if i := strings.LastIndexByte(n.TransferKey, '-'); i >= 0 {
+		return n.TransferKey[:i]
+	}
+	return n.TransferKey
+}
+
+// incomingGrant is one accepted transfer. It admits only the number of files
+// and bytes the person was shown, and expires like any other approval.
+type incomingGrant struct {
+	files    int
+	bytes    int64
+	admitted map[string]int64
+	expires  time.Time
+}
+
+func (g *incomingGrant) admit(n incomingNotice, now time.Time) bool {
+	if !now.Before(g.expires) || n.Files != g.files || n.Bytes != g.bytes {
+		return false
+	}
+	used := n.Size
+	for key, size := range g.admitted {
+		if key != n.TransferKey {
+			used += size
+		}
+	}
+	if _, seen := g.admitted[n.TransferKey]; used > g.bytes || !seen && len(g.admitted) >= g.files {
+		return false
+	}
+	g.admitted[n.TransferKey] = n.Size
+	g.expires = now.Add(incomingApprovalTTL)
+	return true
+}
+
 // All incoming approval state is protected by d.mu.
 func (d *daemon) invalidateIncomingApprovalsLocked() {
 	d.incomingApprovalGeneration++
 	d.incomingPolicyRevision = ""
 	d.incomingApprovals = nil
+	d.incomingGrants = nil
 }
 
 func (d *daemon) sweepIncomingApprovalsLocked(now time.Time) {
@@ -57,6 +98,11 @@ func (d *daemon) sweepIncomingApprovalsLocked(now time.Time) {
 		p, ok := d.data.Peers[n.Peer]
 		if !now.Before(n.Expires) || !ok || p.Fingerprint != n.Fingerprint || !p.allows(n.Kind) {
 			delete(d.incomingApprovals, k)
+		}
+	}
+	for k, g := range d.incomingGrants {
+		if !now.Before(g.expires) {
+			delete(d.incomingGrants, k)
 		}
 	}
 }
@@ -88,6 +134,22 @@ func (d *daemon) incomingGateLocked(w http.ResponseWriter, r *http.Request, n in
 	d.sweepIncomingApprovalsLocked(now)
 	existing, ok := d.incomingApprovals[n.TransferKey]
 	if !ok {
+		if grant := d.incomingGrants[n.job()]; grant != nil && grant.admit(n, now) {
+			n.ID, n.State, n.Expires = random(), "approved", grant.expires
+			if d.incomingApprovals == nil {
+				d.incomingApprovals = make(map[string]incomingNotice)
+			}
+			d.incomingApprovals[n.TransferKey] = n
+			g.approvedID = n.ID
+			return g, true
+		}
+		// One question per transfer, whichever of its files asks first.
+		for _, v := range d.incomingApprovals {
+			if v.job() == n.job() && v.Files > 1 && v.State != "approved" {
+				refuseIncoming(w, v.State)
+				return g, false
+			}
+		}
 		// Only the authenticated metadata-only probe may create an incoming request.
 		if r.Method != http.MethodHead {
 			http.Error(w, "incoming approval required", http.StatusTooEarly)
@@ -117,16 +179,21 @@ func (d *daemon) incomingGateLocked(w http.ResponseWriter, r *http.Request, n in
 		http.Error(w, "incoming metadata changed", http.StatusConflict)
 		return g, false
 	}
-	switch existing.State {
-	case "approved":
+	if existing.State == "approved" {
 		g.approvedID = existing.ID
 		return g, true
-	case "declined":
-		http.Error(w, "incoming approval declined", http.StatusForbidden)
-	default:
-		http.Error(w, "incoming approval required", http.StatusTooEarly)
 	}
+	refuseIncoming(w, existing.State)
 	return g, false
+}
+
+func refuseIncoming(w http.ResponseWriter, state string) {
+	if state == "declined" {
+		w.Header().Set("X-Receive-Result", "declined")
+		http.Error(w, "incoming approval declined", http.StatusForbidden)
+		return
+	}
+	http.Error(w, "incoming approval required", http.StatusTooEarly)
 }
 
 // Check the exact authorization before any final publication. Configuration
@@ -188,7 +255,14 @@ func (d *daemon) controlIncoming(w http.ResponseWriter, r *http.Request) {
 				}
 				n.State = "approved"
 				n.Expires = time.Now().Add(incomingApprovalTTL)
+				if n.Files > 1 {
+					if d.incomingGrants == nil {
+						d.incomingGrants = make(map[string]*incomingGrant)
+					}
+					d.incomingGrants[n.job()] = &incomingGrant{files: n.Files, bytes: n.Bytes, admitted: map[string]int64{n.TransferKey: n.Size}, expires: n.Expires}
+				}
 			} else {
+				delete(d.incomingGrants, n.job())
 				if n.State != "pending" && n.State != "approved" {
 					break
 				}
