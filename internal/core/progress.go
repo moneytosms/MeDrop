@@ -3,6 +3,7 @@ package core
 import (
 	"io"
 	"math"
+	"slices"
 	"sync"
 	"time"
 )
@@ -29,7 +30,7 @@ type transferProgress struct {
 	id           string
 	total, acked int64
 	phase        string
-	stream       *progressReader
+	streams      []*progressReader // files in flight on the current route
 }
 
 type progressReader struct {
@@ -60,31 +61,37 @@ func newTransferProgress(j Job) *transferProgress {
 func (p *transferProgress) newRoute() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.acked, p.phase, p.stream = 0, "preparing", nil
+	p.acked, p.phase, p.streams = 0, "preparing", nil
 }
 
 func (p *transferProgress) preparing() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.phase, p.stream = "preparing", nil
+	p.phase = "preparing"
 }
 
-func (p *transferProgress) acknowledge(n int64) {
+// acknowledge records one verified receipt and retires that file's stream.
+// The stream is nil when the receiver already had the complete file.
+func (p *transferProgress) acknowledge(n int64, r *progressReader) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.acked = min(p.total, addPayloadBytes(p.acked, n))
-	p.phase, p.stream = "awaiting_receipt", nil
+	p.phase = "awaiting_receipt"
+	p.streams = slices.DeleteFunc(p.streams, func(v *progressReader) bool { return v == r })
 }
 
-func (p *transferProgress) streaming(r io.Reader, size, offset int64, now time.Time) io.Reader {
+func (p *transferProgress) discard(r *progressReader) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.phase = "streaming"
-	if size == offset {
-		p.phase = "awaiting_receipt"
-	}
-	p.stream = &progressReader{Reader: r, progress: p, size: size, offset: offset, started: now}
-	return p.stream
+	p.streams = slices.DeleteFunc(p.streams, func(v *progressReader) bool { return v == r })
+}
+
+func (p *transferProgress) streaming(r io.Reader, size, offset int64, now time.Time) *progressReader {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	stream := &progressReader{Reader: r, progress: p, size: size, offset: offset, started: now}
+	p.streams = append(p.streams, stream)
+	return stream
 }
 
 func (r *progressReader) Read(b []byte) (int, error) {
@@ -101,31 +108,37 @@ func (r *progressReader) record(n int64, now time.Time) {
 	defer p.mu.Unlock()
 	// A transport writer may finish asynchronously after an HTTP error.
 	// Never let an old body advance the currently presented file or route.
-	if p.stream != r {
+	if !slices.Contains(p.streams, r) {
 		return
 	}
 	r.read = min(r.size-r.offset, addPayloadBytes(r.read, n))
 	r.lastBodyRead = now
-	if r.read == r.size-r.offset {
-		p.phase = "awaiting_receipt"
-	}
 }
 
 func (p *transferProgress) snapshot(now time.Time) progressSnapshot {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	out := progressSnapshot{Phase: p.phase, TotalBytes: p.total, StreamedBytes: p.acked, AcknowledgedBytes: p.acked}
-	if r := p.stream; r != nil {
-		out.ResumeOffsetBytes = r.offset
-		out.StreamedBytes = min(p.total, addPayloadBytes(p.acked, r.offset+r.read))
-		elapsed := now.Sub(r.started)
-		if out.Phase == "streaming" && elapsed >= 500*time.Millisecond && r.read > 0 && now.Sub(r.lastBodyRead) <= 2*time.Second && out.StreamedBytes < out.TotalBytes {
+	if len(p.streams) > 0 {
+		out.Phase = "awaiting_receipt"
+	}
+	rate := 0.0
+	for _, r := range p.streams {
+		out.ResumeOffsetBytes = addPayloadBytes(out.ResumeOffsetBytes, r.offset)
+		out.StreamedBytes = min(p.total, addPayloadBytes(out.StreamedBytes, r.offset+r.read))
+		if r.offset+r.read >= r.size {
+			continue
+		}
+		out.Phase = "streaming"
+		if elapsed := now.Sub(r.started); elapsed >= 500*time.Millisecond && r.read > 0 && now.Sub(r.lastBodyRead) <= 2*time.Second {
 			// Offset bytes came from the receiver's staging report, not
 			// from this attempt. Exclude them from the measured rate.
-			rate := float64(r.read) / elapsed.Seconds()
-			eta := math.Ceil(float64(out.TotalBytes-out.StreamedBytes) / rate)
-			out.BytesPerSecond, out.ETASeconds = &rate, &eta
+			rate += float64(r.read) / elapsed.Seconds()
 		}
+	}
+	if rate > 0 && out.StreamedBytes < out.TotalBytes {
+		eta := math.Ceil(float64(out.TotalBytes-out.StreamedBytes) / rate)
+		out.BytesPerSecond, out.ETASeconds = &rate, &eta
 	}
 	return out
 }

@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	satomic "sync/atomic"
 	"time"
 	"unicode"
 
@@ -273,7 +274,7 @@ func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInter
 		return fmt.Errorf("state locked: %w", e)
 	}
 	defer unlock()
-	d := &daemon{routePolicy: policy, dir: dir, inbound: make(chan struct{}, 4), active: make(map[string]struct{}), jobCancels: make(map[string]context.CancelFunc), outbound: make(map[string]*transferProgress)}
+	d := &daemon{routePolicy: policy, dir: dir, inbound: make(chan struct{}, inboundSlots), active: make(map[string]struct{}), jobCancels: make(map[string]context.CancelFunc), outbound: make(map[string]*transferProgress)}
 	store, e := openStore(dir)
 	if e != nil {
 		return e
@@ -1287,6 +1288,17 @@ func (d *daemon) workLane(ctx context.Context, smallOnly bool) {
 		d.mu.Unlock()
 	}
 }
+
+const (
+	// Files of one job sent at the same time.
+	sendStreams = 3
+	// Transfers accepted at once, enough for two busy senders plus a message.
+	inboundSlots = 8
+	// Up to this size a file is sent without first asking for a resume offset.
+	directSendLimit = 64 << 10
+	busyRetries     = 5
+)
+
 func (d *daemon) send(ctx context.Context, j Job, p Peer, progress *transferProgress) ([]FileResult, error) {
 	progress.newRoute()
 	cfg := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{d.cert}, InsecureSkipVerify: true, VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
@@ -1298,18 +1310,49 @@ func (d *daemon) send(ctx context.Context, j Job, p Peer, progress *transferProg
 		}
 		return nil
 	}}
-	t := &http.Transport{TLSClientConfig: cfg, DialContext: d.routePolicy.Dialer(4 * time.Second), TLSHandshakeTimeout: 6 * time.Second, ResponseHeaderTimeout: 30 * time.Second}
+	t := &http.Transport{TLSClientConfig: cfg, DialContext: d.routePolicy.Dialer(4 * time.Second), TLSHandshakeTimeout: 6 * time.Second, ResponseHeaderTimeout: 30 * time.Second,
+		// Drop idle connections before the receiver does, so a small body is
+		// never written to a connection the other side is closing.
+		MaxIdleConnsPerHost: sendStreams, IdleConnTimeout: 8 * time.Second}
 	defer t.CloseIdleConnections()
 	c := &http.Client{Transport: t, Timeout: 50 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	outcomes := make([]FileResult, 0, len(j.Files))
-	for i, x := range j.Files {
+	outcomes := make([]FileResult, len(j.Files))
+	one := func(ctx context.Context, i int) error {
+		x := j.Files[i]
 		progress.preparing()
 		result, e := sendFile(ctx, c, p, j, i, x, progress)
-		if e != nil {
-			return nil, e
+		if e == nil {
+			outcomes[i] = FileResult{Name: x.Name, Outcome: result.Outcome, StoredAs: result.StoredAs}
 		}
-		progress.acknowledge(x.Size)
-		outcomes = append(outcomes, FileResult{Name: x.Name, Outcome: result.Outcome, StoredAs: result.StoredAs})
+		return e
+	}
+	// The first file goes alone. It settles the route, trust and approval
+	// before anything else is attempted.
+	if e := one(ctx, 0); e != nil {
+		return nil, e
+	}
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	var next satomic.Int64
+	next.Store(1)
+	var workers sync.WaitGroup
+	for range min(sendStreams, len(j.Files)-1) {
+		workers.Go(func() {
+			for ctx.Err() == nil {
+				i := int(next.Add(1)) - 1
+				if i >= len(j.Files) {
+					return
+				}
+				if e := one(ctx, i); e != nil {
+					stop(e) // keeps the first failure; later ones are fallout
+					return
+				}
+			}
+		})
+	}
+	workers.Wait()
+	if ctx.Err() != nil {
+		return nil, context.Cause(ctx)
 	}
 	return outcomes, nil
 }
@@ -1394,60 +1437,102 @@ func sendFile(ctx context.Context, c *http.Client, p Peer, j Job, i int, x File,
 		req.Header.Set("X-Mode", modeHeader)
 		return req, nil
 	}
-	probe, e := makeReq("HEAD", nil)
-	if e != nil {
-		return sendResult{}, e
+	// attempt sends the file once from the given offset.
+	attempt := func(offset int64) (*http.Response, *progressReader, error) {
+		if _, e := f.Seek(offset, io.SeekStart); e != nil {
+			return nil, nil, e
+		}
+		stream := progress.streaming(io.LimitReader(f, x.Size-offset), x.Size, offset, time.Now())
+		var body io.Reader = stream
+		if x.Size == offset {
+			body = http.NoBody
+		}
+		req, e := makeReq("PUT", body)
+		if e != nil {
+			progress.discard(stream)
+			return nil, nil, e
+		}
+		req.ContentLength = x.Size - offset
+		req.Header.Set("X-Offset", strconv.FormatInt(offset, 10))
+		res, e := c.Do(req)
+		if e != nil {
+			progress.discard(stream)
+			return nil, nil, e
+		}
+		res.Body.Close()
+		return res, stream, nil
 	}
-	head, e := c.Do(probe)
-	if e != nil {
-		return sendResult{}, e
-	}
-	head.Body.Close()
-	if head.StatusCode == http.StatusTooEarly {
-		return sendResult{}, errors.New("waiting for recipient approval")
-	}
-	if head.StatusCode != 200 {
-		return sendResult{}, fmt.Errorf("receiver status %d", head.StatusCode)
-	}
-	if head.Header.Get("X-Complete") == "1" {
-		result := receiverOutcome(head.Header, "complete")
+	finish := func(res *http.Response, stream *progressReader) sendResult {
+		fallback := "complete"
+		if res.StatusCode == http.StatusCreated {
+			fallback = "published"
+		}
+		result := receiverOutcome(res.Header, fallback)
 		if result.StoredAs == x.Name {
 			result.StoredAs = ""
 		}
-		return result, nil
+		progress.acknowledge(x.Size, stream)
+		return result
 	}
-	offset, e := strconv.ParseInt(head.Header.Get("X-Offset"), 10, 64)
-	if e != nil || offset < 0 || offset > x.Size {
-		return sendResult{}, errors.New("invalid resume position")
+	sent := func(res *http.Response) bool {
+		return res.StatusCode == http.StatusCreated || res.StatusCode == http.StatusOK
 	}
-	if _, e = f.Seek(offset, io.SeekStart); e != nil {
-		return sendResult{}, e
+	if i > 0 && j.Attempts == 0 && x.Size <= directSendLimit {
+		res, stream, e := attempt(0)
+		if e != nil {
+			return sendResult{}, e
+		}
+		if sent(res) {
+			return finish(res, stream), nil
+		}
+		// A partial copy, a pending approval or a busy receiver. Ask properly.
+		progress.discard(stream)
 	}
-	var body io.Reader = progress.streaming(io.LimitReader(f, x.Size-offset), x.Size, offset, time.Now())
-	if x.Size == offset {
-		body = http.NoBody
+	for busy := 0; ; busy++ {
+		if busy > 0 {
+			select {
+			case <-ctx.Done():
+				return sendResult{}, ctx.Err()
+			case <-time.After(50 * time.Millisecond << busy):
+			}
+		}
+		probe, e := makeReq("HEAD", nil)
+		if e != nil {
+			return sendResult{}, e
+		}
+		head, e := c.Do(probe)
+		if e != nil {
+			return sendResult{}, e
+		}
+		head.Body.Close()
+		if head.StatusCode == http.StatusTooManyRequests && busy < busyRetries {
+			continue
+		}
+		if head.StatusCode == http.StatusTooEarly {
+			return sendResult{}, errAwaitingApproval
+		}
+		if head.StatusCode != 200 {
+			return sendResult{}, fmt.Errorf("receiver status %d", head.StatusCode)
+		}
+		if head.Header.Get("X-Complete") == "1" {
+			return finish(head, nil), nil
+		}
+		offset, e := strconv.ParseInt(head.Header.Get("X-Offset"), 10, 64)
+		if e != nil || offset < 0 || offset > x.Size {
+			return sendResult{}, errors.New("invalid resume position")
+		}
+		res, stream, e := attempt(offset)
+		if e != nil {
+			return sendResult{}, e
+		}
+		if sent(res) {
+			return finish(res, stream), nil
+		}
+		progress.discard(stream)
+		if res.StatusCode != http.StatusTooManyRequests || busy >= busyRetries {
+			return sendResult{}, fmt.Errorf("receiver status %d", res.StatusCode)
+		}
 	}
-	req, e := makeReq("PUT", body)
-	if e != nil {
-		return sendResult{}, e
-	}
-	req.ContentLength = x.Size - offset
-	req.Header.Set("X-Offset", strconv.FormatInt(offset, 10))
-	res, e := c.Do(req)
-	if e != nil {
-		return sendResult{}, e
-	}
-	defer res.Body.Close()
-	if res.StatusCode != 201 && res.StatusCode != 200 {
-		return sendResult{}, fmt.Errorf("receiver status %d", res.StatusCode)
-	}
-	fallback := "complete"
-	if res.StatusCode == 201 {
-		fallback = "published"
-	}
-	result := receiverOutcome(res.Header, fallback)
-	if result.StoredAs == x.Name {
-		result.StoredAs = ""
-	}
-	return result, nil
 }
+
+var errAwaitingApproval = errors.New("waiting for recipient approval")

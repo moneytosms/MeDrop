@@ -503,6 +503,14 @@ func setReceiveResult(w http.ResponseWriter, result, storedName string) {
 	}
 }
 
+const resumeSyncLimit = 1 << 20
+
+// tornManifest reports a resume note cut short by a crash: a proper prefix of
+// the expected note, or blocks the filesystem allocated but never wrote.
+func tornManifest(got, want string) bool {
+	return len(got) < len(want) && strings.HasPrefix(want, got) || strings.ContainsRune(got, 0)
+}
+
 func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 	if (r.Method != "PUT" && r.Method != "HEAD") || !strings.HasPrefix(r.URL.Path, "/peer/v1/") || r.TLS == nil || len(r.TLS.PeerCertificates) != 1 {
 		http.NotFound(w, r)
@@ -638,7 +646,19 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 	if e == nil {
 		previous, er := io.ReadAll(io.LimitReader(read, 4096))
 		read.Close()
-		if er != nil || string(previous) != manifest {
+		if er == nil && tornManifest(string(previous), manifest) {
+			// Power was lost while this note was being written. The staged
+			// bytes are not trustworthy either, so start this file again.
+			if e := d.root.Remove(temp); e != nil && !os.IsNotExist(e) {
+				http.Error(w, "staging unavailable", 507)
+				return
+			}
+			if e := d.root.Remove(digestPath); e != nil {
+				http.Error(w, "staging unavailable", 507)
+				return
+			}
+			read = nil
+		} else if er != nil || string(previous) != manifest {
 			http.Error(w, "conflicting resume metadata", 409)
 			return
 		}
@@ -673,7 +693,9 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 		mf, me := d.root.OpenFile(digestPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if me == nil {
 			_, me = mf.WriteString(manifest)
-			if me == nil {
+			// Small files are quicker to resend than to resume, so losing
+			// this note to a power cut costs nothing.
+			if me == nil && total > resumeSyncLimit {
 				me = mf.Sync()
 			}
 			mc := mf.Close()
@@ -705,8 +727,8 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	got, e := io.Copy(f, io.LimitReader(approvedIncomingReader{Reader: r.Body, d: d, gate: gate, notice: notice}, total-size))
-	syncErr := f.Sync()
-	if e != nil || syncErr != nil || got != total-size {
+	if e != nil || got != total-size {
+		_ = f.Sync() // keep the partial copy for a later resume
 		http.Error(w, "incomplete transfer", 422)
 		return
 	}
@@ -732,6 +754,7 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "incoming authorization invalidated", 403)
 		return
 	}
+	// Both branches flush the verified bytes to disk before publication.
 	publishTmpRel := temp
 	if dst.external {
 		if e = ensureDestParent(dst.root, dst.targetRel); e != nil {
