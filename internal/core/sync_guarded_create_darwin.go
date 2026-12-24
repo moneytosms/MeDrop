@@ -132,10 +132,22 @@ func darwinStageMetadata(fd int, links uint16) (unix.Stat_t, error) {
 		st.Uid != uint32(os.Geteuid()) || st.Nlink != links || st.Flags != 0 {
 		return st, errDarwinCreateUnavailable
 	}
-	// clonefile copies extended attributes. Do not publish a staging object
-	// with unexpected attributes. CLONE_ACL is deliberately not requested.
-	if n, err := unix.Flistxattr(fd, nil); err != nil || n != 0 {
+	// macOS adds com.apple.provenance to newly-created files. clonefile copies
+	// extended attributes, so accept that OS-managed attribute and no others.
+	// CLONE_ACL is deliberately not requested.
+	n, err := unix.Flistxattr(fd, nil)
+	if err != nil {
 		return st, errDarwinCreateUnavailable
+	}
+	if n != 0 {
+		if n != len("com.apple.provenance\x00") {
+			return st, errDarwinCreateUnavailable
+		}
+		names := make([]byte, n)
+		got, err := unix.Flistxattr(fd, names)
+		if err != nil || got != n || !bytes.Equal(names, []byte("com.apple.provenance\x00")) {
+			return st, errDarwinCreateUnavailable
+		}
 	}
 	return st, nil
 }

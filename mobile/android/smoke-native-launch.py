@@ -3,6 +3,7 @@
 
 import argparse
 import hashlib
+import ipaddress
 import os
 from pathlib import Path
 import re
@@ -14,6 +15,60 @@ PACKAGE = "dev.deviceshare.android"
 UI_FILE = "/data/local/tmp/device-share-native-launch.xml"
 MAX_UI_BYTES = 1 << 20
 MAX_CRASH_BYTES = 1 << 20
+BLOCKED_IFACES = (
+    "rmnet", "pdp_ip", "ccmni", "wwan", "docker", "br-", "veth",
+    "virbr", "vmnet", "vboxnet", "bridge", "awdl", "llw",
+    "tun", "utun", "tailscale",
+)
+
+
+def cellular_ifaces(adb):
+    """Interfaces Android itself reports as mobile data. The emulator names its one eth0."""
+    raw = adb("shell", "dumpsys", "connectivity").decode(errors="replace")
+    return {
+        m.group(1).lower() for part in raw.split("NetworkAgentInfo{")[1:]
+        if (m := re.search(r"\bInterfaceName: (\S+)", part.splitlines()[0]))
+        and re.search(r"\bTransports: CELLULAR\b(?!\|)", part.splitlines()[0])
+    }
+
+
+def private_ipv4s(adb, skip=()):
+    """Return assigned RFC1918 IPv4 addresses on non-blocked LAN interfaces."""
+    raw = adb("shell", "ip", "-4", "addr", "show").decode(errors="replace")
+    private_nets = tuple(ipaddress.IPv4Network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+    found = []
+    for line in raw.splitlines():
+        m = re.search(r"\binet (\d+\.\d+\.\d+\.\d+)/\d+\b.*\s(\S+)$", line.strip())
+        if not m:
+            continue
+        addr_text, iface = m.group(1), m.group(2).lower()
+        if iface == "lo" or iface in skip or iface.startswith(BLOCKED_IFACES):
+            continue
+        try:
+            ip = ipaddress.IPv4Address(addr_text)
+        except ValueError:
+            continue
+        if any(ip in net for net in private_nets) and addr_text not in found:
+            found.append(addr_text)
+    return found
+
+
+def tcp_probe(adb, address, port=49821):
+    """Probe a single validated numeric IPv4 endpoint inside the disposable emulator."""
+    ipaddress.IPv4Address(address)
+    require(type(port) is int and 1 <= port <= 65535, "invalid fixture port")
+    return adb(
+        "shell",
+        f"if toybox nc -z -w 1 {address} {port} >/dev/null 2>&1; then echo open; else echo closed; fi",
+    ).strip()
+
+
+def verify_no_off_loopback_listeners(adb, port=49821):
+    ips = private_ipv4s(adb)
+    require(bool(ips), "no assigned private IPv4 address on emulator")
+    for ip in ips:
+        require(tcp_probe(adb, ip, port) == b"closed", "unexpected off-loopback listener")
+    return ips
 
 
 def require(ok, message):
@@ -114,15 +169,37 @@ def verify_app_ui(adb, exercise_engine=False):
         tap_control(label, button)
 
     try:
-        print("Native smoke stage: confirm device-first home", flush=True)
+        print("Native smoke stage: capture launch before first assertion", flush=True)
+        capture_ui(adb, "00-launch")
+        print("Native smoke stage: confirm first-run receiving question", flush=True)
+        find("Receive files here?")
+        capture_ui(adb, "01-first-question")
+        tap("Not now")
+        print("Native smoke stage: confirm new home screen", flush=True)
         find("Settings", forbidden=("Peer name", "Listen address", "Text or link", "Clear staged files",
                                       "Start sharing", "Receive on Wi-Fi or VPN", "Compose"))
-        capture_ui(adb, "01-devices-first-run")
+        find("Receiving is off")
+        capture_ui(adb, "02-home")
         if exercise_engine:
+            verify_no_off_loopback_listeners(adb)
+            print("Native smoke stage: nothing listens off loopback after Not now", flush=True)
+        tap("Settings")
+        find("Receiving")
+        find("Advanced", scroll=True)
+        capture_ui(adb, "03-settings-sheet")
+        tap("Advanced", scroll=True)
+        print("Native smoke stage: confirm Advanced devices view", flush=True)
+        find("Settings", forbidden=("Peer name", "Listen address", "Text or link", "Clear staged files",
+                                      "Start sharing", "Receive on Wi-Fi or VPN", "Compose"))
+        capture_ui(adb, "04-advanced-devices")
+        if exercise_engine:
+            find("Ready to send")
+            tap("Stop", scroll=True)
             find("Sharing paused")
             tap("Settings")
+            tap("Use loopback only", scroll=True)
             find("127.0.0.1:49821", scroll=True)
-            capture_ui(adb, "02-connection-settings")
+            capture_ui(adb, "05-connection-settings")
             tap("Devices")
             print("Native smoke stage: start default loopback engine", flush=True)
             tap("Find devices", scroll=True)
@@ -140,13 +217,13 @@ def verify_app_ui(adb, exercise_engine=False):
         label, send = find("Send now", scroll=True, forbidden=("Peer name", "Listen address", "Clear staged files"))
         require(label.get("enabled") == "false" or send.get("enabled") == "false",
                 "empty unpaired draft unexpectedly enabled sending")
-        capture_ui(adb, "03-compose-empty")
+        capture_ui(adb, "06-compose-empty")
         tap("Activity")
         find("Nothing queued", forbidden=("Text or link", "Peer name", "Listen address"))
-        capture_ui(adb, "04-transfers-empty")
+        capture_ui(adb, "07-transfers-empty")
         tap("Inbox")
         find("Your inbox is clear", forbidden=("Peer name", "Text or link", "Listen address"))
-        capture_ui(adb, "05-inbox-empty")
+        capture_ui(adb, "08-inbox-empty")
         tap("Devices")
         if exercise_engine:
             find("No devices found")
@@ -154,12 +231,12 @@ def verify_app_ui(adb, exercise_engine=False):
             find("Settings")
         tap("Add device", scroll=True)
         find("My pairing QR", forbidden=("Text or link", "Peer name", "Listen address"))
-        capture_ui(adb, "06-pairing-methods")
+        capture_ui(adb, "09-pairing-methods")
         tap("Enter address or import QR")
         label, trust = find("Trust verified peer", scroll=True)
         require(label.get("enabled") == "false" or trust.get("enabled") == "false",
                 "blank pairing draft permitted approval")
-        capture_ui(adb, "07-pairing-manual")
+        capture_ui(adb, "10-pairing-manual")
         tap("Devices")
         if exercise_engine:
             print("Native smoke stage: stop engine", flush=True)

@@ -50,7 +50,7 @@ internal fun DeviceShareTheme(darkTheme: Boolean = isSystemInDarkTheme(), conten
         primaryContainer = Color(0xFF1E324C), onPrimaryContainer = Color(0xFFE9EEF4),
         background = Color(0xFF12181F), onBackground = Color(0xFFE9EEF4),
         surface = Color(0xFF1B232C), onSurface = Color(0xFFE9EEF4),
-        surfaceVariant = Color(0xFF232D38), onSurfaceVariant = Color(0xFF9AA7B5),
+        surfaceVariant = Color(0xFF232D38), surfaceContainerHighest = Color(0xFF232D38), onSurfaceVariant = Color(0xFF9AA7B5),
         outline = Color(0xFF5C6875), outlineVariant = Color(0x1CE9EEF4),
         secondary = Color(0xFF9AA7B5), onSecondary = Color(0xFF10243E),
         secondaryContainer = Color(0xFF253241), onSecondaryContainer = Color(0xFFE9EEF4),
@@ -60,7 +60,7 @@ internal fun DeviceShareTheme(darkTheme: Boolean = isSystemInDarkTheme(), conten
         primaryContainer = Color(0xFFE7F0FD), onPrimaryContainer = Color(0xFF18212B),
         background = Screen, onBackground = Ink,
         surface = Color.White, onSurface = Ink,
-        surfaceVariant = Color(0xFFEBEEF2), onSurfaceVariant = MutedInk,
+        surfaceVariant = Color(0xFFEBEEF2), surfaceContainerHighest = Color(0xFFEBEEF2), onSurfaceVariant = MutedInk,
         outline = Color(0xFF5C6875), outlineVariant = Color(0x1C18212B),
         secondary = MutedInk, onSecondary = Color.White,
         secondaryContainer = Color(0xFFE7EEF6), onSecondaryContainer = Ink,
@@ -179,7 +179,13 @@ internal fun RefreshDevicesButton(onClick: () -> Unit) {
 }
 
 @Composable
-internal fun ShareHeader(listening: Boolean, receiving: Boolean, onSettings: () -> Unit, onBack: (() -> Unit)?) {
+internal fun ShareHeader(
+    listening: Boolean,
+    receiving: Boolean,
+    onSettings: () -> Unit,
+    onBack: (() -> Unit)?,
+    showSettings: Boolean = onBack == null,
+) {
     Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 12.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -196,7 +202,7 @@ internal fun ShareHeader(listening: Boolean, receiving: Boolean, onSettings: () 
                         style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            if (onBack == null) TextButton(onClick = onSettings) { Text("Settings") }
+            if (showSettings) TextButton(onClick = onSettings) { Text("Settings") }
         }
     }
 }

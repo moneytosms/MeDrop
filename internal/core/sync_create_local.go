@@ -255,6 +255,8 @@ func (d *daemon) controlApplySyncCreate(w http.ResponseWriter, r *http.Request) 
 	defer cancel()
 	var body io.ReadCloser = http.NoBody
 	if r.ContentLength > 0 {
+		// The expired read deadline below would cancel the next request here.
+		w.Header().Set("Connection", "close")
 		forward := &localSyncCreateBody{reader: r.Body}
 		defer func() {
 			// Prevent an in-flight transport read from outliving this handler.

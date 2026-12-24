@@ -3,8 +3,11 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -97,5 +100,39 @@ func TestGrantAdmitsOnlyWhatWasShown(t *testing.T) {
 	}
 	if g.admit(n("b", 6, 2, 10), now.Add(2*incomingApprovalTTL)) {
 		t.Fatal("admitted after expiry")
+	}
+}
+
+func TestIncomingGrantIsPinnedToOneJobAndIdentity(t *testing.T) {
+	fp, otherFP := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	jobID := strings.Repeat("c", 64)
+	grantKey := fp + "-" + jobID
+	grant := &incomingGrant{files: 2, bytes: 10, admitted: map[string]int64{grantKey + "-0": 4}, expires: time.Now().Add(time.Minute)}
+	d := &daemon{incomingGrants: map[string]*incomingGrant{grantKey: grant}, data: db{
+		Peers: map[string]Peer{
+			"sender": {Name: "sender", Fingerprint: fp},
+			"other":  {Name: "other", Fingerprint: otherFP},
+		},
+		Config: DaemonConfig{Receiving: ReceivingSettings{RequireApproval: true}},
+	}}
+	settings := d.receiveSettingsLocked("sender", fp)
+	request := httptest.NewRequest(http.MethodHead, "/peer/v1/fixture", nil)
+	makeNotice := func(peer, fingerprint, job string, index int, size int64) incomingNotice {
+		return incomingNotice{Peer: peer, Fingerprint: fingerprint, TransferKey: fingerprint + "-" + job + "-" + fmt.Sprint(index), Name: "file.txt", Kind: "file", Size: size, Files: 2, Bytes: 10}
+	}
+	if _, ok := d.incomingGateLocked(httptest.NewRecorder(), request, makeNotice("sender", fp, jobID, 1, 6), settings); !ok {
+		t.Fatal("grant refused the remaining shown file")
+	}
+	if _, ok := d.incomingGateLocked(httptest.NewRecorder(), request, makeNotice("sender", fp, jobID, 2, 0), settings); ok {
+		t.Fatal("grant admitted another file after the shown count")
+	}
+	for _, notice := range []incomingNotice{
+		makeNotice("sender", fp, strings.Repeat("d", 64), 1, 6),
+		makeNotice("other", otherFP, jobID, 1, 6),
+	} {
+		w := httptest.NewRecorder()
+		if _, ok := d.incomingGateLocked(w, request, notice, d.receiveSettingsLocked(notice.Peer, notice.Fingerprint)); ok || w.Code != http.StatusTooEarly {
+			t.Fatalf("grant crossed a job or identity boundary: status=%d ok=%v", w.Code, ok)
+		}
 	}
 }
