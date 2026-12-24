@@ -4,6 +4,7 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"flag"
 	"log"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/linux"
+	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 //go:embed all:frontend/dist
@@ -82,8 +84,39 @@ func main() {
 		AssetServer: &assetserver.Options{Assets: assets},
 		Linux:       &linux.Options{Icon: appIcon, WebviewGpuPolicy: linux.WebviewGpuPolicyNever},
 		OnStartup:   app.startup, OnShutdown: func(_ context.Context) { app.stopNativeQR() }, Bind: []interface{}{app},
-		DragAndDrop: &options.DragAndDrop{EnableFileDrop: true, DisableWebViewDrop: true},
+		SingleInstanceLock: &options.SingleInstanceLock{UniqueId: shareMenuInstanceID(*state), OnSecondInstanceLaunch: app.secondInstanceLaunch},
+		DragAndDrop:        &options.DragAndDrop{EnableFileDrop: true, DisableWebViewDrop: true},
 	}); err != nil {
 		log.Fatal(err)
 	}
+}
+
+func parseSecondInstanceSelection(args []string) ([]string, error) {
+	fs := flag.NewFlagSet("medrop-second-instance", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	selection := fs.Bool("share-selection", false, "")
+	state := fs.String("state", defaultState(), "")
+	quick := fs.Bool("quick-share", false, "")
+	inbox := fs.Bool("open-inbox", false, "")
+	daemon := fs.String("daemon", "", "")
+	if err := fs.Parse(args); err != nil {
+		return nil, err
+	}
+	if *quick || *inbox || *daemon != "" || !filepath.IsAbs(*state) {
+		return nil, errors.New("invalid second desktop launch options")
+	}
+	return parseShareSelection(*selection, fs.Args())
+}
+
+func (a *App) secondInstanceLaunch(data options.SecondInstanceData) {
+	if a.ctx == nil {
+		return
+	}
+	wailsruntime.WindowUnminimise(a.ctx)
+	wailsruntime.Show(a.ctx)
+	paths, err := parseSecondInstanceSelection(data.Args)
+	if err != nil || len(paths) == 0 {
+		return
+	}
+	wailsruntime.EventsEmit(a.ctx, "share-selection", paths)
 }
