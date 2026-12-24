@@ -21,17 +21,18 @@ import (
 // last revision back makes it wait until something is different, so clients
 // follow changes without asking over and over.
 const (
-	homeWait       = 10 * time.Second // below the client's own timeout
-	homeTick       = 400 * time.Millisecond
-	homeActiveTick = 150 * time.Millisecond
-	homeRefresh    = 10 * time.Second
-	homeReceived   = 50
-	homeFinished   = 8
-	homeProbes     = 8
-	homeMeshLimit  = 32
-	peekTimeout    = 800 * time.Millisecond
-	peekRetention  = time.Minute
-	peekRetry      = 5 * time.Minute // for devices where MeDrop did not answer
+	homeWait           = 10 * time.Second // below the client's own timeout
+	homeTick           = 400 * time.Millisecond
+	homeActiveTick     = 150 * time.Millisecond
+	homeBackgroundTick = 2 * time.Second
+	homeRefresh        = 10 * time.Second
+	homeReceived       = 50
+	homeFinished       = 8
+	homeProbes         = 8
+	homeMeshLimit      = 32
+	peekTimeout        = 800 * time.Millisecond
+	peekRetention      = time.Minute
+	peekRetry          = 5 * time.Minute // for devices where MeDrop did not answer
 )
 
 type homeView struct {
@@ -461,8 +462,12 @@ func (d *daemon) controlHome(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	since := r.URL.Query().Get("since")
+	// Nobody is looking, only waiting to be notified. Ask no other device.
+	background := r.URL.Query().Get("background") == "1"
 	for deadline := time.Now().Add(homeWait); ; {
-		d.refreshLive()
+		if !background {
+			d.refreshLive()
+		}
 		v := d.homeView(d.label)
 		raw, err := json.Marshal(v)
 		if err != nil {
@@ -477,6 +482,9 @@ func (d *daemon) controlHome(w http.ResponseWriter, r *http.Request) {
 		tick := homeTick
 		if slices.ContainsFunc(v.Sending, func(s homeSend) bool { return s.State == "sending" }) {
 			tick = homeActiveTick
+		}
+		if background {
+			tick = homeBackgroundTick
 		}
 		select {
 		case <-r.Context().Done():

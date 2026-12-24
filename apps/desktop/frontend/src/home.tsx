@@ -15,7 +15,7 @@ type HomeView = {
   people: Person[], nearby: Nearby[], pairing?: Pairing, incoming: Ask[], sending: Sending[], received: Received[], folder: string,
 };
 type API = NativePairingCameraAPI & {
-  Home(since: string): Promise<HomeView>; StartEngine(): Promise<void>; RestartEngine(): Promise<void>;
+  Home(since: string, hidden: boolean): Promise<HomeView>; StartEngine(): Promise<void>; RestartEngine(): Promise<void>;
   SetReceiving(on: boolean): Promise<void>; ChooseSaveFolder(): Promise<void>;
   PairWith(name: string, address: string, card: string): Promise<void>; ConfirmPairing(id: string, mine: boolean): Promise<void>;
   CancelPairing(id: string): Promise<void>; PairingCode(): Promise<{card: string, qr_png: string}>;
@@ -442,7 +442,7 @@ function Home() {
       let since = '', misses = 0;
       while (live) {
         try {
-          const next = await api().Home(since);
+          const next = await api().Home(since, document.hidden);
           if (!live) return;
           since = next.revision; misses = 0;
           arrived(next);
@@ -456,7 +456,10 @@ function Home() {
         }
       }
     })();
-    return () => { live = false; };
+    // Look around at once when the window comes back.
+    const back = () => { if (!document.hidden) void api().Home('', false).catch(() => {}); };
+    document.addEventListener('visibilitychange', back);
+    return () => { live = false; document.removeEventListener('visibilitychange', back); };
   }, []);
   useEffect(() => {
     if (!Object.keys(sent).length) return;
