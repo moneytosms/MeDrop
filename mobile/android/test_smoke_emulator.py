@@ -300,6 +300,16 @@ class EmulatorSmokeTests(unittest.TestCase):
         )
         adb = Mock(return_value=sample)
         self.assertEqual(native.private_ipv4s(adb), ["10.0.2.15", "192.168.1.42"])
+        self.assertEqual(native.private_ipv4s(adb, {"eth0"}), ["192.168.1.42"])
+
+    def test_cellular_ifaces_reads_only_mobile_networks(self):
+        sample = (
+            b"Current Networks:\n"
+            b"  NetworkAgentInfo{network{100} handle{1} ni{MOBILE[LTE] CONNECTED} lp{{InterfaceName: eth0 LinkAddresses: [ 10.0.2.15/24 ] }} nc{[ Transports: CELLULAR Capabilities: MMS&INTERNET ]}}\n"
+            b"  NetworkAgentInfo{network{101} handle{2} ni{WIFI CONNECTED} lp{{InterfaceName: wlan0 LinkAddresses: [ 10.0.2.16/24 ] }} nc{[ Transports: WIFI Capabilities: INTERNET ]}}\n"
+            b"  NetworkAgentInfo{network{102} handle{3} ni{VPN CONNECTED} lp{{InterfaceName: tun0 LinkAddresses: [ 100.64.0.2/32 ] }} nc{[ Transports: CELLULAR|VPN Capabilities: INTERNET ]}}\n"
+        )
+        self.assertEqual(native.cellular_ifaces(Mock(return_value=sample)), {"eth0"})
 
     def test_native_launch_requires_live_same_process_and_rejects_fatal_records(self):
         adb = Mock(side_effect=[b"unrelated crash", b"1234\n"])

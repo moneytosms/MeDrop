@@ -22,7 +22,17 @@ BLOCKED_IFACES = (
 )
 
 
-def private_ipv4s(adb):
+def cellular_ifaces(adb):
+    """Interfaces Android itself reports as mobile data. The emulator names its one eth0."""
+    raw = adb("shell", "dumpsys", "connectivity").decode(errors="replace")
+    return {
+        m.group(1).lower() for part in raw.split("NetworkAgentInfo{")[1:]
+        if (m := re.search(r"\bInterfaceName: (\S+)", part.splitlines()[0]))
+        and re.search(r"\bTransports: CELLULAR\b(?!\|)", part.splitlines()[0])
+    }
+
+
+def private_ipv4s(adb, skip=()):
     """Return assigned RFC1918 IPv4 addresses on non-blocked LAN interfaces."""
     raw = adb("shell", "ip", "-4", "addr", "show").decode(errors="replace")
     private_nets = tuple(ipaddress.IPv4Network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
@@ -32,7 +42,7 @@ def private_ipv4s(adb):
         if not m:
             continue
         addr_text, iface = m.group(1), m.group(2).lower()
-        if iface == "lo" or iface.startswith(BLOCKED_IFACES):
+        if iface == "lo" or iface in skip or iface.startswith(BLOCKED_IFACES):
             continue
         try:
             ip = ipaddress.IPv4Address(addr_text)
