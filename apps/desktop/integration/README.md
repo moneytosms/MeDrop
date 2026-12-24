@@ -1,6 +1,6 @@
 # Optional file-manager and keyboard handoff
 
-Enable **Share menu** in the desktop app's Settings to install or remove the
+Enable **Right-click menu** in the desktop app's Settings to install or remove the
 current user's native file-manager actions. The app only writes into the
 current user's Services, SendTo, or XDG data folders. Existing entries without
 MeDrop's ownership marker are left alone and cause installation to stop.

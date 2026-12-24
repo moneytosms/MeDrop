@@ -84,7 +84,7 @@ func main() {
 		AssetServer: &assetserver.Options{Assets: assets},
 		Linux:       &linux.Options{Icon: appIcon, WebviewGpuPolicy: linux.WebviewGpuPolicyNever},
 		OnStartup:   app.startup, OnShutdown: func(_ context.Context) { app.stopNativeQR() }, Bind: []interface{}{app},
-		SingleInstanceLock: &options.SingleInstanceLock{UniqueId: "9b859b72-7995-4c8a-9b8b-608a8ed43b0e", OnSecondInstanceLaunch: app.secondInstanceLaunch},
+		SingleInstanceLock: &options.SingleInstanceLock{UniqueId: shareMenuInstanceID(*state), OnSecondInstanceLaunch: app.secondInstanceLaunch},
 		DragAndDrop:        &options.DragAndDrop{EnableFileDrop: true, DisableWebViewDrop: true},
 	}); err != nil {
 		log.Fatal(err)
@@ -109,11 +109,14 @@ func parseSecondInstanceSelection(args []string) ([]string, error) {
 }
 
 func (a *App) secondInstanceLaunch(data options.SecondInstanceData) {
-	paths, err := parseSecondInstanceSelection(data.Args)
-	if err != nil || len(paths) == 0 || a.ctx == nil {
+	if a.ctx == nil {
 		return
 	}
 	wailsruntime.WindowUnminimise(a.ctx)
 	wailsruntime.Show(a.ctx)
+	paths, err := parseSecondInstanceSelection(data.Args)
+	if err != nil || len(paths) == 0 {
+		return
+	}
 	wailsruntime.EventsEmit(a.ctx, "share-selection", paths)
 }

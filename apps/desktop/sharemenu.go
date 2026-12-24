@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -11,6 +12,15 @@ import (
 )
 
 const shareMenuMarker = "MeDrop user share menu v1"
+const shareMenuDefaultInstanceID = "9b859b72-7995-4c8a-9b8b-608a8ed43b0e"
+
+func shareMenuInstanceID(state string) string {
+	if state == defaultState() {
+		return shareMenuDefaultInstanceID
+	}
+	hash := sha256.Sum256([]byte(filepath.Clean(state)))
+	return shareMenuDefaultInstanceID + "-" + fmt.Sprintf("%x", hash[:4])
+}
 
 type ShareMenuStatus struct {
 	Supported bool `json:"supported"`
@@ -48,7 +58,7 @@ func renderNautilusScript(exe string) []byte {
 }
 
 func renderKDEService(exe string) []byte {
-	return []byte("# " + shareMenuMarker + "\n[Desktop Entry]\nType=Service\nMimeType=all/all;\nActions=shareWithMeDrop;\n\n[Desktop Action shareWithMeDrop]\nName=Send with MeDrop\nIcon=applications-internet\nExec=" + desktopExecArg(exe) + " --share-selection -- %F\n")
+	return []byte("# " + shareMenuMarker + "\n[Desktop Entry]\nType=Service\nX-KDE-ServiceTypes=KonqPopupMenu/Plugin\nMimeType=all/all;inode/directory;\nActions=shareWithMeDrop;\n\n[Desktop Action shareWithMeDrop]\nName=Send with MeDrop\nIcon=applications-internet\nExec=" + desktopExecArg(exe) + " --share-selection -- %F\n")
 }
 
 func renderShareOpenWith(exe string) []byte {
@@ -57,11 +67,11 @@ func renderShareOpenWith(exe string) []byte {
 
 func renderQuickAction(exe string) ([]byte, []byte) {
 	script := "exec " + shellQuote(exe) + " --share-selection -- \"$@\""
-	bundle := []byte("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<!-- " + shareMenuMarker + " -->\n<plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>com.medrop.sharemenu</string><key>CFBundleName</key><string>MeDrop</string><key>CFBundlePackageType</key><string>XFC!</string><key>CFBundleVersion</key><string>1</string></dict></plist>\n")
+	bundle := []byte("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<!-- " + shareMenuMarker + " -->\n<plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>com.medrop.sharemenu</string><key>CFBundleName</key><string>MeDrop</string><key>CFBundlePackageType</key><string>XFC!</string><key>CFBundleVersion</key><string>1</string><key>NSServices</key><array><dict><key>NSMenuItem</key><dict><key>default</key><string>Send with MeDrop</string></dict><key>NSMessage</key><string>runWorkflowAsService</string><key>NSSendFileTypes</key><array><string>public.item</string></array><key>NSRequiredContext</key><dict><key>NSApplicationIdentifier</key><string>com.apple.finder</string></dict></dict></array></dict></plist>\n")
 	var workflow bytes.Buffer
-	workflow.WriteString("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<!-- " + shareMenuMarker + " -->\n<plist version=\"1.0\"><dict><key>AMApplicationBuild</key><string>521.1</string><key>AMApplicationVersion</key><string>2.10</string><key>AMDocumentVersion</key><string>2</string><key>actions</key><array><dict><key>action</key><dict><key>AMAccepts</key><dict><key>Container</key><string>List</string><key>Optional</key><true/><key>Types</key><array><string>com.apple.applescript.object</string><string>public.file-url</string></array></dict><key>ActionBundlePath</key><string>/System/Library/Automator/Run Shell Script.action</string><key>ActionName</key><string>Run Shell Script</string><key>ActionParameters</key><dict><key>COMMAND_STRING</key><string>")
+	workflow.WriteString("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<!-- " + shareMenuMarker + " -->\n<plist version=\"1.0\"><dict><key>actions</key><array><dict><key>action</key><dict><key>AMAccepts</key><dict><key>Container</key><string>List</string><key>Optional</key><false/><key>Types</key><array><string>com.apple.cocoa.path</string></array></dict><key>AMProvides</key><dict><key>Container</key><string>List</string><key>Types</key><array><string>com.apple.cocoa.path</string></array></dict><key>ActionBundlePath</key><string>/System/Library/Automator/Run Shell Script.action</string><key>ActionName</key><string>Run Shell Script</string><key>ActionParameters</key><dict><key>COMMAND_STRING</key><string>")
 	_ = xml.EscapeText(&workflow, []byte(script))
-	workflow.WriteString("</string><key>inputMethod</key><integer>1</integer><key>shell</key><string>/bin/sh</string></dict></dict><key>BundleIdentifier</key><string>com.apple.RunShellScript</string></dict></array><key>workflowMetaData</key><dict><key>workflowTypeIdentifier</key><string>com.apple.workflow.servicesmenu</string><key>serviceInputTypeIdentifier</key><string>com.apple.Automator.fileSystemObject</string><key>serviceOutputTypeIdentifier</key><string>com.apple.Automator.nothing</string><key>serviceProcessesInput</key><integer>0</integer></dict></dict></plist>\n")
+	workflow.WriteString("</string><key>inputMethod</key><integer>1</integer><key>shell</key><string>/bin/sh</string></dict><key>AMActionVersion</key><string>1.0</string><key>BundleIdentifier</key><string>com.apple.RunShellScript</string><key>Class Name</key><string>RunShellScript</string><key>InputUUID</key><string>EC5B3A9E-45D8-4D79-9062-F2061FD7A483</string><key>OutputUUID</key><string>9747CA1B-80A7-4F52-A891-C03C77A4A3A5</string><key>UUID</key><string>AB275690-84DF-4798-83DF-7A80B26EAA11</string></dict></dict></array><key>AMApplicationBuild</key><string>521.1</string><key>AMApplicationVersion</key><string>2.10</string><key>AMDocumentVersion</key><string>2</string><key>connectors</key><dict></dict><key>workflowMetaData</key><dict><key>serviceApplicationBundleID</key><string></string><key>serviceInputTypeIdentifier</key><string>com.apple.Automator.fileSystemObject</string><key>serviceOutputTypeIdentifier</key><string>com.apple.Automator.nothing</string><key>serviceProcessesInput</key><integer>0</integer><key>workflowTypeIdentifier</key><string>com.apple.Automator.servicesMenu</string></dict></dict></plist>\n")
 	return bundle, workflow.Bytes()
 }
 
@@ -71,8 +81,9 @@ func shareMenuOwned(path string) bool {
 		return false
 	}
 	if info.IsDir() {
-		for _, name := range []string{"Info.plist", "document.wflow"} {
-			path = filepath.Join(filepath.Dir(path), name)
+		bundle := path
+		for _, name := range []string{filepath.Join("Contents", "Info.plist"), filepath.Join("Contents", "Resources", "document.wflow")} {
+			path = filepath.Join(bundle, name)
 			info, err = os.Lstat(path)
 			if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
 				return false
@@ -167,7 +178,8 @@ func (a *App) SetShareMenu(on bool) error {
 		}
 		for _, path := range paths {
 			if filepath.Ext(path) == ".workflow" {
-				_ = os.Remove(filepath.Join(path, "Contents", "document.wflow"))
+				_ = os.Remove(filepath.Join(path, "Contents", "Resources", "document.wflow"))
+				_ = os.Remove(filepath.Join(path, "Contents", "Resources"))
 				_ = os.Remove(filepath.Join(path, "Contents", "Info.plist"))
 				_ = os.Remove(filepath.Join(path, "Contents"))
 				err = os.Remove(path)
@@ -206,13 +218,13 @@ func (a *App) SetShareMenu(on bool) error {
 		}
 		if desktopGOOS == "darwin" {
 			info, workflow := renderQuickAction(exe)
-			if err := os.MkdirAll(filepath.Join(path, "Contents"), 0700); err != nil {
+			if err := os.MkdirAll(filepath.Join(path, "Contents", "Resources"), 0700); err != nil {
 				return errors.New("could not prepare the Quick Action")
 			}
 			if err := writeShareMenuFile(filepath.Join(path, "Contents", "Info.plist"), info, 0600); err != nil {
 				return err
 			}
-			if err := writeShareMenuFile(filepath.Join(path, "Contents", "document.wflow"), workflow, 0600); err != nil {
+			if err := writeShareMenuFile(filepath.Join(path, "Contents", "Resources", "document.wflow"), workflow, 0600); err != nil {
 				return err
 			}
 		} else {
@@ -226,7 +238,7 @@ func (a *App) SetShareMenu(on bool) error {
 				content = renderShareOpenWith(exe)
 			}
 			mode := os.FileMode(0600)
-			if i == 0 {
+			if i == 0 || i == 1 {
 				mode = 0700
 			}
 			if err := writeShareMenuFile(path, content, mode); err != nil {
