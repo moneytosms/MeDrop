@@ -50,7 +50,7 @@ h2{font-size:13px;line-height:20px;font-weight:500;color:var(--muted);margin-bot
 .home[data-dragging] .home-header,.home[data-dragging] .received-col,.home[data-dragging] .chips-section,.home[data-dragging] .hint{opacity:.45}
 .home[data-dragging] .tile{border-color:var(--accent);border-style:dashed;background:color-mix(in srgb,var(--accent) 4%,var(--surface))}
 .tile *{pointer-events:none}
-.tile-stage{width:100%;height:clamp(132px,66cqi,280px);display:flex;align-items:center;justify-content:center}
+.tile-stage{width:100%;height:clamp(132px,min(max(66cqi,32vh),180cqi),300px);display:flex;align-items:center;justify-content:center}
 .tile-meta{width:100%;min-width:0;display:flex;flex-direction:column;align-items:center;gap:2px}
 .tile-meta strong{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;line-height:20px;font-weight:500}
 .tile-status{display:inline-flex;align-items:center;justify-content:center;gap:6px;font-size:12px;line-height:16px;color:var(--muted);min-height:16px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
