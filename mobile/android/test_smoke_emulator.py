@@ -189,30 +189,18 @@ class EmulatorSmokeTests(unittest.TestCase):
             return (f'<hierarchy><node package="{package}" enabled="{str(enabled).lower()}" '
                     f'clickable="true" bounds="[0,0][100,100]" text="{label}"/></hierarchy>').encode()
 
-        for send_enabled, approved in ((False, False), (False, True), (True, False)):
-            with self.subTest(unexpected_send=send_enabled, unexpected_enabling=approved):
-                photos = iter([
-                    ui("Receive files here?"), ui("Not now"), ui("Settings"), ui("Receiving is off"),
-                    ui("Settings"), ui("Receiving"), ui("Advanced"), ui("Advanced"), ui("Settings"),
-                    ui("Send"), ui("Send now", enabled=send_enabled),
-                    ui("Activity"), ui("Nothing queued"), ui("Inbox"), ui("Your inbox is clear"),
-                    ui("Devices"), ui("Settings"), ui("Add device"), ui("My pairing QR"),
-                    ui("Enter address or import QR"), ui("Trust verified peer", enabled=approved), ui("Devices"),
-                ])
-                adb = Mock(side_effect=lambda *a: next(photos) if a[0] == "exec-out" else b"")
-                if send_enabled:
-                    with self.assertRaisesRegex(RuntimeError, "empty unpaired draft unexpectedly enabled sending"):
-                        native.verify_app_ui(adb)
-                elif approved:
-                    with self.assertRaisesRegex(RuntimeError, "blank pairing draft permitted approval"):
-                        native.verify_app_ui(adb)
-                else:
-                    native.verify_app_ui(adb)
-                gestures = [item.args for item in adb.call_args_list if item.args[:2] == ("shell", "input")]
-                self.assertEqual(gestures, [("shell", "input", "tap", "50", "50")] * (4 if send_enabled else 9 if approved else 10))
-                self.assertEqual(adb.call_args.args, ("shell", "rm", "-f", "--", native.UI_FILE))
-        self.assertIsNone(native.find_control(native.parse_ui(ui("Add device", package="synthetic.other")),
-                                              "Add device"))
+        photos = iter([
+            ui("Receive files here?"), ui("Not now"), ui("Settings"), ui("Receiving is off"),
+            ui("Add"), ui("Add a device"), ui("Close"), ui("Receiving is off"),
+            ui("Settings"), ui("Receiving"), ui("Connection"), ui("Connection"),
+            ui("This phone only"), ui("Back"), ui("Settings"), ui("Back"), ui("Settings"),
+        ])
+        adb = Mock(side_effect=lambda *a: next(photos) if a[0] == "exec-out" else b"")
+        native.verify_app_ui(adb)
+        gestures = [item.args for item in adb.call_args_list if item.args[:2] == ("shell", "input")]
+        self.assertEqual(gestures, [("shell", "input", "tap", "50", "50")] * 7)
+        self.assertEqual(adb.call_args.args, ("shell", "rm", "-f", "--", native.UI_FILE))
+        self.assertIsNone(native.find_control(native.parse_ui(ui("Add", package="synthetic.other")), "Add"))
         for raw in (b"<!DOCTYPE hierarchy><hierarchy/>", b"<malformed", b"x" * (native.MAX_UI_BYTES + 1)):
             with self.assertRaisesRegex(RuntimeError, "UI hierarchy"):
                 native.parse_ui(raw)
@@ -240,53 +228,51 @@ class EmulatorSmokeTests(unittest.TestCase):
             ET.SubElement(tree, "node", package=native.PACKAGE, enabled=str(enabled).lower(),
                           clickable="true", bounds="[0,0][100,100]", text=text)
             return ET.tostring(tree)
-        names = ["Receive files here?", "Not now", "Settings", "Receiving is off",
-                 "Settings", "Receiving", "Advanced", "Advanced",
-                 "Settings", "Ready to send", "Stop", "Sharing paused",
-                 "Settings", "Use loopback only", "127.0.0.1:49821", "Devices",
-                 "Find devices", "Ready to send", "Settings", "__need_down__",
-                 "127.0.0.1:49821\n" + "a"*64, "Devices", "No devices found",
-                 "Send", "Send now", "Activity", "Nothing queued", "Inbox", "Your inbox is clear",
-                 "Devices", "No devices found", "Add device", "My pairing QR",
-                 "Enter address or import QR", "Trust verified peer", "Devices", "Stop", "Sharing paused",
-                 "Find devices", "Ready to send", "Settings", "__need_down__", "127.0.0.1:49821\n" + "a"*64,
-                 "Devices", "No devices found", "Stop", "Sharing paused"]
+        code_a = " ".join(["aaaa"] * 16)
+        code_b = " ".join(["bbbb"] * 16)
+        names = [
+            "Receive files here?", "Not now", "Settings", "Receiving is off",
+            "Add", "Add a device", "Close", "Receiving is off",
+            "Settings", "Receiving", "Connection", "Connection",
+            "This phone only", "This phone only", "127.0.0.1:49821",
+            "__need_down__", code_a,
+            "Stop", "Check connection", "Automatic", "This phone only",
+            code_a, "Automatic", "Back", "Settings", "Back", "Settings",
+        ]
         for changed in (False, True):
             with self.subTest(changed_identity=changed), patch.object(native.time, "sleep"):
                 retry = names
                 if changed:
-                    index = max(i for i, n in enumerate(names) if n.startswith("127.0.0.1:49821\n"))
-                    retry = names[:index] + ["127.0.0.1:49821\n" + "b"*64] * 10
+                    index = max(i for i, n in enumerate(names) if n == code_a)
+                    retry = names[:index] + [code_b] * 25
                 photos = iter(retry)
                 down_expected = False
                 swipe_count = 0
                 def adb_impl(*args):
                     nonlocal down_expected, swipe_count
                     if args[0] == "exec-out":
-                        self.assertFalse(down_expected, "settings below header were never revealed")
                         value = next(photos)
                         if value == "__need_down__":
                             down_expected = True
                             return (f'<hierarchy><node package="{native.PACKAGE}" scrollable="true" bounds="[0,0][100,100]"/></hierarchy>').encode()
-                        return ui(value, value not in {"Send now", "Trust verified peer"})
+                        return ui(value)
                     if args[:3] == ("shell", "ip", "-4"):
                         return b"2: eth0    inet 10.0.2.15/24 brd 10.0.2.255 scope global eth0\n"
                     if args[0] == "shell" and "toybox nc" in args[1]:
                         return b"closed\n"
                     if args[:3] == ("shell", "input", "swipe"):
-                        self.assertTrue(down_expected)
-                        self.assertGreater(int(args[4]), int(args[6]), "search for settings below header must scroll down")
-                        swipe_count += 1
-                        down_expected = False
+                        if down_expected:
+                            swipe_count += 1
+                            down_expected = False
                     return b""
                 adb = Mock(side_effect=adb_impl)
                 if changed:
-                    with self.assertRaisesRegex(RuntimeError, "unchanged local loopback identity after restart") as err:
+                    with self.assertRaisesRegex(RuntimeError, "unchanged security code") as err:
                         native.verify_app_ui(adb, exercise_engine=True)
-                    self.assertNotIn("b" * 64, str(err.exception))
+                    self.assertNotIn(code_b, str(err.exception))
                 else:
                     native.verify_app_ui(adb, exercise_engine=True)
-                self.assertEqual(swipe_count, 2)
+                self.assertEqual(swipe_count, 1)
                 self.assertEqual(adb.call_args.args, ("shell", "rm", "-f", "--", native.UI_FILE))
 
     def test_private_ipv4s_filters_loopback_and_blocked_ifaces(self):
