@@ -105,15 +105,20 @@ func (d *daemon) controlIncomingPolicy(w http.ResponseWriter, r *http.Request) {
 			}
 			d.data.Config.IncomingPeerPolicies[q.Peer] = IncomingPeerPolicy{Fingerprint: q.Fingerprint, Mode: q.Mode}
 		}
+		droppedPictures := d.clearUnownedRemotePicturesLocked()
 		if e := d.save(); e != nil {
 			if existed {
 				d.data.Config.IncomingPeerPolicies[q.Peer] = old
 			} else {
 				delete(d.data.Config.IncomingPeerPolicies, q.Peer)
 			}
+			for name, prev := range droppedPictures {
+				d.data.Peers[name] = prev
+			}
 			http.Error(w, "could not save incoming peer policy", 507)
 			return
 		}
+		d.finishDroppedRemotePictures(droppedPictures)
 		d.invalidateIncomingApprovalsLocked()
 		emit(w, struct {
 			Revision string `json:"revision"`
