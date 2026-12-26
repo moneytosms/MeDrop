@@ -51,6 +51,16 @@ def make_gradient_png(width, height, top_rgb, bottom_rgb, mid_rgb=None):
     )
 
 
+def set_host_name(state_dir, name):
+    """The other device's own name wins over whatever was typed on the phone."""
+    addr = (state_dir / "control.addr").read_text(encoding="utf-8").strip()
+    token = (state_dir / "control.token").read_text(encoding="utf-8").strip()
+    req = Request(f"http://{addr}/v1/self/name", data=json.dumps({"name": name}).encode(), method="POST",
+                  headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+    with urlopen(req, timeout=10) as resp:
+        require(json.load(resp).get("name") == name, "synthetic host name not set")
+
+
 def put_host_picture(state_dir, png_bytes):
     addr = (state_dir / "control.addr").read_text(encoding="utf-8").strip()
     token = (state_dir / "control.token").read_text(encoding="utf-8").strip()
@@ -644,6 +654,7 @@ def exercise(adb, args):
                         local2 = cli2("status")
                         pin2 = host.fingerprint(local2["fingerprint"])
                         ep2 = host.alias_for(local2["address"])
+                        set_host_name(state2, "Studio")
                         put_host_picture(state2, make_gradient_png(320, 220, (44, 56, 78), (192, 126, 72), (76, 82, 92)))
                         cli2("pair", "Android", f"127.0.0.1:{forwarded}", guest_pin)
                         ui.tap("Settings")
