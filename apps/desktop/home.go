@@ -64,16 +64,23 @@ func (a *App) RestartEngine() error {
 // set to arrive in Downloads and never replace anything there.
 func (a *App) SetReceiving(on bool) error {
 	if on {
-		cfg, err := a.GetConfig()
-		if err != nil {
+		if err := a.useDownloads(); err != nil {
 			return err
-		}
-		if home, err := a.homeDir(); err == nil && cfg.Receiving.DefaultDir == "" {
-			// Without a Downloads folder, files wait in the app instead.
-			_ = a.saveFolder(filepath.Join(home, "Downloads"))
 		}
 	}
 	return a.request(context.Background(), http.MethodPost, "listening", map[string]bool{"on": on}, nil)
+}
+
+func (a *App) useDownloads() error {
+	cfg, err := a.GetConfig()
+	if err != nil {
+		return err
+	}
+	if home, err := a.homeDir(); err == nil && cfg.Receiving.DefaultDir == "" {
+		// Without a Downloads folder, files wait in the app instead.
+		_ = a.saveFolder(filepath.Join(home, "Downloads"))
+	}
+	return nil
 }
 
 func (a *App) saveFolder(dir string) error {

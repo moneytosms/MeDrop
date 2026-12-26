@@ -2,8 +2,8 @@
 import {useEffect, useRef, type CSSProperties, type ReactNode} from 'react';
 import type {NativePairingCameraAPI} from './native-pair-camera';
 
-export type Person = {name: string, device?: string, fingerprint: string, mine: boolean, presence: 'ready' | 'away' | 'unknown', label?: string, os?: string, picture?: string, picture_chosen?: boolean};
-export type Nearby = {name: string, address: string, device?: string, os?: string};
+export type Person = {name: string, device?: string, fingerprint: string, mine: boolean, presence: 'ready' | 'away' | 'unknown', via?: 'lan' | 'mesh' | 'internet', label?: string, os?: string, picture?: string, picture_chosen?: boolean};
+export type Nearby = {name: string, address: string, device?: string, os?: string, app?: string, id?: string};
 export type Tailnet = {name: string, device?: string, os?: string, online: boolean}; // on the tailnet, but MeDrop does not answer there
 export type Pairing = {id: string, name: string, device?: string, code?: string, state: 'connecting' | 'compare' | 'waiting' | 'done' | 'declined' | 'failed', reason?: string, incoming: boolean};
 export type Ask = {id: string, peer: string, fingerprint: string, name: string, kind: string, size: number, files?: number, bytes?: number};
@@ -13,7 +13,11 @@ export type Received = {transfer_key: string, digest: string, name: string, path
 export type HomeView = {
   revision: string, self: {name: string, fingerprint: string, picture?: string, picture_shared?: boolean, picture_chosen?: boolean}, listening: {asked: boolean, on: boolean, reachable: boolean, fixed?: boolean},
   people: Person[], nearby: Nearby[], pairing?: Pairing, incoming: Ask[], sync_asks?: SyncAsk[], sending: Sending[], received: Received[], folder: string, tailnet?: Tailnet[],
+  visibility?: Visibility, remote?: {on: boolean, state: 'off' | 'connecting' | 'ready' | 'blocked'}, guest?: Guest,
 };
+export type Visibility = 'everyone' | 'mine' | 'off';
+export type Guest = {url: string, expires: string, files: string[], visited: boolean};
+export type SharedClipboard = {on: boolean, last?: {from: string, at: string, kind: string}};
 export type API = NativePairingCameraAPI & {
   Home(since: string, hidden: boolean): Promise<HomeView>; SetWindowHidden?(hidden: boolean): Promise<boolean>; WindowIsHidden?(): Promise<boolean>; SetRequestNotifications?(enabled: boolean): Promise<void>; RememberRequestNotification?(id: string): Promise<void>; CanQuit?(): Promise<boolean>; Quit?(): Promise<void>; StartEngine(): Promise<void>; RestartEngine(): Promise<void>;
   SetReceiving(on: boolean): Promise<void>; ChooseSaveFolder(): Promise<void>;
@@ -31,6 +35,8 @@ export type API = NativePairingCameraAPI & {
   Picture(pin: string, version: string): Promise<string>; Thumbnail(path: string): Promise<string>;
   DismissReceived(keys: {transfer_key: string, digest: string}[]): Promise<void>; ClearReceived(): Promise<void>;
   RestoreReceived?(keys: {transfer_key: string, digest: string}[]): Promise<void>;
+  SetVisibility(mode: Visibility): Promise<void>; SetRemote(on: boolean): Promise<void>; GetSharedClipboard(): Promise<SharedClipboard>; SetSharedClipboard(on: boolean): Promise<void>;
+  OpenGuest(paths: string[]): Promise<Guest>; CloseGuest(): Promise<void>; SendNearby(id: string, paths: string[], text: string): Promise<void>;
   GetShareMenu?(): Promise<{supported: boolean, installed: boolean}>; SetShareMenu?(on: boolean): Promise<void>;
 };
 export type Runtime = {OnFileDrop?(fn: (x: number, y: number, paths: string[]) => void, targetOnly: boolean): void, OnFileDropOff?(): void, EventsOn?(name: string, fn: (files: string[]) => void): () => void};
