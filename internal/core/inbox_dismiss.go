@@ -11,6 +11,39 @@ import (
 
 // A dismissed item remains in the durable completed-transfer ledger. Hiding an
 // inbox row neither deletes its file nor allows its original transfer to replay.
+func (d *daemon) controlInboxClear(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.URL.ForceQuery || r.URL.RawQuery != "" {
+		http.Error(w, "invalid inbox clear request", http.StatusBadRequest)
+		return
+	}
+	var empty struct{}
+	if !decode(w, r, &empty) {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var changed []int
+	for i := range d.data.Inbox {
+		if !d.data.Inbox[i].Dismissed {
+			d.data.Inbox[i].Dismissed = true
+			changed = append(changed, i)
+		}
+	}
+	if len(changed) > 0 {
+		if err := d.save(); err != nil {
+			for _, i := range changed {
+				d.data.Inbox[i].Dismissed = false
+			}
+			http.Error(w, "inbox visibility could not be saved", http.StatusInternalServerError)
+			return
+		}
+	}
+	emit(w, struct {
+		Cleared int `json:"cleared"`
+	}{len(changed)})
+}
+
 func (d *daemon) controlInboxDismiss(w http.ResponseWriter, r *http.Request) {
 	d.controlInboxVisibility(w, r, true)
 }

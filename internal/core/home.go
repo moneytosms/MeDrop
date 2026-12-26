@@ -8,7 +8,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -30,6 +33,8 @@ const (
 	homeFinished       = 8
 	homeProbes         = 8
 	homeMeshLimit      = 32
+	homeTailnetLimit   = 64
+	receivedStatTTL    = 2 * time.Second
 	peekTimeout        = 800 * time.Millisecond
 	peekRetention      = time.Minute
 	peekRetry          = 5 * time.Minute // for devices where MeDrop did not answer
@@ -41,6 +46,7 @@ type homeView struct {
 	Listening listeningView    `json:"listening"`
 	People    []homePeer       `json:"people"`
 	Nearby    []homeNearby     `json:"nearby"`
+	Tailnet   []homeTailnet    `json:"tailnet"`
 	Pairing   *pairView        `json:"pairing,omitempty"`
 	Incoming  []incomingNotice `json:"incoming"`
 	Sending   []homeSend       `json:"sending"`
@@ -48,13 +54,18 @@ type homeView struct {
 	Folder    string           `json:"folder"` // empty means the private inbox
 }
 type homeSelf struct {
-	Name        string `json:"name"`
-	Fingerprint string `json:"fingerprint"`
-	Address     string `json:"address"`
+	Name          string `json:"name"`
+	Fingerprint   string `json:"fingerprint"`
+	Address       string `json:"address"`
+	Picture       string `json:"picture,omitempty"`
+	PictureShared bool   `json:"picture_shared"`
 }
 type homePeer struct {
 	Name        string `json:"name"`
+	Label       string `json:"label"`
 	Device      string `json:"device,omitempty"`
+	OS          string `json:"os,omitempty"`
+	Picture     string `json:"picture,omitempty"`
 	Fingerprint string `json:"fingerprint"`
 	Mine        bool   `json:"mine"`     // saves without asking
 	Presence    string `json:"presence"` // ready, away or unknown
@@ -63,6 +74,13 @@ type homeNearby struct {
 	Name    string `json:"name"`
 	Address string `json:"address"`
 	Device  string `json:"device,omitempty"`
+	OS      string `json:"os,omitempty"`
+}
+type homeTailnet struct {
+	Name   string `json:"name"`
+	Device string `json:"device"`
+	OS     string `json:"os,omitempty"`
+	Online bool   `json:"online"`
 }
 type homeSend struct {
 	ID          string `json:"id"`
@@ -88,18 +106,28 @@ type peekedPin struct {
 	at    time.Time
 	about nearbyAbout
 }
+type statEntry struct {
+	exists bool
+	at     time.Time
+}
 
 // liveState is in-memory only and refreshed only while a client is watching.
 type liveState struct {
-	mu        sync.Mutex
-	busy      bool
-	refreshed time.Time
-	presence  map[string]presence  // by pinned identity
-	peeked    map[string]peekedPin // nearby address to the identity it claims
-	mesh      []discovery.TailscaleCandidate
-	scanned   []discovery.Candidate
-	scanKey   string // the networks last scanned
-	scanAt    time.Time
+	mu             sync.Mutex
+	busy           bool
+	refreshed      time.Time
+	presence       map[string]presence  // by pinned identity
+	peeked         map[string]peekedPin // nearby address to the identity it claims
+	mesh           []discovery.TailscaleCandidate
+	tailnet        []discovery.TailscaleDevice
+	scanned        []discovery.Candidate
+	scanKey        string // the networks last scanned
+	scanAt         time.Time
+	fileStats      map[string]statEntry // path to cached Lstat existence check
+	profileAt      map[string]time.Time
+	profileBusy    map[string]bool
+	profileMissing map[string]bool   // older MeDrop returned 404
+	remotePicSeen  map[string]string // last advertised remote picture version
 }
 
 func (d *daemon) refreshLive() {
@@ -136,10 +164,12 @@ func (d *daemon) refreshPresence(ctx context.Context) {
 	}
 	// Devices on the same Wi-Fi announce themselves. Devices on the same
 	// private mesh do not, so ask those that are listed whether MeDrop answers.
-	mesh := d.tailscaleInventory.read(ctx, time.Now, discovery.TailscaleDevices).Candidates
-	mesh = mesh[:min(len(mesh), homeMeshLimit)]
+	// Offline Tailscale devices are kept only for display and never dialed.
+	snap := d.tailscaleInventory.readSnapshot(ctx, time.Now, discovery.TailscaleStatus)
+	mesh := snap.Candidates[:min(len(snap.Candidates), homeMeshLimit)]
 	l.mu.Lock()
 	l.mesh = mesh
+	l.tailnet = snap.Devices
 	l.mu.Unlock()
 	nearby := d.discoveryStatus().Candidates
 	for _, c := range mesh {
@@ -224,6 +254,9 @@ func (d *daemon) setPresence(pin string, v presence) {
 	wasReady := d.live.presence[pin].ready
 	d.live.presence[pin] = v
 	d.live.mu.Unlock()
+	if v.ready {
+		d.maybeFetchProfile(pin, v.route, !wasReady)
+	}
 	if !v.ready || wasReady {
 		return
 	}
@@ -367,17 +400,46 @@ func (d *daemon) homeView(name string) homeView {
 	return d.homeViewWithAnnounced(name, d.discoveryStatus().Candidates)
 }
 
+func deviceKindFromOS(osName string) string {
+	switch strings.ToLower(osName) {
+	case "ios", "android":
+		return "phone"
+	default:
+		return "computer"
+	}
+}
+
+func hostIP(addr string) string {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return ""
+	}
+	return host
+}
+
 func (d *daemon) homeViewWithAnnounced(name string, announced []discovery.Candidate) homeView {
-	v := homeView{Self: homeSelf{name, d.ownPin(), d.selfAddress()}, Listening: d.listeningView(), Pairing: d.pairingView(),
-		People: []homePeer{}, Nearby: []homeNearby{}, Incoming: []incomingNotice{}, Sending: []homeSend{}, Received: []Item{}}
+	selfAddrs := d.peerAddresses()
+	selfAddr := "127.0.0.1:0"
+	if len(selfAddrs) > 0 {
+		selfAddr = selfAddrs[0]
+	}
+	selfIPs := map[string]bool{}
+	for _, ep := range selfAddrs {
+		if ip := hostIP(ep); ip != "" {
+			selfIPs[ip] = true
+		}
+	}
+	v := homeView{Self: homeSelf{Name: name, Fingerprint: d.ownPin(), Address: selfAddr, PictureShared: true}, Listening: d.listeningView(), Pairing: d.pairingView(),
+		People: []homePeer{}, Nearby: []homeNearby{}, Tailnet: []homeTailnet{}, Incoming: []incomingNotice{}, Sending: []homeSend{}, Received: []Item{}}
 	now := time.Now()
 
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	d.live.mu.Lock()
-	defer d.live.mu.Unlock()
+	v.Self.Picture = d.data.Config.SelfPictures.active()
+	v.Self.PictureShared = !d.data.Config.PictureSharingOff
 	hidden := map[string]bool{v.Self.Fingerprint: true}
-	paired := map[string]bool{} // every address a paired device uses
+	paired := map[string]bool{}    // every address a paired device uses
+	pairedIPs := map[string]bool{} // every IP a paired device uses
 	for pin := range d.data.BlockedPeers {
 		hidden[pin] = true
 	}
@@ -385,8 +447,11 @@ func (d *daemon) homeViewWithAnnounced(name string, announced []discovery.Candid
 		hidden[p.Fingerprint] = true
 		for _, ep := range append([]string{p.Address}, p.Endpoints...) {
 			paired[ep] = true
+			if ip := hostIP(ep); ip != "" {
+				pairedIPs[ip] = true
+			}
 		}
-		row := homePeer{Name: p.Name, Device: p.Device, Fingerprint: p.Fingerprint, Mine: !d.requiresIncomingApprovalLocked(p.Name, p.Fingerprint), Presence: "unknown"}
+		row := homePeer{Name: p.Name, Label: peerDisplayLabel(p), Device: p.Device, OS: p.OS, Picture: peerDisplayPicture(p), Fingerprint: p.Fingerprint, Mine: !d.requiresIncomingApprovalLocked(p.Name, p.Fingerprint), Presence: "unknown"}
 		if seen := d.live.presence[p.Fingerprint]; seen.ready {
 			row.Presence = "ready"
 		} else if seen.known {
@@ -397,6 +462,8 @@ func (d *daemon) homeViewWithAnnounced(name string, announced []discovery.Candid
 	slices.SortFunc(v.People, func(a, b homePeer) int {
 		return strings.Compare(strings.ToLower(a.Name)+a.Fingerprint, strings.ToLower(b.Name)+b.Fingerprint)
 	})
+	nearbyAddrs := map[string]bool{}
+	nearbyIPs := map[string]bool{}
 	offer := func(c discovery.Candidate, needsAnswer bool) {
 		seen := d.live.peeked[c.Address]
 		pin := seen.pin
@@ -411,6 +478,10 @@ func (d *daemon) homeViewWithAnnounced(name string, announced []discovery.Candid
 			name, device = seen.about.name, seen.about.device
 		}
 		v.Nearby = append(v.Nearby, homeNearby{Name: name, Address: c.Address, Device: device})
+		nearbyAddrs[c.Address] = true
+		if ip := hostIP(c.Address); ip != "" {
+			nearbyIPs[ip] = true
+		}
 	}
 	for _, c := range announced {
 		offer(c, false)
@@ -420,6 +491,53 @@ func (d *daemon) homeViewWithAnnounced(name string, announced []discovery.Candid
 	}
 	for _, c := range d.live.scanned {
 		offer(c, true)
+	}
+	seenTailnet := map[string]bool{}
+	for _, dev := range d.live.tailnet {
+		skip := false
+		for _, addr := range dev.All {
+			ip := hostIP(addr)
+			if paired[addr] || pairedIPs[ip] || selfIPs[ip] || nearbyAddrs[addr] || nearbyIPs[ip] || d.live.peeked[addr].pin != "" {
+				skip = true
+				break
+			}
+		}
+		if skip {
+			continue
+		}
+		key := dev.Address
+		if key == "" {
+			key = "name:" + strings.ToLower(dev.Name)
+		}
+		if seenTailnet[key] {
+			continue
+		}
+		seenTailnet[key] = true
+		v.Tailnet = append(v.Tailnet, homeTailnet{
+			Name:   dev.Name,
+			Device: deviceKindFromOS(dev.OS),
+			OS:     dev.OS,
+			Online: dev.Online,
+		})
+	}
+	slices.SortFunc(v.Tailnet, func(a, b homeTailnet) int {
+		if a.Online != b.Online {
+			if a.Online {
+				return -1
+			}
+			return 1
+		}
+		an, bn := strings.ToLower(a.Name), strings.ToLower(b.Name)
+		if an != bn {
+			return strings.Compare(an, bn)
+		}
+		if a.Name != b.Name {
+			return strings.Compare(a.Name, b.Name)
+		}
+		return strings.Compare(a.OS, b.OS)
+	})
+	if len(v.Tailnet) > homeTailnetLimit {
+		v.Tailnet = v.Tailnet[:homeTailnetLimit]
 	}
 	d.sweepIncomingApprovalsLocked(now)
 	for _, n := range d.incomingApprovals {
@@ -448,13 +566,74 @@ func (d *daemon) homeViewWithAnnounced(name string, announced []discovery.Candid
 		}
 		v.Sending = append(v.Sending, row)
 	}
-	for i := len(d.data.Inbox) - 1; i >= 0 && len(v.Received) < homeReceived; i-- {
+	candidates := make([]Item, 0, min(len(d.data.Inbox), homeReceived))
+	for i := len(d.data.Inbox) - 1; i >= 0; i-- {
 		if !d.data.Inbox[i].Dismissed {
-			v.Received = append(v.Received, d.data.Inbox[i])
+			candidates = append(candidates, d.data.Inbox[i])
 		}
 	}
 	v.Folder = d.data.Config.Receiving.DefaultDir
+	d.live.mu.Unlock()
+	d.mu.Unlock()
+
+	v.Received = d.filterPresentReceived(candidates)
 	return v
+}
+
+func (d *daemon) filterPresentReceived(candidates []Item) []Item {
+	if len(candidates) == 0 {
+		return []Item{}
+	}
+	now := time.Now()
+	out := make([]Item, 0, min(len(candidates), homeReceived))
+	for _, item := range candidates {
+		if len(out) >= homeReceived {
+			break
+		}
+		if item.Kind != "file" || d.fileExistsCached(item.Path, now) {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+// fileExistsCached runs Lstat outside d.mu and caches results for receivedStatTTL.
+// Only "does not exist" hides a row; permission or drive errors keep it visible.
+func (d *daemon) fileExistsCached(itemPath string, now time.Time) bool {
+	if itemPath == "" {
+		return false
+	}
+	full := itemPath
+	if !filepath.IsAbs(full) {
+		if d.dir == "" {
+			return false
+		}
+		full = filepath.Join(d.dir, full)
+	}
+	d.live.mu.Lock()
+	if entry, ok := d.live.fileStats[full]; ok && now.Sub(entry.at) < receivedStatTTL {
+		d.live.mu.Unlock()
+		return entry.exists
+	}
+	d.live.mu.Unlock()
+
+	_, err := os.Lstat(full)
+	exists := !errors.Is(err, os.ErrNotExist)
+
+	d.live.mu.Lock()
+	if d.live.fileStats == nil {
+		d.live.fileStats = map[string]statEntry{}
+	}
+	if len(d.live.fileStats) >= 1024 {
+		for k, v := range d.live.fileStats {
+			if now.Sub(v.at) >= receivedStatTTL {
+				delete(d.live.fileStats, k)
+			}
+		}
+	}
+	d.live.fileStats[full] = statEntry{exists: exists, at: now}
+	d.live.mu.Unlock()
+	return exists
 }
 
 func (d *daemon) controlHome(w http.ResponseWriter, r *http.Request) {
@@ -471,7 +650,7 @@ func (d *daemon) controlHome(w http.ResponseWriter, r *http.Request) {
 		if !background {
 			d.refreshLive()
 		}
-		v := d.homeView(d.label)
+		v := d.homeView(d.selfLabel())
 		raw, err := json.Marshal(v)
 		if err != nil {
 			http.Error(w, "state unavailable", http.StatusInternalServerError)
