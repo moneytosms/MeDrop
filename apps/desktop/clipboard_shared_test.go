@@ -205,6 +205,8 @@ func TestSharedClipboardWatcher(t *testing.T) {
 	sent(`{"kind":"text","text":"mine"}`)
 	clip.copy("", "") // cleared: not a copy
 	sent(`{"kind":"text","text":"mine"}`)
+	clip.copy("text", "mine") // copied again on purpose: sent again
+	sent(`{"kind":"text","text":"mine"}`, `{"kind":"text","text":"mine"}`)
 
 	engine.deliver("text", "theirs")
 	eventually(t, "written", func() bool { return slices.Equal(clip.writes(), []string{"theirs"}) })
@@ -215,23 +217,23 @@ func TestSharedClipboardWatcher(t *testing.T) {
 	if len(clip.writes()) != 1 {
 		t.Fatalf("wrote the same content twice: %q", clip.writes())
 	}
-	sent(`{"kind":"text","text":"mine"}`)
+	sent(`{"kind":"text","text":"mine"}`, `{"kind":"text","text":"mine"}`)
 
 	// Copied here as something arrives: what was copied here stays.
 	clip.copy("other", "")
 	engine.deliver("text", "late")
-	eventually(t, "report", func() bool { return len(engine.copies()) == 3 })
+	eventually(t, "report", func() bool { return len(engine.copies()) == 4 })
 	time.Sleep(3 * sharedTick)
 	if len(clip.writes()) != 1 {
 		t.Fatalf("overwrote a fresh copy: %q", clip.writes())
 	}
 
 	clip.lock(true)
-	eventually(t, "lock", func() bool { return len(engine.copies()) == 4 })
+	eventually(t, "lock", func() bool { return len(engine.copies()) == 5 })
 	clip.copy("text", "typed at a locked screen")
-	eventually(t, "locked copy", func() bool { return len(engine.copies()) == 5 })
+	eventually(t, "locked copy", func() bool { return len(engine.copies()) == 6 })
 	clip.lock(false)
-	sent(`{"kind":"text","text":"mine"}`, `{"kind":"other"}`, `{"locked":true}`, `{"kind":"other"}`, `{"locked":false}`)
+	sent(`{"kind":"text","text":"mine"}`, `{"kind":"text","text":"mine"}`, `{"kind":"other"}`, `{"locked":true}`, `{"kind":"other"}`, `{"locked":false}`)
 
 	engine.update(func() { engine.on = false })
 	time.Sleep(3 * sharedTick)

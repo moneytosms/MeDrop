@@ -90,7 +90,7 @@ func (a *App) runSharedClipboard(ctx context.Context, clip systemClipboard) {
 	}
 	// What is already on the clipboard was not copied for sharing.
 	seen := clip.changes()
-	var holds [32]byte // digest of what is on the clipboard, when known
+	var put [32]byte // digest of what was received and put there
 	locked := clip.locked()
 	post("locked", map[string]bool{"locked": locked})
 	// local reports a copy made here and says whether there was one.
@@ -112,10 +112,10 @@ func (a *App) runSharedClipboard(ctx context.Context, clip systemClipboard) {
 			c = clipOther
 		}
 		digest := sha256.Sum256(c.data)
-		if len(c.data) > 0 && digest == holds {
-			return false // what was just put there
+		if len(c.data) > 0 && digest == put {
+			return false // the system saying again what was received
 		}
-		holds = digest
+		put = [32]byte{}
 		switch c.kind {
 		case "text", "link":
 			post("copy", map[string]any{"kind": "text", "text": string(c.data)})
@@ -143,14 +143,14 @@ func (a *App) runSharedClipboard(ctx context.Context, clip systemClipboard) {
 				c.data = in.Picture
 			}
 			digest := sha256.Sum256(c.data)
-			if len(c.data) == 0 || digest == holds {
+			if len(c.data) == 0 || digest == put {
 				continue
 			}
 			if err := clip.write(c); err != nil {
 				log.Printf("shared clipboard could not be written: %v", err)
 				continue
 			}
-			seen, holds = clip.changes(), digest
+			seen, put = clip.changes(), digest
 		}
 	}
 }
