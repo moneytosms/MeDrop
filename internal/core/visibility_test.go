@@ -616,3 +616,152 @@ func TestEnsureAnnouncerRetryBackoff(t *testing.T) {
 		t.Fatalf("expected retry backoff to skip start, got %v", got)
 	}
 }
+
+func TestTailnetConnectionFloodAndLoopLimit(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cert, err := identity(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &daemon{
+		label:        "Alpha",
+		fixedAddress: "127.0.0.1:0",
+		auto:         &autoListener{open: map[string]*openListener{}},
+		runCtx:       ctx,
+		cert:         cert,
+		data:         db{Config: DaemonConfig{Visibility: visibilityEveryone, Listening: ListeningSettings{Asked: true, On: true}}},
+	}
+	peerIP := netip.MustParseAddr("100.64.10.20")
+
+	// Window closed: must ignore inbound tailnet connection completely.
+	d.noteTailnetConnection(peerIP)
+	d.live.mu.Lock()
+	closedSeen := len(d.live.tailnetSeenAt)
+	d.live.mu.Unlock()
+	if closedSeen != 0 {
+		t.Fatalf("recorded tailnet connection while window closed: %d", closedSeen)
+	}
+
+	// Open window and flood 100 inbound connects from the same tailnet IP.
+	d.noteHomeWindowOpen()
+	for range 100 {
+		d.noteTailnetConnection(peerIP)
+	}
+	d.live.mu.Lock()
+	seenCount := len(d.live.tailnetSeenAt)
+	heardCount := len(d.live.tailnetHeard)
+	d.live.mu.Unlock()
+	if seenCount != 1 || heardCount > 1 {
+		t.Fatalf("unexpected tailnet maps after flood: seen=%d heard=%d", seenCount, heardCount)
+	}
+
+	// Non-tailnet IP must be ignored.
+	d.noteTailnetConnection(netip.MustParseAddr("192.168.1.50"))
+	d.live.mu.Lock()
+	afterLAN := len(d.live.tailnetSeenAt)
+	d.live.mu.Unlock()
+	if afterLAN != 1 {
+		t.Fatalf("non-tailnet IP entered tailnetSeenAt: %d", afterLAN)
+	}
+
+	// Two devices checking each other: cooldown prevents looping faster than 4s.
+	a, b := startDaemonPair(t)
+	_ = b
+	aCert, _ := identity(a.dir)
+	dA := &daemon{
+		label:        "A",
+		fixedAddress: "127.0.0.1:0",
+		auto:         &autoListener{open: map[string]*openListener{}},
+		runCtx:       ctx,
+		cert:         aCert,
+		data:         db{Config: DaemonConfig{Visibility: visibilityEveryone, Listening: ListeningSettings{Asked: true, On: true}}},
+	}
+	dA.noteHomeWindowOpen()
+	dA.noteTailnetConnection(peerIP)
+	dA.live.mu.Lock()
+	firstAt := dA.live.tailnetSeenAt[netip.AddrPortFrom(peerIP, discovery.DefaultTailscalePeerPort).String()]
+	dA.live.mu.Unlock()
+	dA.noteTailnetConnection(peerIP)
+	dA.live.mu.Lock()
+	secondAt := dA.live.tailnetSeenAt[netip.AddrPortFrom(peerIP, discovery.DefaultTailscalePeerPort).String()]
+	dA.live.mu.Unlock()
+	if !secondAt.Equal(firstAt) {
+		t.Fatalf("cooldown failed to suppress repeat check within 4s: %v vs %v", firstAt, secondAt)
+	}
+	cancel()
+	d.background.Wait()
+	dA.background.Wait()
+}
+
+func TestOneDeviceOneRowAndSpoofCannotHideVerified(t *testing.T) {
+	now := time.Now()
+	d := &daemon{
+		label:        "Mac",
+		fixedAddress: "127.0.0.1:0",
+		cert:         tls.Certificate{Certificate: [][]byte{[]byte("local")}},
+		data:         db{Config: DaemonConfig{Visibility: visibilityEveryone, Listening: ListeningSettings{Asked: true, On: true}}},
+	}
+	d.live.mesh = []discovery.TailscaleCandidate{
+		{Candidate: discovery.Candidate{Name: "pontus", Address: "100.64.0.9:49821"}},
+	}
+	d.live.scanned = []discovery.Candidate{
+		{Address: "192.168.1.5:49821"},
+		{Address: "192.168.1.6:49821"},
+		{Address: "192.168.1.7:49821"},
+	}
+	d.live.peeked = map[string]peekedPin{
+		"100.64.0.9:49821":  {pin: "pin-pontus", at: now, about: nearbyAbout{name: "pontus", device: "computer"}},
+		"192.168.1.5:49821": {pin: "pin-alice", at: now, about: nearbyAbout{name: "Alice", device: "phone"}},
+		"192.168.1.6:49821": {pin: "pin-mb1", at: now, about: nearbyAbout{name: "MacBook", device: "computer"}},
+		"192.168.1.7:49821": {pin: "pin-mb2", at: now, about: nearbyAbout{name: "MacBook", device: "computer"}},
+	}
+	announced := []discovery.Candidate{
+		{Name: "pontus", Address: "10.42.0.1:49821"},      // unverified duplicate of verified tailnet row -> drop
+		{Name: "OnlyHotspot", Address: "10.42.0.2:49821"}, // unverified but only sign -> keep
+		{Name: "Alice", Address: "10.42.0.3:49821"},       // spoofed unverified name -> drop; real Alice stays!
+	}
+	view := d.homeViewWithAnnounced("Mac", announced)
+	got := map[string][]string{}
+	for _, n := range view.Nearby {
+		got[n.Name] = append(got[n.Name], n.Address)
+	}
+	if len(got["pontus"]) != 1 || got["pontus"][0] != "100.64.0.9:49821" {
+		t.Fatalf("pontus rows = %v, want only verified tailnet row", got["pontus"])
+	}
+	if len(got["OnlyHotspot"]) != 1 || got["OnlyHotspot"][0] != "10.42.0.2:49821" {
+		t.Fatalf("OnlyHotspot rows = %v, want unverified row kept", got["OnlyHotspot"])
+	}
+	if len(got["Alice"]) != 1 || got["Alice"][0] != "192.168.1.5:49821" {
+		t.Fatalf("Alice rows = %v, want verified Alice preserved", got["Alice"])
+	}
+	if len(got["MacBook"]) != 2 {
+		t.Fatalf("two distinct verified MacBooks collapsed: %v", got["MacBook"])
+	}
+}
+
+func TestNudgeTailnetDepartureConnectsOnce(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	gotConn := make(chan struct{}, 1)
+	go func() {
+		c, err := ln.Accept()
+		if err == nil {
+			_ = c.Close()
+			gotConn <- struct{}{}
+		}
+	}()
+	d := &daemon{}
+	d.live.tailnetChecked = map[string]time.Time{
+		ln.Addr().String(): time.Now(),
+	}
+	d.nudgeTailnetDeparture()
+	select {
+	case <-gotConn:
+	case <-time.After(time.Second):
+		t.Fatal("departure nudge did not connect to recently checked tailnet address")
+	}
+}
