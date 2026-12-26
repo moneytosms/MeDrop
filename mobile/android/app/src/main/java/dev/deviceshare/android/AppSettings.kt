@@ -48,11 +48,20 @@ object AppSettings {
         prefs(context).edit().putString(KEY_LISTEN, value).apply()
     }
 
-    fun name(context: Context): String =
-        prefs(context).getString(KEY_NAME, "Android") ?: "Android"
+    fun name(context: Context): String {
+        val stored = prefs(context).getString(KEY_NAME, "").orEmpty().trim()
+        return if (stored.isEmpty() || stored == "Android") defaultDeviceName(context) else stored
+    }
 
     fun setName(context: Context, value: String) {
-        prefs(context).edit().putString(KEY_NAME, value).apply()
+        val cleaned = cleanUntrustedText(value).trim()
+        val edit = prefs(context).edit()
+        if (cleaned.isEmpty() || cleaned == "Android") {
+            edit.remove(KEY_NAME)
+        } else {
+            edit.putString(KEY_NAME, cleaned)
+        }
+        edit.apply()
     }
 
     /** Opt-in LAN advertisement. Default off: discovery hints grant no trust. */

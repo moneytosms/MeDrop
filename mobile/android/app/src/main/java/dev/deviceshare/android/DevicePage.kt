@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -120,7 +121,9 @@ internal fun DevicePage(
             .fillMaxSize()
             .background(scheme.background)
             .safeDrawingPadding(),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        Column(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -156,9 +159,13 @@ internal fun DevicePage(
                 ) {
                     DeviceFrame(
                         name = person.displayLabel,
-                        isPhone = person.isPhone,
+                        form = person.form,
                         picture = picture,
-                        height = if (person.isPhone) 200.dp else 136.dp,
+                        height = when (person.form) {
+                            DeviceForm.Phone -> 200.dp
+                            DeviceForm.Tablet -> 184.dp
+                            DeviceForm.Computer -> 136.dp
+                        },
                         large = true,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -376,6 +383,7 @@ internal fun DevicePage(
                 Text(error, color = scheme.error, style = MaterialTheme.typography.bodySmall)
             }
             Spacer(Modifier.height(16.dp))
+        }
         }
     }
 

@@ -110,7 +110,9 @@ internal fun SettingsScreen(
             .fillMaxSize()
             .background(scheme.background)
             .safeDrawingPadding(),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        Column(Modifier.widthIn(max = 680.dp).fillMaxSize()) {
         SubpageTopBar(title = "Settings", onBack = onBack)
 
         Column(
@@ -138,9 +140,10 @@ internal fun SettingsScreen(
                             .clip(RoundedCornerShape(12.dp))
                             .clickable(role = Role.Button, onClick = onChooseMyPicture),
                     ) {
+                        val myForm = remember(context) { ownDeviceForm(context) }
                         DeviceFrame(
                             name = self.name.ifBlank { brandAppName() },
-                            isPhone = true,
+                            form = myForm,
                             picture = selfPic,
                             height = 84.dp,
                         )
@@ -168,7 +171,7 @@ internal fun SettingsScreen(
                             HomeIcon(HomeIconKind.Edit, size = 14.dp, tint = scheme.onSurfaceVariant)
                         }
                         Text(
-                            "How others see this phone",
+                            if (detectIsTablet(context)) "How others see this tablet" else "How others see this phone",
                             style = MaterialTheme.typography.labelSmall,
                             color = scheme.onSurfaceVariant,
                         )
@@ -301,6 +304,7 @@ internal fun SettingsScreen(
                 Text(error, color = scheme.error, style = MaterialTheme.typography.bodySmall)
             }
             Spacer(Modifier.height(16.dp))
+        }
         }
     }
 

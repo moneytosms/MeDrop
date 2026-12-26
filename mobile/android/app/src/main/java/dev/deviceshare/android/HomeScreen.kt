@@ -144,7 +144,11 @@ internal fun HomeScreen(
         containerColor = scheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { innerPadding ->
-        Column(Modifier.fillMaxSize().padding(innerPadding)) {
+        Column(
+            Modifier.fillMaxSize().padding(innerPadding),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Column(Modifier.widthIn(max = 960.dp).fillMaxSize()) {
             // Top bar: mark, device name (tap to rename), Add, Settings
             Row(
                 Modifier
@@ -322,6 +326,7 @@ internal fun HomeScreen(
                 }
                 Spacer(Modifier.height(12.dp))
             }
+            }
         }
     }
 
@@ -479,32 +484,39 @@ private fun DeviceCardGrid(
     onTap: (HomePerson) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val cols = if (people.size == 1) 1 else 2
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
             title,
             style = MaterialTheme.typography.labelMedium,
             color = scheme.onSurfaceVariant,
         )
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            for (row in people.chunked(cols)) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    for (person in row) {
-                        val status = deviceStatus(person, sending, person.fingerprint in sentRecently)
-                        DeviceCard(
-                            person = person,
-                            session = session,
-                            status = status,
-                            wide = cols == 1,
-                            highlighted = person.fingerprint == highlightedPin,
-                            onClick = { onTap(person) },
-                            modifier = Modifier.weight(1f),
-                        )
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val cols = when {
+                people.size == 1 -> 1
+                maxWidth >= 900.dp -> 4
+                maxWidth >= 600.dp -> 3
+                else -> 2
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                for (row in people.chunked(cols)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        for (person in row) {
+                            val status = deviceStatus(person, sending, person.fingerprint in sentRecently)
+                            DeviceCard(
+                                person = person,
+                                session = session,
+                                status = status,
+                                wide = cols == 1,
+                                highlighted = person.fingerprint == highlightedPin,
+                                onClick = { onTap(person) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
                     }
-                    if (row.size < cols) Spacer(Modifier.weight(1f))
                 }
             }
         }
@@ -567,7 +579,7 @@ private fun DeviceCard(
                 ) {
                     DeviceFrame(
                         name = person.displayLabel,
-                        isPhone = person.isPhone,
+                        form = person.form,
                         picture = picture,
                         height = if (wide) 108.dp else 94.dp,
                     )

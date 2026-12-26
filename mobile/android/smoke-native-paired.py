@@ -596,6 +596,30 @@ def exercise(adb, args):
                         finally:
                             adb("shell", "cmd", "uimode", "night", m.group(1))
                             time.sleep(1.2)
+                    # Capture tablet landscape (1280x800) and portrait (800x1280) layouts at 160 dpi.
+                    try:
+                        for tag, size in (("tablet-land", "1280x800"), ("tablet-port", "800x1280")):
+                            adb("shell", "wm", "size", size)
+                            adb("shell", "wm", "density", "160")
+                            time.sleep(1.2)
+                            ui.find(host.HOST_PEER, "up")
+                            native.capture_ui(adb, f"14-{tag}-home")
+                            ui.tap("Add")
+                            ui.find("Add a device")
+                            native.capture_ui(adb, f"15-{tag}-add")
+                            ui.tap("Close")
+                            ui.tap(host.HOST_PEER, "up")
+                            ui.find("Change picture")
+                            native.capture_ui(adb, f"16-{tag}-device")
+                            ui.tap("Back")
+                            ui.tap("Settings")
+                            ui.find("Receiving")
+                            native.capture_ui(adb, f"17-{tag}-settings")
+                            ui.tap("Back")
+                    finally:
+                        adb("shell", "wm", "size", "reset")
+                        adb("shell", "wm", "density", "reset")
+                        time.sleep(1.2)
 
                 # Outbound picker cancel + select + send on Device page.
                 if args.outbound_file:

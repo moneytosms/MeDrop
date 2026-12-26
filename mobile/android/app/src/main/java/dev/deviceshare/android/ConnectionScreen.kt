@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -103,7 +104,9 @@ internal fun ConnectionScreen(
             .fillMaxSize()
             .background(scheme.background)
             .safeDrawingPadding(),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        Column(Modifier.widthIn(max = 680.dp).fillMaxSize()) {
         SubpageTopBar(title = "Connection", onBack = onBack)
 
         Column(
@@ -374,6 +377,7 @@ internal fun ConnectionScreen(
             }
 
             Spacer(Modifier.height(16.dp))
+        }
         }
     }
 

@@ -492,7 +492,7 @@ internal fun HomeHost(
     val currentOnShareSent by rememberUpdatedState(onShareSent)
 
     fun renameSelf(next: String) {
-        AppSettings.setName(context, next.ifBlank { "Android" })
+        AppSettings.setName(context, next)
         runAction { active ->
             withContext(Dispatchers.IO) { active.setSelfName(next) }
         }

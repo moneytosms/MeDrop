@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -84,7 +85,9 @@ internal fun HiddenItemsScreen(
             .fillMaxSize()
             .background(scheme.background)
             .safeDrawingPadding(),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        Column(Modifier.widthIn(max = 680.dp).fillMaxSize()) {
         SubpageTopBar(title = "Hidden items", onBack = onBack)
 
         Column(
@@ -183,6 +186,7 @@ internal fun HiddenItemsScreen(
             if (message.isNotBlank()) {
                 Text(message, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
             }
+        }
         }
     }
 }

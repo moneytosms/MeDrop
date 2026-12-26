@@ -61,11 +61,12 @@ internal fun PairingRequestSheet(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             SheetHeader(title = cleanUntrustedText(pairing.name), onClose = onCancel)
+            val pairForm = resolveDeviceForm(pairing.device, "")
             DeviceFrame(
                 name = pairing.name,
-                isPhone = pairing.device == "phone",
+                form = pairForm,
                 picture = null,
-                height = if (pairing.device == "phone") 72.dp else 56.dp,
+                height = if (pairForm == DeviceForm.Computer) 56.dp else 72.dp,
             )
             if (pairing.code.isNotEmpty() && (pairing.state == "compare" || pairing.state == "waiting")) {
                 Text(
@@ -152,7 +153,7 @@ internal fun IncomingRequestSheet(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             SheetHeader(title = sender, onClose = null)
-            DeviceFrame(name = sender, isPhone = true, picture = null, height = 72.dp)
+            DeviceFrame(name = sender, form = DeviceForm.Phone, picture = null, height = 72.dp)
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(itemTitle, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
                 Text(sizeText, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)

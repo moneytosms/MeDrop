@@ -30,6 +30,8 @@ internal data class HomeListening(
     val fixed: Boolean = false,
 )
 
+internal enum class DeviceForm { Phone, Tablet, Computer }
+
 internal data class HomePerson(
     val name: String,
     val label: String = "",
@@ -43,8 +45,8 @@ internal data class HomePerson(
     val displayLabel: String
         get() = cleanUntrustedText(label.ifBlank { name }).ifBlank { "Device" }
 
-    val isPhone: Boolean
-        get() = isPhoneDevice(device, os)
+    val form: DeviceForm
+        get() = resolveDeviceForm(device, os)
 }
 
 internal data class HomeNearby(
@@ -172,10 +174,46 @@ private val TRAILING_INDEX = Regex("-\\d+$")
 private val SOURCE_ERROR = Regex("^(?:source|snapshotted|no such file|cannot find)")
 private val REACH_ERROR = Regex("dial|connect|timeout|unreachable|deadline", RegexOption.IGNORE_CASE)
 
-internal fun isPhoneDevice(device: String, os: String): Boolean {
-    val d = device.lowercase(Locale.ROOT)
-    val o = os.lowercase(Locale.ROOT)
-    return d == "phone" || d == "tablet" || o == "android" || o == "ios"
+internal fun resolveDeviceForm(device: String, os: String): DeviceForm {
+    return when (device.lowercase(Locale.ROOT).trim()) {
+        "tablet" -> DeviceForm.Tablet
+        "phone" -> DeviceForm.Phone
+        "computer" -> DeviceForm.Computer
+        else -> when (os.lowercase(Locale.ROOT).trim()) {
+            "android", "ios" -> DeviceForm.Phone
+            else -> DeviceForm.Computer
+        }
+    }
+}
+
+internal fun isTabletDevice(smallestScreenWidthDp: Int, hasHingeSensor: Boolean): Boolean =
+    smallestScreenWidthDp >= 600 && !hasHingeSensor
+
+internal fun resolveDefaultDeviceName(settingsDeviceName: String?, buildModel: String?): String {
+    for (candidate in listOf(settingsDeviceName, buildModel)) {
+        val cleaned = cleanUntrustedText(candidate.orEmpty()).trim()
+        if (cleaned.isNotEmpty()) {
+            val capped = capUtf8Bytes(cleaned, 63).trim()
+            if (capped.isNotEmpty()) return capped
+        }
+    }
+    return "Android"
+}
+
+private fun capUtf8Bytes(text: String, maxBytes: Int): String {
+    val out = StringBuilder()
+    var bytes = 0
+    var i = 0
+    while (i < text.length) {
+        val cp = Character.codePointAt(text, i)
+        val charCount = Character.charCount(cp)
+        val cpBytes = String(Character.toChars(cp)).toByteArray(Charsets.UTF_8).size
+        if (bytes + cpBytes > maxBytes) break
+        out.appendCodePoint(cp)
+        bytes += cpBytes
+        i += charCount
+    }
+    return out.toString()
 }
 
 /**

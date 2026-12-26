@@ -67,18 +67,44 @@ class HomeViewStateTest {
     }
 
     @Test
-    fun resolvesDisplayLabelAndDeviceShape() {
+    fun resolvesDisplayLabelAndDeviceForm() {
         val labelled = HomePerson(name = "macbook", label = "Work Mac", os = "darwin", fingerprint = "a".repeat(64))
         assertEquals("Work Mac", labelled.displayLabel)
-        assertFalse(labelled.isPhone)
+        assertEquals(DeviceForm.Computer, labelled.form)
 
         val fallback = HomePerson(name = "pixel", label = "", os = "android", fingerprint = "b".repeat(64))
         assertEquals("pixel", fallback.displayLabel)
-        assertTrue(fallback.isPhone)
+        assertEquals(DeviceForm.Phone, fallback.form)
 
-        assertTrue(isPhoneDevice("", "ios"))
-        assertTrue(isPhoneDevice("phone", ""))
-        assertFalse(isPhoneDevice("computer", "linux"))
+        val tablet = HomePerson(name = "tab", device = "tablet", os = "android", fingerprint = "c".repeat(64))
+        assertEquals(DeviceForm.Tablet, tablet.form)
+
+        assertEquals(DeviceForm.Tablet, resolveDeviceForm("tablet", ""))
+        assertEquals(DeviceForm.Tablet, resolveDeviceForm("TABLET", "linux"))
+        assertEquals(DeviceForm.Phone, resolveDeviceForm("phone", ""))
+        assertEquals(DeviceForm.Computer, resolveDeviceForm("computer", "android"))
+        assertEquals(DeviceForm.Phone, resolveDeviceForm("", "android"))
+        assertEquals(DeviceForm.Phone, resolveDeviceForm("unknown", "ios"))
+        assertEquals(DeviceForm.Computer, resolveDeviceForm("", "darwin"))
+        assertEquals(DeviceForm.Computer, resolveDeviceForm("", ""))
+    }
+
+    @Test
+    fun detectsTabletAndResolvesDefaultDeviceName() {
+        assertFalse(isTabletDevice(599, hasHingeSensor = false))
+        assertTrue(isTabletDevice(600, hasHingeSensor = false))
+        assertFalse(isTabletDevice(600, hasHingeSensor = true))
+        assertFalse(isTabletDevice(800, hasHingeSensor = true))
+        assertTrue(isTabletDevice(800, hasHingeSensor = false))
+
+        assertEquals("Srimoney's Pixel", resolveDefaultDeviceName("  Srimoney's\u202e Pixel  ", "Pixel 8"))
+        assertEquals("SM-X910", resolveDefaultDeviceName("   \u0007 ", "SM-X910"))
+        assertEquals("Android", resolveDefaultDeviceName(null, ""))
+        val longName = "A".repeat(80)
+        assertEquals(63, resolveDefaultDeviceName(longName, null).toByteArray(Charsets.UTF_8).size)
+        val emojiName = "😀".repeat(20) // 4 bytes each
+        val cappedEmoji = resolveDefaultDeviceName(emojiName, null)
+        assertTrue(cappedEmoji.toByteArray(Charsets.UTF_8).size <= 63)
     }
 
     @Test
