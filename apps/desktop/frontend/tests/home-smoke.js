@@ -104,6 +104,8 @@ const gone = s => until(() => !document.body.innerText.includes(s), 'no ' + s);
 const scope = () => [...document.querySelectorAll('dialog[open]')].at(-1) || document;
 const button = name => until(() => [...scope().querySelectorAll('button')].find(b => !b.disabled && (b.getAttribute('aria-label') === name || b.textContent.trim() === name)), 'button ' + name);
 const click = async name => (await button(name)).click();
+// Whether a click there reaches the button.
+const onTop = async name => { const b = await button(name), r = b.getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('button') === b; };
 const dev = name => until(() => [...document.querySelectorAll('.dev:not([data-leaving]) .dev-hit')].find(t => t.querySelector('strong')?.textContent === name), 'device ' + name);
 const noDev = name => until(() => ![...document.querySelectorAll('.dev .dev-hit strong')].some(t => t.textContent === name), 'no device ' + name);
 const thing = name => until(() => [...document.querySelectorAll('.thing:not([inert]) .thing-hit')].find(t => t.getAttribute('aria-label') === name), 'thing ' + name);
@@ -479,6 +481,8 @@ addEventListener('load', async () => {
     await until(() => called('ClearReceived').length === 1, 'ClearReceived called');
     await text('Nothing here');
     await click('Close');
+    await button('Undo');
+    check(!document.querySelector('.front-hint'), 'Undo lies on the line below the devices');
     await click('Undo');
     await thing('Show 2 files');
 
@@ -708,9 +712,12 @@ addEventListener('load', async () => {
 
     // 13. The engine stopped, or is an old one.
     const started = engineStarts;
+    set({received: [{kind: 'file', name: 'left.txt', path: '/synthetic/Downloads/left.txt', size: 1, sender: 'Pixel', received: new Date().toISOString(), transfer_key: 'k-j-0', digest: 'd'}]});
+    await button('All received');
     down = 'local daemon did not respond';
     set({});
     await text('MeDrop stopped');
+    check(await onTop('Start again'), 'something covers Start again');
     check(engineStarts === started + 1, 'engine starts ' + engineStarts);
     await click('Start again');
     check(engineStarts === started + 2, 'Start again did not start');
@@ -719,6 +726,7 @@ addEventListener('load', async () => {
     down = 'daemon rejected the request (HTTP 404)';
     set({});
     await text('MeDrop was updated');
+    check(await onTop('Finish updating'), 'something covers Finish updating');
     await click('Finish updating');
     await dev('Pixel');
     set({remote: undefined}); // 1.0 answers, but knows less

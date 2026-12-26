@@ -515,7 +515,7 @@ function Home() {
           : alone && seen === 'off' ? <button type="button" className="primary" onClick={() => run(() => api().SetReceiving(true))}>Turn on receiving</button>
           : alone && reachable ? <button type="button" onClick={() => open('help')}>Get MeDrop on it</button>
           : up && !alone ? home.people.length ? 'Drop files on a device' : 'Click a device to connect' : undefined}
-        after={undoItems ? <button type="button" onClick={undoReceived}>Undo</button> : groups.length ? <button type="button" onClick={() => open('received')}>All received</button> : undefined}/>
+        after={!up ? undefined : undoItems ? <button type="button" onClick={undoReceived}>Undo</button> : groups.length ? <button type="button" onClick={() => open('received')}>All received</button> : undefined}/>
       {up && asked && <Top home={home} hidden={!!person} run={run} onAdd={() => open('add')} onSettings={() => open('settings')} onEditing={setEditingSelf}/>}
       {up && asked && !alone && !person && (seen === 'off' ? <p className="quiet-line">Nothing can arrive<button type="button" onClick={() => run(() => api().SetReceiving(true))}>Turn on</button></p>
         : !reachable && <p className="quiet-line" role="status">No network. Connect to Wi-Fi first</p>)}

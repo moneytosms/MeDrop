@@ -193,7 +193,7 @@ export function Scene({stands, focus, front, held, hint, after, searching, gloom
       </div>
     </div>
     <div className="front" data-hidden={focused || asking || undefined} inert={!!focused || !!asking}>
-      {!held && !front.length && hint && <p className="front-hint" style={{top: lineY - 10}}>{hint}</p>}
+      {!held && !front.length && !after && hint && <p className="front-hint" style={{top: lineY - 10}}>{hint}</p>}
       {shown.map(({item, leaving}, i) => <DeskThing key={item.id} thing={item} place={places.get(item.id)!} start={!opening && item.from ? glass(item.from) : undefined} wait={opening ? 260 + i * 50 : 60} leaving={leaving} carry={carry} onGone={() => drop(item.id)}/>)}
       {shown.map(({item, leaving}) => item.buttons && !leaving && <div className="came-back" key={item.id} style={{left: places.get(item.id)!.x + plan.thing / 2 + 10, top: lineY}}>
         <span>{item.note}</span><span className="came-back-do">{item.buttons}</span></div>)}
