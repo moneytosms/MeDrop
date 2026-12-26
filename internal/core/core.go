@@ -863,6 +863,9 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 			http.Error(w, "peer changed; reload before editing", 409)
 			return
 		}
+		if revoking {
+			p.Fingerprint = old.Fingerprint // a request may name only the device
+		}
 		if r.URL.Path == "/v1/peers" && request.RequireExisting && p.Address == "" && len(p.Endpoints) == 0 {
 			p.Address, p.Endpoints = old.Address, old.Endpoints
 		}
