@@ -536,8 +536,22 @@ func parseShareSelection(enabled bool, args []string) ([]string, error) {
 	return paths, nil
 }
 
+func regularDir(dir string) bool {
+	info, err := os.Lstat(dir)
+	return err == nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0
+}
+
+func regularExecutable(candidate, platform string) string {
+	info, err := os.Lstat(candidate)
+	if err != nil || !info.Mode().IsRegular() || platform != "windows" && info.Mode().Perm()&0111 == 0 {
+		return ""
+	}
+	return candidate
+}
+
 // Discover only the matching companion directory of a complete extracted
-// desktop package. Nothing is executed here; launch remains an explicit action.
+// desktop package or a self-contained macOS app bundle. Nothing is executed
+// here; launch remains an explicit action.
 func bundledDaemonPath(self, platform string) string {
 	if !filepath.IsAbs(self) {
 		return ""
@@ -551,7 +565,14 @@ func bundledDaemonPath(self, platform string) string {
 		if filepath.Base(root) != "MacOS" || filepath.Base(filepath.Dir(root)) != "Contents" || filepath.Base(filepath.Dir(filepath.Dir(root))) != "MeDrop.app" {
 			return ""
 		}
-		root = filepath.Dir(filepath.Dir(filepath.Dir(root)))
+		contents := filepath.Dir(root)
+		helpers := filepath.Join(contents, "Helpers")
+		if regularDir(helpers) {
+			if candidate := regularExecutable(filepath.Join(helpers, "shared"), platform); candidate != "" {
+				return candidate
+			}
+		}
+		root = filepath.Dir(filepath.Dir(contents))
 	}
 	for _, name := range []string{"DESKTOP-README.md", "SECURITY.md"} {
 		info, err := os.Lstat(filepath.Join(root, name))
@@ -560,20 +581,14 @@ func bundledDaemonPath(self, platform string) string {
 		}
 	}
 	bin := filepath.Join(root, "bin")
-	info, err := os.Lstat(bin)
-	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+	if !regularDir(bin) {
 		return ""
 	}
 	name := "shared"
 	if platform == "windows" {
 		name += ".exe"
 	}
-	candidate := filepath.Join(bin, name)
-	info, err = os.Lstat(candidate)
-	if err != nil || !info.Mode().IsRegular() || platform != "windows" && info.Mode().Perm()&0111 == 0 {
-		return ""
-	}
-	return candidate
+	return regularExecutable(filepath.Join(bin, name), platform)
 }
 func (a *App) DaemonExecutable() string {
 	if !a.CanStartDaemon() {
@@ -1695,7 +1710,9 @@ func (a *App) RevealInbox(path string) error {
 // --- Native integration: opt-in per-user autostart entries ---
 
 const autostartMarker = "Device Share desktop opt-in autostart"
-const autostartLabel = "deviceshare.desktop"
+const autostartLabel = "dev.deviceshare.desktop"
+const legacyAutostartLabel = "deviceshare.desktop"
+const desktopBundleID = "dev.deviceshare.desktop"
 const autostartInstallPS = `$ErrorActionPreference = 'Stop'
 $link = $env:DEVICE_SHARE_AUTOSTART_LINK
 $target = $env:DEVICE_SHARE_AUTOSTART_TARGET
@@ -1711,9 +1728,18 @@ $link = $env:DEVICE_SHARE_AUTOSTART_LINK
 if (Test-Path -LiteralPath $link) {
   $shell = New-Object -ComObject WScript.Shell
   $existing = $shell.CreateShortcut($link)
-  if ($existing.TargetPath -ne $env:DEVICE_SHARE_AUTOSTART_TARGET) { throw 'existing startup shortcut was not created by this app' }
+  $leaf = Split-Path -Leaf $existing.TargetPath
+  if ($existing.TargetPath -ine $env:DEVICE_SHARE_AUTOSTART_TARGET -and $leaf -ine 'device-share-desktop.exe') { throw 'existing startup shortcut was not created by this app' }
   Remove-Item -LiteralPath $link -Force
 }`
+const autostartMigrateCheckPS = `$ErrorActionPreference = 'Stop'
+$link = $env:DEVICE_SHARE_AUTOSTART_LINK
+if (-not (Test-Path -LiteralPath $link)) { exit 1 }
+$shell = New-Object -ComObject WScript.Shell
+$existing = $shell.CreateShortcut($link)
+$leaf = Split-Path -Leaf $existing.TargetPath
+if ($existing.TargetPath -ine $env:DEVICE_SHARE_AUTOSTART_TARGET -and $leaf -ine 'device-share-desktop.exe') { exit 1 }
+exit 0`
 
 var autostartRunner = func(plan commandPlan) error {
 	cmd := exec.Command(plan.Name, plan.Args...)
@@ -1751,12 +1777,62 @@ func autostartPath(goos, home string) (string, error) {
 	case "darwin":
 		return filepath.Join(home, "Library", "LaunchAgents", autostartLabel+".plist"), nil
 	case "linux":
+		return filepath.Join(home, ".config", "autostart", "medrop.desktop"), nil
+	case "windows":
+		return filepath.Join(home, "AppData", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs", "Startup", "MeDrop.lnk"), nil
+	default:
+		return "", errors.New("login autostart is not supported on this platform")
+	}
+}
+
+func legacyAutostartPath(goos, home string) (string, error) {
+	if _, err := autostartPath(goos, home); err != nil {
+		return "", err
+	}
+	switch goos {
+	case "darwin":
+		return filepath.Join(home, "Library", "LaunchAgents", legacyAutostartLabel+".plist"), nil
+	case "linux":
 		return filepath.Join(home, ".config", "autostart", "device-share-desktop.desktop"), nil
 	case "windows":
 		return filepath.Join(home, "AppData", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs", "Startup", "Device Share.lnk"), nil
 	default:
 		return "", errors.New("login autostart is not supported on this platform")
 	}
+}
+
+// appRestartExecutableFrom picks the path to relaunch this app. Inside a
+// Linux AppImage mount, $APPIMAGE is preferred only when it is an absolute
+// path to a regular file and APPDIR is an ancestor of the running binary.
+func appRestartExecutableFrom(goos, exe, appImage, appDir string) string {
+	if goos == "linux" && appImage != "" && appDir != "" &&
+		filepath.IsAbs(appImage) && filepath.IsAbs(appDir) && filepath.IsAbs(exe) {
+		cleanExe := filepath.Clean(exe)
+		cleanAppDir := filepath.Clean(appDir)
+		if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+			cleanExe = resolved
+		}
+		if resolved, err := filepath.EvalSymlinks(appDir); err == nil {
+			cleanAppDir = resolved
+		}
+		if rel, err := filepath.Rel(cleanAppDir, cleanExe); err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			if info, err := os.Lstat(appImage); err == nil && info.Mode().IsRegular() {
+				return filepath.Clean(appImage)
+			}
+		}
+	}
+	return exe
+}
+
+func appRestartExecutable() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	if abs, absErr := filepath.Abs(exe); absErr == nil {
+		exe = abs
+	}
+	return appRestartExecutableFrom(desktopGOOS, exe, os.Getenv("APPIMAGE"), os.Getenv("APPDIR")), nil
 }
 
 func validAutostartTarget(exe string, args []string) error {
@@ -1788,6 +1864,7 @@ func renderLaunchAgent(exe string, args []string) ([]byte, error) {
 	b.WriteString("<!-- " + autostartMarker + " -->\n")
 	b.WriteString("<plist version=\"1.0\">\n<dict>\n")
 	b.WriteString("  <key>Label</key><string>" + autostartLabel + "</string>\n")
+	b.WriteString("  <key>AssociatedBundleIdentifiers</key>\n  <array>\n    <string>" + desktopBundleID + "</string>\n  </array>\n")
 	b.WriteString("  <key>ProgramArguments</key>\n  <array>\n")
 	for _, arg := range append([]string{exe}, args...) {
 		b.WriteString("    <string>")
@@ -1891,12 +1968,9 @@ func (a *App) autostartLocation() (goos, home, path string, err error) {
 }
 
 func (a *App) autostartTarget() (string, []string, error) {
-	exe, err := os.Executable()
+	exe, err := appRestartExecutable()
 	if err != nil {
 		return "", nil, errors.New("cannot determine the desktop executable path")
-	}
-	if abs, absErr := filepath.Abs(exe); absErr == nil {
-		exe = abs
 	}
 	var args []string
 	if a.state != "" {
@@ -1910,6 +1984,89 @@ func (a *App) autostartTarget() (string, []string, error) {
 		return "", nil, err
 	}
 	return exe, args, nil
+}
+
+func autostartOwnedFile(path string) bool {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	raw, readErr := os.ReadFile(path)
+	return readErr == nil && bytes.Contains(raw, []byte(autostartMarker))
+}
+
+func (a *App) removeLegacyAutostart(goos, home, exe string) {
+	legacy, err := legacyAutostartPath(goos, home)
+	if err != nil || legacy == "" {
+		return
+	}
+	info, err := os.Lstat(legacy)
+	if err != nil || !info.Mode().IsRegular() {
+		return
+	}
+	if goos == "windows" {
+		_ = autostartRunner(commandPlan{
+			Name: "powershell.exe",
+			Args: []string{"-NoProfile", "-NonInteractive", "-Command", autostartRemovePS},
+			Env: []string{
+				"DEVICE_SHARE_AUTOSTART_LINK=" + legacy,
+				"DEVICE_SHARE_AUTOSTART_TARGET=" + exe,
+			},
+		})
+		return
+	}
+	if autostartOwnedFile(legacy) {
+		_ = os.Remove(legacy)
+	}
+}
+
+// migrateLegacyAutostart replaces an older version's login item with the
+// current entry so upgrading never leaves duplicates. It does nothing when no
+// older entry owned by this app exists.
+func (a *App) migrateLegacyAutostart() {
+	goos, home, path, err := a.autostartLocation()
+	if err != nil {
+		return
+	}
+	legacy, err := legacyAutostartPath(goos, home)
+	if err != nil {
+		return
+	}
+	info, statErr := os.Lstat(legacy)
+	if statErr != nil || !info.Mode().IsRegular() {
+		return
+	}
+	exe, _, err := a.autostartTarget()
+	if err != nil {
+		return
+	}
+	if goos == "windows" {
+		check := commandPlan{
+			Name: "powershell.exe",
+			Args: []string{"-NoProfile", "-NonInteractive", "-Command", autostartMigrateCheckPS},
+			Env: []string{
+				"DEVICE_SHARE_AUTOSTART_LINK=" + legacy,
+				"DEVICE_SHARE_AUTOSTART_TARGET=" + exe,
+			},
+		}
+		if err := autostartRunner(check); err != nil {
+			return
+		}
+	} else if !autostartOwnedFile(legacy) {
+		return
+	}
+	if newInfo, err := os.Lstat(path); err == nil {
+		if !newInfo.Mode().IsRegular() {
+			return
+		}
+		if goos == "windows" || autostartOwnedFile(path) {
+			a.removeLegacyAutostart(goos, home, exe)
+		}
+		return
+	} else if !os.IsNotExist(err) {
+		return
+	}
+	_ = a.InstallAutostart()
 }
 
 // GetAutostart reports whether a per-user login launch entry is present. It never writes anything.
@@ -1948,7 +2105,7 @@ func (a *App) GetAutostart() (AutostartStatus, error) {
 
 // InstallAutostart writes a per-user login entry only when explicitly invoked by the user.
 func (a *App) InstallAutostart() error {
-	goos, _, path, err := a.autostartLocation()
+	goos, home, path, err := a.autostartLocation()
 	if err != nil {
 		return err
 	}
@@ -1977,6 +2134,7 @@ func (a *App) InstallAutostart() error {
 		if err := autostartRunner(plan); err != nil {
 			return errors.New("could not create the startup shortcut")
 		}
+		a.removeLegacyAutostart(goos, home, exe)
 		return nil
 	}
 	var content []byte
@@ -2008,17 +2166,21 @@ func (a *App) InstallAutostart() error {
 	if err := writeAutostartFile(dir, path, content); err != nil {
 		return errors.New("could not write the autostart entry")
 	}
+	a.removeLegacyAutostart(goos, home, exe)
 	return nil
 }
 
 // RemoveAutostart deletes only a login entry carrying this app's marker.
 func (a *App) RemoveAutostart() error {
-	goos, _, path, err := a.autostartLocation()
+	goos, home, path, err := a.autostartLocation()
 	if err != nil {
 		return err
 	}
 	info, statErr := os.Lstat(path)
 	if os.IsNotExist(statErr) {
+		if exe, _, err := a.autostartTarget(); err == nil {
+			a.removeLegacyAutostart(goos, home, exe)
+		}
 		return nil
 	}
 	if statErr != nil || !info.Mode().IsRegular() {
@@ -2040,6 +2202,7 @@ func (a *App) RemoveAutostart() error {
 		if err := autostartRunner(plan); err != nil {
 			return errors.New("could not remove the startup shortcut, or it was not created by this app")
 		}
+		a.removeLegacyAutostart(goos, home, exe)
 		return nil
 	}
 	raw, readErr := os.ReadFile(path)
@@ -2048,6 +2211,9 @@ func (a *App) RemoveAutostart() error {
 	}
 	if err := os.Remove(path); err != nil {
 		return errors.New("could not remove the autostart entry")
+	}
+	if exe, _, err := a.autostartTarget(); err == nil {
+		a.removeLegacyAutostart(goos, home, exe)
 	}
 	return nil
 }

@@ -795,7 +795,7 @@ func TestAutostartTempHomeAndRendering(t *testing.T) {
 	a := &App{state: state, home: home}
 	desktopGOOS = "darwin"
 	status, err := a.GetAutostart()
-	if err != nil || !status.Supported || status.Installed || !strings.HasSuffix(status.Path, filepath.Join("Library", "LaunchAgents", "deviceshare.desktop.plist")) {
+	if err != nil || !status.Supported || status.Installed || !strings.HasSuffix(status.Path, filepath.Join("Library", "LaunchAgents", "dev.deviceshare.desktop.plist")) {
 		t.Fatalf("initial status: %+v %v", status, err)
 	}
 	if _, err := os.Stat(status.Path); !os.IsNotExist(err) {
@@ -817,7 +817,13 @@ func TestAutostartTempHomeAndRendering(t *testing.T) {
 		exe = abs
 	}
 	text := string(content)
-	if !strings.Contains(text, autostartMarker) || !strings.Contains(text, "<string>"+exe+"</string>") || !strings.Contains(text, "<string>--state</string>") || !strings.Contains(text, "<string>"+state+"</string>") || !strings.Contains(text, "<key>RunAtLoad</key><true/>") {
+	if !strings.Contains(text, autostartMarker) ||
+		!strings.Contains(text, "<key>Label</key><string>dev.deviceshare.desktop</string>") ||
+		!strings.Contains(text, "<key>AssociatedBundleIdentifiers</key>\n  <array>\n    <string>dev.deviceshare.desktop</string>\n  </array>") ||
+		!strings.Contains(text, "<string>"+exe+"</string>") ||
+		!strings.Contains(text, "<string>--state</string>") ||
+		!strings.Contains(text, "<string>"+state+"</string>") ||
+		!strings.Contains(text, "<key>RunAtLoad</key><true/>") {
 		t.Fatalf("unexpected LaunchAgent content:\n%s", text)
 	}
 	if status, err := a.GetAutostart(); err != nil || !status.Installed {
@@ -884,7 +890,7 @@ func TestAutostartTempHomeAndRendering(t *testing.T) {
 	if err := linuxApp.InstallAutostart(); err != nil {
 		t.Fatal(err)
 	}
-	desktopPath := filepath.Join(linuxHome, ".config", "autostart", "device-share-desktop.desktop")
+	desktopPath := filepath.Join(linuxHome, ".config", "autostart", "medrop.desktop")
 	desktopFile, err := os.ReadFile(desktopPath)
 	if err != nil {
 		t.Fatal(err)
@@ -908,7 +914,7 @@ func TestAutostartTempHomeAndRendering(t *testing.T) {
 	if err != nil || !winStatus.Supported {
 		t.Fatalf("windows status: %+v %v", winStatus, err)
 	}
-	expectedLink := filepath.Join(windowsHome, "AppData", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs", "Startup", "Device Share.lnk")
+	expectedLink := filepath.Join(windowsHome, "AppData", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs", "Startup", "MeDrop.lnk")
 	if winStatus.Path != expectedLink {
 		t.Fatalf("windows path = %q", winStatus.Path)
 	}
@@ -969,6 +975,127 @@ func TestAutostartTempHomeAndRendering(t *testing.T) {
 	if got := windowsQuoteArg(`C:\Program Files\Device Share\`); got != `"C:\Program Files\Device Share\\"` {
 		t.Fatalf("windows quoting = %q", got)
 	}
+}
+
+func TestAutostartMigratesLegacyEntriesWithoutDuplicates(t *testing.T) {
+	oldGOOS := desktopGOOS
+	defer func() { desktopGOOS = oldGOOS }()
+
+	t.Run("darwin owned legacy replaced", func(t *testing.T) {
+		desktopGOOS = "darwin"
+		home := t.TempDir()
+		a := &App{state: filepath.Join(t.TempDir(), "state"), home: home}
+		legacy, _ := legacyAutostartPath("darwin", home)
+		current, _ := autostartPath("darwin", home)
+		if err := os.MkdirAll(filepath.Dir(legacy), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(legacy, []byte("<!-- "+autostartMarker+" -->\n<plist/>"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		a.migrateLegacyAutostart()
+		if _, err := os.Lstat(legacy); !os.IsNotExist(err) {
+			t.Fatalf("legacy plist not removed: %v", err)
+		}
+		if !autostartOwnedFile(current) {
+			t.Fatalf("new plist not created at %s", current)
+		}
+	})
+
+	t.Run("darwin absent legacy creates nothing", func(t *testing.T) {
+		desktopGOOS = "darwin"
+		home := t.TempDir()
+		a := &App{home: home}
+		a.migrateLegacyAutostart()
+		current, _ := autostartPath("darwin", home)
+		if _, err := os.Lstat(current); !os.IsNotExist(err) {
+			t.Fatalf("created autostart when none existed: %v", err)
+		}
+	})
+
+	t.Run("darwin foreign legacy untouched", func(t *testing.T) {
+		desktopGOOS = "darwin"
+		home := t.TempDir()
+		a := &App{home: home}
+		legacy, _ := legacyAutostartPath("darwin", home)
+		current, _ := autostartPath("darwin", home)
+		if err := os.MkdirAll(filepath.Dir(legacy), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(legacy, []byte("user file"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		a.migrateLegacyAutostart()
+		if _, err := os.Lstat(legacy); err != nil {
+			t.Fatalf("foreign legacy file removed: %v", err)
+		}
+		if _, err := os.Lstat(current); !os.IsNotExist(err) {
+			t.Fatalf("created new entry for foreign legacy file: %v", err)
+		}
+	})
+
+	t.Run("linux owned legacy replaced and existing new deduplicates", func(t *testing.T) {
+		desktopGOOS = "linux"
+		home := t.TempDir()
+		a := &App{home: home}
+		legacy, _ := legacyAutostartPath("linux", home)
+		current, _ := autostartPath("linux", home)
+		if err := os.MkdirAll(filepath.Dir(legacy), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(legacy, []byte("[Desktop Entry]\nComment="+autostartMarker+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		a.migrateLegacyAutostart()
+		if _, err := os.Lstat(legacy); !os.IsNotExist(err) {
+			t.Fatalf("legacy desktop entry not removed: %v", err)
+		}
+		if !autostartOwnedFile(current) {
+			t.Fatalf("new desktop entry not created at %s", current)
+		}
+		if err := os.WriteFile(legacy, []byte("[Desktop Entry]\nComment="+autostartMarker+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		a.migrateLegacyAutostart()
+		if _, err := os.Lstat(legacy); !os.IsNotExist(err) {
+			t.Fatalf("duplicate legacy desktop entry not removed: %v", err)
+		}
+	})
+
+	t.Run("linux AppImage helper validates mount and file", func(t *testing.T) {
+		tmp := t.TempDir()
+		appDir := filepath.Join(tmp, "mount")
+		exe := filepath.Join(appDir, "usr", "bin", "MeDrop")
+		appImage := filepath.Join(tmp, "MeDrop-linux-x64.AppImage")
+		if err := os.MkdirAll(filepath.Dir(exe), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(exe, []byte("bin"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(appImage, []byte("img"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if got := appRestartExecutableFrom("linux", exe, appImage, appDir); got != appImage {
+			t.Fatalf("got %q, want %q", got, appImage)
+		}
+		if got := appRestartExecutableFrom("darwin", exe, appImage, appDir); got != exe {
+			t.Fatalf("non-linux used APPIMAGE: %q", got)
+		}
+		outside := filepath.Join(tmp, "other", "MeDrop")
+		if got := appRestartExecutableFrom("linux", outside, appImage, appDir); got != outside {
+			t.Fatalf("exe outside APPDIR used APPIMAGE: %q", got)
+		}
+		if got := appRestartExecutableFrom("linux", exe, "relative.AppImage", appDir); got != exe {
+			t.Fatalf("relative APPIMAGE accepted: %q", got)
+		}
+		link := filepath.Join(tmp, "link.AppImage")
+		if err := os.Symlink(appImage, link); err == nil {
+			if got := appRestartExecutableFrom("linux", exe, link, appDir); got != exe {
+				t.Fatalf("symlink APPIMAGE accepted: %q", got)
+			}
+		}
+	})
 }
 
 func TestChoosePairingImage(t *testing.T) {
@@ -1443,6 +1570,57 @@ func TestBundledDaemonPathRequiresCompletePackage(t *testing.T) {
 			}
 			if got := bundledDaemonPath(self, platform); got != exact {
 				t.Fatalf("package path %q != %q", got, exact)
+			}
+			if platform == "darwin" {
+				helpers := filepath.Join(root, "MeDrop.app", "Contents", "Helpers")
+				if err := os.Mkdir(helpers, 0700); err != nil {
+					t.Fatal(err)
+				}
+				helperDaemon := filepath.Join(helpers, "shared")
+				outside := filepath.Join(t.TempDir(), "outside-shared")
+				if err := os.WriteFile(outside, []byte("fixture"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(outside, helperDaemon); err == nil {
+					if got := bundledDaemonPath(self, platform); got != exact {
+						t.Fatalf("symlink helper accepted: got %q, want fallback %q", got, exact)
+					}
+					if err := os.Remove(helperDaemon); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.WriteFile(helperDaemon, []byte("fixture"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				exactHelper, err := filepath.EvalSymlinks(helperDaemon)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := bundledDaemonPath(self, platform); got != exactHelper {
+					t.Fatalf("helpers path %q != %q", got, exactHelper)
+				}
+				standalone := filepath.Join(t.TempDir(), "MeDrop.app")
+				standSelf := filepath.Join(standalone, "Contents", "MacOS", "MeDrop")
+				standHelper := filepath.Join(standalone, "Contents", "Helpers", "shared")
+				if err := os.MkdirAll(filepath.Dir(standSelf), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.MkdirAll(filepath.Dir(standHelper), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(standSelf, []byte("fixture"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(standHelper, []byte("fixture"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				wantStand, err := filepath.EvalSymlinks(standHelper)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := bundledDaemonPath(standSelf, platform); got != wantStand {
+					t.Fatalf("standalone app bundle path %q != %q", got, wantStand)
+				}
 			}
 		})
 	}
