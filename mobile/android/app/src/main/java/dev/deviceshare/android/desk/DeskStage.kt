@@ -354,7 +354,6 @@ internal fun DeskDeviceStand(
                 rotationX = hoverTilt
                 cameraDistance = 14f * density
             }
-            .clip(RoundedCornerShape(18.dp))
             .clickable(
                 interactionSource = interaction,
                 indication = null,
