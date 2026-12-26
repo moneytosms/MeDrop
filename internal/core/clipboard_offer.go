@@ -89,7 +89,7 @@ func (d *daemon) clipboardPeerClient(pin string) (*http.Client, *http.Transport)
 				}
 				return nil
 			}},
-		DialContext:         d.routePolicy.Dialer(4 * time.Second),
+		DialContext:         d.dialPeer(pin, 4*time.Second),
 		TLSHandshakeTimeout: 5 * time.Second,
 		DisableKeepAlives:   true,
 	}

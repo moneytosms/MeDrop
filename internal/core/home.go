@@ -195,7 +195,10 @@ func (d *daemon) refreshPresence(ctx context.Context) {
 	d.mu.Unlock()
 	for _, p := range peers {
 		wg.Go(func() {
-			result := d.probePeer(ctx, d.peerRoutes(p), p.Fingerprint, limited)
+			result := d.probePeer(ctx, d.localRoutes(p), p.Fingerprint, limited)
+			if !result.ready {
+				result = d.remotePresence(ctx, p.Fingerprint, result)
+			}
 			if ctx.Err() != nil && !result.ready {
 				return
 			}
@@ -343,7 +346,9 @@ func (d *daemon) peerRoutes(p Peer) []string {
 	}
 	d.live.mu.Lock()
 	defer d.live.mu.Unlock()
-	if v := d.live.presence[p.Fingerprint]; v.ready {
+	away := remoteRoute(p.Fingerprint)
+	v := d.live.presence[p.Fingerprint]
+	if v.ready && v.route != away {
 		add(v.route)
 	}
 	add(p.Address)
@@ -354,6 +359,9 @@ func (d *daemon) peerRoutes(p Peer) []string {
 		if v.pin == p.Fingerprint && time.Since(v.at) < 2*peekRetention {
 			add(address)
 		}
+	}
+	if v.ready && v.route == away {
+		add(away) // last: any address nearby is better
 	}
 	return routes
 }
@@ -484,7 +492,7 @@ func (d *daemon) homeViewWithAnnounced(name string, announced []discovery.Candid
 		mine := !d.requiresIncomingApprovalLocked(p.Name, p.Fingerprint)
 		row := homePeer{Name: p.Name, Label: peerDisplayLabel(p, mine), Device: p.Device, OS: p.OS, Picture: peerDisplayPicture(p), PictureChosen: p.CustomPicture != "", Fingerprint: p.Fingerprint, Mine: mine, Presence: "unknown"}
 		if seen := d.live.presence[p.Fingerprint]; seen.ready {
-			row.Presence = "ready"
+			row.Presence, row.Via = "ready", routeVia(p.Fingerprint, seen.route)
 		} else if seen.known {
 			row.Presence = "away"
 		}

@@ -191,21 +191,17 @@ func (n *Node) Accept() (net.Conn, error) {
 func (n *Node) Addr() net.Addr { return peerAddr{} }
 
 // SetPairs replaces the devices that may connect. One that is gone or has a
-// new secret is cut off before this returns.
+// new secret is cut off. It does not wait, so locks may be held.
 func (n *Node) SetPairs(want map[string]Secret) {
 	n.mu.Lock()
-	var cut []*link
+	defer n.mu.Unlock()
 	changed := false
 	for pin, p := range n.pairs {
 		if s, ok := want[pin]; ok && s == p.secret {
 			continue
 		}
 		changed = true
-		p.cancel()
-		if p.link != nil {
-			cut = append(cut, p.link)
-		}
-		delete(n.pairs, pin)
+		n.dropLocked(p)
 	}
 	for _, pin := range slices.Sorted(maps.Keys(want)) {
 		if n.pairs[pin] != nil || pin == n.own || len(n.pairs) >= maxPairs || n.ctx.Err() != nil {
@@ -219,9 +215,23 @@ func (n *Node) SetPairs(want map[string]Secret) {
 	if changed {
 		n.wakeLocked()
 	}
-	n.mu.Unlock()
-	for _, l := range cut {
-		l.close()
+}
+
+func (n *Node) dropLocked(p *pair) {
+	p.cancel()
+	delete(n.pairs, p.pin)
+	if l := p.link; l != nil {
+		n.wg.Go(l.close)
+	}
+}
+
+// Drop cuts off one device now.
+func (n *Node) Drop(pin string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if p := n.pairs[pin]; p != nil {
+		n.dropLocked(p)
+		n.wakeLocked()
 	}
 }
 
