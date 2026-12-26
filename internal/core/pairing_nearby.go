@@ -408,6 +408,19 @@ func (d *daemon) settlePairLocked(s *pairSession) {
 	d.nearby.strikes = nil
 	d.nearby.qrUntil = time.Time{}
 	s.finish(pairDone, "")
+	// Look for the new device now, not at the next regular round. The caller
+	// is told last, so give it time to trust this device first.
+	pin, wait := s.peer.Fingerprint, time.Duration(0)
+	if s.incoming {
+		wait = 2 * pairPoll
+	}
+	d.background.Go(func() {
+		select {
+		case <-d.runCtx.Done():
+		case <-time.After(wait):
+			d.probePeerNow(pin, "")
+		}
+	})
 }
 
 // trustPeer adds a device both people confirmed, or refreshes the addresses

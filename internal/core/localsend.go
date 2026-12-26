@@ -786,7 +786,7 @@ func (d *daemon) controlLocalSend(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	if req.ID == "" || len(req.ID) > 128 || len(req.Paths) == 0 && req.Text == "" || len(req.Paths) > 0 && req.Text != "" || len(req.Paths) > 128 || len(req.Text) > localsend.MaxTextBytes {
+	if req.ID == "" || len(req.ID) > 128 || len(req.Paths) == 0 && req.Text == "" || len(req.Paths) > 0 && req.Text != "" || len(req.Paths) > localsend.MaxFilesPerSession || len(req.Text) > localsend.MaxTextBytes {
 		http.Error(w, "invalid sources", http.StatusBadRequest)
 		return
 	}
