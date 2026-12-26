@@ -169,13 +169,14 @@ internal fun DeviceWallGlow(
             .clearAndSetSemantics {}
             .graphicsLayer {
                 alpha = clamped
-                val s = 0.90f + clamped * 0.14f
+                val s = (0.90f + clamped * 0.14f) * 1.36f
                 scaleX = s
                 scaleY = s
             },
     ) {
-        val radius = size.minDimension * 0.68f
-        val center = Offset(size.width * 0.5f, size.height * 0.52f)
+        // The layer cuts off everything outside its bounds, so the light must end
+        // inside them. The scale above makes it larger than the layer.
+        val radius = size.minDimension * 0.5f
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
