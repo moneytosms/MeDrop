@@ -92,6 +92,7 @@ func (d *daemon) ownLocalSendInfo() localsend.DeviceInfo {
 		Port:        localsend.DefaultPort,
 		Protocol:    "https",
 		Download:    false,
+		MeDrop:      true,
 	}
 }
 

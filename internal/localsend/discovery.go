@@ -197,7 +197,7 @@ func parseAnnouncement(raw []byte, srcIP netip.Addr, selfFP string, allowLoopbac
 	if err := json.Unmarshal(raw, &ann); err != nil {
 		return Device{}, false, false
 	}
-	if !isSupportedVersion(ann.Version) {
+	if ann.MeDrop || !isSupportedVersion(ann.Version) {
 		return Device{}, false, false
 	}
 	// Plain HTTP peers are rejected for security (no TLS cert fingerprint).
@@ -246,6 +246,7 @@ func encodeAnnouncement(info DeviceInfo, port int, announce bool) ([]byte, error
 		Protocol:    "https",
 		Download:    false,
 		Announce:    announce,
+		MeDrop:      info.MeDrop,
 	}
 	return json.Marshal(ann)
 }

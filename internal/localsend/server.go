@@ -330,7 +330,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request, ip netip
 	if body.Protocol == "" {
 		body.Protocol = "https"
 	}
-	if strings.EqualFold(body.Protocol, "https") && isSupportedVersion(body.Version) {
+	if !body.MeDrop && strings.EqualFold(body.Protocol, "https") && isSupportedVersion(body.Version) {
 		self := s.selfInfo()
 		selfFP, _ := NormalizeFingerprint(self.Fingerprint)
 		peerFP, fpOK := NormalizeFingerprint(body.Fingerprint)

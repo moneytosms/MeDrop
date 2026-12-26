@@ -1458,3 +1458,40 @@ func TestLookForgetsDevicesThatLeft(t *testing.T) {
 		t.Fatalf("nearby = %q", got)
 	}
 }
+
+// MeDrop devices also speak LocalSend. They must not show up as LocalSend
+// devices to each other, whichever way they are heard.
+func TestMeDropIsNotALocalSendDevice(t *testing.T) {
+	ip := netip.MustParseAddr("127.0.0.1")
+	for _, medrop := range []bool{false, true} {
+		cert := testCert(t, "other")
+		other := DeviceInfo{Alias: "Other", Version: ProtocolVersion, Fingerprint: CertFingerprint(cert.Certificate[0]), Port: 53317, Protocol: "https", MeDrop: medrop}
+
+		raw, err := encodeAnnouncement(other, 53317, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, ok := parseAnnouncement(raw, ip, "", true); ok == medrop {
+			t.Errorf("announcement, medrop %v: listed %v", medrop, ok)
+		}
+
+		_, port, srv, _ := startTestServer(t, "127.0.0.1:0", cert, ServerConfig{
+			AllowLoopback: true,
+			Hooks:         Hooks{CanAnnounce: func() bool { return true }, SelfInfo: func() DeviceInfo { return other }},
+		})
+		registered := false
+		srv.onRegister = func(Device) { registered = true }
+		client := NewClient(ClientConfig{Cert: testCert(t, "me"), AllowLoopback: true, SelfInfo: func() DeviceInfo { return other }})
+		if _, err := client.FetchInfo(context.Background(), ip, port, ""); (err != nil) != medrop {
+			t.Errorf("asked, medrop %v: %v", medrop, err)
+		}
+		caller := other
+		caller.Fingerprint = strings.Repeat("a", 64)
+		if err := client.Register(context.Background(), Device{Protocol: "https", Addr: ip, Port: port, Address: FormatHostPort(ip, port), Fingerprint: other.Fingerprint}, caller); err != nil {
+			t.Fatal(err)
+		}
+		if registered == medrop {
+			t.Errorf("registered, medrop %v: listed %v", medrop, registered)
+		}
+	}
+}

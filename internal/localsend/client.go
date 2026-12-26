@@ -344,6 +344,9 @@ func (c *Client) FetchInfo(ctx context.Context, addr netip.Addr, port int, expec
 	if err := json.NewDecoder(io.LimitReader(resp.Body, MaxInfoJSONBytes)).Decode(&info); err != nil {
 		return Device{}, err
 	}
+	if info.MeDrop {
+		return Device{}, errors.New("not a LocalSend device")
+	}
 	fp, _ := seenFP.Load().(string)
 	if fp == "" {
 		return Device{}, ErrIdentityChanged

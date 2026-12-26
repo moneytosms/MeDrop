@@ -85,6 +85,7 @@ type DeviceInfo struct {
 	Port        int    `json:"port,omitempty"`
 	Protocol    string `json:"protocol,omitempty"`
 	Download    bool   `json:"download"`
+	MeDrop      bool   `json:"medrop,omitempty"` // MeDrop devices find each other themselves; LocalSend ignores this
 }
 
 // Announcement is the multicast UDP message shape.
@@ -98,6 +99,7 @@ type Announcement struct {
 	Protocol    string `json:"protocol"`
 	Download    bool   `json:"download"`
 	Announce    bool   `json:"announce"`
+	MeDrop      bool   `json:"medrop,omitempty"`
 }
 
 // FileMetadata is an optional metadata object inside FileMeta.
