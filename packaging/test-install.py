@@ -11,6 +11,7 @@ import http.server
 import io
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -29,6 +30,7 @@ LATEST = f"{RELEASES}/latest/download"
 PINNED = f"{RELEASES}/download/v{VERSION}"
 TOOLS = ("share", "shared", "share-lan", "share-pair")
 REAL_MV = shutil.which("mv") or "/bin/mv"
+REAL_ID = shutil.which("id") or "/usr/bin/id"
 # MEDROP_TEST_SHELL=dash runs the same suite under dash (default: this system's sh).
 SHELL = os.environ.get("MEDROP_TEST_SHELL", "sh")
 
@@ -73,6 +75,14 @@ FAKE_TOOLS = {
         "fi\n"
         f'exec "{REAL_MV}" "$@"\n'
     ),
+    # TEST_UID stands in for the caller's uid (0 = root); anything else goes to the real id.
+    "id": (
+        "#!/bin/sh\n"
+        'if [ "$1" = -u ] && [ -n "$TEST_UID" ]; then echo "$TEST_UID"; exit 0; fi\n'
+        f'exec "{REAL_ID}" "$@"\n'
+    ),
+    # Only "pgrep -x MeDrop" answers, and only when TEST_RUNNING is set.
+    "pgrep": '#!/bin/sh\n[ "$1" = -x ] && [ "$2" = MeDrop ] && [ -n "$TEST_RUNNING" ]\n',
 }
 
 
@@ -241,6 +251,8 @@ class InstallerTests(unittest.TestCase):
             "TEST_ARM64": "",
             "TEST_LDCONFIG": "libwebkit2gtk-4.1.so.0",
             "TEST_FAIL_APP_SWAP": "",
+            "TEST_UID": "501",
+            "TEST_RUNNING": "",
         }
         self.reset()
         self.addCleanup(self.restore_apps_mode)
@@ -263,9 +275,12 @@ class InstallerTests(unittest.TestCase):
             self.server.files[f"{path}/{name}"] = data
         self.server.files[f"{path}/SHA256SUMS"] = (sums if sums is not None else sums_for(assets)).encode()
 
-    def run_installer(self, *args, env=None, script=INSTALLER):
+    def run_installer(self, *args, env=None, script=INSTALLER, umask=None):
         full = {"HOME": str(self.home), "MEDROP_APP_DIR": str(self.apps), **self.base_env, **(env or {})}
-        return subprocess.run([SHELL, str(script), *args], env=full, capture_output=True, text=True,
+        cmd = [SHELL, str(script), *args]
+        if umask is not None:  # set the caller's umask before the installer starts
+            cmd = ["sh", "-c", f'umask {umask:03o}; exec "$0" "$@"', *cmd]
+        return subprocess.run(cmd, env=full, capture_output=True, text=True,
                               stdin=subprocess.DEVNULL, timeout=120)
 
     def path(self, rel):
@@ -500,6 +515,99 @@ class InstallerTests(unittest.TestCase):
         self.assertIn("WebKitGTK 4.1, which is missing", res.stdout)
         res = self.run_installer(env={**LINUX_X64, "DISPLAY": ":0"})
         self.assertNotIn("WebKitGTK", res.stdout)
+
+    def test_root_is_allowed_but_sudo_from_a_user_is_refused(self):
+        res = self.run_installer(env={"TEST_UID": "0", "SUDO_USER": "alice"})
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("run it without sudo", res.stderr)
+        self.assertEqual(self.server.requests, [])
+        for env in ({"TEST_UID": "0"}, {"TEST_UID": "0", "SUDO_USER": "root"}):
+            with self.subTest(env=env):
+                self.reset()
+                res = self.run_installer(env={**LINUX_X64, **env})
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertTrue((self.bin / "share").exists())
+
+    def test_uninstall_removes_linux_login_and_share_menu_entries_only(self):
+        self.assertEqual(self.run_installer(env=LINUX_X64).returncode, 0)
+        autostart = self.home / ".config" / "autostart"
+        autostart.mkdir(parents=True)
+        marked = "[Desktop Entry]\nComment=Device Share desktop opt-in autostart\n"
+        (autostart / "device-share-desktop.desktop").write_text(marked)
+        (autostart / "other.desktop").write_text(marked)  # right text, wrong name: not ours to touch
+        linked = autostart / "medrop.desktop"
+        target = self.home / "elsewhere.desktop"
+        target.write_text(marked)
+        linked.symlink_to(target)  # a link, even with the text: never removed
+        data = self.home / ".local" / "share"
+        (data / "nautilus" / "scripts").mkdir(parents=True)
+        (data / "nautilus" / "scripts" / "Send with MeDrop").write_text(
+            "#!/bin/sh\n# MeDrop user share menu v1\nexec medrop\n")
+        (data / "applications").mkdir(parents=True)
+        (data / "applications" / "medrop-share.desktop").write_text("# MeDrop user share menu v1\n")
+        (data / "kio" / "servicemenus").mkdir(parents=True)
+        (data / "kio" / "servicemenus" / "medrop-share.desktop").write_text("# someone else's menu\n")
+        res = self.run_installer("--uninstall", env=LINUX_X64)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertFalse((autostart / "device-share-desktop.desktop").exists())
+        self.assertFalse((data / "nautilus" / "scripts" / "Send with MeDrop").exists())
+        self.assertFalse((data / "applications" / "medrop-share.desktop").exists())
+        self.assertTrue((autostart / "other.desktop").exists())
+        self.assertTrue(linked.is_symlink())
+        self.assertTrue((data / "kio" / "servicemenus" / "medrop-share.desktop").exists())
+        self.assertFalse((self.bin / "share").exists())
+
+    def test_uninstall_removes_macos_login_item_and_quick_action_without_a_record(self):
+        agents = self.home / "Library" / "LaunchAgents"
+        agents.mkdir(parents=True)
+        marked = "<!-- Device Share desktop opt-in autostart -->\n"
+        (agents / "deviceshare.desktop.plist").write_text(marked)
+        (agents / "dev.deviceshare.desktop.plist").write_text("<plist/>\n")
+        services = self.home / "Library" / "Services"
+        (services / "Other.workflow" / "Contents").mkdir(parents=True)
+        (services / "Other.workflow" / "Contents" / "Info.plist").write_text("<plist/>\n")
+        (services / "MeDrop.workflow" / "Contents").mkdir(parents=True)
+        (services / "MeDrop.workflow" / "Contents" / "Info.plist").write_text(
+            "<!-- MeDrop user share menu v1 -->\n")
+        res = self.run_installer("--uninstall", env=MAC_ARM)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertNotIn("Nothing to remove", res.stdout)
+        self.assertFalse((agents / "deviceshare.desktop.plist").exists())
+        self.assertTrue((agents / "dev.deviceshare.desktop.plist").exists())
+        self.assertFalse((services / "MeDrop.workflow").exists())
+        self.assertTrue((services / "Other.workflow").exists())
+
+    def test_update_says_to_restart_medrop_only_when_it_is_open(self):
+        for label, env in (("mac", MAC_ARM), ("linux desktop", {**LINUX_X64, "DISPLAY": ":0"})):
+            with self.subTest(label):
+                self.reset()
+                running = {**env, "TEST_RUNNING": "1"}
+                first = self.run_installer(env=running)
+                self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+                self.assertNotIn("MeDrop is open", first.stdout)  # a first install replaces nothing
+                self.publish(LATEST, build_release(NEXT))
+                second = self.run_installer(env=running)
+                self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+                self.assertIn("MeDrop is open. Quit it and open it again to finish updating", second.stdout)
+                closed = self.run_installer(env=env)
+                self.assertNotIn("MeDrop is open", closed.stdout)
+                self.publish(LATEST, self.assets)
+        self.assertNotIn("pkill", INSTALLER.read_text())  # never stops a running MeDrop
+
+    def test_installed_files_ignore_the_callers_umask(self):
+        for mask in (0o077, 0o002):
+            with self.subTest(umask=oct(mask)):
+                self.reset()
+                env = {**LINUX_X64, "DISPLAY": ":0", "TEST_LDCONFIG": "libwebkit2gtk-4.1.so.0"}
+                res = self.run_installer(env=env, umask=mask)
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                expected = {
+                    self.bin / "share": 0o755,
+                    self.data / "MeDrop.AppImage": 0o755,
+                    self.home / ".local/share/applications/medrop.desktop": 0o644,
+                }
+                for path, mode in expected.items():
+                    self.assertEqual(stat.S_IMODE(path.stat().st_mode), mode, str(path))
 
     def test_shell_syntax(self):
         dash = shutil.which("dash")

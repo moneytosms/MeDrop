@@ -135,11 +135,14 @@ install_mac_app() {  # $1: verified MeDrop.app zip
     [ -d "$STAGE/MeDrop.app" ] || die "the download has no MeDrop.app; nothing was installed"
     medrop_version "$STAGE/MeDrop.app/Contents/Helpers/share" >/dev/null \
         || die "the downloaded MeDrop does not run; nothing was installed"
+    was=no
+    if [ -e "$app_root/MeDrop.app" ]; then was=yes; fi
     swap_in "$STAGE/MeDrop.app" "$app_root/MeDrop.app"
     ln -s "$app_root/MeDrop.app/Contents/Helpers/share" "$STAGE/share"
     swap_in "$STAGE/share" "$SHARE_DEST"
     rm -rf "$STAGE"
     STAGE=
+    say_if_running "$was"
 }
 
 install_linux_app() {  # $1: verified AppImage
@@ -156,6 +159,8 @@ install_linux_app() {  # $1: verified AppImage
         cp -L "$SCRATCH/extract/squashfs-root/.DirIcon" "$STAGE/MeDrop.png"
         icon=$DATA/MeDrop.png
     fi
+    was=no
+    if [ -e "$DATA/MeDrop.AppImage" ]; then was=yes; fi
     swap_in "$STAGE/MeDrop.AppImage" "$DATA/MeDrop.AppImage"
     if [ -n "$icon" ]; then swap_in "$STAGE/MeDrop.png" "$icon"; fi
     {
@@ -166,6 +171,7 @@ install_linux_app() {  # $1: verified AppImage
     swap_in "$STAGE/medrop.desktop" "$HOME/.local/share/applications/medrop.desktop"
     rm -rf "$STAGE"
     STAGE=
+    say_if_running "$was"
 }
 
 webkit_present() {
@@ -182,19 +188,60 @@ webkit_hint() {
     fi
 }
 
+# Notes after an update: a running MeDrop keeps the old version until it restarts. Never stopped here.
+say_if_running() {  # $1: yes when an older MeDrop was replaced
+    [ "$1" = yes ] || return 0
+    command -v pgrep >/dev/null 2>&1 || return 0
+    if pgrep -x MeDrop >/dev/null 2>&1 </dev/null; then
+        say "MeDrop is open. Quit it and open it again to finish updating"
+    fi
+}
+
+# True for a regular file (not a link) that contains the marker text $2.
+marked() { [ -f "$1" ] && [ ! -L "$1" ] && grep -Fq -- "$2" "$1"; }
+
+remove_entry() {  # one path to delete
+    rm -rf "$1"
+    say "Removed $1"
+    removed=$((removed + 1))
+}
+
 uninstall() {
-    if [ ! -f "$RECORD" ]; then
-        say "Nothing to remove: no MeDrop install record in $DATA"
+    removed=0
+    AUTOSTART_MARK="Device Share desktop opt-in autostart"
+    SHAREMENU_MARK="MeDrop user share menu v1"
+    if [ -f "$RECORD" ]; then
+        while IFS= read -r item; do
+            if [ -n "$item" ] && { [ -e "$item" ] || [ -L "$item" ]; }; then remove_entry "$item"; fi
+        done < "$RECORD"
+    fi
+    rm -f "$RECORD"
+    if [ "$os" = Darwin ]; then
+        for plist in "$HOME/Library/LaunchAgents/dev.deviceshare.desktop.plist" \
+                     "$HOME/Library/LaunchAgents/deviceshare.desktop.plist"; do
+            if marked "$plist" "$AUTOSTART_MARK"; then remove_entry "$plist"; fi
+        done
+        workflow=$HOME/Library/Services/MeDrop.workflow
+        if [ -d "$workflow" ] && [ ! -L "$workflow" ] && marked "$workflow/Contents/Info.plist" "$SHAREMENU_MARK"; then
+            remove_entry "$workflow"
+        fi
+    else
+        for desk in "$HOME/.config/autostart/medrop.desktop" "$HOME/.config/autostart/device-share-desktop.desktop"; do
+            if marked "$desk" "$AUTOSTART_MARK"; then remove_entry "$desk"; fi
+        done
+        share_base=${XDG_DATA_HOME:-}
+        case $share_base in /*) ;; *) share_base=$HOME/.local/share ;; esac
+        for menu in "$share_base/nautilus/scripts/Send with MeDrop" \
+                    "$share_base/kio/servicemenus/medrop-share.desktop" \
+                    "$share_base/applications/medrop-share.desktop"; do
+            if marked "$menu" "$SHAREMENU_MARK"; then remove_entry "$menu"; fi
+        done
+    fi
+    rmdir "$DATA" 2>/dev/null || :
+    if [ "$removed" -eq 0 ]; then
+        say "Nothing to remove: no MeDrop install record in $DATA and no MeDrop login or file-manager entries"
         return 0
     fi
-    sort -u "$RECORD" | while IFS= read -r item; do
-        if [ -e "$item" ] || [ -L "$item" ]; then
-            rm -rf "$item"
-            say "Removed $item"
-        fi
-    done
-    rm -f "$RECORD"
-    rmdir "$DATA" 2>/dev/null || :
     if [ "$os" = Darwin ]; then
         state="$HOME/Library/Application Support/device-share"
     else
@@ -212,6 +259,8 @@ cleanup() {
 }
 
 main() {
+    # Installed programs keep 0755/0644 whatever the caller's umask; temp folders are mktemp's 0700.
+    umask 022
     action=install
     cli=no
     for arg in "$@"; do
@@ -222,7 +271,10 @@ main() {
             *) die "unknown option: $arg (see --help)" ;;
         esac
     done
-    [ "$(id -u)" -ne 0 ] || die "run as your own user, not as root"
+    # Root is fine (servers, containers). Only sudo from a normal user is refused: HOME would be root's.
+    if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then
+        die "run it without sudo"
+    fi
     [ -n "${HOME:-}" ] || die "HOME is not set"
 
     DATA=$HOME/.local/share/medrop
