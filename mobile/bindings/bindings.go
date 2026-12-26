@@ -48,7 +48,13 @@ func (s *Session) Call(method, operation, payload string) (string, error) {
 		return s.GetConfig()
 	case "POST config":
 		return s.UpdateConfig(payload)
-	case "GET status", "GET peers", "GET queue", "GET inbox", "POST peers", "POST revoke", "POST send", "POST queue":
+	case "GET status", "GET peers", "GET queue", "GET inbox", "POST peers", "POST revoke", "POST send", "POST queue",
+		"POST visibility",
+		"GET remote", "POST remote",
+		"GET guest", "POST guest", "DELETE guest",
+		"POST localsend/send",
+		"GET clipboard/shared", "POST clipboard/shared",
+		"GET peers/blocked", "POST peers/unblock":
 		return s.call(method, operation, payload)
 	default:
 		return "", errors.New("unsupported operation")
