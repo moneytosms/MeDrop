@@ -533,30 +533,14 @@ jobs:
             ANDROID_KEYSTORE_FILE="$ks" ANDROID_KEYSTORE_PASSWORD="$ANDROID_KEYSTORE_PASSWORD" \
               ./packaging/android.sh "$VERSION" "$out"
           fi
-      - name: Emulator smoke (TEMP split until smoke-native-paired.py adb-root fallback merges)
+      - name: Pair, send and receive on an emulator with the release APK
         timeout-minutes: 45
         shell: bash
-        env:
-          VERSION: ${{ needs.meta.outputs.version }}
         run: |
           set -euo pipefail
-          # TEMP: Once smoke-native-paired.py supports adb root fallback on non-debuggable
-          # release APKs, replace this block with:
-          #   apk="$RUNNER_TEMP/out/MeDrop-android.apk"
-          #   sha=$(sha256sum "$apk" | cut -d' ' -f1)
-          #   bash mobile/android/ci-native-paired.sh "$apk" "$sha" "$RUNNER_TEMP/paired-evidence.json" --saf --outbound-file
-          release_apk="$RUNNER_TEMP/out/MeDrop-android.apk"
-          release_sha=$(sha256sum "$release_apk" | cut -d' ' -f1)
-          bash mobile/android/ci-native-launch.sh "$release_apk" "$release_sha"
-
-          IFS=. read -r v_maj v_min v_pat <<<"$VERSION"
-          v_code=$(( (10#$v_maj) * 10000 + (10#$v_min) * 100 + (10#$v_pat) ))
-          ORG_GRADLE_PROJECT_deviceShareVersionCode="$v_code" \
-          ORG_GRADLE_PROJECT_deviceShareVersionName="$VERSION" \
-            ./mobile/build-android.sh
-          debug_apk=mobile/android/app/build/outputs/apk/debug/app-debug.apk
-          debug_sha=$(sha256sum "$debug_apk" | cut -d' ' -f1)
-          bash mobile/android/ci-native-paired.sh "$debug_apk" "$debug_sha" "$RUNNER_TEMP/paired-evidence.json" --saf --outbound-file
+          apk="$RUNNER_TEMP/out/MeDrop-android.apk"
+          sha=$(sha256sum "$apk" | cut -d' ' -f1)
+          bash mobile/android/ci-native-paired.sh "$apk" "$sha" "$RUNNER_TEMP/paired-evidence.json" --saf --outbound-file
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: android
