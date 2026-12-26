@@ -1,14 +1,5 @@
+@import './tokens.css';
 /* 4px grid, three text roles, one accent. Follows unslop by @heydamir (CC BY 4.0). */
-:root{
-  --canvas:#f4f6f8;--surface:#fff;--ink:#18212b;--muted:#5c6875;--accent:#245fc4;--on-accent:#fff;--bad:#b3261e;
-  --line:color-mix(in srgb,var(--ink) 11%,transparent);--hover:color-mix(in srgb,var(--ink) 5%,var(--surface));
-  --ease:cubic-bezier(.22,1,.36,1);
-  color-scheme:light;background:var(--canvas);color:var(--ink);
-  font:400 14px/20px -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
-}
-:root[data-theme=dark]{--canvas:#12181f;--surface:#1b232c;--ink:#e9eef4;--muted:#9aa7b5;--accent:#85b2f7;--on-accent:#10243e;--bad:#ffb3ad;color-scheme:dark}
-@media(prefers-color-scheme:dark){:root[data-theme=system]{--canvas:#12181f;--surface:#1b232c;--ink:#e9eef4;--muted:#9aa7b5;--accent:#85b2f7;--on-accent:#10243e;--bad:#ffb3ad;color-scheme:dark}}
-
 *{box-sizing:border-box}
 body,h1,h2,p,ul{margin:0;padding:0}
 ul{list-style:none}

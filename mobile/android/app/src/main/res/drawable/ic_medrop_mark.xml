@@ -3,18 +3,12 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="64dp" android:height="64dp"
     android:viewportWidth="64" android:viewportHeight="64">
-    <path android:pathData="M17,0 H47 A17,17 0,0 1,64,17 V47 A17,17 0,0 1,47,64 H17 A17,17 0,0 1,0,47 V17 A17,17 0,0 1,17,0 Z"
+    <path android:pathData="M15,0 H49 A15,15 0,0 1,64,15 V49 A15,15 0,0 1,49,64 H15 A15,15 0,0 1,0,49 V15 A15,15 0,0 1,15,0 Z"
         android:fillColor="@color/medrop_mark_background"/>
-    <path android:pathData="M32,8 A24,24 0,1 1,32,56 A24,24 0,1 1,32,8 Z" android:fillColor="@android:color/transparent"
-        android:strokeColor="#245FC4" android:strokeWidth="1.6"
-        android:strokeAlpha="0.24" android:strokeLineCap="round" android:strokeLineJoin="round"/>
-    <path android:pathData="M32,15 A17,17 0,1 1,32,49 A17,17 0,1 1,32,15 Z" android:fillColor="@android:color/transparent"
-        android:strokeColor="#245FC4" android:strokeWidth="2"
-        android:strokeAlpha="0.55" android:strokeLineCap="round" android:strokeLineJoin="round"/>
-    <path android:pathData="M32,21.5 A10.5,10.5 0,1 1,32,42.5 A10.5,10.5 0,1 1,32,21.5 Z" android:fillColor="@android:color/transparent"
-        android:strokeColor="#245FC4" android:strokeWidth="2.1"
-        android:strokeAlpha="1" android:strokeLineCap="round" android:strokeLineJoin="round"/>
-    <path android:pathData="M32,25 L32,38 M27,33 L32,38 L37,33" android:fillColor="@android:color/transparent"
-        android:strokeColor="#245FC4" android:strokeWidth="2.3"
-        android:strokeAlpha="1" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+    <path android:pathData="M15,15 H17 A4,4 0,0 1,21,19 V45 A4,4 0,0 1,17,49 H15 A4,4 0,0 1,11,45 V19 A4,4 0,0 1,15,15 Z"
+        android:fillColor="#FFFFFF"/>
+    <path android:pathData="M47,15 H49 A4,4 0,0 1,53,19 V45 A4,4 0,0 1,49,49 H47 A4,4 0,0 1,43,45 V19 A4,4 0,0 1,47,15 Z"
+        android:fillColor="#FFFFFF"/>
+    <path android:pathData="M27.6,15 H36.4 A3.6,3.6 0,0 1,39.8,19.8 L35.4,32.8 A3.6,3.6 0,0 1,28.6,32.8 L24.2,19.8 A3.6,3.6 0,0 1,27.6,15 Z"
+        android:fillColor="#FFFFFF"/>
 </vector>

@@ -1,199 +1,9 @@
-import {useEffect, useEffectEvent, useRef, useState, type CSSProperties, type ReactNode} from 'react';
+import {useEffect, useEffectEvent, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import './home.css';
-import {NativePairCamera, type NativePairingCameraAPI} from './native-pair-camera';
+import {NativePairCamera} from './native-pair-camera';
 import {PairCamera} from './pair-camera';
-
-type Person = {name: string, device?: string, fingerprint: string, mine: boolean, presence: 'ready' | 'away' | 'unknown'};
-type Nearby = {name: string, address: string, device?: string};
-type Pairing = {id: string, name: string, device?: string, code?: string, state: 'connecting' | 'compare' | 'waiting' | 'done' | 'declined' | 'failed', reason?: string, incoming: boolean};
-type Ask = {id: string, peer: string, fingerprint: string, name: string, kind: string, size: number, files?: number, bytes?: number};
-type Sending = {id: string, peer: string, fingerprint: string, kind: string, name: string, files: number, bytes: number, sent: number, state: string, error?: string, skipped?: number};
-type Received = {transfer_key: string, name: string, path: string, kind: string, size: number, sender: string, received: string};
-type HomeView = {
-  revision: string, self: {name: string, fingerprint: string}, listening: {asked: boolean, on: boolean, reachable: boolean, fixed?: boolean},
-  people: Person[], nearby: Nearby[], pairing?: Pairing, incoming: Ask[], sending: Sending[], received: Received[], folder: string,
-};
-type API = NativePairingCameraAPI & {
-  Home(since: string, hidden: boolean): Promise<HomeView>; SetWindowHidden?(hidden: boolean): Promise<boolean>; WindowIsHidden?(): Promise<boolean>; SetRequestNotifications?(enabled: boolean): Promise<void>; RememberRequestNotification?(id: string): Promise<void>; CanQuit?(): Promise<boolean>; Quit?(): Promise<void>; StartEngine(): Promise<void>; RestartEngine(): Promise<void>;
-  SetReceiving(on: boolean): Promise<void>; ChooseSaveFolder(): Promise<void>;
-  PairWith(name: string, address: string, card: string): Promise<void>; ConfirmPairing(id: string, mine: boolean): Promise<void>;
-  CancelPairing(id: string): Promise<void>; PairingCode(): Promise<{card: string, qr_png: string}>;
-  AnswerIncoming(id: string, accept: boolean): Promise<void>; SetMine(peer: string, pin: string, mine: boolean): Promise<void>;
-  ShowReceived(path: string): Promise<void>; InboxText(path: string): Promise<string>; CopyText(text: string): Promise<void>;
-  Send(peer: string, pin: string, paths: string[], text: string): Promise<void>; ChooseFiles(): Promise<string[] | null>; ChooseFolder(): Promise<string>;
-  QueueAction(id: string, action: string): Promise<void>; Revoke(name: string, pin: string): Promise<void>;
-  InitialShareSelection(): Promise<string[] | null>; Notify(title: string, body: string): Promise<void>;
-  GetAutostart(): Promise<{supported: boolean, installed: boolean}>; InstallAutostart(): Promise<void>; RemoveAutostart(): Promise<void>;
-  GetShareMenu?(): Promise<{supported: boolean, installed: boolean}>; SetShareMenu?(on: boolean): Promise<void>;
-};
-type Runtime = {OnFileDrop?(fn: (x: number, y: number, paths: string[]) => void, targetOnly: boolean): void, OnFileDropOff?(): void, EventsOn?(name: string, fn: (files: string[]) => void): () => void};
-
-const api = () => (window as unknown as {go: {main: {App: API}}}).go.main.App;
-const wails = () => (window as unknown as {runtime?: Runtime}).runtime;
-const dropTarget = {'--wails-drop-target': 'drop'} as CSSProperties;
-const errorText = (e: unknown) => e instanceof Error ? e.message : String(e);
-const count = (n: number, one: string) => n === 1 ? '1 ' + one : n + ' ' + one + 's';
-const baseName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) || path;
-// Names come from other devices. Drop anything that could disguise them.
-const clean = (s: string) => s.replace(/[\p{Cc}\p{Cf}]/gu, '');
-const firstLine = (s: string) => {
-  for (const line of s.split(/\r\n|\r|\n|\u2028|\u2029/)) {
-    const t = clean(line).trim();
-    if (t) return t.slice(0, 512);
-  }
-  return '';
-};
-const isTextField = (el: EventTarget | null) => el instanceof Element && (el.matches('input, textarea, select') || (el as HTMLElement).isContentEditable);
-const active = (s: Sending) => ['waiting', 'asking', 'sending', 'paused'].includes(s.state);
-const stopped = (s: Sending) => ['failed', 'declined', 'expired'].includes(s.state);
-
-const store = {
-  get: (key: string) => { try { return localStorage.getItem(key); } catch { return null; } },
-  set: (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* unavailable in this WebView */ } },
-};
-const THEME = 'device-share-theme', NOTIFY = 'device-share-notifications';
-
-function size(n: number) {
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  const step = n < 1 ? 0 : Math.min(units.length - 1, Math.floor(Math.log10(n) / 3));
-  return new Intl.NumberFormat(undefined, {maximumSignificantDigits: 3}).format(n / 1000 ** step) + ' ' + units[step];
-}
-function eta(seconds: number) {
-  const s = Math.max(1, Math.ceil(seconds));
-  if (s < 60) return s + ' s';
-  if (s < 3600) {
-    const m = Math.floor(s / 60), r = s % 60;
-    return r ? m + ' min ' + r + ' s' : m + ' min';
-  }
-  const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
-  return m ? h + ' h ' + m + ' min' : h + ' h';
-}
-type RateSample = {firstAt: number, firstSent: number, at: number, sent: number, progressAt: number, bps: number};
-function updateRates(samples: Map<string, RateSample>, sending: Sending[], now: number): Record<string, string> {
-  const seen = new Set<string>();
-  const out: Record<string, string> = {};
-  for (const s of sending) {
-    if (s.state !== 'sending') continue;
-    seen.add(s.id);
-    const prev = samples.get(s.id);
-    if (!prev || s.sent < prev.sent) {
-      samples.set(s.id, {firstAt: now, firstSent: s.sent, at: now, sent: s.sent, progressAt: now, bps: 0});
-      continue;
-    }
-    if (s.sent > prev.sent) {
-      prev.progressAt = now;
-      const totalDt = now - prev.firstAt;
-      if (totalDt >= 1000) {
-        const dt = now - prev.at;
-        if (prev.bps === 0) {
-          prev.bps = (s.sent - prev.firstSent) / (totalDt / 1000);
-          prev.at = now;
-          prev.sent = s.sent;
-        } else if (dt >= 200) {
-          const inst = (s.sent - prev.sent) / (dt / 1000);
-          prev.bps = prev.bps * 0.65 + inst * 0.35;
-          prev.at = now;
-          prev.sent = s.sent;
-        }
-      } else {
-        prev.at = now;
-        prev.sent = s.sent;
-      }
-    }
-    if (prev.bps > 0 && now - prev.firstAt >= 1000 && now - prev.progressAt <= 3000) {
-      const speed = size(prev.bps) + '/s', remaining = s.bytes - s.sent;
-      out[s.id] = remaining > 0 ? speed + ', ' + eta(remaining / prev.bps) : speed;
-    }
-  }
-  for (const id of samples.keys()) if (!seen.has(id)) samples.delete(id);
-  return out;
-}
-const sameRates = (a: Record<string, string>, b: Record<string, string>) => {
-  const keys = Object.keys(a);
-  return keys.length === Object.keys(b).length && keys.every(k => a[k] === b[k]);
-};
-function when(stamp: string) {
-  const at = new Date(stamp), minutes = Math.floor((Date.now() - at.getTime()) / 60_000);
-  if (minutes < 1) return 'now';
-  if (minutes < 60) return minutes + ' min ago';
-  if (at.toDateString() === new Date().toDateString()) return at.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
-  return at.toLocaleDateString([], {day: 'numeric', month: 'short'});
-}
-function sendProblem(s: Sending) {
-  if (s.state === 'declined') return 'Declined';
-  if (s.state === 'expired') return 'Took too long';
-  const e = s.error || '';
-  if (e === 'no answer') return 'No answer';
-  if (/^source|snapshotted|no such file|cannot find/.test(e)) return 'The file changed';
-  if (/dial|connect|timeout|unreachable|deadline/i.test(e)) return 'Can’t reach it';
-  return 'Didn’t send';
-}
-const pairProblem = (reason = '') => ({
-  'not reachable': 'Can’t reach it. Is MeDrop open there?',
-  'a different device answered': 'A different device answered',
-  'busy, try again': 'It’s busy. Try again in a moment',
-  'needs a newer version': 'Update MeDrop on that device first',
-}[reason] || 'Didn’t connect');
-function problem(e: unknown) {
-  const text = errorText(e);
-  if (/unsupported source|not a regular file|invalid filename|no regular files/.test(text)) return 'Some of that can’t be sent';
-  if (/not a pairing code|invalid address/.test(text)) return 'That code isn’t from MeDrop';
-  if (/receiving is off/.test(text)) return 'Turn on receiving first';
-  if (/finish the current request/.test(text)) return 'Finish the other request first';
-  if (/moved or deleted/.test(text)) return 'That file was moved or deleted';
-  if (/did not confirm this send/.test(text)) return 'Check before sending that again';
-  return 'That didn’t work. Try again';
-}
-
-const paths: Record<string, ReactNode> = {
-  computer: <><rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/></>,
-  phone: <><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/></>,
-  file: <><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/></>,
-  folder: <path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2.5h8.5A1.5 1.5 0 0 1 21 10v7.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/>,
-  text: <path d="M5 6h14M5 12h14M5 18h8"/>,
-  link: <path d="M10 14a4 4 0 0 0 6 .5l3-3a4 4 0 0 0-5.7-5.7L12 7M14 10a4 4 0 0 0-6-.5l-3 3a4 4 0 0 0 5.7 5.7L12 17"/>,
-  settings: <><path d="M4 8h9M17 8h3M4 16h3M11 16h9"/><circle cx="15" cy="8" r="2"/><circle cx="9" cy="16" r="2"/></>,
-  plus: <path d="M12 5v14M5 12h14"/>,
-  close: <path d="m7 7 10 10M17 7 7 17"/>,
-  check: <path d="m6 12.5 4 4 8-9"/>,
-};
-function Icon({name, size = 18}: {name: string, size?: number}) {
-  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
-}
-// The ring closes only when the other device has checked and kept everything.
-function Avatar({icon, badge, name, progress, size = 48}: {icon?: string, badge?: string, name: string, progress?: number, size?: number}) {
-  const r = size / 2 - 1.5, around = 2 * Math.PI * r;
-  return <span className="avatar" style={{width: size, height: size}} data-done={progress === 1 || undefined}>
-    {progress === 1 ? <Icon name="check" size={size / 2}/> : icon ? <Icon name={icon} size={size / 2}/> : <span style={{fontSize: size * .4}}>{[...clean(name).trim()][0]?.toUpperCase() || '?'}</span>}
-    {badge && <span className="badge"><Icon name={badge} size={12}/></span>}
-    {progress !== undefined && <svg className="ring" width={size} height={size} aria-hidden="true">
-      <circle cx={size / 2} cy={size / 2} r={r} strokeDasharray={around} strokeDashoffset={around * (1 - progress)}/>
-    </svg>}
-  </span>;
-}
-const personIcon = (p: {mine?: boolean, device?: string}) => p.mine ? p.device === 'phone' ? 'phone' : 'computer' : undefined;
-
-function Sheet({title, onClose, error, pin, children}: {title: string, onClose?: () => void, error?: string, pin?: string, children: ReactNode}) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const dialog = ref.current!;
-    dialog.showModal();
-    dialog.focus(); // no button is one stray Enter away
-    return () => { dialog.close(); if (opener?.isConnected) opener.focus(); };
-  }, []);
-  return <dialog ref={ref} tabIndex={-1} aria-label={title} data-pin={pin} onCancel={e => { e.preventDefault(); onClose?.(); }} onClick={e => { if (e.target === e.currentTarget) onClose?.(); }}>
-    <div className="sheet">
-      <div className="sheet-head"><h1><bdi>{title}</bdi></h1>{onClose && <button className="icon" aria-label="Close" onClick={onClose}><Icon name="close"/></button>}</div>
-      {children}
-      {error && <p role="alert" className="error">{error}</p>}
-    </div>
-  </dialog>;
-}
-function Switch({label, on, disabled, onChange}: {label: string, on: boolean, disabled?: boolean, onChange: (on: boolean) => void}) {
-  return <label className="row"><span>{label}</span><input type="checkbox" role="switch" checked={on} disabled={disabled} onChange={e => onChange(e.target.checked)}/></label>;
-}
+import {Avatar, Icon, Mark, NOTIFY, Sheet, Switch, THEME, active, api, baseName, clean, count, dropTarget, errorText, firstLine, isTextField, pairProblem, paths, personIcon, problem, sameRates, sendProblem, size, stopped, store, updateRates, wails, when, type Ask, type HomeView, type Nearby, type Pairing, type Person, type RateSample, type Received, type Sending} from './ui';
 
 function status(p: Person, sending: Sending[], sent: boolean): {note?: string, bad?: boolean, progress?: number} {
   const jobs = sending.filter(s => s.fingerprint === p.fingerprint), now = jobs.filter(active);
@@ -524,13 +334,13 @@ function Home() {
   }, []);
 
   if (down || !home) return <main className="home blank" style={dropTarget}>
-    <img src="/mark.svg" width="64" height="64" alt=""/>
+    <Mark size={64}/>
     {down === 'old' ? <><p>MeDrop was updated</p><button className="primary" onClick={() => run(() => api().RestartEngine())}>Finish updating</button></>
       : down ? <><p>MeDrop stopped</p><button className="primary" onClick={() => run(() => api().StartEngine())}>Start again</button></> : null}
     {error && <p role="alert" className="error">{error}</p>}
   </main>;
   if (!home.listening.asked && !home.listening.fixed) return <main className="home blank" style={dropTarget}>
-    <img src="/mark.svg" width="64" height="64" alt=""/>
+    <Mark size={64}/>
     <h1>Receive files here?</h1>
     <p>People nearby will see “<bdi>{clean(home.self.name)}</bdi>”. Only devices you add can send.</p>
     <div className="stack"><button className="primary" onClick={() => run(() => api().SetReceiving(true))}>Turn on</button><button className="quiet" onClick={() => run(() => api().SetReceiving(false))}>Not now</button></div>
@@ -550,7 +360,7 @@ function Home() {
   const groups = transfers(received);
   return <div className="home" style={dropTarget}>
     <header>
-      <img src="/mark.svg" width="24" height="24" alt=""/><strong><bdi>{clean(home.self.name)}</bdi></strong>
+      <Mark size={24}/><strong><bdi>{clean(home.self.name)}</bdi></strong>
       {!listening.on && !listening.fixed ? <button className="link" onClick={() => run(() => api().SetReceiving(true))}>Receiving is off</button> : !listening.reachable && <small>No network</small>}
       <span className="space"/>
       <button onClick={() => open('add')}><Icon name="plus" size={16}/>Add</button>
@@ -562,7 +372,7 @@ function Home() {
         {group('My devices', people.filter(p => p.mine))}
         {group('People', people.filter(p => !p.mine))}
         {nearby.length > 0 && <section aria-label="Nearby"><h2>Nearby</h2><div className="tiles">{nearby.map(n => <NearbyTile key={n.address} nearby={n} run={run}/>)}</div></section>}
-        {!people.length && !nearby.length && <div className="nobody"><svg viewBox="0 0 240 240" aria-hidden="true"><circle cx="120" cy="120" r="48"/><circle cx="120" cy="120" r="80"/><circle cx="120" cy="120" r="112"/></svg><img src="/mark.svg" width="48" height="48" alt=""/><p>Open MeDrop on your other device</p></div>}
+        {!people.length && !nearby.length && <div className="nobody"><svg viewBox="0 0 240 240" aria-hidden="true"><circle cx="120" cy="120" r="48"/><circle cx="120" cy="120" r="80"/><circle cx="120" cy="120" r="112"/></svg><Mark size={48}/><p>Open MeDrop on your other device</p></div>}
         {people.length > 0 && !sending.length && !held.length && <p className="hint">Drop files on a device</p>}
         {error && !sheet && <p role="alert" className="error">{error}</p>}
       </main>

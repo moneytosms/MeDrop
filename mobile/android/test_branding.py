@@ -43,29 +43,25 @@ class BrandingTests(unittest.TestCase):
 
     def test_visible_mark_matches_site_geometry_and_palette(self):
         site = parse(ROOT / "site/assets/mark.svg")
-        rect = site.find(SVG + "rect")
-        ink = site.find(SVG + "g")
-        colors = parse(RES / "values/colors.xml")
-        background = colors.find("color[@name='medrop_mark_background']")
-        self.assertEqual(background.text.lower(), rect.attrib["fill"].lower())
+        tile = site.find(SVG + "rect")
+        glyph = site.find(SVG + "g")
+        self.assertEqual((len(glyph.findall(SVG + "rect")), len(glyph.findall(SVG + "path"))), (2, 1))
+        background = parse(RES / "values/colors.xml").find("color[@name='medrop_mark_background']")
+        self.assertEqual(background.text.lower(), tile.attrib["fill"].lower())
         drawable = parse(RES / "drawable/ic_medrop_mark.xml")
         legacy = parse(RES / "mipmap-anydpi/ic_medrop_launcher.xml")
         self.assertEqual(drawable.attrib[ANDROID + "viewportWidth"], "64")
         self.assertEqual(drawable.attrib[ANDROID + "viewportHeight"], "64")
-        self.assertEqual([p.attrib for p in drawable.findall("path")],
-                         [p.attrib for p in legacy.findall("path")])
         paths = drawable.findall("path")
-        self.assertEqual(len(paths), 5)
+        self.assertEqual([p.attrib for p in paths], [p.attrib for p in legacy.findall("path")])
+        self.assertEqual(len(paths), 4)
         self.assertEqual(paths[0].attrib[ANDROID + "fillColor"], "@color/medrop_mark_background")
-        self.assertIn("A17,17", paths[0].attrib[ANDROID + "pathData"])
-        for circle, vector in zip(ink.findall(SVG + "circle"), paths[1:4]):
-            radius = float(circle.attrib["r"])
-            self.assertEqual(float(vector.attrib[ANDROID + "strokeWidth"]), float(circle.attrib["stroke-width"]))
-            self.assertEqual(float(vector.attrib[ANDROID + "strokeAlpha"]), float(circle.attrib.get("opacity", "1")))
-            self.assertEqual(vector.attrib[ANDROID + "strokeColor"].lower(), ink.attrib["stroke"].lower())
-            self.assertIn(f"A{radius:g},{radius:g}", vector.attrib[ANDROID + "pathData"])
-        self.assertEqual(ink.find(SVG + "path").attrib["d"], "M32 25v13m-5-5 5 5 5-5")
-        self.assertEqual(paths[-1].attrib[ANDROID + "pathData"], "M32,25 L32,38 M27,33 L32,38 L37,33")
+        self.assertIn("A15,15", paths[0].attrib[ANDROID + "pathData"])
+        for bar, vector in zip(glyph.findall(SVG + "rect"), paths[1:3]):
+            x, w = float(bar.attrib["x"]), float(bar.attrib["width"])
+            self.assertIn(f"M{x + 4:g},15 H{x + w - 4:g}", vector.attrib[ANDROID + "pathData"])
+        self.assertTrue(glyph.find(SVG + "path").attrib["d"].startswith("M27.6 15h8.8"))
+        self.assertTrue(paths[3].attrib[ANDROID + "pathData"].startswith("M27.6,15 H36.4"))
 
     def test_adaptive_safe_zone_and_themed_layer(self):
         for api in (26, 33):
@@ -88,12 +84,11 @@ class BrandingTests(unittest.TestCase):
         self.assertEqual(scale, float(group.attrib[ANDROID + "scaleY"]))
         self.assertAlmostEqual(32 * scale + float(group.attrib[ANDROID + "translateX"]), 54)
         self.assertAlmostEqual(32 * scale + float(group.attrib[ANDROID + "translateY"]), 54)
-        self.assertLess((24 + 1.6 / 2) * scale, 33)  # outer path within adaptive 66dp safe zone
+        self.assertLess((21 ** 2 + 17 ** 2) ** .5 * scale, 33)  # glyph corners within adaptive 66dp safe zone
         for base, color, monochrome in zip(mark.findall("path")[1:], group.findall("path"), mono_group.findall("path")):
             self.assertEqual(base.attrib, color.attrib)
             self.assertEqual(color.attrib[ANDROID + "pathData"], monochrome.attrib[ANDROID + "pathData"])
-            self.assertEqual(monochrome.attrib[ANDROID + "strokeColor"], "#FFFFFFFF")
-            self.assertEqual(monochrome.attrib[ANDROID + "strokeAlpha"], "1")
+            self.assertEqual(monochrome.attrib[ANDROID + "fillColor"], "#FFFFFFFF")
 
     def test_header_and_status_use_brand_resources_without_identity_migration(self):
         design = (KOTLIN / "ShareDesign.kt").read_text()
@@ -112,7 +107,7 @@ class BrandingTests(unittest.TestCase):
         self.assertIn('.ifBlank { "MeDrop" }', lan)
         status = parse(RES / "drawable/ic_medrop_status.xml")
         self.assertEqual(status.attrib[ANDROID + "width"], "24dp")
-        self.assertTrue(all(p.attrib[ANDROID + "strokeColor"] == "#FFFFFFFF"
+        self.assertTrue(all(p.attrib[ANDROID + "fillColor"] == "#FFFFFFFF"
                             for p in status.findall("path")))
 
 
