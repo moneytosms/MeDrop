@@ -1206,6 +1206,34 @@ func TestJSONReadDeadlineAndConnLimit(t *testing.T) {
 	}
 }
 
+func TestSlowAnswerOutlivesBodyDeadline(t *testing.T) {
+	ip, port, _, _ := startTestServer(t, "127.0.0.1:0", testCert(t, "slow answer"), ServerConfig{
+		AllowLoopback:   true,
+		JSONReadTimeout: 100 * time.Millisecond,
+		Hooks: Hooks{
+			CanAnnounce: func() bool { return true },
+			RequestApproval: func(ctx context.Context, _ IncomingRequest) (bool, error) {
+				select {
+				case <-time.After(500 * time.Millisecond):
+					return true, nil
+				case <-ctx.Done():
+					return false, ctx.Err()
+				}
+			},
+		},
+	})
+	hc := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
+	body := `{"info":{"alias":"A","version":"2.1"},"files":{"f":{"id":"f","fileName":"a.txt","size":1,"fileType":"text/plain"}}}`
+	r, err := hc.Post("https://"+FormatHostPort(ip, port)+PathPrepareUpload, "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Body.Close()
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("slow accept: want 200, got %d", r.StatusCode)
+	}
+}
+
 func TestPortTakenKeepsSendingWorking(t *testing.T) {
 	// Occupy a local TCP port to simulate the LocalSend desktop app.
 	blocker, err := net.Listen("tcp", "127.0.0.1:0")

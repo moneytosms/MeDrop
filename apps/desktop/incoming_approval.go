@@ -62,8 +62,11 @@ func validIncomingHex(s string) bool {
 	return err == nil
 }
 func validDesktopIncoming(n desktopIncomingNotice) bool {
-	if !validIncomingHex(n.ID) || !validIncomingHex(n.Fingerprint) || n.Digest != "" && !validIncomingHex(n.Digest) ||
-		!strings.HasPrefix(n.TransferKey, n.Fingerprint+"-") || len(n.TransferKey) > 135 || n.Size < 0 || n.Expires.IsZero() ||
+	// A LocalSend sender has no verified identity.
+	known := validIncomingHex(n.Fingerprint) && strings.HasPrefix(n.TransferKey, n.Fingerprint+"-")
+	localSend := n.Fingerprint == "" && strings.HasPrefix(n.TransferKey, "localsend-")
+	if !validIncomingHex(n.ID) || n.Digest != "" && !validIncomingHex(n.Digest) ||
+		!known && !localSend || len(n.TransferKey) > 135 || n.Size < 0 || n.Expires.IsZero() ||
 		n.Peer == "" || len(n.Peer) > 100 || n.Name == "" || len(n.Name) > 240 || len(n.Relative) > 1024 || len(n.ReceivingDirectory) > 4096 ||
 		len(n.Mtime) > 32 || len(n.Mode) > 8 || !conflictPolicies[n.ConflictPolicy] {
 		return false
