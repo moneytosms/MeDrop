@@ -90,6 +90,9 @@ internal fun DevicePage(
     onSetMine: (Boolean) -> Unit,
     onSavePermissions: (PeerPermissions) -> Unit,
     onRemove: () -> Unit,
+    showTapSticker: Boolean = false,
+    hasTapSticker: Boolean = false,
+    onSetupTapSticker: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val liveColor = LocalLiveColor.current
@@ -365,6 +368,14 @@ internal fun DevicePage(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = scheme.onSurfaceVariant,
                                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                            )
+                        }
+                        if (showTapSticker) {
+                            HorizontalDivider(color = scheme.outlineVariant, modifier = Modifier.padding(horizontal = 16.dp))
+                            ValueRow(
+                                "Set up a tap sticker",
+                                if (hasTapSticker) "Replace" else "",
+                                onClick = onSetupTapSticker,
                             )
                         }
                     }
