@@ -235,7 +235,7 @@ func (d *daemon) sendShared(ctx context.Context, pin string, item sharedItem) bo
 	if !ok || locked {
 		return !ok
 	}
-	route := d.probePeer(ctx, d.peerRoutes(p), pin, func(f func()) { go f() })
+	route := d.reachPeer(ctx, p)
 	if !route.ready {
 		return false
 	}
@@ -437,7 +437,7 @@ func (d *daemon) fetchShared(ctx context.Context) {
 }
 
 func (d *daemon) fetchSharedFrom(ctx context.Context, p Peer) sharedItem {
-	route := d.probePeer(ctx, d.peerRoutes(p), p.Fingerprint, func(f func()) { go f() })
+	route := d.reachPeer(ctx, p)
 	if !route.ready {
 		return sharedItem{}
 	}

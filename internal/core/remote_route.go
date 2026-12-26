@@ -76,6 +76,16 @@ func (d *daemon) sendRoutes(ctx context.Context, p Peer) []string {
 	return append(slices.DeleteFunc(local, permittedProbeEndpoint), away)
 }
 
+// reachPeer finds a device nearby, or else leaves it to dialPeer to connect
+// over the internet.
+func (d *daemon) reachPeer(ctx context.Context, p Peer) presence {
+	near := d.probePeer(ctx, d.localRoutes(p), p.Fingerprint, func(f func()) { go f() })
+	if !near.ready && d.remoteReady(p.Fingerprint) {
+		return presence{ready: true, known: true, route: remoteRoute(p.Fingerprint)}
+	}
+	return near
+}
+
 // watchedAway tells whether someone is watching and this device, a moment ago,
 // answered over the internet but not nearby.
 func (d *daemon) watchedAway(pin string) bool {
@@ -99,12 +109,15 @@ func (d *daemon) dialRoute(pin string, timeout time.Duration) peerDial {
 // dialPeer connects to a device: at the address given, or over the internet
 // if it is not there. The caller checks the certificate either way.
 func (d *daemon) dialPeer(pin string, timeout time.Duration) peerDial {
-	near := d.routePolicy.Dialer(timeout)
+	near, away := d.routePolicy.Dialer(timeout), remoteRoute(pin)
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		if address == away {
+			return d.dialRemote(ctx, pin)
+		}
 		d.live.mu.Lock()
 		seen := d.live.presence[pin]
 		d.live.mu.Unlock()
-		if seen.ready && seen.route == remoteRoute(pin) {
+		if seen.ready && seen.route == away {
 			if c, err := d.dialRemote(ctx, pin); err == nil {
 				return c, nil
 			}

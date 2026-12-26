@@ -362,6 +362,10 @@ func TestClipboardAndSyncAskOverTheInternet(t *testing.T) {
 	if raw := post(t, a, "/v1/clipboard/pull", map[string]string{"peer": "B"}, 200); !bytes.Contains(raw, []byte("synthetic text")) {
 		t.Fatalf("pulled %s", raw)
 	}
+	shareSwitch(t, a, true)
+	shareSwitch(t, b, true)
+	shareText(t, a, "copied here")
+	waitText(t, b, "copied here")
 	raw := post(t, a, localSyncAskPath, map[string]string{"peer": "B", "fingerprint": b.status.Fingerprint, "name": "docs"}, 200)
 	if asks := controlJSON[homeView](t, b, "/v1/home?background=1").SyncAsks; len(asks) != 1 || asks[0].Name != "docs" {
 		t.Fatalf("answer %s, asked %+v", raw, asks)
