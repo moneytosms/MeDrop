@@ -618,12 +618,16 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		return
 	case "/v1/listening":
 		d.controlListening(w, r)
+		return
 	case "/v1/visibility":
 		d.controlVisibility(w, r)
+		return
 	case "/v1/remote":
 		d.controlRemote(w, r)
+		return
 	case "/v1/guest":
 		d.controlGuest(w, r)
+		return
 	case "/v1/localsend/send":
 		d.controlLocalSend(w, r)
 		return
