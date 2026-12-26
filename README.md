@@ -136,7 +136,7 @@ go build -o share ./cmd/share && go build -o shared ./cmd/shared
 ./scripts/check.sh
 ```
 
-This builds the terminal app with Go 1.25 or newer. For the others, see [desktop](apps/desktop/README.md) and
+This builds the terminal app with Go 1.26 or newer. For the others, see [desktop](apps/desktop/README.md) and
 [Android](mobile/README.md). Ideas and bugs are welcome in [Issues](https://github.com/moneytosms/MeDrop/issues).
 
 ## License
