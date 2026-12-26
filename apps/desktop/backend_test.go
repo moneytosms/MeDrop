@@ -622,6 +622,16 @@ func TestDiagnosticsUsesStatusAndPeers(t *testing.T) {
 	}
 }
 
+// Windows puts the text in XML and Linux reads it as markup. A stranger picks
+// the name that LocalSend shows.
+func TestNotificationNameIsNotMarkup(t *testing.T) {
+	for _, name := range []string{`]]></text><image src="\\\\10.0.0.9\a"/><text><![CDATA[`, `<a href="http://10.0.0.9">Mum</a>`} {
+		if got, ok := cleanNotificationText(name, 60); !ok || strings.ContainsAny(got, "<>") {
+			t.Fatalf("%q", got)
+		}
+	}
+}
+
 func TestNotificationPlansAndInjectionSafety(t *testing.T) {
 	evil := "Hello\"; rm -rf / # $(touch /tmp/x)\n\tsecond"
 	plans := map[string]commandPlan{}

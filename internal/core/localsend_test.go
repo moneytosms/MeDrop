@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -92,7 +93,7 @@ func TestCoreLocalSendReceiveApprovalInboxAndSafety(t *testing.T) {
 	defer cleanup()
 
 	// Set an external receiving directory to confirm text STILL stays in private inbox.
-	extDir := t.TempDir()
+	extDir := canonicalTempDir(t)
 	d.mu.Lock()
 	d.data.Config.Receiving.DefaultDir = extDir
 	d.data.Config.Receiving.ConflictPolicy = "replace" // LocalSend must NEVER overwrite.
@@ -449,6 +450,31 @@ func TestCoreLocalSendNearbyHidesMeDropAndControlSend(t *testing.T) {
 	}
 	if len(d.localSendSending()) != 0 {
 		t.Fatalf("expected empty sending after discard")
+	}
+}
+
+// A stranger can announce a new name hundreds of times a second.
+func TestLocalSendFloodWakesHomeRarely(t *testing.T) {
+	cert, err := identity(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &daemon{cert: cert}
+	svc := d.newLocalSendService()
+	addr := netip.MustParseAddr("192.168.7.7")
+	wakes, start := 0, time.Now()
+	for i := range 100 {
+		woke := d.homeWaitCh()
+		svc.RecordDevice(localsend.Device{ID: "ls_x", Alias: "Name " + strconv.Itoa(i), Addr: addr, Port: 53317, Protocol: "https",
+			Address: "192.168.7.7:53317", Fingerprint: strings.Repeat("a", 64)})
+		select {
+		case <-woke:
+			wakes++
+		case <-time.After(time.Millisecond):
+		}
+	}
+	if limit := 2 + 2*int(time.Since(start)/announceWakeInterval); wakes == 0 || wakes > limit {
+		t.Fatalf("%d wakes, want 1 to %d", wakes, limit)
 	}
 }
 
