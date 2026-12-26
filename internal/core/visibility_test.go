@@ -450,6 +450,7 @@ func TestEndToEndAnnounceToHomeAndSpoofRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	pairedA := &daemon{
+		dir:          t.TempDir(),
 		label:        "PairedA",
 		fixedAddress: "127.0.0.1:0",
 		auto:         &autoListener{open: map[string]*openListener{}},
