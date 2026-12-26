@@ -55,7 +55,7 @@ func run(ctx context.Context, args []string) error {
 	state := f.String("state", filepath.Join(config, "device-share"), "daemon state directory")
 	machine := f.Bool("json", false, "compact JSON output")
 	f.Usage = func() {
-		fmt.Fprintln(f.Output(), "share [--state PATH] [--json] status|devices|peers|trust|peer-book|transfers|discover|inbox|receive|queue|pair|revoke|send|send-group|text|clip|stop|tui|share|sync|scp|rsync|doctor|version|completion|sync-grants|watch|networks|config|history|daemon")
+		fmt.Fprintln(f.Output(), "share [--state PATH] [--json] visibility|internet|clipboard|phone|status|devices|peers|trust|peer-book|transfers|discover|inbox|receive|queue|pair|revoke|send|send-group|text|clip|stop|tui|share|sync|scp|rsync|doctor|version|completion|sync-grants|watch|networks|config|history|daemon")
 		f.PrintDefaults()
 	}
 	if e = f.Parse(args); e != nil {
@@ -113,6 +113,14 @@ func run(ctx context.Context, args []string) error {
 			return errors.New("usage: version")
 		}
 		return writeVersion(os.Stdout, *machine)
+	case "visibility":
+		return runVisibility(ctx, *state, *machine, a[1:], os.Stdout)
+	case "internet":
+		return runInternet(ctx, *state, *machine, a[1:], os.Stdout)
+	case "clipboard":
+		return runSharedClipboard(ctx, *state, *machine, a[1:], os.Stdout)
+	case "phone":
+		return runPhone(ctx, *state, *machine, a[1:], os.Stdout)
 	case "daemon":
 		return runDaemon(ctx, *state, *machine, a[1:], os.Stdout)
 	case "history":
@@ -472,8 +480,7 @@ func run(ctx context.Context, args []string) error {
 			}
 			paths = append(paths, n)
 		}
-		m = "POST"
-		p = map[string]any{"peer": a[1], "paths": paths, "kind": "file", "include_hidden": includeHidden}
+		return sendWithLocalSendFallback(ctx, *state, *machine, a[1], paths, "", "file", includeHidden, os.Stdout)
 	case "clip":
 		if len(a) > 1 && a[1] == "request-file" {
 			return clipRequestFile(ctx, *state, *machine, term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd()), a[2:], os.Stdin, os.Stdout)
@@ -549,6 +556,9 @@ func run(ctx context.Context, args []string) error {
 				return errors.New("stdin is not valid UTF-8; use send FILE for binary content")
 			}
 			value = string(b)
+		}
+		if cmd == "text" {
+			return sendWithLocalSendFallback(ctx, *state, *machine, a[1], nil, value, "text", false, os.Stdout)
 		}
 		p = map[string]string{"peer": a[1], "text": value, "kind": cmd}
 	default:

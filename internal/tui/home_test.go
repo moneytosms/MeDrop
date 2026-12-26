@@ -51,6 +51,7 @@ func newFakeHomeServer(t *testing.T, view homeView) *fakeHomeServer {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(f.view)
 		case "POST /v1/listening",
+			"POST /v1/visibility",
 			"POST /v1/pair/nearby/start",
 			"POST /v1/pair/nearby/confirm",
 			"POST /v1/pair/nearby/cancel",
@@ -185,21 +186,28 @@ func TestHomeEndpointsMatchEngine(t *testing.T) {
 		t.Fatalf("expected GET /v1/home, got %+v", got)
 	}
 
-	// First run -> POST /v1/listening.
+	// First run -> POST /v1/visibility.
 	firstRun := testHomeView()
 	firstRun.Listening = homeListening{Asked: false, On: false, Reachable: true}
 	m.applyView(firstRun)
 	updated, cmd := m.Update(runeKey('y'))
 	m = execAction(t, updated.(homeModel), cmd)
-	if got := srv.lastRequest(); got.Path != "/v1/listening" || got.Body["on"] != true {
+	if got := srv.lastRequest(); got.Path != "/v1/visibility" || got.Body["mode"] != "everyone" {
 		t.Fatalf("unexpected first-run request: %+v", got)
 	}
 
-	// Toggle receiving -> POST /v1/listening.
+	// Off shows quiet line and r turns visibility back on -> POST /v1/visibility.
+	offView := testHomeView()
+	offView.Visibility = "off"
+	offView.Listening = homeListening{Asked: true, On: false, Reachable: true}
+	m.applyView(offView)
+	if !strings.Contains(m.View(), "Off") || !strings.Contains(m.View(), "r Turn on") {
+		t.Fatalf("expected quiet Off line, got:\n%s", m.View())
+	}
 	updated, cmd = m.Update(runeKey('r'))
 	m = execAction(t, updated.(homeModel), cmd)
-	if got := srv.lastRequest(); got.Path != "/v1/listening" || got.Body["on"] != false {
-		t.Fatalf("unexpected toggle request: %+v", got)
+	if got := srv.lastRequest(); got.Path != "/v1/visibility" || got.Body["mode"] != "everyone" {
+		t.Fatalf("unexpected turn-on request: %+v", got)
 	}
 
 	// Nearby start -> POST /v1/pair/nearby/start.
