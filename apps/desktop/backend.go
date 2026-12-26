@@ -1426,6 +1426,13 @@ func cleanNotificationText(s string, maxRunes int) (string, bool) {
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || unicode.IsSpace(r) {
 			r = ' '
 		}
+		// Windows puts this in XML and Linux reads it as markup.
+		switch r {
+		case '<':
+			r = '‹'
+		case '>':
+			r = '›'
+		}
 		if r == ' ' {
 			if b.Len() == 0 || space {
 				continue
