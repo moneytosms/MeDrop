@@ -457,7 +457,7 @@ func TestSecretExchangeIsForPairedDevicesNearby(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		d := &daemon{cert: cert}
+		d := &daemon{dir: t.TempDir(), cert: cert}
 		c, tr := d.clipboardPeerClient(b.status.Fingerprint)
 		defer tr.CloseIdleConnections()
 		tr.DialContext = nil
