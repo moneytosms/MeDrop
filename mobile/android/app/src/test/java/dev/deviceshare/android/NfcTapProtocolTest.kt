@@ -9,11 +9,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NfcTapProtocolTest {
-    private val pinA = "1".repeat(64)
-    private val pinB = "2".repeat(64)
-    private val pinC = "3".repeat(64)
-    private val nonce1 = "a".repeat(32)
-    private val nonce2 = "b".repeat(32)
+    private val pinA = "1a".repeat(32)
+    private val pinB = "2b".repeat(32)
+    private val pinC = "3c".repeat(32)
+    private val nonce1 = "a1".repeat(16)
+    private val nonce2 = "b2".repeat(16)
     private val now = 1_735_200_000L
 
     private fun card(name: String = "Pixel", addr: String = "192.168.1.10:49821", pin: String = pinA): String =
@@ -197,12 +197,23 @@ class NfcTapProtocolTest {
                 session.handleApdu(NfcTapProtocol.buildSelectApdu(), true, pinB, { ownPayload }, { received.add(it) }),
             ),
         )
-        val readChunk = NfcTapProtocol.parseGetCardResponse(
+        val ownRead = java.io.ByteArrayOutputStream()
+        val firstChunk = NfcTapProtocol.parseGetCardResponse(
             session.handleApdu(NfcTapProtocol.buildGetCardApdu(0), true, pinB, { ownPayload }, { received.add(it) }),
             expectedIndex = 0,
         )
-        assertNotNull(readChunk)
-        assertEquals(ownPayload.decodeToString(), readChunk!!.payload.decodeToString())
+        assertNotNull(firstChunk)
+        ownRead.write(firstChunk!!.payload)
+        for (idx in 1 until firstChunk.total) {
+            val nextChunk = NfcTapProtocol.parseGetCardResponse(
+                session.handleApdu(NfcTapProtocol.buildGetCardApdu(idx), true, pinB, { ownPayload }, { received.add(it) }),
+                expectedIndex = idx,
+            )
+            assertNotNull(nextChunk)
+            assertEquals(firstChunk.total, nextChunk!!.total)
+            ownRead.write(nextChunk.payload)
+        }
+        assertEquals(ownPayload.decodeToString(), ownRead.toByteArray().decodeToString())
 
         // Out-of-order PUT_CARD chunk 1 without chunk 0 is rejected and resets state
         assertArrayEquals(
