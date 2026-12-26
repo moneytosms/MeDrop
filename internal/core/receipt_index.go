@@ -4,9 +4,70 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
 )
 
-// The completed-transfer ledger is append-only. Dismiss/restore changes
+const (
+	inboxLimit = 10000
+	inboxSpare = 1000 // extra records dropped at once, so it happens rarely
+)
+
+// transferJob is the job in <sender>-<job>-<index>, which names both records
+// and the staged files in .partial.
+func transferJob(key string) string {
+	if i := strings.LastIndexByte(key, '-'); i >= 0 {
+		key = key[:i]
+	}
+	return key[strings.LastIndexByte(key, '-')+1:]
+}
+
+// oldReceiptsLocked picks up to limit records that may be forgotten to make
+// room, by position. Files in a folder come first, cleared ones before others:
+// they are found without MeDrop. Then cleared items kept inside MeDrop. An
+// item kept inside MeDrop that was not cleared is never forgotten, nor is one
+// of a transfer that is still running or waiting for an answer.
+func (d *daemon) oldReceiptsLocked(limit int, key string) map[int]bool {
+	busy := map[string]bool{transferJob(key): true}
+	staged, _ := os.ReadDir(filepath.Join(d.dir, ".partial"))
+	for _, f := range staged {
+		busy[transferJob(strings.TrimSuffix(f.Name(), ".digest"))] = true
+	}
+	for k := range d.incomingApprovals {
+		busy[transferJob(k)] = true
+	}
+	for job := range d.incomingGrants {
+		busy[transferJob(job+"-0")] = true
+	}
+	old := map[int]bool{}
+	for _, wanted := range []func(Item) bool{
+		func(it Item) bool { return it.Dismissed && filepath.IsAbs(it.Path) },
+		func(it Item) bool { return filepath.IsAbs(it.Path) },
+		func(it Item) bool { return it.Dismissed },
+	} {
+		for i, it := range d.data.Inbox {
+			if len(old) >= limit {
+				return old
+			}
+			// The minute covers the pause between two files of one transfer.
+			if wanted(it) && !busy[transferJob(it.TransferKey)] && time.Since(it.Received) > time.Minute {
+				old[i] = true
+			}
+		}
+	}
+	return old
+}
+
+// inboxFullLocked tells whether files more records do not fit, even after
+// forgetting old ones.
+func (d *daemon) inboxFullLocked(files int, key string) bool {
+	over := len(d.data.Inbox) + files - inboxLimit
+	return over > 0 && len(d.oldReceiptsLocked(over, key)) < over
+}
+
+// The completed-transfer ledger is append-only until it is full. Dismiss/restore changes
 // visibility, never the transfer key, stored path or position. Index the first
 // position for each identity/path, including dismissed and legacy entries,
 // to preserve the original ordered conflict checks even for legacy duplicates.
@@ -54,6 +115,18 @@ var errReceiptSnapshotRequired = errors.New("receipt append requires full metada
 // the caller retains the existing filesystem rollback and failure response.
 // The caller must hold d.mu.
 func (d *daemon) appendReceiptLocked(item Item) error {
+	before := d.data.Inbox
+	if over := len(before) + 1 - inboxLimit; over > 0 {
+		old := d.oldReceiptsLocked(over+inboxSpare, item.TransferKey)
+		d.data.Inbox = make([]Item, 0, inboxLimit)
+		for i, it := range before {
+			if !old[i] {
+				d.data.Inbox = append(d.data.Inbox, it)
+			}
+		}
+		d.receipts = receiptIndex{}
+		d.receiptStoreReady = false // one full save drops the old and adds the new
+	}
 	position := len(d.data.Inbox)
 	d.data.Inbox = append(d.data.Inbox, item)
 
@@ -74,7 +147,10 @@ func (d *daemon) appendReceiptLocked(item Item) error {
 		err = d.save()
 	}
 	if err != nil {
-		d.data.Inbox = d.data.Inbox[:position]
+		if len(before) != position {
+			d.receipts = receiptIndex{}
+		}
+		d.data.Inbox = before
 		d.receiptStoreReady = false
 	}
 	return err
