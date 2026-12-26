@@ -9,10 +9,12 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/coder/websocket"
 	"github.com/pion/stun/v4"
+	"github.com/pion/transport/v5"
 )
 
 // Relay passes events to whoever subscribed to their topic.
@@ -198,4 +200,30 @@ func NewSTUN(t testing.TB, dead bool) string {
 		}
 	}()
 	return c.LocalAddr().String()
+}
+
+// Cable is a device's network. Cutting it loses every packet.
+type Cable struct{ Cut atomic.Bool }
+
+type cableConn struct {
+	transport.UDPConn
+	cable *Cable
+}
+
+func (c *Cable) Wrap(u transport.UDPConn) transport.UDPConn { return &cableConn{u, c} }
+
+func (c *cableConn) ReadFrom(b []byte) (int, net.Addr, error) {
+	for {
+		n, a, err := c.UDPConn.ReadFrom(b)
+		if err != nil || !c.cable.Cut.Load() {
+			return n, a, err
+		}
+	}
+}
+
+func (c *cableConn) WriteTo(b []byte, a net.Addr) (int, error) {
+	if c.cable.Cut.Load() {
+		return len(b), nil
+	}
+	return c.UDPConn.WriteTo(b, a)
 }

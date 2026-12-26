@@ -22,8 +22,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pion/transport/v5"
-
 	"deviceshare/internal/remote/remotetest"
 )
 
@@ -42,32 +40,9 @@ func testCert(t testing.TB) tls.Certificate {
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
 }
 
-// cable is one device's network. Cutting it loses every packet.
-type cable struct{ cut atomic.Bool }
-type cableConn struct {
-	transport.UDPConn
-	cable *cable
-}
-
-func (c *cable) wrap(u transport.UDPConn) transport.UDPConn { return &cableConn{u, c} }
-func (c *cableConn) ReadFrom(b []byte) (int, net.Addr, error) {
-	for {
-		n, a, err := c.UDPConn.ReadFrom(b)
-		if err != nil || !c.cable.cut.Load() {
-			return n, a, err
-		}
-	}
-}
-func (c *cableConn) WriteTo(b []byte, a net.Addr) (int, error) {
-	if c.cable.cut.Load() {
-		return len(b), nil
-	}
-	return c.UDPConn.WriteTo(b, a)
-}
-
 type device struct {
 	*Node
-	cable  *cable
+	cable  *remotetest.Cable
 	links  atomic.Int32
 	hellos atomic.Int32
 }
@@ -87,7 +62,7 @@ func newWorld(t testing.TB, relays int) *world {
 
 func (w *world) join(t testing.TB, cert tls.Certificate, tune func(*Options)) *device {
 	t.Helper()
-	d := &device{cable: &cable{}}
+	d := &device{cable: &remotetest.Cable{}}
 	o := Options{Cert: cert, Hosts: func() []netip.Prefix { return nil }, STUN: w.stun,
 		OnLink: func(_ string, up bool) {
 			if up {
@@ -97,7 +72,7 @@ func (w *world) join(t testing.TB, cert tls.Certificate, tune func(*Options)) *d
 			}
 		},
 		OnHello: func(string) { d.hellos.Add(1) },
-		Test:    TestOptions{Loopback: true, WrapUDP: d.cable.wrap}}
+		Test:    TestOptions{Loopback: true, WrapUDP: d.cable.Wrap}}
 	for _, r := range w.relays {
 		o.Relays = append(o.Relays, r.URL)
 		o.Test.HTTP = r.HTTP // httptest uses one certificate for all
@@ -350,6 +325,31 @@ func TestServersThatReplayAlterOrFlood(t *testing.T) {
 	})
 }
 
+func TestMessageCountsOnce(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, 1)
+	a, b := pairUp(t, w, nil, nil)
+	eventually(t, "the greeting", 5*time.Second, func() bool { return b.hellos.Load() > 0 })
+	a.mu.Lock()
+	out, err := a.sealLocked(a.pairs[b.own], message{Kind: "hello"})
+	a.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := func() int32 {
+		b.mu.Lock()
+		b.pairs[a.own].hello = time.Time{} // only the memory of messages may stop it
+		b.mu.Unlock()
+		before := b.hellos.Load()
+		b.receive(out.topic, out.content)
+		time.Sleep(100 * time.Millisecond)
+		return b.hellos.Load() - before
+	}
+	if first, second := again(), again(); first != 1 || second != 0 {
+		t.Fatalf("counted %d and then %d times", first, second)
+	}
+}
+
 func TestOldMessagesAreRefusedEvenWithFreshMemory(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, 1)
@@ -414,7 +414,7 @@ func TestSTUNDeadOrUDPBlocked(t *testing.T) {
 	// UDP that dies after the introduction fails the same way.
 	w = newWorld(t, 1)
 	a, b = pairUp(t, w, nil, nil)
-	b.cable.cut.Store(true)
+	b.cable.Cut.Store(true)
 	if err := say(a, b.own, 25*time.Second); !errors.Is(err, ErrUnreachable) {
 		t.Fatalf("got %v", err)
 	}
@@ -426,10 +426,10 @@ func TestCutLinkIsNoticedAndReplaced(t *testing.T) {
 	if err := say(a, b.own, 20*time.Second); err != nil {
 		t.Fatal(err)
 	}
-	a.cable.cut.Store(true)
+	a.cable.Cut.Store(true)
 	eventually(t, "both to notice", 30*time.Second, func() bool { return !a.Up(b.own) && !b.Up(a.own) })
 	eventually(t, "both to be told", 2*time.Second, func() bool { return a.links.Load() == 0 && b.links.Load() == 0 })
-	a.cable.cut.Store(false)
+	a.cable.Cut.Store(false)
 	if err := say(a, b.own, 20*time.Second); err != nil {
 		t.Fatal(err)
 	}

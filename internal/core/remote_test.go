@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -26,6 +27,8 @@ type testNetwork struct {
 	mu    sync.Mutex
 	near  bool
 	relay *remotetest.Relay
+	cable remotetest.Cable
+	nodes map[string]*daemon // by identity
 }
 
 func (n *testNetwork) set(near bool) { n.mu.Lock(); n.near = near; n.mu.Unlock() }
@@ -34,7 +37,7 @@ func (n *testNetwork) set(near bool) { n.mu.Lock(); n.near = near; n.mu.Unlock()
 // different networks.
 func startApart(t *testing.T, modes ...string) (*testNetwork, *testDaemon, *testDaemon) {
 	t.Helper()
-	n := &testNetwork{near: true, relay: remotetest.NewRelay(t)}
+	n := &testNetwork{near: true, relay: remotetest.NewRelay(t), nodes: map[string]*daemon{}}
 	stun := remotetest.NewSTUN(t, false)
 	oldNetworks, oldOptions := localNetworks, remoteOptions
 	localNetworks = func() ([]localNetwork, error) {
@@ -45,8 +48,11 @@ func startApart(t *testing.T, modes ...string) (*testNetwork, *testDaemon, *test
 		}
 		return []localNetwork{{Kind: "mesh", Interface: "test0", Address: "127.0.0.1", Prefix: netip.MustParsePrefix("127.0.0.0/8")}}, nil
 	}
-	remoteOptions = func(*daemon) (remote.Options, bool) {
-		return remote.Options{Relays: []string{n.relay.URL}, STUN: []string{stun}, Test: remote.TestOptions{Loopback: true, HTTP: n.relay.HTTP}}, true
+	remoteOptions = func(d *daemon) (remote.Options, bool) {
+		n.mu.Lock()
+		n.nodes[d.ownPin()] = d
+		n.mu.Unlock()
+		return remote.Options{Relays: []string{n.relay.URL}, STUN: []string{stun}, Test: remote.TestOptions{Loopback: true, HTTP: n.relay.HTTP, WrapUDP: n.cable.Wrap}}, true
 	}
 	t.Cleanup(func() { localNetworks, remoteOptions = oldNetworks, oldOptions }) // after the engines have stopped
 	a, b := startAlone(t, "A", ListenAuto), startAlone(t, "B", ListenAuto)
@@ -287,6 +293,44 @@ func TestSwitchedOffMidwayThenResumes(t *testing.T) {
 	}
 }
 
+func TestCutMidwayThenResumes(t *testing.T) {
+	n, a, b := startApart(t)
+	id, data := midway(t, a)
+	n.cable.Cut.Store(true)
+	waitLong(t, "the send to notice", 40*time.Second, func() bool { return sendState(t, a, id).State == "waiting" })
+	kept := partialBytes(t, b)
+	if kept == 0 || kept >= int64(len(data)) {
+		t.Fatalf("%d bytes were kept", kept)
+	}
+	n.cable.Cut.Store(false)
+	var from int64 // the first progress after the cut
+	waitLong(t, "the rest", 90*time.Second, func() bool {
+		s := sendState(t, a, id)
+		if from == 0 && s.State == "sending" {
+			from = s.Sent
+		}
+		return s.State == "done"
+	})
+	if from != 0 && from < kept/2 {
+		t.Fatalf("started again at %d with %d kept", from, kept)
+	}
+	if got, err := os.ReadFile(filepath.Join(b.dir, inboxOf(t, b)["large.bin"].Path)); err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("damaged: %v", err)
+	}
+}
+
+func TestClipboardAndSyncAskOverTheInternet(t *testing.T) {
+	_, a, b := startApart(t)
+	post(t, b, "/v1/clipboard/offer", map[string]string{"peer": "A", "text": "synthetic text"}, 200)
+	if raw := post(t, a, "/v1/clipboard/pull", map[string]string{"peer": "B"}, 200); !bytes.Contains(raw, []byte("synthetic text")) {
+		t.Fatalf("pulled %s", raw)
+	}
+	raw := post(t, a, localSyncAskPath, map[string]string{"peer": "B", "fingerprint": b.status.Fingerprint, "name": "docs"}, 200)
+	if asks := controlJSON[homeView](t, b, "/v1/home?background=1").SyncAsks; len(asks) != 1 || asks[0].Name != "docs" {
+		t.Fatalf("answer %s, asked %+v", raw, asks)
+	}
+}
+
 func decodeRemote(t *testing.T, raw []byte) (v remoteView) {
 	t.Helper()
 	if err := json.Unmarshal(raw, &v); err != nil {
@@ -390,6 +434,37 @@ func TestSecretExchangeIsForPairedDevicesNearby(t *testing.T) {
 	}
 	if secretsOf(t, b)[a.status.Fingerprint] != secret {
 		t.Fatal("the secret was changed")
+	}
+}
+
+func TestAConnectionActsOnlyForItsOwnDevice(t *testing.T) {
+	n, a, b := startApart(t)
+	stranger := startAlone(t, "S", "127.0.0.1:0")
+	n.mu.Lock()
+	from := n.nodes[a.status.Fingerprint]
+	n.mu.Unlock()
+	ask := func(as *testDaemon, path string) (int, error) {
+		cert, err := identity(as.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, tr := (&daemon{cert: cert}).clipboardPeerClient(b.status.Fingerprint)
+		tr.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return from.dialRemote(ctx, b.status.Fingerprint)
+		}
+		res, err := c.Post("https://device"+path, "application/json", strings.NewReader(`{"secret":"`+strings.Repeat("a", 64)+`"}`))
+		if err != nil {
+			return 0, err
+		}
+		res.Body.Close()
+		return res.StatusCode, nil
+	}
+	// The secret is only ever agreed nearby.
+	if code, err := ask(a, peerRemotePath); err != nil || code != http.StatusNotFound {
+		t.Fatalf("asking for the secret from afar: %d %v", code, err)
+	}
+	if code, err := ask(stranger, peerRemotePath); err == nil {
+		t.Fatalf("another identity reached the server and got %d", code)
 	}
 }
 
