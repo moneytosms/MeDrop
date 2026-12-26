@@ -22,8 +22,9 @@ import (
 const ListenAuto = "auto"
 
 const (
-	listenRecheck = time.Second
-	maxListenNets = 64
+	listenRecheck          = time.Second
+	announcerRetryInterval = 30 * time.Second
+	maxListenNets          = 64
 )
 
 var (
@@ -84,6 +85,7 @@ type ListeningSettings struct {
 type localNetwork struct {
 	Kind      string // lan or mesh
 	Interface string
+	Index     int // optional host-supplied interface index (Android)
 	Address   string
 	Prefix    netip.Prefix
 }
@@ -158,24 +160,34 @@ type openListener struct {
 
 // autoListener keeps one peer listener open per assigned private address.
 type autoListener struct {
-	followMu     sync.Mutex // serialize settings and interface snapshots
-	mu           sync.Mutex
-	open         map[string]*openListener // by IP address
-	label        string
-	serve        func() *http.Server
-	announcer    *discovery.Announcer
-	lastNetworks []localNetwork
-	lastMode     string
-	wakeCh       chan struct{}
+	followMu         sync.Mutex // serialize settings and interface snapshots
+	mu               sync.Mutex
+	open             map[string]*openListener // by IP address
+	label            string
+	serve            func() *http.Server
+	announcer        *discovery.Announcer
+	announcerRetryAt time.Time
+	lastNetworks     []localNetwork
+	lastMode         string
+	wakeCh           chan struct{}
 }
 
 func (a *autoListener) ensureAnnouncer(ctx context.Context, d *daemon) *discovery.Announcer {
+	if ctx == nil || ctx.Err() != nil {
+		return nil
+	}
+	now := time.Now()
 	a.mu.Lock()
 	if a.announcer != nil {
 		ann := a.announcer
 		a.mu.Unlock()
 		return ann
 	}
+	if !a.announcerRetryAt.IsZero() && now.Before(a.announcerRetryAt) {
+		a.mu.Unlock()
+		return nil
+	}
+	a.announcerRetryAt = now.Add(announcerRetryInterval)
 	a.mu.Unlock()
 
 	mc := isMobileMulticastAvailable()
@@ -186,12 +198,14 @@ func (a *autoListener) ensureAnnouncer(ctx context.Context, d *daemon) *discover
 		},
 	})
 	if err != nil {
-		// Multicast/broadcast socket unavailable; keep running with DNS-SD and scan.
+		// Multicast/broadcast socket unavailable; keep running with DNS-SD and
+		// scan, and retry again from follow() after announcerRetryInterval.
 		return nil
 	}
 	a.mu.Lock()
 	if a.announcer == nil {
 		a.announcer = ann
+		a.announcerRetryAt = time.Time{}
 		a.mu.Unlock()
 		return ann
 	}
@@ -290,9 +304,11 @@ func lanAnnounceInterfaces(networks []localNetwork) []discovery.AnnounceInterfac
 		if !prefix.IsValid() {
 			prefix = netip.PrefixFrom(addr, 32)
 		}
-		idx := 0
-		if nic, err := net.InterfaceByName(n.Interface); err == nil {
-			idx = nic.Index
+		idx := n.Index
+		if idx <= 0 {
+			if nic, err := net.InterfaceByName(n.Interface); err == nil {
+				idx = nic.Index
+			}
 		}
 		out = append(out, discovery.AnnounceInterface{
 			Name:   n.Interface,
@@ -315,12 +331,15 @@ func (a *autoListener) follow(ctx context.Context, d *daemon) {
 	d.mu.Unlock()
 
 	networks, netErr := localNetworks()
-	var ann *discovery.Announcer
 	a.mu.Lock()
-	ann = a.announcer
+	ann := a.announcer
+	running := a.wakeCh != nil
 	prevMode := a.lastMode
 	prevNets := a.lastNetworks
 	a.mu.Unlock()
+	if ann == nil && running {
+		ann = a.ensureAnnouncer(ctx, d)
+	}
 
 	// Send goodbye before closing listeners when leaving "everyone".
 	if ann != nil && mode != visibilityEveryone {

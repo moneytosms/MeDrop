@@ -21,6 +21,10 @@ is open or visibility is `everyone`:
    fails / permission is denied).
 3. Keep calling `Bindings.setLocalNetworks(json)` whenever networks or hotspot
    interfaces change (tethering `ap0`/`wlan0`/`swlan0`, Wi-Fi, Tailscale).
+   Include `"index"` from `NetworkInterface.getIndex()` on each entry so Go can
+   call `JoinGroup`/`LeaveGroup` even when recent Android refuses
+   `net.InterfaceByName`. Omitting `"index"` or passing `0` keeps working via
+   subnet broadcast and unicast replies.
 4. If multicast is unavailable, Go skips multicast joins/sends and continues
    with subnet broadcast, unicast replies, and the 10 s/60 s scan fallback.
 5. `HomeQuiet` long-polls `/v1/home?background=1` for background watchers. It contacts no other device.

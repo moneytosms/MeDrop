@@ -420,14 +420,14 @@ func TestAnnouncerFailurePaths(t *testing.T) {
 		meta AnnouncePacketMeta
 	}{
 		{ownHello, "192.168.1.20:49822", AnnouncePacketMeta{HasMeta: true, IfIndex: 1, TTL: 255, Dst: announceGroupAddr}},
-		{hello, "192.168.1.10:49822", AnnouncePacketMeta{HasMeta: true, IfIndex: 1, TTL: 255, Dst: announceGroupAddr}},    // own IP
-		{hello, "192.168.9.20:49822", AnnouncePacketMeta{HasMeta: true, IfIndex: 1, TTL: 255, Dst: announceGroupAddr}},    // wrong subnet
-		{hello, "8.8.8.8:49822", AnnouncePacketMeta{HasMeta: true, IfIndex: 1, TTL: 255, Dst: announceGroupAddr}},         // public IP
-		{hello, "192.168.1.0:49822", AnnouncePacketMeta{HasMeta: true, IfIndex: 1, TTL: 255, Dst: announceGroupAddr}},     // network addr
-		{hello, "192.168.1.255:49822", AnnouncePacketMeta{HasMeta: true, IfIndex: 1, TTL: 255, Dst: announceGroupAddr}},   // broadcast addr
-		{hello, "192.168.1.20:49822", AnnouncePacketMeta{HasMeta: true, IfIndex: 2, TTL: 255, Dst: announceGroupAddr}},    // wrong ifIndex
-		{hello, "192.168.1.20:49822", AnnouncePacketMeta{HasMeta: true, IfIndex: 1, TTL: 254, Dst: announceGroupAddr}},    // routed TTL
-		{here, "192.168.1.20:49822", AnnouncePacketMeta{HasMeta: true, IfIndex: 1, TTL: 255, Dst: announceGroupAddr}},     // here to multicast
+		{hello, "192.168.1.10:49822", AnnouncePacketMeta{HasMeta: true, IfIndex: 1, TTL: 255, Dst: announceGroupAddr}},             // own IP
+		{hello, "192.168.9.20:49822", AnnouncePacketMeta{HasMeta: true, IfIndex: 1, TTL: 255, Dst: announceGroupAddr}},             // wrong subnet
+		{hello, "8.8.8.8:49822", AnnouncePacketMeta{HasMeta: true, IfIndex: 1, TTL: 255, Dst: announceGroupAddr}},                  // public IP
+		{hello, "192.168.1.0:49822", AnnouncePacketMeta{HasMeta: true, IfIndex: 1, TTL: 255, Dst: announceGroupAddr}},              // network addr
+		{hello, "192.168.1.255:49822", AnnouncePacketMeta{HasMeta: true, IfIndex: 1, TTL: 255, Dst: announceGroupAddr}},            // broadcast addr
+		{hello, "192.168.1.20:49822", AnnouncePacketMeta{HasMeta: true, IfIndex: 2, TTL: 255, Dst: announceGroupAddr}},             // wrong ifIndex
+		{hello, "192.168.1.20:49822", AnnouncePacketMeta{HasMeta: true, IfIndex: 1, TTL: 254, Dst: announceGroupAddr}},             // routed TTL
+		{here, "192.168.1.20:49822", AnnouncePacketMeta{HasMeta: true, IfIndex: 1, TTL: 255, Dst: announceGroupAddr}},              // here to multicast
 		{make([]byte, 513), "192.168.1.20:49822", AnnouncePacketMeta{HasMeta: true, IfIndex: 1, TTL: 255, Dst: announceGroupAddr}}, // oversize
 	}
 	for i, tc := range badCases {
@@ -522,6 +522,107 @@ func TestAnnouncerFailurePaths(t *testing.T) {
 	}
 	if len(ann.Candidates()) > announceMaxCandidates {
 		t.Fatalf("candidate table exceeded cap: %d", len(ann.Candidates()))
+	}
+}
+
+func TestAnnouncerFloodFromOneSourceLimitedAndHonestDeviceAppears(t *testing.T) {
+	clock := newFakeClock()
+	tr := newFakeTransport()
+	var evMu sync.Mutex
+	var events []AnnounceEvent
+	ann := newTestAnnouncer(t, clock, tr, func(ev AnnounceEvent) {
+		evMu.Lock()
+		events = append(events, ev)
+		evMu.Unlock()
+	})
+	if1 := AnnounceInterface{Name: "wlan0", Index: 1, Addr: netip.MustParseAddr("192.168.1.10"), Prefix: netip.MustParsePrefix("192.168.1.0/24")}
+	ann.SetInterfaces([]AnnounceInterface{if1})
+	ann.SetState(AnnounceState{Advertise: true, Name: "Desk", Device: "computer", Port: 49821})
+	ann.step()
+	_ = tr.takeSent()
+
+	// Flood 100 packets from one source changing both port and ID every time.
+	meta := AnnouncePacketMeta{HasMeta: true, IfIndex: 1, TTL: 255, Dst: announceGroupAddr}
+	attackerIP := netip.MustParseAddr("192.168.1.77")
+	for i := range 100 {
+		var id [announceIDLen]byte
+		id[0] = byte(i + 1)
+		id[1] = 0x55
+		pkt, _ := EncodeAnnounce(AnnouncePacket{
+			Kind:   announceKindHello,
+			Port:   uint16(40000 + i),
+			Device: "phone",
+			ID:     id,
+			Name:   "Flooder",
+		})
+		ann.handlePacket(pkt, netip.AddrPortFrom(attackerIP, uint16(50000+i)), meta)
+	}
+	// Verify per-source candidate cap and packet/reply caps.
+	attackerCands := 0
+	for _, c := range ann.Candidates() {
+		if strings.HasPrefix(c.Address, "192.168.1.77:") {
+			attackerCands++
+		}
+	}
+	if attackerCands != announceMaxPerSrcCand {
+		t.Fatalf("attacker filled %d candidates, want cap %d", attackerCands, announceMaxPerSrcCand)
+	}
+	evMu.Lock()
+	attackerEvents := len(events)
+	evMu.Unlock()
+	if attackerEvents != announceMaxPerSrcCand {
+		t.Fatalf("attacker generated %d events, want %d", attackerEvents, announceMaxPerSrcCand)
+	}
+	clock.Advance(100 * time.Millisecond)
+	ann.step()
+	attackerReplies := 0
+	for _, s := range tr.takeSent() {
+		if s.to.Addr() == attackerIP {
+			attackerReplies++
+		}
+	}
+	if attackerReplies != announceMaxPerSrcSec {
+		t.Fatalf("attacker got %d replies, want %d", attackerReplies, announceMaxPerSrcSec)
+	}
+
+	// Verify per-source packet cap still admits a full multicast + broadcast burst (6 packets in 1s).
+	honestBurstIP := netip.MustParseAddr("192.168.1.88")
+	var honestID [announceIDLen]byte
+	honestID[0] = 0x99
+	honestPkt, _ := EncodeAnnounce(AnnouncePacket{Kind: announceKindHello, Port: 49821, Device: "computer", ID: honestID, Name: "Honest"})
+	for range 6 {
+		ann.handlePacket(honestPkt, netip.AddrPortFrom(honestBurstIP, 49822), meta)
+	}
+	foundHonest := false
+	for _, c := range ann.Candidates() {
+		if c.Address == "192.168.1.88:49821" && c.Name == "Honest" {
+			foundHonest = true
+		}
+	}
+	if !foundHonest {
+		t.Fatal("honest device was blocked by attacker flood")
+	}
+	clock.Advance(100 * time.Millisecond)
+	ann.step()
+	honestReplies := 0
+	for _, s := range tr.takeSent() {
+		if s.to.Addr() == honestBurstIP {
+			honestReplies++
+		}
+	}
+	if honestReplies == 0 {
+		t.Fatal("honest device did not receive a unicast reply")
+	}
+}
+
+func TestLookupMulticastInterfaceFallback(t *testing.T) {
+	// High synthetic index unlikely to exist: must still return fallback struct for Android.
+	nic := lookupMulticastInterface(999999, "fakewlan0")
+	if nic == nil || nic.Index != 999999 || nic.Name != "fakewlan0" {
+		t.Fatalf("expected fallback interface, got %+v", nic)
+	}
+	if got := lookupMulticastInterface(0, "nonexistent-medrop-nic"); got != nil {
+		t.Fatalf("expected nil for zero index + missing name, got %+v", got)
 	}
 }
 

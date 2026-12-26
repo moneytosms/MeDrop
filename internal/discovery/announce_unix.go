@@ -95,30 +95,35 @@ func (t *unixAnnounceTransport) WriteTo(p []byte, to netip.AddrPort, ifIndex int
 	return err
 }
 
-func (t *unixAnnounceTransport) JoinGroup(ifIndex int, name string, group netip.Addr) error {
-	var nic *net.Interface
-	var err error
+func lookupMulticastInterface(ifIndex int, name string) *net.Interface {
 	if ifIndex > 0 {
-		nic, err = net.InterfaceByIndex(ifIndex)
-	} else if name != "" {
-		nic, err = net.InterfaceByName(name)
+		if nic, err := net.InterfaceByIndex(ifIndex); err == nil && nic != nil {
+			return nic
+		}
+		// Recent Android restricts net.InterfaceByName/ByIndex; fall back to
+		// the host-supplied index and name for IP_ADD_MEMBERSHIP/DROP.
+		return &net.Interface{Index: ifIndex, Name: name}
 	}
-	if err != nil || nic == nil {
-		return err
+	if name != "" {
+		if nic, err := net.InterfaceByName(name); err == nil && nic != nil {
+			return nic
+		}
+	}
+	return nil
+}
+
+func (t *unixAnnounceTransport) JoinGroup(ifIndex int, name string, group netip.Addr) error {
+	nic := lookupMulticastInterface(ifIndex, name)
+	if nic == nil {
+		return net.InvalidAddrError("multicast interface unavailable")
 	}
 	return t.pc.JoinGroup(nic, &net.UDPAddr{IP: net.IP(group.Unmap().AsSlice())})
 }
 
 func (t *unixAnnounceTransport) LeaveGroup(ifIndex int, name string, group netip.Addr) error {
-	var nic *net.Interface
-	var err error
-	if ifIndex > 0 {
-		nic, err = net.InterfaceByIndex(ifIndex)
-	} else if name != "" {
-		nic, err = net.InterfaceByName(name)
-	}
-	if err != nil || nic == nil {
-		return err
+	nic := lookupMulticastInterface(ifIndex, name)
+	if nic == nil {
+		return net.InvalidAddrError("multicast interface unavailable")
 	}
 	return t.pc.LeaveGroup(nic, &net.UDPAddr{IP: net.IP(group.Unmap().AsSlice())})
 }

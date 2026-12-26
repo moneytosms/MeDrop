@@ -43,10 +43,10 @@ func (d *daemon) scanNearby(ctx context.Context) {
 	if d.auto == nil {
 		return
 	}
-	d.scanNearbyNow(ctx, false)
+	d.scanNearbyNow(ctx)
 }
 
-func (d *daemon) scanNearbyNow(ctx context.Context, _ bool) {
+func (d *daemon) scanNearbyNow(ctx context.Context) {
 	l := &d.live
 	networks, err := localNetworks()
 	if err != nil {

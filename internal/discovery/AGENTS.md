@@ -43,8 +43,9 @@ address, using fixed UDP port **`49822`** (`AnnounceGroup`, `AnnouncePort`).
 - Only private IPv4 sources on the same active subnet with TTL 255 (when IPv4
   control metadata is present) are accepted; own ID, own IP, network/broadcast
   addresses, and oversized/malformed packets are dropped. Replies are jittered
-  0–100 ms and rate-limited (4/s per source, 32/s overall; 512/s read cap;
-  bounded 64-entry candidate table and 32-entry reply queue).
+  0–100 ms and rate-limited (16/s accepted packets and 4/s replies per source,
+  32/s overall replies; 512/s read cap; max 4 candidates per source IP, 64 total,
+  and 32 queued replies).
 - Window open, network change, and visibility turning `everyone` send a burst
   at 0, 100, 500, and 2000 ms. While a window is open, a steady-state repeat
   runs every 3 s; silent candidates expire after 9 s. Stop, visibility leaving

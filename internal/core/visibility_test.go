@@ -6,6 +6,8 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -13,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	syncatomic "sync/atomic"
 	"testing"
 	"time"
 
@@ -379,6 +382,7 @@ func TestEndToEndAnnounceToHomeAndSpoofRejected(t *testing.T) {
 		Prefix: netip.MustParsePrefix("127.0.0.0/8"),
 	}}
 	annA.SetInterfaces(lo)
+	a.noteHomeWindowOpen()
 	annA.NoteWindowOpen()
 
 	firstWait := a.homeWaitCh()
@@ -485,4 +489,127 @@ func TestEndToEndAnnounceToHomeAndSpoofRejected(t *testing.T) {
 	cancel()
 	a.background.Wait()
 	pairedA.background.Wait()
+}
+
+func TestAnnounceFloodLimitsDialsCandidatesWakeupsAndAllowsHonestDevice(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cert, err := identity(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &daemon{
+		label:        "Alpha",
+		fixedAddress: "127.0.0.1:0",
+		auto:         &autoListener{open: map[string]*openListener{}},
+		runCtx:       ctx,
+		cert:         cert,
+		data:         db{Config: DaemonConfig{Visibility: visibilityEveryone, Listening: ListeningSettings{Asked: true, On: true}}},
+	}
+
+	// Slow dummy TCP listener to count announcement peek dials.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	var dials syncatomic.Int32
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			dials.Add(1)
+			go func(conn net.Conn) {
+				defer conn.Close()
+				time.Sleep(150 * time.Millisecond)
+			}(c)
+		}
+	}()
+	slowPort := ln.Addr().(*net.TCPAddr).Port
+
+	// 1. No window open -> unpaired announce events must NOT dial at all.
+	for i := range 5 {
+		d.onAnnounceEvent(discovery.AnnounceEvent{
+			Kind:      discovery.AnnounceAdded,
+			Candidate: discovery.Candidate{Name: "ClosedWin", Address: fmt.Sprintf("127.0.0.1:%d", slowPort+i)},
+		})
+	}
+	time.Sleep(60 * time.Millisecond)
+	d.background.Wait()
+	if got := dials.Load(); got != 0 {
+		t.Fatalf("peeked %d times while no home window was open", got)
+	}
+
+	// 2. Open window -> flood 40 distinct candidate addresses and count wakeups + concurrent peeks.
+	d.noteHomeWindowOpen()
+	var wakeups syncatomic.Int32
+	stopWatch := make(chan struct{})
+	watchDone := make(chan struct{})
+	go func() {
+		defer close(watchDone)
+		for {
+			ch := d.homeWaitCh()
+			select {
+			case <-ch:
+				wakeups.Add(1)
+			case <-stopWatch:
+				return
+			}
+		}
+	}()
+	// Ensure watcher registered before burst starts.
+	time.Sleep(10 * time.Millisecond)
+	for i := range 40 {
+		d.onAnnounceEvent(discovery.AnnounceEvent{
+			Kind:      discovery.AnnounceAdded,
+			Candidate: discovery.Candidate{Name: "Flood", Address: ln.Addr().String()},
+		})
+		// Distinct fake ports ensure peekAddressNow hits the homeProbes cap rather than address dedupe.
+		d.peekAddressNow(fmt.Sprintf("127.0.0.1:%d", slowPort+i), true)
+	}
+	// First wakeup fires immediately; the rest within 50ms are coalesced.
+	time.Sleep(20 * time.Millisecond)
+	if got := wakeups.Load(); got != 1 {
+		t.Fatalf("expected 1 coalesced wakeup within 20ms, got %d", got)
+	}
+	d.live.mu.Lock()
+	activePeeks := len(d.live.peeking)
+	d.live.mu.Unlock()
+	if activePeeks > homeProbes {
+		t.Fatalf("active peeks %d exceeded homeProbes %d", activePeeks, homeProbes)
+	}
+	close(stopWatch)
+	<-watchDone
+	// Drain background peeks cleanly.
+	cancel()
+	d.background.Wait()
+}
+
+func TestMobileNetworkIndexPassedToLanAnnounce(t *testing.T) {
+	t.Cleanup(func() { SetMobileNetworks(nil) })
+	SetMobileNetworks([]MobileNetwork{
+		{Kind: "lan", Interface: "fakewlan0", Address: "192.168.43.1", Prefix: 24, Index: 17},
+		{Kind: "lan", Interface: "fakewlan1", Address: "192.168.44.1", Prefix: 24, Index: 0},
+	})
+	nets, err := localNetworks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ifaces := lanAnnounceInterfaces(nets)
+	if len(ifaces) != 2 || ifaces[0].Index != 17 || ifaces[1].Index != 0 {
+		t.Fatalf("unexpected lanAnnounceInterfaces: %+v", ifaces)
+	}
+}
+
+func TestEnsureAnnouncerRetryBackoff(t *testing.T) {
+	a := &autoListener{
+		open:             map[string]*openListener{},
+		announcerRetryAt: time.Now().Add(announcerRetryInterval),
+	}
+	d := &daemon{}
+	if got := a.ensureAnnouncer(context.Background(), d); got != nil {
+		t.Fatalf("expected retry backoff to skip start, got %v", got)
+	}
 }

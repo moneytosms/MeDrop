@@ -102,12 +102,12 @@ func TestScanKeepsSilentDeviceWhenAnotherDeviceAnnounces(t *testing.T) {
 	d.live.scanAt = time.Now()
 
 	announced := []discovery.Candidate{{Name: "Announced", Address: "192.168.1.2:49821"}}
-	d.scanNearbyNow(context.Background(), true)
+	d.scanNearbyNow(context.Background())
 	if got := scannedNamesFromView(d.homeViewWithAnnounced("Me", announced)); got != "Announced/ Silent/" {
 		t.Fatalf("nearby after refresh = %q", got)
 	}
 	d.live.scanAt = time.Now()
-	d.scanNearbyNow(context.Background(), true)
+	d.scanNearbyNow(context.Background())
 	if got := scannedNamesFromView(d.homeViewWithAnnounced("Me", announced)); got != "Announced/ Silent/" {
 		t.Fatalf("nearby after next refresh = %q", got)
 	}

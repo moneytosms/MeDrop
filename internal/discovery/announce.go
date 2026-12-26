@@ -27,22 +27,24 @@ const (
 var announceGroupAddr = netip.MustParseAddr(AnnounceGroup)
 
 const (
-	announceMagic        = "DSA1"
-	announceVersion      = 1
-	announceKindHello    = 1 // "I am here, who else?" (port>0) or "who else?" (port=0)
-	announceKindHere     = 2 // unicast answer
-	announceKindBye      = 3 // goodbye
-	announceHeaderLen    = 26
-	announceMinHelloLen  = 64 // padded so max 74-byte reply is always <= 2x query
-	announceMaxPacket    = 512
-	announceMaxLabelLen  = 48
-	announceIDLen        = 16
-	announceMaxCandidates = 64
-	announceMaxReplies    = 32
-	announceMaxReadsSec   = 512
-	announceMaxRepliesSec = 32
-	announceMaxPerSrcSec  = 4
-	announceMaxSrcBuckets = 512
+	announceMagic           = "DSA1"
+	announceVersion         = 1
+	announceKindHello       = 1 // "I am here, who else?" (port>0) or "who else?" (port=0)
+	announceKindHere        = 2 // unicast answer
+	announceKindBye         = 3 // goodbye
+	announceHeaderLen       = 26
+	announceMinHelloLen     = 64 // padded so max 74-byte reply is always <= 2x query
+	announceMaxPacket       = 512
+	announceMaxLabelLen     = 48
+	announceIDLen           = 16
+	announceMaxCandidates   = 64
+	announceMaxPerSrcCand   = 4
+	announceMaxReplies      = 32
+	announceMaxReadsSec     = 512
+	announceMaxPktPerSrcSec = 16 // accommodates a burst over multicast + broadcast
+	announceMaxRepliesSec   = 32
+	announceMaxPerSrcSec    = 4
+	announceMaxSrcBuckets   = 512
 )
 
 const (
@@ -319,8 +321,10 @@ type scheduledReply struct {
 }
 
 type rateBucket struct {
-	window time.Time
-	count  int
+	pktWindow   time.Time
+	pktCount    int
+	replyWindow time.Time
+	replyCount  int
 }
 
 // Announcer runs the fast UDP multicast + subnet broadcast discovery protocol.
@@ -335,23 +339,23 @@ type Announcer struct {
 	onEvent       func(AnnounceEvent)
 	id            [announceIDLen]byte
 
-	mu            sync.Mutex
-	closed        bool
-	multicastOn   bool
-	state         AnnounceState
-	interfaces    []AnnounceInterface
-	joined        map[int]string // ifIndex -> name
-	windowUntil   time.Time
-	burstPending  []time.Time
-	nextRepeat    time.Time
-	candidates    map[string]announceEntry // sourceIP + "\x00" + id
-	replies       []scheduledReply
-	readWindow    time.Time
-	readCount     int
-	replyWindow   time.Time
-	replyCount    int
-	srcLimits     map[netip.Addr]rateBucket
-	wakeCh        chan struct{}
+	mu           sync.Mutex
+	closed       bool
+	multicastOn  bool
+	state        AnnounceState
+	interfaces   []AnnounceInterface
+	joined       map[int]string // ifIndex -> name
+	windowUntil  time.Time
+	burstPending []time.Time
+	nextRepeat   time.Time
+	candidates   map[string]announceEntry // sourceIP + "\x00" + id
+	replies      []scheduledReply
+	readWindow   time.Time
+	readCount    int
+	replyWindow  time.Time
+	replyCount   int
+	srcLimits    map[netip.Addr]rateBucket
+	wakeCh       chan struct{}
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -718,9 +722,8 @@ func (a *Announcer) Stop() {
 	})
 }
 
-// Tick advances scheduled bursts, repeats, replies, and expiry using a.now().
-// Normal operation calls this from timerLoop; tests with a fake clock may also
-// call Tick directly via Wait/Step helpers.
+// step advances scheduled bursts, repeats, replies, and expiry using a.now().
+// Normal operation runs it from timerLoop; package tests with a fake clock call it directly.
 func (a *Announcer) step() (nextWait time.Duration) {
 	now := a.now()
 	var sendHello bool
@@ -957,7 +960,7 @@ func (a *Announcer) handlePacket(raw []byte, from netip.AddrPort, meta AnnounceP
 		return
 	}
 
-	// Global read flood cap.
+	// Global read flood cap and per-source accepted packet limit.
 	a.mu.Lock()
 	if a.closed {
 		a.mu.Unlock()
@@ -968,6 +971,10 @@ func (a *Announcer) handlePacket(raw []byte, from netip.AddrPort, meta AnnounceP
 	}
 	a.readCount++
 	if a.readCount > announceMaxReadsSec {
+		a.mu.Unlock()
+		return
+	}
+	if !a.allowSourcePacketLocked(now, src) {
 		a.mu.Unlock()
 		return
 	}
@@ -1010,15 +1017,18 @@ func (a *Announcer) handlePacket(raw []byte, from netip.AddrPort, meta AnnounceP
 			cand := Candidate{Name: pkt.Name, Address: addr}
 			old, exists := a.candidates[key]
 			if !exists {
-				// Evict expired entries before refusing at capacity.
-				if len(a.candidates) >= announceMaxCandidates {
-					for k, e := range a.candidates {
-						if now.Sub(e.lastSeen) >= announceCandidateTTL {
-							delete(a.candidates, k)
-						}
+				// Evict expired entries before checking per-source and global caps.
+				perSrc := 0
+				for k, e := range a.candidates {
+					if now.Sub(e.lastSeen) >= announceCandidateTTL {
+						delete(a.candidates, k)
+						continue
+					}
+					if e.source == src {
+						perSrc++
 					}
 				}
-				if len(a.candidates) < announceMaxCandidates {
+				if perSrc < announceMaxPerSrcCand && len(a.candidates) < announceMaxCandidates {
 					a.candidates[key] = announceEntry{candidate: cand, source: src, id: pkt.ID, lastSeen: now}
 					ev = &AnnounceEvent{Kind: AnnounceAdded, Candidate: cand}
 				}
@@ -1091,6 +1101,29 @@ func (a *Announcer) matchInterface(ifaces []AnnounceInterface, src netip.Addr, m
 	return AnnounceInterface{}, false
 }
 
+func (a *Announcer) allowSourcePacketLocked(now time.Time, src netip.Addr) bool {
+	bucket, exists := a.srcLimits[src]
+	if !exists && len(a.srcLimits) >= announceMaxSrcBuckets {
+		for k, b := range a.srcLimits {
+			if now.Sub(b.pktWindow) >= time.Second && now.Sub(b.replyWindow) >= time.Second {
+				delete(a.srcLimits, k)
+			}
+		}
+		if len(a.srcLimits) >= announceMaxSrcBuckets {
+			return false
+		}
+	}
+	if bucket.pktWindow.IsZero() || now.Sub(bucket.pktWindow) >= time.Second {
+		bucket.pktWindow, bucket.pktCount = now, 0
+	}
+	if bucket.pktCount >= announceMaxPktPerSrcSec {
+		return false
+	}
+	bucket.pktCount++
+	a.srcLimits[src] = bucket
+	return true
+}
+
 func (a *Announcer) maybeQueueReplyLocked(now time.Time, queryLen int, to netip.AddrPort, iface AnnounceInterface) bool {
 	if len(a.replies) >= announceMaxReplies {
 		return false
@@ -1107,7 +1140,7 @@ func (a *Announcer) maybeQueueReplyLocked(now time.Time, queryLen int, to netip.
 	bucket, exists := a.srcLimits[src]
 	if !exists && len(a.srcLimits) >= announceMaxSrcBuckets {
 		for k, b := range a.srcLimits {
-			if now.Sub(b.window) >= time.Second {
+			if now.Sub(b.pktWindow) >= time.Second && now.Sub(b.replyWindow) >= time.Second {
 				delete(a.srcLimits, k)
 			}
 		}
@@ -1115,10 +1148,10 @@ func (a *Announcer) maybeQueueReplyLocked(now time.Time, queryLen int, to netip.
 			return false
 		}
 	}
-	if bucket.window.IsZero() || now.Sub(bucket.window) >= time.Second {
-		bucket = rateBucket{window: now, count: 0}
+	if bucket.replyWindow.IsZero() || now.Sub(bucket.replyWindow) >= time.Second {
+		bucket.replyWindow, bucket.replyCount = now, 0
 	}
-	if bucket.count >= announceMaxPerSrcSec {
+	if bucket.replyCount >= announceMaxPerSrcSec {
 		return false
 	}
 	reply, err := EncodeAnnounce(AnnouncePacket{
@@ -1133,7 +1166,7 @@ func (a *Announcer) maybeQueueReplyLocked(now time.Time, queryLen int, to netip.
 	if err != nil || len(reply) == 0 || len(reply) > 2*queryLen {
 		return false
 	}
-	bucket.count++
+	bucket.replyCount++
 	a.srcLimits[src] = bucket
 	a.replyCount++
 	delay := a.jitter()

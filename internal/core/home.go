@@ -25,24 +25,25 @@ import (
 // last revision back makes it wait until something is different, so clients
 // follow changes without asking over and over.
 const (
-	homeWait           = 10 * time.Second // below the client's own timeout
-	homeTick           = 400 * time.Millisecond
-	homeActiveTick     = 150 * time.Millisecond
-	homeBackgroundTick = 2 * time.Second
+	homeWait             = 10 * time.Second // below the client's own timeout
+	homeTick             = 400 * time.Millisecond
+	homeActiveTick       = 150 * time.Millisecond
+	homeBackgroundTick   = 2 * time.Second
 	homeRefresh          = 10 * time.Second
 	homeWindowTTL        = 12 * time.Second
 	tailnetCheckInterval = 5 * time.Second
 	tailnetTimeout       = time.Second
-	homeReceived       = 50
-	homeFinished       = 8
-	homeProbes         = 8
-	homeMeshLimit      = 32
-	homeTailnetLimit   = 64
-	receivedStatTTL    = 2 * time.Second
-	receivedStatLimit  = 200
-	peekTimeout        = 800 * time.Millisecond
-	peekRetention      = time.Minute
-	peekRetry          = 5 * time.Minute // for devices where MeDrop did not answer
+	announceWakeInterval = 50 * time.Millisecond
+	homeReceived         = 50
+	homeFinished         = 8
+	homeProbes           = 8
+	homeMeshLimit        = 32
+	homeTailnetLimit     = 64
+	receivedStatTTL      = 2 * time.Second
+	receivedStatLimit    = 200
+	peekTimeout          = 800 * time.Millisecond
+	peekRetention        = time.Minute
+	peekRetry            = 5 * time.Minute // for devices where MeDrop did not answer
 )
 
 type homeView struct {
@@ -127,29 +128,31 @@ type statEntry struct {
 
 // liveState is in-memory only and refreshed only while a client is watching.
 type liveState struct {
-	mu             sync.Mutex
-	busy           bool
-	refreshed      time.Time
-	notifyCh       chan struct{}
-	windowUntil    time.Time
-	presence       map[string]presence  // by pinned identity
-	peeked         map[string]peekedPin // nearby address to the identity it claims
-	mesh           []discovery.TailscaleCandidate
-	tailnet        []discovery.TailscaleDevice
-	tailnetBusy    bool
-	tailnetAt      time.Time
-	scanned        []discovery.Candidate
-	scanKey        string // the networks last scanned
-	scanAt         time.Time
-	scanFound      bool
-	scanBusy       bool
-	peeking        map[string]bool
-	probing        map[string]bool
-	fileStats      map[string]statEntry // path to cached Lstat existence check
-	profileAt      map[string]time.Time
-	profileBusy    map[string]bool
-	profileMissing map[string]bool   // older MeDrop returned 404
-	remotePicSeen  map[string]string // last advertised remote picture version
+	mu                sync.Mutex
+	busy              bool
+	refreshed         time.Time
+	notifyCh          chan struct{}
+	announceWakeAt    time.Time
+	announceWakeTimer *time.Timer
+	windowUntil       time.Time
+	presence          map[string]presence  // by pinned identity
+	peeked            map[string]peekedPin // nearby address to the identity it claims
+	mesh              []discovery.TailscaleCandidate
+	tailnet           []discovery.TailscaleDevice
+	tailnetBusy       bool
+	tailnetAt         time.Time
+	scanned           []discovery.Candidate
+	scanKey           string // the networks last scanned
+	scanAt            time.Time
+	scanFound         bool
+	scanBusy          bool
+	peeking           map[string]bool
+	probing           map[string]bool
+	fileStats         map[string]statEntry // path to cached Lstat existence check
+	profileAt         map[string]time.Time
+	profileBusy       map[string]bool
+	profileMissing    map[string]bool   // older MeDrop returned 404
+	remotePicSeen     map[string]string // last advertised remote picture version
 }
 
 func (d *daemon) wakeHome() {
@@ -161,6 +164,35 @@ func (d *daemon) wakeHome() {
 	if ch != nil {
 		close(ch)
 	}
+}
+
+// wakeHomeFromAnnounce coalesces announcement-driven wakeups to at most one per
+// announceWakeInterval (50 ms) while waking immediately on the first arrival.
+func (d *daemon) wakeHomeFromAnnounce() {
+	l := &d.live
+	l.mu.Lock()
+	now := time.Now()
+	if l.announceWakeAt.IsZero() || now.Sub(l.announceWakeAt) >= announceWakeInterval {
+		l.announceWakeAt = now
+		if l.announceWakeTimer != nil {
+			l.announceWakeTimer.Stop()
+			l.announceWakeTimer = nil
+		}
+		l.mu.Unlock()
+		d.wakeHome()
+		return
+	}
+	if l.announceWakeTimer == nil {
+		wait := announceWakeInterval - now.Sub(l.announceWakeAt)
+		l.announceWakeTimer = time.AfterFunc(wait, func() {
+			l.mu.Lock()
+			l.announceWakeTimer = nil
+			l.announceWakeAt = time.Now()
+			l.mu.Unlock()
+			d.wakeHome()
+		})
+	}
+	l.mu.Unlock()
 }
 
 func (d *daemon) homeWaitCh() <-chan struct{} {
@@ -239,9 +271,12 @@ func (d *daemon) refreshLive(force bool) {
 // changes, goodbyes, and expiries. Announcements are untrusted hints only:
 // peekPin and aboutPeer still verify identity and display name.
 func (d *daemon) onAnnounceEvent(ev discovery.AnnounceEvent) {
-	d.wakeHome()
 	if d.runCtx == nil || d.runCtx.Err() != nil {
 		return
+	}
+	windowOpen := d.isHomeWindowOpen()
+	if windowOpen {
+		d.wakeHomeFromAnnounce()
 	}
 	switch ev.Kind {
 	case discovery.AnnounceAdded, discovery.AnnounceUpdated:
@@ -249,7 +284,8 @@ func (d *daemon) onAnnounceEvent(ev discovery.AnnounceEvent) {
 		if addr == "" {
 			return
 		}
-		// Immediately probe any paired device whose saved route matches this address.
+		// Immediately probe any paired device whose saved route matches this address,
+		// even when no home window is open.
 		var matchedPins []string
 		d.mu.Lock()
 		for _, p := range d.data.Peers {
@@ -261,7 +297,9 @@ func (d *daemon) onAnnounceEvent(ev discovery.AnnounceEvent) {
 		for _, pin := range matchedPins {
 			d.probePeerNow(pin, addr)
 		}
-		d.peekAddressNow(addr, true)
+		if windowOpen {
+			d.peekAddressNow(addr, true)
+		}
 	case discovery.AnnounceRemoved:
 		addr := ev.Candidate.Address
 		var affectedPins []string
@@ -304,7 +342,7 @@ func (d *daemon) peekAddressNow(address string, force bool) {
 	if l.peeking == nil {
 		l.peeking = map[string]bool{}
 	}
-	if l.peeking[address] {
+	if l.peeking[address] || len(l.peeking) >= homeProbes {
 		l.mu.Unlock()
 		return
 	}
@@ -348,7 +386,7 @@ func (d *daemon) peekAddressNow(address string, force bool) {
 		changed := old.pin != pin || old.about != about
 		l.mu.Unlock()
 		if changed {
-			d.wakeHome()
+			d.wakeHomeFromAnnounce()
 		}
 		if pin != "" {
 			if _, paired := d.peerByFingerprint(pin); paired {
