@@ -92,7 +92,7 @@ func TestCoreLocalSendReceiveApprovalInboxAndSafety(t *testing.T) {
 	defer cleanup()
 
 	// Set an external receiving directory to confirm text STILL stays in private inbox.
-	extDir := t.TempDir()
+	extDir := canonicalTempDir(t)
 	d.mu.Lock()
 	d.data.Config.Receiving.DefaultDir = extDir
 	d.data.Config.Receiving.ConflictPolicy = "replace" // LocalSend must NEVER overwrite.
