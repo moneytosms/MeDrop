@@ -15,6 +15,13 @@ func init() {
 }
 
 func linuxWallpaperPath() string {
+	// Omarchy leaves the GNOME setting at a stale default, so its own link wins.
+	if home, err := os.UserHomeDir(); err == nil {
+		omarchy := filepath.Join(home, ".config", "omarchy", "current", "background")
+		if info, err := os.Stat(omarchy); err == nil && info.Mode().IsRegular() {
+			return omarchy
+		}
+	}
 	keys := []string{"picture-uri", "picture-uri-dark"}
 	if out, err := exec.Command("gsettings", "get", "org.gnome.desktop.interface", "color-scheme").Output(); err == nil {
 		if strings.Contains(string(out), "prefer-dark") {
@@ -30,12 +37,6 @@ func linuxWallpaperPath() string {
 			if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
 				return path
 			}
-		}
-	}
-	if home, err := os.UserHomeDir(); err == nil {
-		omarchy := filepath.Join(home, ".config", "omarchy", "current", "background")
-		if info, err := os.Stat(omarchy); err == nil && info.Mode().IsRegular() {
-			return omarchy
 		}
 	}
 	return ""

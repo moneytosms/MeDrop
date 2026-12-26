@@ -1,4 +1,4 @@
-import {useEffect, useEffectEvent, useRef, useState} from 'react';
+import {useEffect, useEffectEvent, useRef, useState, type CSSProperties} from 'react';
 import {createRoot} from 'react-dom/client';
 import './home.css';
 import {DevicePage} from './device';
@@ -6,18 +6,40 @@ import {NativePairCamera} from './native-pair-camera';
 import {PairCamera} from './pair-camera';
 import {DeviceFigure, deviceForm, useThumbnail} from './picture';
 import {SettingsPage, type SettingsSection} from './settings';
+import {SyncAskSheet} from './sync';
 import {Avatar, Icon, Mark, NOTIFY, Sheet, active, api, baseName, clean, count, dropTarget, errorText, eta, firstLine, isTextField, pairProblem, personLabel, problem, sameRates, sendProblem, size, stopped, store, updateRates, wails, when, type Ask, type HomeView, type Pairing, type Person, type RateSample, type Received, type Sending, type Tailnet} from './ui';
 
 const MAX_CHIPS = 6;
 const UNDO_MS = 6000;
 const INSTALL_SH = 'curl -fsSL https://moneytosms.github.io/MeDrop/install.sh | sh';
 const INSTALL_PS1 = 'irm https://moneytosms.github.io/MeDrop/install.ps1 | iex';
-const INSTALL_PHONE = 'Get it at github.com/moneytosms/MeDrop/releases';
+const WEBSITE = 'moneytosms.github.io/MeDrop';
 
-function installCommand(t: Tailnet): {command: string, copyable: boolean} {
-  if (deviceForm(t.device, t.os) === 'phone') return {command: INSTALL_PHONE, copyable: false};
-  if ((t.os || '').toLowerCase().includes('win')) return {command: INSTALL_PS1, copyable: true};
-  return {command: INSTALL_SH, copyable: true};
+type InstallKind = 'phone' | 'unix' | 'windows';
+const INSTALL_KINDS: [InstallKind, string][] = [['phone', 'Phone'], ['unix', 'Mac or Linux'], ['windows', 'Windows']];
+
+function installKind(t: Tailnet): InstallKind {
+  if (deviceForm(t.device, t.os) === 'phone') return 'phone';
+  return (t.os || '').toLowerCase().includes('win') ? 'windows' : 'unix';
+}
+
+// The one thing to do on the other device to get MeDrop there.
+function InstallSteps({kind, onError}: {kind: InstallKind, onError: (e: unknown) => void}) {
+  const [copied, setCopied] = useState(false);
+  const value = kind === 'phone' ? WEBSITE : kind === 'windows' ? INSTALL_PS1 : INSTALL_SH;
+  useEffect(() => { setCopied(false); }, [kind]);
+  const copy = async () => {
+    try {
+      await api().CopyText(value);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch (e) { onError(e); }
+  };
+  return <div className="install-box">
+    <p>{{phone: 'Open this in the phone’s browser', unix: 'Paste this into Terminal', windows: 'Paste this into PowerShell'}[kind]}</p>
+    <p className="install-cmd">{value}</p>
+    <button className="primary" onClick={() => void copy()}>{copied ? 'Copied' : 'Copy'}</button>
+  </div>;
 }
 
 type CardStatus = {text: string, tone?: 'live' | 'bad' | 'muted', progress?: number, done?: boolean};
@@ -102,7 +124,7 @@ function FirstPairPanel({listening, run, onError}: {
   const {on, reachable, fixed} = listening, ready = (on || !!fixed) && reachable;
   const [qr, setQR] = useState('');
   const [qrError, setQRError] = useState('');
-  const [copied, setCopied] = useState(false);
+  const [kind, setKind] = useState<InstallKind>('phone');
   const [retryTick, setRetryTick] = useState(0);
   useEffect(() => {
     if (!ready) { setQR(''); setQRError(''); return; }
@@ -111,13 +133,6 @@ function FirstPairPanel({listening, run, onError}: {
     void api().PairingCode().then(c => { if (live) setQR(c.qr_png); }).catch(() => { if (live) setQRError('Couldn’t load the code'); });
     return () => { live = false; };
   }, [ready, retryTick]);
-  const copy = async () => {
-    try {
-      await api().CopyText(INSTALL_SH);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch (e) { onError(e); }
-  };
   return <section className="first-pair" aria-label="Connect your first device">
     <div className="first-card first-card-left">
       {ready ? qr ? <>
@@ -138,11 +153,10 @@ function FirstPairPanel({listening, run, onError}: {
     </div>
     <div className="first-card first-card-right">
       <h2>Get MeDrop on it</h2>
-      <div className="install-box">
-        <p className="install-cmd">{INSTALL_SH}</p>
-        <button className="primary" onClick={() => void copy()}>{copied ? 'Copied' : 'Copy'}</button>
+      <div className="segments" role="group" aria-label="Kind of device">
+        {INSTALL_KINDS.map(([id, label]) => <button key={id} aria-pressed={kind === id} onClick={() => setKind(id)}>{label}</button>)}
       </div>
-      <p className="phone-hint">Phone: {INSTALL_PHONE}</p>
+      <InstallSteps kind={kind} onError={onError}/>
     </div>
   </section>;
 }
@@ -205,19 +219,8 @@ function AskSheet({ask, error, run}: {ask: Ask, error?: string, run: (f: () => P
 }
 
 function InstallSheet({target, onClose, onError}: {target: Tailnet, onClose: () => void, onError: (e: unknown) => void}) {
-  const [copied, setCopied] = useState(false);
-  const {command, copyable} = installCommand(target);
-  const copy = async () => {
-    try {
-      await api().CopyText(command);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch (e) { onError(e); }
-  };
-  return <Sheet title={clean(target.name)} onClose={onClose}>
-    <p>Install MeDrop on it</p>
-    <p className="install-cmd">{command}</p>
-    {copyable && <button className="primary" onClick={() => void copy()}>{copied ? 'Copied' : 'Copy'}</button>}
+  return <Sheet title={'Get MeDrop on ' + clean(target.name)} onClose={onClose}>
+    <InstallSteps kind={installKind(target)} onError={onError}/>
   </Sheet>;
 }
 
@@ -272,6 +275,7 @@ async function notifyNew(before: HomeView, now: HomeView) {
   for (const ask of now.incoming) if (!before.incoming.some(a => a.id === ask.id)) {
     await say('transfer:' + ask.id, clean(ask.peer) + (ask.files && ask.files > 1 ? ` wants to send ${ask.files} items` : ' wants to send an item'));
   }
+  for (const ask of now.sync_asks || []) if (!before.sync_asks?.some(a => a.id === ask.id)) await say('sync:' + ask.id, clean(ask.label || ask.peer) + ' wants to sync a folder');
   if (now.pairing?.incoming && now.pairing.state === 'compare' && before.pairing?.state !== 'compare') await say('pairing:' + now.pairing.id, clean(now.pairing.name) + ' wants to connect');
 }
 
@@ -286,6 +290,7 @@ function Home() {
   const [view, setView] = useState(''); // '', 'add', 'settings', or a device's fingerprint
   const [settingsSection, setSettingsSection] = useState<SettingsSection | undefined>(undefined);
   const [installTarget, setInstallTarget] = useState<Tailnet | null>(null);
+  const [laterAsks, setLaterAsks] = useState<string[]>([]); // closed without an answer; still listed in Settings
   const [editingSelf, setEditingSelf] = useState(false);
   const [selfDraft, setSelfDraft] = useState('');
   const [leavingKeys, setLeavingKeys] = useState<Set<string>>(() => new Set());
@@ -583,9 +588,11 @@ function Home() {
   const person = people.find(p => p.fingerprint === view);
   const groups = transfers(received);
 
+  const mineCount = people.filter(p => p.mine).length;
+  const biggestGroup = Math.max(mineCount, people.length - mineCount);
   const group = (title: string, list: Person[]) => list.length > 0 && <section aria-label={title}>
     <h2>{title}</h2>
-    <div className="tiles">{list.map(p => {
+    <div className="tiles" style={{'--n': biggestGroup} as CSSProperties}>{list.map(p => {
       const label = personLabel(p);
       const st = deviceStatus(p, sending, p.fingerprint in sent, rateSamples.current);
       return <button className="tile" key={p.fingerprint} data-pin={p.fingerprint} data-away={p.presence === 'away' || undefined} data-done={st.done || undefined} style={dropTarget} onClick={() => {
@@ -618,10 +625,12 @@ function Home() {
   const extraChips = chipItems.length - shownChips.length;
   const chipTitle = tailnet.length > 0 ? 'Nearby and on Tailscale' : 'Nearby';
 
+  const syncAsk = home.sync_asks?.find(a => !laterAsks.includes(a.id));
   const overlay = <>
     {installTarget && <InstallSheet target={installTarget} onClose={() => setInstallTarget(null)} onError={e => setError(problem(e))}/>}
     {pairing ? <PairingSheet key={pairing.id} pairing={pairing} error={error} run={run}/>
-      : incoming[0] && <AskSheet key={incoming[0].id} ask={incoming[0]} error={error} run={run}/>}
+      : incoming[0] ? <AskSheet key={incoming[0].id} ask={incoming[0]} error={error} run={run}/>
+      : syncAsk && !installTarget && view !== 'add' && <SyncAskSheet key={syncAsk.id} ask={syncAsk} run={run} onClose={() => setLaterAsks(old => [...old, syncAsk.id])}/>}
   </>;
 
   if (person) {

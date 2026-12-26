@@ -35,7 +35,8 @@ window.go = {main: {App: {
   PairWith: log('PairWith', name => set({pairing: {id: 'p1', name: name || 'Scanned', device: 'phone', state: 'connecting', incoming: false}})),
   ConfirmPairing: log('ConfirmPairing', () => set({pairing: {...view.pairing, state: 'waiting'}})),
   CancelPairing: log('CancelPairing', () => set({pairing: undefined})),
-  PairingCode: async () => ({card: 'deviceshare://pair?x', qr_png: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aHRsAAAAASUVORK5CYII='}),
+  PairingCode: async () => ({card: 'deviceshare://pair?x', qr_png: 'iVBORw0KGgoAAAANSUhEUgAAAQAAAAEAAQMAAABmvDolAAAABlBMVEX///8AAABVwtN+AAACPUlEQVR42uyYPY7tKBCFP+SAkCWwFDY2MrZ6YyyFJRASoHtGhe9o/H7yNu/dCpCb/pK6FKcOxSc+8VeGk6QXadPLl/kFriXbLQsBHdhJkKVBVunXn4SlgKi2+6KWOzND4tmS13ggAPgyIFwHsiyQeyKqJV9dWw8Adq9NUlF1DdXflNw3A/Py+jLC2dNW91C6VdTPt/vhAHAVUzhVZq6d/Vc5fThgFaUXADBwDS9ZmuNJgKqaUxnhmGXV8DU3evxqCwH4StCMjqp7q72vWWUhgDivBLieNuOIttZtJcB1bLsMAFXA65S89CAA+zw7U+2topIBpbM11gFcj1ub7cCsWt0Bsgrx/99hBUCypRBeADtcLqjebPP3Az0SJLNq0rD/9XgEeaktBEAcTCGdZwHAbL+DhQAnqe0Au7+Obbog6UvlQUDdGiC7spAl2EGVsBCAr9OqYZ338vaV8IOQLgA4VRPSRJAJ6dkS8YB7RT0A6BF2XzadEuTGXO6NdQEAUGMeA2x1h46TYCnAScPSnIODuXgdpHtFPQDojHCQrhehPVZVgc4/sBIQIcvsAWw6QHoFdbLKSgADfFGDRJREfAXp5h/WACR1CMe7CVzPlXpL89sBADAJOrhcMeSGXQ7WAd5TVt5C6lSkaTizykLAex6lK685ZbU06/YoYE72pDaFlOve6j7QXgjYDLBck22kt4FbDCgTIB5m66Viz5TyIADYMZfW/9PJIywHXFNWDaaTIBQ/e1aUFgI+8Yk/LP4dANzvXjKowkcFAAAAAElFTkSuQmCC'}),
+  AnswerSync: log('AnswerSync', () => set({sync_asks: []})),
   AnswerIncoming: log('AnswerIncoming', () => set({incoming: view.incoming.slice(1)})),
   SetMine: log('SetMine', (peer, _pin, mine) => set({people: view.people.map(p => p.name === peer ? {...p, mine} : p)})),
   SetMyName: log('SetMyName', name => set({self: {...view.self, name: name || 'helios'}})),
@@ -112,6 +113,10 @@ addEventListener('load', async () => {
     // 2. Empty state: QR immediately on left, install command on right, chips below.
     await text('Scan with MeDrop on your other device');
     await text('Get MeDrop on it');
+    await text('moneytosms.github.io/MeDrop');
+    await click('Windows');
+    await text('irm https://moneytosms.github.io/MeDrop/install.ps1 | iex');
+    await click('Mac or Linux');
     await text('curl -fsSL https://moneytosms.github.io/MeDrop/install.sh | sh');
     check(!!document.querySelector('.first-pair .qr'), 'empty state missing QR');
     await shot('home-02-empty');
@@ -193,7 +198,7 @@ addEventListener('load', async () => {
 
     // Click tailnet chip -> install sheet (windows & phone & linux).
     await click('homeserver · needs MeDrop');
-    await text('Install MeDrop on it');
+    await text('Get MeDrop on homeserver');
     await text('curl -fsSL https://moneytosms.github.io/MeDrop/install.sh | sh');
     await click('Close');
     await click('win-rig · needs MeDrop');
@@ -296,6 +301,17 @@ addEventListener('load', async () => {
     await until(() => called('ClearReceived').length === 1, 'ClearReceived called');
     await click('Undo');
     await text('IMG_2041.jpg');
+
+    // Another device asks to sync a folder: closing keeps it for later, allowing needs a folder.
+    set({sync_asks: [{id: 'ask1', peer: 'pontus', label: 'pontus', fingerprint: pin('b'), name: 'photos'}]});
+    await text('Wants to keep ‘photos’ in sync here');
+    check([...scope().querySelectorAll('button')].find(b => b.textContent === 'Allow').disabled, 'Allow without a folder');
+    await click('Close');
+    await gone('Wants to keep');
+    set({sync_asks: [{id: 'ask2', peer: 'pontus', label: 'pontus', fingerprint: pin('b'), name: 'photos'}]});
+    await click('Not now');
+    await until(() => called('AnswerSync').length === 1, 'AnswerSync called');
+    check(called('AnswerSync')[0].join() === 'ask2,false,', 'wrong sync answer');
 
     // Done & failure states on cards.
     set({sending: [{...send, id: 's1', sent: 1000, state: 'done', skipped: 2}, view.sending[1]]});

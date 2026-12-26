@@ -7,11 +7,12 @@ export type Nearby = {name: string, address: string, device?: string, os?: strin
 export type Tailnet = {name: string, device?: string, os?: string, online: boolean}; // on the tailnet, but MeDrop does not answer there
 export type Pairing = {id: string, name: string, device?: string, code?: string, state: 'connecting' | 'compare' | 'waiting' | 'done' | 'declined' | 'failed', reason?: string, incoming: boolean};
 export type Ask = {id: string, peer: string, fingerprint: string, name: string, kind: string, size: number, files?: number, bytes?: number};
+export type SyncAsk = {id: string, peer: string, label: string, fingerprint: string, name: string};
 export type Sending = {id: string, peer: string, fingerprint: string, kind: string, name: string, files: number, bytes: number, sent: number, state: string, error?: string, skipped?: number};
 export type Received = {transfer_key: string, digest: string, name: string, path: string, kind: string, size: number, sender: string, received: string};
 export type HomeView = {
   revision: string, self: {name: string, fingerprint: string, picture?: string, picture_shared?: boolean, picture_chosen?: boolean}, listening: {asked: boolean, on: boolean, reachable: boolean, fixed?: boolean},
-  people: Person[], nearby: Nearby[], pairing?: Pairing, incoming: Ask[], sending: Sending[], received: Received[], folder: string, tailnet?: Tailnet[],
+  people: Person[], nearby: Nearby[], pairing?: Pairing, incoming: Ask[], sync_asks?: SyncAsk[], sending: Sending[], received: Received[], folder: string, tailnet?: Tailnet[],
 };
 export type API = NativePairingCameraAPI & {
   Home(since: string, hidden: boolean): Promise<HomeView>; SetWindowHidden?(hidden: boolean): Promise<boolean>; WindowIsHidden?(): Promise<boolean>; SetRequestNotifications?(enabled: boolean): Promise<void>; RememberRequestNotification?(id: string): Promise<void>; CanQuit?(): Promise<boolean>; Quit?(): Promise<void>; StartEngine(): Promise<void>; RestartEngine(): Promise<void>;

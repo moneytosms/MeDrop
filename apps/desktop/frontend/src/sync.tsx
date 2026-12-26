@@ -1,5 +1,5 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
-import {Icon, Sheet, api, baseName, clean, errorText, size, when, type Person} from './ui';
+import {Icon, Sheet, api, baseName, clean, errorText, size, when, type Person, type SyncAsk} from './ui';
 
 export type SyncGrant = {name: string, peer: string, root: string, fingerprint?: string, revision?: string};
 export type SyncWatch = {
@@ -8,7 +8,6 @@ export type SyncWatch = {
 };
 export type SyncFile = {path: string, status: string, bytes: number};
 export type SyncResult = {files: SyncFile[], bytes: number, error?: string};
-export type SyncAsk = {id: string, peer: string, label: string, fingerprint: string, name: string};
 export type AskSyncReply = {state: 'waiting' | 'allowed' | 'declined' | 'away' | 'unsupported'};
 
 export type SyncAPI = {

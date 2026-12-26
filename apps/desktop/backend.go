@@ -1609,7 +1609,6 @@ func (a *App) prepareNotifications() {
 		a.windowShown()
 		wailsruntime.WindowUnminimise(a.ctx)
 		wailsruntime.Show(a.ctx)
-		wailsruntime.WindowExecJS(a.ctx, `if (location.hash === '#advanced') { location.hash = ''; location.reload(); }`)
 	})
 }
 

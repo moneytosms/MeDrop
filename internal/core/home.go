@@ -561,6 +561,7 @@ func (d *daemon) homeViewWithAnnounced(name string, announced []discovery.Candid
 	d.sweepIncomingApprovalsLocked(now)
 	for _, n := range d.incomingApprovals {
 		if n.State == "pending" {
+			n.Peer = d.homeLabelLocked(n.Peer)
 			v.Incoming = append(v.Incoming, n)
 		}
 	}
@@ -611,7 +612,9 @@ func (d *daemon) homeViewWithAnnounced(name string, announced []discovery.Candid
 	candidates := make([]Item, 0, min(len(d.data.Inbox), homeReceived))
 	for i := len(d.data.Inbox) - 1; i >= 0; i-- {
 		if !d.data.Inbox[i].Dismissed {
-			candidates = append(candidates, d.data.Inbox[i])
+			item := d.data.Inbox[i]
+			item.Sender = d.homeLabelLocked(item.Sender)
+			candidates = append(candidates, item)
 		}
 	}
 	v.Folder = d.data.Config.Receiving.DefaultDir
@@ -620,6 +623,15 @@ func (d *daemon) homeViewWithAnnounced(name string, announced []discovery.Candid
 
 	v.Received = d.filterPresentReceived(candidates)
 	return v
+}
+
+// homeLabelLocked is the name shown for a paired device, or name itself when it is gone.
+func (d *daemon) homeLabelLocked(name string) string {
+	p, ok := d.data.Peers[name]
+	if !ok {
+		return name
+	}
+	return peerDisplayLabel(p, !d.requiresIncomingApprovalLocked(p.Name, p.Fingerprint))
 }
 
 func (d *daemon) filterPresentReceived(candidates []Item) []Item {

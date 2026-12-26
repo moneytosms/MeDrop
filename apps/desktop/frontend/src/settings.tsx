@@ -1,7 +1,7 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import './settings.css';
-import {Confirm, GrantDetailSheet, SyncAskSheet, SyncFlowSheet, SyncIcon, WatchDetailSheet, personDisplay, syncStatusWords, useSyncData, type SyncAsk, type SyncGrant, type SyncWatch} from './sync';
-import {Icon, Mark, NOTIFY, Switch, THEME, api, baseName, clean, errorText, isTextField, size, store, when, type HomeView} from './ui';
+import {Confirm, GrantDetailSheet, SyncAskSheet, SyncFlowSheet, SyncIcon, WatchDetailSheet, personDisplay, syncStatusWords, useSyncData, type SyncGrant, type SyncWatch} from './sync';
+import {Icon, Mark, NOTIFY, Switch, THEME, api, baseName, clean, errorText, isTextField, size, store, when, type HomeView, type SyncAsk} from './ui';
 
 export type SettingsSection = 'general' | 'receiving' | 'sync' | 'connection' | 'about';
 export type SettingsProps = {
@@ -13,8 +13,6 @@ export type SettingsProps = {
   onNotificationsChange: (on: boolean) => void;
 };
 
-type SelfWithChosen = HomeView['self'] & {picture_chosen?: boolean};
-type HomeWithSyncAsks = HomeView & {sync_asks?: SyncAsk[]};
 
 type ReceivingConfig = {
   receiving: {conflict_policy: string, default_dir: string, preserve_times: boolean};
@@ -85,7 +83,7 @@ function GeneralSection({home, run, onNotificationsChange}: {
   const [notify, setNotify] = useState(store.get(NOTIFY) !== '0');
   const [theme, setTheme] = useState(() => document.documentElement.dataset.theme || 'system');
   const renameInput = useRef<HTMLInputElement>(null);
-  const pictureChosen = !!(home.self as SelfWithChosen).picture_chosen;
+  const pictureChosen = !!home.self.picture_chosen;
 
   useEffect(() => {
     let live = true;
@@ -303,7 +301,7 @@ function SyncSection({home, run}: {home: HomeView, run: (f: () => Promise<unknow
   const [detailWatch, setDetailWatch] = useState<SyncWatch>();
   const [detailGrant, setDetailGrant] = useState<SyncGrant>();
   const [openAsk, setOpenAsk] = useState<SyncAsk>();
-  const asks = (home as HomeWithSyncAsks).sync_asks || [];
+  const asks = home.sync_asks || [];
 
   const deviceLabel = (peer: string, pin?: string) => {
     const match = home.people.find(p => (pin && p.fingerprint === pin) || p.name === peer);
