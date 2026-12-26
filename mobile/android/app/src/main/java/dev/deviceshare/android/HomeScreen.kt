@@ -202,7 +202,7 @@ internal fun HomeScreen(
                                     .padding(horizontal = 2.dp, vertical = 2.dp),
                             )
                         }
-                        !home.listening.reachable -> {
+                        home.listening.on && !home.listening.reachable && !home.listening.fixed -> {
                             Text(
                                 text = "No network",
                                 color = scheme.onSurfaceVariant,
