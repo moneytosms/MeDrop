@@ -686,7 +686,9 @@ func TestRateLimitAndSessionCap(t *testing.T) {
 		PrepareRateLimit: 20,
 		Hooks: Hooks{
 			CanAnnounce: func() bool { return true },
-			SelfInfo:    func() DeviceInfo { return DeviceInfo{Alias: "RL", Fingerprint: CertFingerprint(srvCert.Certificate[0])} },
+			SelfInfo: func() DeviceInfo {
+				return DeviceInfo{Alias: "RL", Fingerprint: CertFingerprint(srvCert.Certificate[0])}
+			},
 		},
 	})
 	hc := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
@@ -720,7 +722,9 @@ func TestMaxSessionsAndPrepareCancel(t *testing.T) {
 		ApprovalTimeout:  10 * time.Second,
 		Hooks: Hooks{
 			CanAnnounce: func() bool { return true },
-			SelfInfo:    func() DeviceInfo { return DeviceInfo{Alias: "Cap", Fingerprint: CertFingerprint(srvCert.Certificate[0])} },
+			SelfInfo: func() DeviceInfo {
+				return DeviceInfo{Alias: "Cap", Fingerprint: CertFingerprint(srvCert.Certificate[0])}
+			},
 			RequestApproval: func(ctx context.Context, _ IncomingRequest) (bool, error) {
 				entered <- struct{}{}
 				select {
@@ -762,6 +766,444 @@ func TestMaxSessionsAndPrepareCancel(t *testing.T) {
 		t.Fatal("dropping prepare-upload did not cancel RequestApproval")
 	}
 	close(release)
+}
+
+func Test300FilesNotRateLimited(t *testing.T) {
+	srvCert := testCert(t, "many-files")
+	var mu sync.Mutex
+	stored := map[string][]byte{}
+	ip, port, _, _ := startTestServer(t, "127.0.0.1:0", srvCert, ServerConfig{
+		AllowLoopback: true,
+		Hooks: Hooks{
+			CanAnnounce: func() bool { return true },
+			SelfInfo: func() DeviceInfo {
+				return DeviceInfo{Alias: "Many", Fingerprint: CertFingerprint(srvCert.Certificate[0])}
+			},
+			RequestApproval: func(_ context.Context, _ IncomingRequest) (bool, error) { return true, nil },
+			StoreFile:       memStore(&stored, &mu),
+		},
+	})
+	hc := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
+	baseURL := "https://" + FormatHostPort(ip, port)
+	files := make(map[string]FileMeta, 300)
+	for i := 0; i < 300; i++ {
+		id := "f" + strings.Repeat("0", 3-len(itoa(i))) + itoa(i)
+		files[id] = FileMeta{ID: id, FileName: "dir/" + id + ".txt", Size: 2, FileType: "text/plain"}
+	}
+	body, _ := json.Marshal(PrepareUploadRequest{
+		Info:  DeviceInfo{Alias: "Batch", Version: "2.1", Protocol: "https", Fingerprint: strings.Repeat("a", 64)},
+		Files: files,
+	})
+	resp, err := hc.Post(baseURL+PathPrepareUpload, "application/json", bytes.NewReader(body))
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatalf("prepare 300 files: err=%v resp=%+v", err, resp)
+	}
+	var pr PrepareUploadResponse
+	_ = json.NewDecoder(resp.Body).Decode(&pr)
+	resp.Body.Close()
+
+	for fid, tok := range pr.Files {
+		q := url.Values{"sessionId": {pr.SessionID}, "fileId": {fid}, "token": {tok}}
+		r, err := hc.Post(baseURL+PathUpload+"?"+q.Encode(), "application/octet-stream", bytes.NewReader([]byte("ok")))
+		if err != nil {
+			t.Fatalf("upload %s: %v", fid, err)
+		}
+		r.Body.Close()
+		if r.StatusCode != 200 {
+			t.Fatalf("upload %s: want 200, got %d", fid, r.StatusCode)
+		}
+	}
+	mu.Lock()
+	got := len(stored)
+	mu.Unlock()
+	if got != 300 {
+		t.Fatalf("expected 300 stored files, got %d", got)
+	}
+
+	// Refused uploads (bad token) ARE still rate-limited.
+	saw429 := false
+	for i := 0; i < 80; i++ {
+		q := url.Values{"sessionId": {pr.SessionID}, "fileId": {"f000"}, "token": {"bad"}}
+		r, err := hc.Post(baseURL+PathUpload+"?"+q.Encode(), "application/octet-stream", bytes.NewReader([]byte("ok")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		if r.StatusCode == http.StatusTooManyRequests {
+			saw429 = true
+			break
+		}
+	}
+	if !saw429 {
+		t.Fatal("expected refused uploads to be rate-limited with 429")
+	}
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var buf [20]byte
+	i := len(buf)
+	for n > 0 {
+		i--
+		buf[i] = byte('0' + n%10)
+		n /= 10
+	}
+	return string(buf[i:])
+}
+
+func TestLongSlowStreamDependsOnInactivityNotTotalTime(t *testing.T) {
+	srvCert := testCert(t, "slow-stream")
+	var mu sync.Mutex
+	stored := map[string][]byte{}
+	ip, port, _, _ := startTestServer(t, "127.0.0.1:0", srvCert, ServerConfig{
+		AllowLoopback: true,
+		IdleTimeout:   150 * time.Millisecond,
+		SessionTTL:    180 * time.Millisecond,
+		Hooks: Hooks{
+			CanAnnounce: func() bool { return true },
+			SelfInfo: func() DeviceInfo {
+				return DeviceInfo{Alias: "Slow", Fingerprint: CertFingerprint(srvCert.Certificate[0])}
+			},
+			RequestApproval: func(_ context.Context, _ IncomingRequest) (bool, error) { return true, nil },
+			StoreFile:       memStore(&stored, &mu),
+		},
+	})
+	hc := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
+	baseURL := "https://" + FormatHostPort(ip, port)
+
+	// Server side: 10 chunks of 1 byte every 40ms (~400ms total, > 2x IdleTimeout and SessionTTL).
+	const total = 10
+	body, _ := json.Marshal(PrepareUploadRequest{
+		Info:  DeviceInfo{Alias: "Steady", Version: "2.1", Protocol: "https", Fingerprint: strings.Repeat("b", 64)},
+		Files: map[string]FileMeta{"s": {ID: "s", FileName: "steady.bin", Size: total, FileType: "application/octet-stream"}},
+	})
+	resp, err := hc.Post(baseURL+PathPrepareUpload, "application/json", bytes.NewReader(body))
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatalf("prepare slow stream: err=%v resp=%+v", err, resp)
+	}
+	var pr PrepareUploadResponse
+	_ = json.NewDecoder(resp.Body).Decode(&pr)
+	resp.Body.Close()
+
+	prReader, pw := io.Pipe()
+	go func() {
+		defer pw.Close()
+		for i := 0; i < total; i++ {
+			time.Sleep(40 * time.Millisecond)
+			_, _ = pw.Write([]byte{'x'})
+		}
+	}()
+	q := url.Values{"sessionId": {pr.SessionID}, "fileId": {"s"}, "token": {pr.Files["s"]}}
+	req, _ := http.NewRequest(http.MethodPost, baseURL+PathUpload+"?"+q.Encode(), prReader)
+	req.ContentLength = total
+	r, err := hc.Do(req)
+	if err != nil {
+		t.Fatalf("slow steady server upload failed: %v", err)
+	}
+	r.Body.Close()
+	if r.StatusCode != 200 {
+		t.Fatalf("slow steady server upload: want 200, got %d", r.StatusCode)
+	}
+	mu.Lock()
+	got := string(stored["steady.bin"])
+	mu.Unlock()
+	if got != strings.Repeat("x", total) {
+		t.Fatalf("unexpected steady stream bytes: %q", got)
+	}
+
+	// Client side: UploadTimeout = 150ms, slow steady body sent over ~400ms succeeds,
+	// while a stalled body (> 150ms idle) fails with ErrNoAnswer.
+	cli := NewClient(ClientConfig{AllowLoopback: true, UploadTimeout: 150 * time.Millisecond})
+	slowSrvCert := testCert(t, "slow-cli-srv")
+	slowSrv := NewServer(ServerConfig{
+		AllowLoopback: true,
+		IdleTimeout:   2 * time.Second,
+		Hooks: Hooks{
+			CanAnnounce:     func() bool { return true },
+			RequestApproval: func(_ context.Context, _ IncomingRequest) (bool, error) { return true, nil },
+			StoreFile: func(_ context.Context, _ IncomingRequest, f IncomingFile, lr *LimitedHashReader) (StoredFileResult, error) {
+				_, _ = io.ReadAll(lr)
+				return StoredFileResult{StoredName: f.Name}, nil
+			},
+		},
+	})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs := &http.Server{Handler: slowSrv, TLSConfig: TLSConfig(slowSrvCert)}
+	go func() { _ = hs.ServeTLS(ln, "", "") }()
+	defer hs.Close()
+	sdev := testDevice(netip.MustParseAddr("127.0.0.1"), ln.Addr().(*net.TCPAddr).Port, slowSrvCert, "SlowSrv")
+	sbase := "https://" + sdev.Address
+
+	makePrep := func(size int64) PrepareUploadResponse {
+		t.Helper()
+		b, _ := json.Marshal(PrepareUploadRequest{
+			Info:  DeviceInfo{Alias: "CliSlow", Version: "2.1", Protocol: "https", Fingerprint: strings.Repeat("d", 64)},
+			Files: map[string]FileMeta{"f": {ID: "f", FileName: "f.bin", Size: size, FileType: "application/octet-stream"}},
+		})
+		resp, err := hc.Post(sbase+PathPrepareUpload, "application/json", bytes.NewReader(b))
+		if err != nil || resp.StatusCode != 200 {
+			t.Fatalf("prepare: err=%v resp=%+v", err, resp)
+		}
+		var out PrepareUploadResponse
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		resp.Body.Close()
+		return out
+	}
+
+	var lastAct atomic.Int64
+	lastAct.Store(time.Now().UnixNano())
+	upHC, upTr, err := cli.pinnedHTTPClientWithActivity(sdev.Fingerprint, cli.uploadTimeout, &lastAct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer upTr.CloseIdleConnections()
+
+	// Slow steady writer: 10 bytes, 1 byte every 40ms (~400ms total > 150ms UploadTimeout).
+	p1 := makePrep(total)
+	r1, w1 := io.Pipe()
+	go func() {
+		defer w1.Close()
+		for i := 0; i < total; i++ {
+			time.Sleep(40 * time.Millisecond)
+			_, _ = w1.Write([]byte{'z'})
+		}
+	}()
+	if err := cli.uploadOneReader(context.Background(), upHC, sdev, p1.SessionID, preparedSendFile{id: "f", size: total, fileType: "application/octet-stream"}, p1.Files["f"], r1, nil); err != nil {
+		t.Fatalf("client slow steady upload failed: %v", err)
+	}
+
+	// Stalled writer: pauses 300ms (> 150ms UploadTimeout) -> ErrNoAnswer.
+	p2 := makePrep(total)
+	r2, w2 := io.Pipe()
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		_ = w2.Close()
+	}()
+	if err := cli.uploadOneReader(context.Background(), upHC, sdev, p2.SessionID, preparedSendFile{id: "f", size: total, fileType: "application/octet-stream"}, p2.Files["f"], r2, nil); !errors.Is(err, ErrNoAnswer) {
+		t.Fatalf("client stalled upload: want ErrNoAnswer, got %v", err)
+	}
+}
+
+func TestSessionCountNoDoubleDecrement(t *testing.T) {
+	srvCert := testCert(t, "dbl-dec")
+	enteredStore := make(chan struct{})
+	releaseStore := make(chan struct{})
+	ip, port, srv, _ := startTestServer(t, "127.0.0.1:0", srvCert, ServerConfig{
+		AllowLoopback:    true,
+		PrepareRateLimit: 50,
+		Hooks: Hooks{
+			CanAnnounce:     func() bool { return true },
+			RequestApproval: func(_ context.Context, _ IncomingRequest) (bool, error) { return true, nil },
+			StoreFile: func(_ context.Context, _ IncomingRequest, f IncomingFile, lr *LimitedHashReader) (StoredFileResult, error) {
+				_, _ = io.ReadAll(lr)
+				close(enteredStore)
+				<-releaseStore
+				return StoredFileResult{StoredName: f.Name}, nil
+			},
+		},
+	})
+	hc := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
+	baseURL := "https://" + FormatHostPort(ip, port)
+	body, _ := json.Marshal(PrepareUploadRequest{
+		Info:  DeviceInfo{Alias: "Race", Version: "2.1", Protocol: "https", Fingerprint: strings.Repeat("c", 64)},
+		Files: map[string]FileMeta{"f1": {ID: "f1", FileName: "one.txt", Size: 2, FileType: "text/plain"}},
+	})
+	resp, err := hc.Post(baseURL+PathPrepareUpload, "application/json", bytes.NewReader(body))
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatalf("prepare: err=%v resp=%+v", err, resp)
+	}
+	var pr PrepareUploadResponse
+	_ = json.NewDecoder(resp.Body).Decode(&pr)
+	resp.Body.Close()
+
+	upDone := make(chan struct{})
+	go func() {
+		defer close(upDone)
+		q := url.Values{"sessionId": {pr.SessionID}, "fileId": {"f1"}, "token": {pr.Files["f1"]}}
+		r, err := hc.Post(baseURL+PathUpload+"?"+q.Encode(), "application/octet-stream", bytes.NewReader([]byte("ok")))
+		if err == nil {
+			r.Body.Close()
+		}
+	}()
+	<-enteredStore
+	srv.CancelAll()
+	close(releaseStore)
+	<-upDone
+
+	srv.mu.Lock()
+	count := srv.sessionCount
+	srv.mu.Unlock()
+	if count != 0 {
+		t.Fatalf("expected sessionCount == 0 after CancelAll + upload finish, got %d", count)
+	}
+}
+
+func TestPortTakenRetryAndPassiveScan(t *testing.T) {
+	blocker, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	takenPort := blocker.Addr().(*net.TCPAddr).Port
+
+	peerCert := testCert(t, "other-ls")
+	pip, _, _, _ := startTestServer(t, "127.0.0.1:0", peerCert, ServerConfig{
+		AllowLoopback: true,
+		Hooks: Hooks{
+			CanAnnounce: func() bool { return true },
+			SelfInfo: func() DeviceInfo {
+				return DeviceInfo{Alias: "OtherLS", Fingerprint: CertFingerprint(peerCert.Certificate[0])}
+			},
+		},
+	})
+
+	myCert := testCert(t, "retry-me")
+	var scanned atomic.Bool
+	svc := NewService(ServiceConfig{
+		Cert:              myCert,
+		Port:              takenPort,
+		AllowLoopback:     true,
+		PortRetryInterval: 80 * time.Millisecond,
+		Hooks: Hooks{
+			CanAnnounce: func() bool { return true },
+			SelfInfo: func() DeviceInfo {
+				return DeviceInfo{Alias: "RetryMe", Fingerprint: CertFingerprint(myCert.Certificate[0]), Port: takenPort, Protocol: "https"}
+			},
+		},
+		ScanHosts: func(_ netip.Prefix, _ netip.Addr) []netip.Addr {
+			scanned.Store(true)
+			return []netip.Addr{pip}
+		},
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	svc.Start(ctx)
+	defer svc.Stop()
+	nets := []Network{{Addr: netip.MustParseAddr("127.0.0.1"), Prefix: netip.MustParsePrefix("127.0.0.0/24")}}
+	svc.Reconcile(ctx, true, nets, true)
+	if !svc.PortTaken() {
+		t.Fatal("expected PortTaken() == true while blocker holds port")
+	}
+	time.Sleep(50 * time.Millisecond)
+	if !scanned.Load() {
+		t.Fatal("expected passive /info scan to run while port is taken and window is open")
+	}
+
+	// Release blocker and wait past PortRetryInterval; Reconcile must reclaim the port.
+	_ = blocker.Close()
+	time.Sleep(110 * time.Millisecond)
+	svc.Reconcile(ctx, true, nets, true)
+	if svc.PortTaken() {
+		t.Fatal("expected PortTaken() == false after port was released and retried")
+	}
+	dev, err := svc.Client().FetchInfo(ctx, netip.MustParseAddr("127.0.0.1"), takenPort, CertFingerprint(myCert.Certificate[0]))
+	if err != nil || dev.Alias != "RetryMe" {
+		t.Fatalf("expected reclaimed /info to answer, got dev=%+v err=%v", dev, err)
+	}
+}
+
+func TestPerSourceAddrDeviceCap(t *testing.T) {
+	store := newDeviceStore(time.Minute, MaxDiscoveredDevices)
+	now := time.Now()
+	// Add 4 real devices from distinct IPs.
+	for i := 1; i <= 4; i++ {
+		addr := netip.AddrFrom4([4]byte{192, 168, 1, byte(10 + i)})
+		fp := strings.Repeat(itoa(i), 64)
+		store.upsert(Device{ID: deviceIDFor(addr, 53317, fp), Alias: "Real", Address: FormatHostPort(addr, 53317), Addr: addr, Port: 53317, Protocol: "https", Fingerprint: fp}, now)
+	}
+	// Flood 50 entries from one IP changing port and fingerprint.
+	flood := netip.MustParseAddr("192.168.1.99")
+	for i := 0; i < 50; i++ {
+		fp := shaHex([]byte("flood-" + itoa(i)))
+		port := 40000 + i
+		store.upsert(Device{ID: deviceIDFor(flood, port, fp), Alias: "Flood", Address: FormatHostPort(flood, port), Addr: flood, Port: port, Protocol: "https", Fingerprint: fp}, now.Add(time.Duration(i)*time.Millisecond))
+	}
+	list := store.list(now)
+	realCount, floodCount := 0, 0
+	for _, d := range list {
+		if d.Addr == flood {
+			floodCount++
+		} else {
+			realCount++
+		}
+	}
+	if realCount != 4 {
+		t.Fatalf("flood evicted real devices: realCount=%d total=%d", realCount, len(list))
+	}
+	if floodCount > MaxDevicesPerAddr {
+		t.Fatalf("expected at most %d devices from flood IP, got %d", MaxDevicesPerAddr, floodCount)
+	}
+}
+
+func TestJSONReadDeadlineAndConnLimit(t *testing.T) {
+	srvCert := testCert(t, "limits")
+	ip, port, _, _ := startTestServer(t, "127.0.0.1:0", srvCert, ServerConfig{
+		AllowLoopback:   true,
+		JSONReadTimeout: 120 * time.Millisecond,
+		Hooks: Hooks{
+			CanAnnounce: func() bool { return true },
+		},
+	})
+	hc := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
+	pr, pw := io.Pipe()
+	go func() {
+		_, _ = pw.Write([]byte("{"))
+		time.Sleep(350 * time.Millisecond)
+		_ = pw.Close()
+	}()
+	req, _ := http.NewRequest(http.MethodPost, "https://"+FormatHostPort(ip, port)+PathPrepareUpload, pr)
+	req.Header.Set("Content-Type", "application/json")
+	r, err := hc.Do(req)
+	if err == nil {
+		r.Body.Close()
+		if r.StatusCode != http.StatusRequestTimeout {
+			t.Fatalf("stalled JSON body: want 408, got %d", r.StatusCode)
+		}
+	}
+
+	// Connection cap closes excess open connections immediately.
+	rawLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rawLn.Close()
+	lim := newConnLimitListener(rawLn, 2)
+	accepted := make(chan net.Conn, 4)
+	go func() {
+		for {
+			c, err := lim.Accept()
+			if err != nil {
+				return
+			}
+			accepted <- c
+		}
+	}()
+	addr := rawLn.Addr().String()
+	c1, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c1.Close()
+	c2, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c2.Close()
+	<-accepted
+	<-accepted
+	c3, err := net.Dial("tcp", addr)
+	if err == nil {
+		defer c3.Close()
+		_ = c3.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+		var buf [1]byte
+		if n, rerr := c3.Read(buf[:]); n != 0 || rerr == nil {
+			t.Fatalf("expected 3rd connection to be closed immediately, got n=%d err=%v", n, rerr)
+		}
+	}
 }
 
 func TestPortTakenKeepsSendingWorking(t *testing.T) {

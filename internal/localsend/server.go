@@ -14,17 +14,20 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 )
 
 // LimitedHashReader reads strictly up to expected bytes, enforces per-read idle
-// deadlines, and computes SHA-256 as bytes stream through.
+// deadlines, refreshes session activity, and computes SHA-256 as bytes stream through.
 type LimitedHashReader struct {
 	src         io.Reader
 	rc          *http.ResponseController
 	idleTimeout time.Duration
+	onActivity  func()
+	lastAct     time.Time
 	expected    int64
 	wantHash    string
 	hasher      hash.Hash
@@ -33,7 +36,7 @@ type LimitedHashReader struct {
 	overflow    bool
 }
 
-func newLimitedHashReader(src io.Reader, rc *http.ResponseController, idleTimeout time.Duration, expected int64, wantHash string) *LimitedHashReader {
+func newLimitedHashReader(src io.Reader, rc *http.ResponseController, idleTimeout time.Duration, expected int64, wantHash string, onActivity func()) *LimitedHashReader {
 	var h hash.Hash
 	if wantHash != "" {
 		h = sha256.New()
@@ -42,6 +45,8 @@ func newLimitedHashReader(src io.Reader, rc *http.ResponseController, idleTimeou
 		src:         src,
 		rc:          rc,
 		idleTimeout: idleTimeout,
+		onActivity:  onActivity,
+		lastAct:     time.Now(),
 		expected:    expected,
 		wantHash:    wantHash,
 		hasher:      h,
@@ -49,8 +54,13 @@ func newLimitedHashReader(src io.Reader, rc *http.ResponseController, idleTimeou
 }
 
 func (r *LimitedHashReader) refreshDeadline() {
+	now := time.Now()
 	if r.rc != nil && r.idleTimeout > 0 {
-		_ = r.rc.SetReadDeadline(time.Now().Add(r.idleTimeout))
+		_ = r.rc.SetReadDeadline(now.Add(r.idleTimeout))
+	}
+	if r.onActivity != nil && now.Sub(r.lastAct) >= 50*time.Millisecond {
+		r.lastAct = now
+		r.onActivity()
 	}
 }
 
@@ -144,6 +154,7 @@ type uploadSession struct {
 	clientCertFP string
 	createdAt    time.Time
 	expiresAt    time.Time
+	activeCount  int
 	cancelled    bool
 	files        map[string]*uploadFileState
 }
@@ -154,13 +165,14 @@ type Server struct {
 	onRegister      func(Device)
 	allowLoopback   bool
 	idleTimeout     time.Duration
+	jsonReadTimeout time.Duration
 	approvalTimeout time.Duration
 	sessionTTL      time.Duration
 
 	infoRL    *ipRateLimiter
 	regRL     *ipRateLimiter
 	prepareRL *ipRateLimiter
-	uploadRL  *ipRateLimiter
+	uploadRL  *ipRateLimiter // counts only refused/invalid uploads
 
 	mu           sync.Mutex
 	pendingByIP  map[netip.Addr]struct{}
@@ -174,6 +186,7 @@ type ServerConfig struct {
 	OnRegister      func(Device)
 	AllowLoopback   bool
 	IdleTimeout     time.Duration
+	JSONReadTimeout time.Duration
 	ApprovalTimeout time.Duration
 	SessionTTL      time.Duration
 	// Optional rate-limit overrides (defaults used when <= 0).
@@ -186,6 +199,10 @@ func NewServer(cfg ServerConfig) *Server {
 	idle := cfg.IdleTimeout
 	if idle <= 0 {
 		idle = DefaultIdleTimeout
+	}
+	jsonTimeout := cfg.JSONReadTimeout
+	if jsonTimeout <= 0 {
+		jsonTimeout = DefaultJSONReadTimeout
 	}
 	approval := cfg.ApprovalTimeout
 	if approval <= 0 {
@@ -208,12 +225,13 @@ func NewServer(cfg ServerConfig) *Server {
 		onRegister:      cfg.OnRegister,
 		allowLoopback:   cfg.AllowLoopback,
 		idleTimeout:     idle,
+		jsonReadTimeout: jsonTimeout,
 		approvalTimeout: approval,
 		sessionTTL:      ttl,
 		infoRL:          newIPRateLimiter(infoLim, time.Minute),
 		regRL:           newIPRateLimiter(infoLim, time.Minute),
 		prepareRL:       newIPRateLimiter(prepLim, time.Minute),
-		uploadRL:        newIPRateLimiter(120, time.Minute),
+		uploadRL:        newIPRateLimiter(60, time.Minute),
 		pendingByIP:     make(map[netip.Addr]struct{}),
 		sessions:        make(map[string]*uploadSession),
 	}
@@ -301,7 +319,11 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request, ip netip
 		return
 	}
 	var body DeviceInfo
-	if err := decodeJSONLimited(w, r, MaxInfoJSONBytes, &body); err != nil {
+	if err := decodeJSONLimited(w, r, MaxInfoJSONBytes, s.jsonReadTimeout, &body); err != nil {
+		if isTimeoutError(err) {
+			http.Error(w, ErrNoAnswer.Error(), http.StatusRequestTimeout)
+			return
+		}
 		http.Error(w, ErrInvalidPayload.Error(), http.StatusBadRequest)
 		return
 	}
@@ -354,7 +376,11 @@ func (s *Server) handlePrepareUpload(w http.ResponseWriter, r *http.Request, ip 
 		return
 	}
 	var req PrepareUploadRequest
-	if err := decodeJSONLimited(w, r, MaxPrepareJSONBytes, &req); err != nil {
+	if err := decodeJSONLimited(w, r, MaxPrepareJSONBytes, s.jsonReadTimeout, &req); err != nil {
+		if isTimeoutError(err) {
+			http.Error(w, ErrNoAnswer.Error(), http.StatusRequestTimeout)
+			return
+		}
 		http.Error(w, ErrInvalidPayload.Error(), http.StatusBadRequest)
 		return
 	}
@@ -434,23 +460,30 @@ func (s *Server) handlePrepareUpload(w http.ResponseWriter, r *http.Request, ip 
 			AnnouncedAt: now,
 		})
 	}
+	sort.Slice(files, func(i, j int) bool {
+		if files[i].Relative != files[j].Relative {
+			return files[i].Relative < files[j].Relative
+		}
+		if files[i].Name != files[j].Name {
+			return files[i].Name < files[j].Name
+		}
+		return files[i].ID < files[j].ID
+	})
+	for i := range files {
+		files[i].Index = i
+	}
 	if s.hooks.CheckSpace != nil {
 		if err := s.hooks.CheckSpace(totalBytes); err != nil {
 			http.Error(w, ErrInsufficientSpace.Error(), http.StatusInsufficientStorage)
 			return
 		}
 	}
-	senderFP := ""
+	// Never trust a claimed JSON fingerprint as device identity. Keep any mTLS
+	// client certificate strictly internal to uploadSession for upload pinning.
 	clientCertFP := ""
 	if r.TLS != nil && len(r.TLS.PeerCertificates) == 1 {
 		if _, err := validPeerCert([][]byte{r.TLS.PeerCertificates[0].Raw}); err == nil {
 			clientCertFP = strings.ToLower(CertFingerprint(r.TLS.PeerCertificates[0].Raw))
-			senderFP = clientCertFP
-		}
-	}
-	if senderFP == "" {
-		if norm, ok := NormalizeFingerprint(req.Info.Fingerprint); ok {
-			senderFP = norm
 		}
 	}
 	sessionID := randomHex(32)
@@ -462,7 +495,7 @@ func (s *Server) handlePrepareUpload(w http.ResponseWriter, r *http.Request, ip 
 		SessionID:   sessionID,
 		SenderAlias: SanitizeAlias(req.Info.Alias),
 		SenderAddr:  ip,
-		Fingerprint: senderFP,
+		Fingerprint: "",
 		Files:       files,
 		TotalBytes:  totalBytes,
 		Kind:        kind,
@@ -560,16 +593,19 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request, ip netip.A
 		return
 	}
 	now := time.Now()
-	if !s.uploadRL.allow(ip, now) {
-		http.Error(w, ErrTooManyRequests.Error(), http.StatusTooManyRequests)
-		return
+	reject := func(msg string, code int) {
+		if !s.uploadRL.allow(ip, now) {
+			http.Error(w, ErrTooManyRequests.Error(), http.StatusTooManyRequests)
+			return
+		}
+		http.Error(w, msg, code)
 	}
 	q := r.URL.Query()
 	sessionID := q.Get("sessionId")
 	fileID := q.Get("fileId")
 	token := q.Get("token")
 	if !IsValidOpaqueID(sessionID, MaxSessionIDBytes) || !IsValidOpaqueID(fileID, MaxFileIDBytes) || !IsValidOpaqueID(token, MaxTokenBytes) {
-		http.Error(w, ErrInvalidPayload.Error(), http.StatusBadRequest)
+		reject(ErrInvalidPayload.Error(), http.StatusBadRequest)
 		return
 	}
 	if r.TLS != nil && len(r.TLS.PeerCertificates) > 0 {
@@ -578,7 +614,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request, ip netip.A
 			raws[i] = c.Raw
 		}
 		if _, err := validPeerCert(raws); err != nil {
-			http.Error(w, ErrIdentityChanged.Error(), http.StatusForbidden)
+			reject(ErrIdentityChanged.Error(), http.StatusForbidden)
 			return
 		}
 	}
@@ -588,23 +624,26 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request, ip netip.A
 	sess, ok := s.sessions[sessionID]
 	if !ok || sess.cancelled || sess.req.SenderAddr != ip {
 		s.mu.Unlock()
-		http.Error(w, "invalid session", http.StatusForbidden)
+		reject("invalid session", http.StatusForbidden)
 		return
 	}
 	if sess.clientCertFP != "" {
 		if r.TLS == nil || len(r.TLS.PeerCertificates) != 1 ||
 			strings.ToLower(CertFingerprint(r.TLS.PeerCertificates[0].Raw)) != sess.clientCertFP {
 			s.mu.Unlock()
-			http.Error(w, ErrIdentityChanged.Error(), http.StatusForbidden)
+			reject(ErrIdentityChanged.Error(), http.StatusForbidden)
 			return
 		}
 	}
 	fs, ok := sess.files[fileID]
 	if !ok || !ConstantTimeTokenEqual(fs.token, token) {
 		s.mu.Unlock()
-		http.Error(w, "invalid token", http.StatusForbidden)
+		reject("invalid token", http.StatusForbidden)
 		return
 	}
+	// Valid session, IP, certificate (if pinned), and file token: extend idle TTL
+	// and never throttle legitimate multi-file folder transfers.
+	sess.expiresAt = now.Add(s.sessionTTL)
 	if fs.done {
 		s.mu.Unlock()
 		w.WriteHeader(http.StatusOK)
@@ -623,6 +662,7 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request, ip netip.A
 	uploadCtx, cancel := context.WithCancel(r.Context())
 	fs.uploading = true
 	fs.cancel = cancel
+	sess.activeCount++
 	reqSnap := sess.req
 	fileMeta := fs.meta
 	s.mu.Unlock()
@@ -633,6 +673,8 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request, ip netip.A
 		defer s.mu.Unlock()
 		fs.uploading = false
 		fs.cancel = nil
+		sess.activeCount--
+		sess.expiresAt = time.Now().Add(s.sessionTTL)
 		if succeeded {
 			fs.done = true
 			allDone := true
@@ -642,9 +684,12 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request, ip netip.A
 					break
 				}
 			}
+			// Only decrement sessionCount if this exact session is still registered.
 			if allDone {
-				delete(s.sessions, sessionID)
-				s.sessionCount--
+				if cur, still := s.sessions[sessionID]; still && cur == sess {
+					delete(s.sessions, sessionID)
+					s.sessionCount--
+				}
 			}
 		}
 	}
@@ -661,8 +706,15 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request, ip netip.A
 		http.Error(w, "storage unavailable", http.StatusInternalServerError)
 		return
 	}
+	touch := func() {
+		s.mu.Lock()
+		if cur, still := s.sessions[sessionID]; still && cur == sess && !cur.cancelled {
+			cur.expiresAt = time.Now().Add(s.sessionTTL)
+		}
+		s.mu.Unlock()
+	}
 	rc := http.NewResponseController(w)
-	lr := newLimitedHashReader(r.Body, rc, s.idleTimeout, fileMeta.Size, fileMeta.SHA256)
+	lr := newLimitedHashReader(r.Body, rc, s.idleTimeout, fileMeta.Size, fileMeta.SHA256, touch)
 	_, err := s.hooks.StoreFile(uploadCtx, reqSnap, fileMeta, lr)
 	if err == nil {
 		err = lr.Verify()
@@ -759,7 +811,7 @@ func (s *Server) CancelAll() {
 
 func (s *Server) sweepLocked(now time.Time) {
 	for id, sess := range s.sessions {
-		if !now.Before(sess.expiresAt) {
+		if sess.activeCount == 0 && !now.Before(sess.expiresAt) {
 			sess.cancelled = true
 			for _, f := range sess.files {
 				if f.cancel != nil {
@@ -775,7 +827,10 @@ func (s *Server) sweepLocked(now time.Time) {
 	}
 }
 
-func decodeJSONLimited(w http.ResponseWriter, r *http.Request, limit int64, dst any) error {
+func decodeJSONLimited(w http.ResponseWriter, r *http.Request, limit int64, timeout time.Duration, dst any) error {
+	if timeout > 0 {
+		_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(timeout))
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	dec := json.NewDecoder(r.Body)
 	if err := dec.Decode(dst); err != nil {

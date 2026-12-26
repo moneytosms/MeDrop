@@ -18,15 +18,18 @@ import (
 
 // ServiceConfig configures the full LocalSend v2.1 engine.
 type ServiceConfig struct {
-	Cert            tls.Certificate
-	Hooks           Hooks
-	Port            int        // defaults to DefaultPort (53317)
-	MulticastAddr   netip.Addr // defaults to 224.0.0.167
-	MulticastPort   int        // defaults to DefaultPort (53317)
-	AllowLoopback   bool
-	DeviceTTL       time.Duration
-	IdleTimeout     time.Duration
-	ApprovalTimeout time.Duration
+	Cert              tls.Certificate
+	Hooks             Hooks
+	Port              int        // defaults to DefaultPort (53317)
+	MulticastAddr     netip.Addr // defaults to 224.0.0.167
+	MulticastPort     int        // defaults to DefaultPort (53317)
+	AllowLoopback     bool
+	DeviceTTL         time.Duration
+	IdleTimeout       time.Duration
+	JSONReadTimeout   time.Duration
+	ApprovalTimeout   time.Duration
+	PortRetryInterval time.Duration
+	MaxConns          int
 	// ScanHosts optionally supplies LAN IPv4 hosts to probe via GET /info
 	// when a window is open and we are not announcing.
 	ScanHosts func(prefix netip.Prefix, self netip.Addr) []netip.Addr
@@ -40,6 +43,7 @@ type activeNet struct {
 	mcastDone chan struct{}
 	cancel    context.CancelFunc
 	portTaken bool
+	lastRetry time.Time
 }
 
 // Service manages LocalSend discovery, HTTPS receiving, and pinned HTTPS sending.
@@ -48,23 +52,25 @@ type Service struct {
 	port          int
 	multicastAddr netip.Addr
 	multicastPort int
+	portRetry     time.Duration
+	maxConns      int
 	allowLoopback bool
 	tlsCfg        *tls.Config
 	server        *Server
 	client        *Client
 	devices       *deviceStore
 
-	mu          sync.Mutex
-	active      map[netip.Addr]*activeNet
-	networks    []Network
-	announceOn  bool
-	portTaken   bool
-	lastLook    time.Time
-	lastScan    time.Time
-	scanBusy    bool
-	scanKey     string
-	ctx         context.Context
-	wg          sync.WaitGroup
+	mu         sync.Mutex
+	active     map[netip.Addr]*activeNet
+	networks   []Network
+	announceOn bool
+	portTaken  bool
+	lastLook   time.Time
+	lastScan   time.Time
+	scanBusy   bool
+	scanKey    string
+	ctx        context.Context
+	wg         sync.WaitGroup
 }
 
 // NewService constructs a Service. Call Start(ctx) to run background loops.
@@ -81,21 +87,33 @@ func NewService(cfg ServiceConfig) *Service {
 	if mport <= 0 {
 		mport = DefaultPort
 	}
+	portRetry := cfg.PortRetryInterval
+	if portRetry <= 0 {
+		portRetry = DefaultPortRetry
+	}
+	maxConns := cfg.MaxConns
+	if maxConns <= 0 {
+		maxConns = MaxConnsPerListener
+	}
 	svc := &Service{
 		cfg:           cfg,
 		port:          port,
 		multicastAddr: maddr,
 		multicastPort: mport,
+		portRetry:     portRetry,
+		maxConns:      maxConns,
 		allowLoopback: cfg.AllowLoopback,
 		tlsCfg:        TLSConfig(cfg.Cert),
 		devices:       newDeviceStore(cfg.DeviceTTL, MaxDiscoveredDevices),
 		active:        make(map[netip.Addr]*activeNet),
 	}
+	svc.devices.onChange = cfg.Hooks.OnDevicesChanged
 	svc.server = NewServer(ServerConfig{
 		Hooks:           cfg.Hooks,
 		OnRegister:      func(d Device) { svc.devices.upsert(d, time.Now()) },
 		AllowLoopback:   cfg.AllowLoopback,
 		IdleTimeout:     cfg.IdleTimeout,
+		JSONReadTimeout: cfg.JSONReadTimeout,
 		ApprovalTimeout: cfg.ApprovalTimeout,
 	})
 	svc.client = NewClient(ClientConfig{
@@ -196,13 +214,17 @@ func (svc *Service) Reconcile(ctx context.Context, canAnnounce bool, nets []Netw
 		nets = nil
 	}
 
+	now := time.Now()
+	svc.devices.prune(now)
 	svc.mu.Lock()
 	var toStop []*activeNet
 	for ip, a := range svc.active {
 		still := slices.ContainsFunc(nets, func(n Network) bool { return n.Addr.Unmap() == ip && n.Interface == a.netw.Interface })
 		// Close TCP listener when dropping out of announce mode.
+		// Retry binding TCP port periodically when it was taken by another app.
+		retryPort := canAnnounce && a.portTaken && now.Sub(a.lastRetry) >= svc.portRetry
 		tcpMismatch := !canAnnounce && a.httpSrv != nil || canAnnounce && a.httpSrv == nil && !a.portTaken
-		if !still || tcpMismatch {
+		if !still || tcpMismatch || retryPort {
 			toStop = append(toStop, a)
 			delete(svc.active, ip)
 		}
@@ -216,9 +238,12 @@ func (svc *Service) Reconcile(ctx context.Context, canAnnounce bool, nets []Netw
 	for _, n := range nets {
 		ip := n.Addr.Unmap()
 		svc.mu.Lock()
-		_, exists := svc.active[ip]
+		existing, exists := svc.active[ip]
 		svc.mu.Unlock()
 		if exists {
+			if existing.portTaken {
+				anyTaken = true
+			}
 			continue
 		}
 		a := svc.startOnNetwork(ctx, n, canAnnounce)
@@ -242,6 +267,11 @@ func (svc *Service) Reconcile(ctx context.Context, canAnnounce bool, nets []Netw
 	if canAnnounce && !wasAnnounce {
 		svc.AnnounceNow()
 	}
+	// When the port is taken by another LocalSend app, keep passive /info scanning
+	// working while a window is open so nearby devices still appear.
+	if anyTaken && windowOpen {
+		svc.maybeScanInfo(ctx, nets, now)
+	}
 }
 
 func (svc *Service) startOnNetwork(parent context.Context, netw Network, withHTTPS bool) *activeNet {
@@ -252,39 +282,40 @@ func (svc *Service) startOnNetwork(parent context.Context, netw Network, withHTT
 		if err != nil {
 			if isAddrInUse(err) {
 				// Another app (likely the LocalSend desktop app) owns port 53317.
-				// Keep outbound sending working and stay quiet.
+				// Stay quiet about announcing, keep passive listening + /info scan
+				// and outbound sending working, and retry binding later.
 				a.portTaken = true
-				return a
+				a.lastRetry = time.Now()
+			} else {
+				cancel()
+				return nil
 			}
-			cancel()
-			return nil
+		} else {
+			if ta, ok := ln.Addr().(*net.TCPAddr); ok {
+				a.tcpPort = ta.Port
+			}
+			limited := newConnLimitListener(ln, svc.maxConns)
+			srv := &http.Server{
+				Handler:           svc.server,
+				ErrorLog:          log.New(io.Discard, "", 0),
+				ReadHeaderTimeout: 8 * time.Second,
+				IdleTimeout:       30 * time.Second,
+				MaxHeaderBytes:    8192,
+				TLSConfig:         svc.tlsCfg,
+				BaseContext:       func(net.Listener) context.Context { return ctx },
+			}
+			a.tcpLn = limited
+			a.httpSrv = srv
+			svc.wg.Add(1)
+			go func() {
+				defer svc.wg.Done()
+				_ = srv.ServeTLS(limited, "", "")
+			}()
 		}
-		if ta, ok := ln.Addr().(*net.TCPAddr); ok {
-			a.tcpPort = ta.Port
-		}
-		srv := &http.Server{
-			Handler:           svc.server,
-			ErrorLog:          log.New(io.Discard, "", 0),
-			ReadHeaderTimeout: 8 * time.Second,
-			IdleTimeout:       30 * time.Second,
-			MaxHeaderBytes:    8192,
-			TLSConfig:         svc.tlsCfg,
-			BaseContext:       func(net.Listener) context.Context { return ctx },
-		}
-		a.tcpLn = ln
-		a.httpSrv = srv
-		svc.wg.Add(1)
-		go func() {
-			defer svc.wg.Done()
-			_ = srv.ServeTLS(ln, "", "")
-		}()
 	}
 	if netw.Addr.Unmap().Is4() && svc.multicastAddr.Is4() {
 		udp, p, nic, err := listenMulticastOnNet(netw, svc.multicastAddr, svc.multicastPort)
 		if err != nil {
-			if isAddrInUse(err) {
-				a.portTaken = true
-			}
 			// Even without multicast, HTTPS /register & /info keep working.
 			return a
 		}
@@ -347,7 +378,7 @@ func (svc *Service) Look(ctx context.Context) {
 	nets := slices.Clone(svc.networks)
 	svc.mu.Unlock()
 
-	if can {
+	if can && !svc.PortTaken() {
 		svc.AnnounceNow()
 		return
 	}
@@ -454,4 +485,44 @@ func isAddrInUse(err error) bool {
 		return true
 	}
 	return false
+}
+
+// connLimitListener caps simultaneously open connections per listener and
+// immediately closes excess connections instead of piling them up.
+type connLimitListener struct {
+	net.Listener
+	sem chan struct{}
+}
+
+func newConnLimitListener(ln net.Listener, max int) net.Listener {
+	if max <= 0 {
+		max = MaxConnsPerListener
+	}
+	return &connLimitListener{Listener: ln, sem: make(chan struct{}, max)}
+}
+
+func (l *connLimitListener) Accept() (net.Conn, error) {
+	for {
+		c, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		select {
+		case l.sem <- struct{}{}:
+			return &limitedConn{Conn: c, sem: l.sem}, nil
+		default:
+			_ = c.Close()
+		}
+	}
+}
+
+type limitedConn struct {
+	net.Conn
+	sem  chan struct{}
+	once sync.Once
+}
+
+func (c *limitedConn) Close() error {
+	c.once.Do(func() { <-c.sem })
+	return c.Conn.Close()
 }

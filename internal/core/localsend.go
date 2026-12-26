@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -23,8 +24,9 @@ import (
 )
 
 const (
-	localSendLookWindow = 15 * time.Second
-	localSendMaxSends   = 64
+	localSendLookWindow     = 15 * time.Second
+	localSendMaxSends       = 64
+	localSendTransferPrefix = "0000000000000000000000000000000000000000000000000000000000000000"
 )
 
 // Replaced in tests for deterministic disk-full coverage.
@@ -377,7 +379,7 @@ func (d *daemon) requestLocalSendApproval(ctx context.Context, req localsend.Inc
 	notice := incomingNotice{
 		ID:                 id,
 		Peer:               localSendSenderLabel(req.SenderAlias),
-		Fingerprint:        req.Fingerprint,
+		Fingerprint:        "", // Never carry an untrusted sender fingerprint into notices.
 		TransferKey:        "localsend-" + req.SessionID,
 		Name:               first.Name,
 		Relative:           first.Relative,
@@ -638,8 +640,14 @@ func (d *daemon) storeLocalSendFile(ctx context.Context, session localsend.Incom
 	if outcome.result == "skipped" || outcome.result == "present" {
 		return localsend.StoredFileResult{StoredName: outcome.storedName, StoredPath: dst.itemPath(outcome.storedRel)}, nil
 	}
+	// Match MeDrop's <64hex>-<64hex>-<index> format so desktop and terminal
+	// group all files from one LocalSend folder into one row and notification.
+	transferKey := fmt.Sprintf("%s-%s-%d", localSendTransferPrefix, session.SessionID, file.Index)
+	if len(session.SessionID) != 64 || file.Index < 0 || file.Index >= 10000 {
+		transferKey = "localsend-" + session.SessionID + "-" + random()[:16]
+	}
 	item := Item{
-		TransferKey: "localsend-" + session.SessionID + "-" + random()[:16],
+		TransferKey: transferKey,
 		Digest:      hex.EncodeToString(digestBytes),
 		Name:        file.Name,
 		Path:        dst.itemPath(outcome.storedRel),

@@ -16,11 +16,12 @@ import (
 
 // deviceStore keeps a bounded, expiring in-memory map of discovered LocalSend devices.
 type deviceStore struct {
-	mu      sync.Mutex
-	ttl     time.Duration
-	max     int
-	devices map[string]Device // by Device.ID
-	byAddr  map[string]string // address -> Device.ID
+	mu       sync.Mutex
+	ttl      time.Duration
+	max      int
+	devices  map[string]Device // by Device.ID
+	byAddr   map[string]string // address -> Device.ID
+	onChange func()
 }
 
 func newDeviceStore(ttl time.Duration, max int) *deviceStore {
@@ -47,13 +48,38 @@ func (s *deviceStore) upsert(dev Device, now time.Time) {
 	}
 	dev.LastSeen = now
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.pruneLocked(now)
+	pruned := s.pruneLocked(now)
+	old, existed := s.devices[dev.ID]
+	changed := pruned || !existed || old.Alias != dev.Alias || old.Address != dev.Address || old.DeviceType != dev.DeviceType || old.OS != dev.OS
 	// Replace any older identity previously announced at the same host:port.
 	if oldID, ok := s.byAddr[dev.Address]; ok && oldID != dev.ID {
 		delete(s.devices, oldID)
+		changed = true
 	}
-	if _, exists := s.devices[dev.ID]; !exists && len(s.devices) >= s.max {
+	// Cap entries per source IP so one flooding address cannot evict real devices.
+	if !existed && dev.Addr.IsValid() {
+		src := dev.Addr.Unmap()
+		count := 0
+		oldestID := ""
+		var oldestAt time.Time
+		for id, d := range s.devices {
+			if d.Addr.Unmap() == src {
+				count++
+				if oldestID == "" || d.LastSeen.Before(oldestAt) {
+					oldestID = id
+					oldestAt = d.LastSeen
+				}
+			}
+		}
+		if count >= MaxDevicesPerAddr && oldestID != "" {
+			if old, ok := s.devices[oldestID]; ok {
+				delete(s.byAddr, old.Address)
+			}
+			delete(s.devices, oldestID)
+			changed = true
+		}
+	}
+	if !existed && len(s.devices) >= s.max {
 		// Evict the oldest device.
 		oldestID := ""
 		var oldestAt time.Time
@@ -68,19 +94,29 @@ func (s *deviceStore) upsert(dev Device, now time.Time) {
 				delete(s.byAddr, old.Address)
 			}
 			delete(s.devices, oldestID)
+			changed = true
 		}
 	}
 	s.devices[dev.ID] = dev
 	s.byAddr[dev.Address] = dev.ID
+	cb := s.onChange
+	s.mu.Unlock()
+	if changed && cb != nil {
+		cb()
+	}
 }
 
 func (s *deviceStore) list(now time.Time) []Device {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.pruneLocked(now)
+	pruned := s.pruneLocked(now)
 	out := make([]Device, 0, len(s.devices))
 	for _, d := range s.devices {
 		out = append(out, d)
+	}
+	cb := s.onChange
+	s.mu.Unlock()
+	if pruned && cb != nil {
+		cb()
 	}
 	sort.Slice(out, func(i, j int) bool {
 		an, bn := strings.ToLower(out[i].Alias), strings.ToLower(out[j].Alias)
@@ -94,18 +130,35 @@ func (s *deviceStore) list(now time.Time) []Device {
 
 func (s *deviceStore) get(id string, now time.Time) (Device, bool) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.pruneLocked(now)
+	pruned := s.pruneLocked(now)
 	d, ok := s.devices[id]
+	cb := s.onChange
+	s.mu.Unlock()
+	if pruned && cb != nil {
+		cb()
+	}
 	return d, ok
 }
 
-func (s *deviceStore) pruneLocked(now time.Time) {
+func (s *deviceStore) pruneLocked(now time.Time) bool {
+	removed := false
 	for id, d := range s.devices {
 		if now.Sub(d.LastSeen) > s.ttl {
 			delete(s.byAddr, d.Address)
 			delete(s.devices, id)
+			removed = true
 		}
+	}
+	return removed
+}
+
+func (s *deviceStore) prune(now time.Time) {
+	s.mu.Lock()
+	pruned := s.pruneLocked(now)
+	cb := s.onChange
+	s.mu.Unlock()
+	if pruned && cb != nil {
+		cb()
 	}
 }
 

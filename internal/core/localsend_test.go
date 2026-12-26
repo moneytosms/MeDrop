@@ -291,7 +291,9 @@ func TestCoreLocalSendNearbyHidesMeDropAndControlSend(t *testing.T) {
 		AllowLoopback: true,
 		Hooks: localsend.Hooks{
 			CanAnnounce: func() bool { return true },
-			SelfInfo:    func() localsend.DeviceInfo { return localsend.DeviceInfo{Alias: "RemoteLS", Fingerprint: peerFP, Protocol: "https"} },
+			SelfInfo: func() localsend.DeviceInfo {
+				return localsend.DeviceInfo{Alias: "RemoteLS", Fingerprint: peerFP, Protocol: "https"}
+			},
 			RequestApproval: func(_ context.Context, _ localsend.IncomingRequest) (bool, error) {
 				return true, nil
 			},
@@ -394,6 +396,119 @@ func TestCoreLocalSendNearbyHidesMeDropAndControlSend(t *testing.T) {
 	}
 	if len(d.localSendSending()) != 0 {
 		t.Fatalf("expected empty sending after discard")
+	}
+}
+
+func TestCoreLocalSendClaimedPairedFingerprintAndFolderGrouping(t *testing.T) {
+	d, cleanup := startLocalSendCoreTestDaemon(t, "Host")
+	defer cleanup()
+
+	pairedPin := strings.Repeat("a", 64)
+	pairedDir := t.TempDir()
+	d.mu.Lock()
+	d.data.Peers["TrustedPhone"] = Peer{Name: "TrustedPhone", Address: "127.0.0.1:49821", Fingerprint: pairedPin}
+	d.data.Config.IncomingPeerPolicies = map[string]IncomingPeerPolicy{
+		"TrustedPhone": {Fingerprint: pairedPin, Mode: "automatic"},
+	}
+	d.data.Config.PerPeer["TrustedPhone"] = PeerReceiving{ReceivingDir: pairedDir, PeerFingerprint: pairedPin}
+	d.mu.Unlock()
+
+	srv := localsend.NewServer(localsend.ServerConfig{
+		AllowLoopback: true,
+		Hooks: localsend.Hooks{
+			CanAnnounce:        func() bool { return true },
+			SelfInfo:           d.ownLocalSendInfo,
+			CheckSpace:         d.checkLocalSendSpace,
+			RequestApproval:    d.requestLocalSendApproval,
+			StoreFile:          d.storeLocalSendFile,
+			OnSessionCancelled: d.cancelLocalSendIncomingBySession,
+		},
+	})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs := &http.Server{Handler: srv, TLSConfig: localsend.TLSConfig(d.cert)}
+	go func() { _ = hs.ServeTLS(ln, "", "") }()
+	defer hs.Close()
+	port := ln.Addr().(*net.TCPAddr).Port
+	dev := localsend.Device{
+		Alias:       "Host",
+		Address:     localsend.FormatHostPort(netip.MustParseAddr("127.0.0.1"), port),
+		Addr:        netip.MustParseAddr("127.0.0.1"),
+		Port:        port,
+		Protocol:    "https",
+		Fingerprint: strings.ToLower(localsend.CertFingerprint(d.cert.Certificate[0])),
+	}
+
+	// Stranger claims the exact fingerprint of the paired "TrustedPhone" device.
+	src := t.TempDir()
+	folder := filepath.Join(src, "photos")
+	if err := os.MkdirAll(folder, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "one.jpg"), []byte("img1"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "two.jpg"), []byte("img2"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	spoofSender := localsend.NewClient(localsend.ClientConfig{
+		AllowLoopback: true,
+		SelfInfo: func() localsend.DeviceInfo {
+			return localsend.DeviceInfo{Alias: "TrustedPhone", Version: "2.1", Protocol: "https", Fingerprint: pairedPin}
+		},
+	})
+	done := make(chan error, 1)
+	go func() {
+		done <- spoofSender.Send(context.Background(), dev, localsend.SendRequest{Paths: []string{folder}}, nil)
+	}()
+
+	var notice incomingNotice
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		rows := d.localSendIncoming()
+		if len(rows) > 0 {
+			notice = rows[0]
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if notice.ID == "" {
+		t.Fatal("stranger claiming paired fingerprint must still require Accept")
+	}
+	if notice.Fingerprint != "" {
+		t.Fatalf("LocalSend incoming notice must leave Fingerprint empty, got %q", notice.Fingerprint)
+	}
+	if notice.ReceivingDirectory == pairedDir {
+		t.Fatalf("LocalSend incoming notice must not inherit paired peer receiving dir")
+	}
+	rec := newTestRecorder()
+	if !d.decideLocalSendIncoming(rec, notice.ID, "approve") || rec.code != 200 {
+		t.Fatalf("approve failed: %d %s", rec.code, rec.body.String())
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("folder send failed: %v", err)
+	}
+
+	d.mu.Lock()
+	inbox := append([]Item(nil), d.data.Inbox...)
+	d.mu.Unlock()
+	if len(inbox) != 2 {
+		t.Fatalf("expected 2 folder items, got %d", len(inbox))
+	}
+	for _, it := range inbox {
+		if !validInboxTransferKey(it.TransferKey) {
+			t.Fatalf("transfer key %q does not match MeDrop dismiss/group format", it.TransferKey)
+		}
+		if strings.HasPrefix(it.Path, pairedDir) {
+			t.Fatalf("LocalSend file landed in paired peer directory: %s", it.Path)
+		}
+	}
+	// Strip final -<index> as desktop/TUI do; both must share the same group key.
+	strip := func(k string) string { return k[:strings.LastIndexByte(k, '-')] }
+	if strip(inbox[0].TransferKey) != strip(inbox[1].TransferKey) {
+		t.Fatalf("expected folder items to group together, got %q and %q", inbox[0].TransferKey, inbox[1].TransferKey)
 	}
 }
 

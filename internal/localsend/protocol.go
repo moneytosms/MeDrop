@@ -39,6 +39,8 @@ const (
 	MaxPrepareJSONBytes  = 1 << 20
 	MaxMulticastBytes    = 8192
 	MaxDiscoveredDevices = 64
+	MaxDevicesPerAddr    = 4
+	MaxConnsPerListener  = 64
 	MaxPreviewBytes      = 4096
 	MaxFileTypeBytes     = 128
 	MaxFileIDBytes       = 128
@@ -46,9 +48,11 @@ const (
 	MaxTokenBytes        = 128
 
 	DefaultIdleTimeout     = 60 * time.Second
+	DefaultJSONReadTimeout = 10 * time.Second
 	DefaultApprovalTimeout = 2 * time.Minute
 	DefaultSessionTTL      = 30 * time.Minute
 	DefaultDeviceTTL       = 3 * time.Minute
+	DefaultPortRetry       = 30 * time.Second
 	DefaultSafetyReserve   = int64(16) << 20 // 16 MiB free-space headroom
 )
 
@@ -148,6 +152,7 @@ type Device struct {
 
 // IncomingFile is a validated file entry from an incoming /prepare-upload request.
 type IncomingFile struct {
+	Index       int
 	ID          string
 	RawName     string
 	Name        string // sanitized basename (<= 240 bytes, safeName-compatible)
@@ -195,6 +200,8 @@ type Hooks struct {
 	StoreFile func(ctx context.Context, session IncomingRequest, file IncomingFile, r *LimitedHashReader) (StoredFileResult, error)
 	// OnSessionCancelled is called when a sender cancels or a session is torn down.
 	OnSessionCancelled func(sessionID string)
+	// OnDevicesChanged is called when a discovered device appears or expires.
+	OnDevicesChanged func()
 }
 
 // CertFingerprint returns the uppercase SHA-256 hex digest of a DER certificate,

@@ -108,7 +108,7 @@ func NewClient(cfg ClientConfig) *Client {
 	}
 	ut := cfg.UploadTimeout
 	if ut <= 0 {
-		ut = 30 * time.Minute
+		ut = DefaultIdleTimeout
 	}
 	ms := cfg.MaxStreams
 	if ms <= 0 {
@@ -169,7 +169,34 @@ func (c *Client) ephemeralProbeCert() tls.Certificate {
 	return c.probeCert
 }
 
+// activityConn updates lastActive on every Read/Write so upload timeouts depend
+// on inactivity rather than total transfer duration.
+type activityConn struct {
+	net.Conn
+	lastActive *atomic.Int64
+}
+
+func (c activityConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if n > 0 {
+		c.lastActive.Store(time.Now().UnixNano())
+	}
+	return n, err
+}
+
+func (c activityConn) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	if n > 0 {
+		c.lastActive.Store(time.Now().UnixNano())
+	}
+	return n, err
+}
+
 func (c *Client) pinnedHTTPClient(expectedFP string, timeout time.Duration) (*http.Client, *http.Transport, error) {
+	return c.pinnedHTTPClientWithActivity(expectedFP, timeout, nil)
+}
+
+func (c *Client) pinnedHTTPClientWithActivity(expectedFP string, headerTimeout time.Duration, lastActive *atomic.Int64) (*http.Client, *http.Transport, error) {
 	want, ok := NormalizeFingerprint(expectedFP)
 	if !ok {
 		return nil, nil, ErrIdentityChanged
@@ -189,18 +216,35 @@ func (c *Client) pinnedHTTPClient(expectedFP string, timeout time.Duration) (*ht
 			return nil
 		},
 	}
+	baseDial := (&net.Dialer{Timeout: c.dialTimeout, KeepAlive: 15 * time.Second}).DialContext
+	dial := baseDial
+	if lastActive != nil {
+		dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			conn, err := baseDial(ctx, network, addr)
+			if err != nil {
+				return nil, err
+			}
+			lastActive.Store(time.Now().UnixNano())
+			return activityConn{Conn: conn, lastActive: lastActive}, nil
+		}
+	}
 	tr := &http.Transport{
 		TLSClientConfig:       tlsCfg,
-		DialContext:           (&net.Dialer{Timeout: c.dialTimeout, KeepAlive: 15 * time.Second}).DialContext,
+		DialContext:           dial,
 		TLSHandshakeTimeout:   6 * time.Second,
-		ResponseHeaderTimeout: timeout,
+		ResponseHeaderTimeout: headerTimeout,
 		MaxIdleConnsPerHost:   c.maxStreams,
 		IdleConnTimeout:       15 * time.Second,
 		DisableCompression:    true,
 	}
+	clientTimeout := headerTimeout
+	if lastActive != nil {
+		// Upload total duration is unbounded; inactivity is enforced per transfer.
+		clientTimeout = 0
+	}
 	hc := &http.Client{
 		Transport: tr,
-		Timeout:   timeout,
+		Timeout:   clientTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
@@ -518,7 +562,10 @@ func (c *Client) Send(ctx context.Context, dev Device, req SendRequest, onProgre
 	prog.Files = len(tasks)
 	report()
 
-	upHC, upTr, err := c.pinnedHTTPClient(dev.Fingerprint, c.uploadTimeout)
+	// No total-time cap on uploads; each upload tracks its own inactivity deadline.
+	var dummyActivity atomic.Int64
+	dummyActivity.Store(time.Now().UnixNano())
+	upHC, upTr, err := c.pinnedHTTPClientWithActivity(dev.Fingerprint, c.uploadTimeout, &dummyActivity)
 	if err != nil {
 		return fail(StateFailed, err)
 	}
@@ -620,27 +667,69 @@ func (p *progressReader) Read(buf []byte) (int, error) {
 }
 
 func (c *Client) uploadOne(ctx context.Context, hc *http.Client, dev Device, sessionID string, f preparedSendFile, token string, onBytes func(int64)) error {
-	var body io.Reader
-	var closer io.Closer
+	var src io.Reader
 	if f.path != "" {
 		file, err := os.Open(f.path)
 		if err != nil {
 			return errors.New("could not read file")
 		}
-		closer = file
-		body = &progressReader{r: io.LimitReader(file, f.size), onRead: onBytes}
+		defer file.Close()
+		src = io.LimitReader(file, f.size)
 	} else {
-		body = &progressReader{r: bytes.NewReader(f.textData), onRead: onBytes}
+		src = bytes.NewReader(f.textData)
 	}
-	if closer != nil {
-		defer closer.Close()
+	return c.uploadOneReader(ctx, hc, dev, sessionID, f, token, src, onBytes)
+}
+
+func (c *Client) uploadOneReader(ctx context.Context, hc *http.Client, dev Device, sessionID string, f preparedSendFile, token string, src io.Reader, onBytes func(int64)) error {
+	var lastActive atomic.Int64
+	lastActive.Store(time.Now().UnixNano())
+	touch := func(n int64) {
+		lastActive.Store(time.Now().UnixNano())
+		if onBytes != nil {
+			onBytes(n)
+		}
 	}
+	reqCtx, cancelReq := context.WithCancel(ctx)
+	defer cancelReq()
+	var timedOut atomic.Bool
+	if c.uploadTimeout > 0 {
+		done := make(chan struct{})
+		defer close(done)
+		interval := c.uploadTimeout / 4
+		if interval < 10*time.Millisecond {
+			interval = 10 * time.Millisecond
+		}
+		if interval > time.Second {
+			interval = time.Second
+		}
+		go func() {
+			tk := time.NewTicker(interval)
+			defer tk.Stop()
+			for {
+				select {
+				case <-done:
+					return
+				case <-reqCtx.Done():
+					return
+				case now := <-tk.C:
+					if now.UnixNano()-lastActive.Load() >= c.uploadTimeout.Nanoseconds() {
+						timedOut.Store(true)
+						cancelReq()
+						return
+					}
+				}
+			}
+		}()
+	}
+
+	body := &progressReader{r: src, onRead: touch}
 	q := url.Values{
 		"sessionId": {sessionID},
 		"fileId":    {f.id},
 		"token":     {token},
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, peerEndpointURL(dev.Address, PathUpload, q), body)
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, peerEndpointURL(dev.Address, PathUpload, q), body)
 	if err != nil {
 		return err
 	}
@@ -650,6 +739,9 @@ func (c *Client) uploadOne(ctx context.Context, hc *http.Client, dev Device, ses
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
+		if timedOut.Load() {
+			return ErrNoAnswer
+		}
 		if errors.Is(err, ErrIdentityChanged) {
 			return ErrIdentityChanged
 		}
@@ -835,4 +927,3 @@ func friendlyNetError(err error) error {
 	}
 	return errors.New("could not reach device")
 }
-
