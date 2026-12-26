@@ -185,9 +185,9 @@ After remote sync was added, cached local `go vet ./...` and
 - Linux tray launch/controller tests passed with literal argument handling
   and child-process cleanup. macOS AppKit and Windows WinForms tray helpers
   are implementation-only here; native tray APIs were not exercised.
-- For remaining physical-device, native UI and installer acceptance, see
-  [V1-HARDWARE.md](V1-HARDWARE.md). None of those tests was ticked off on the
-  basis of a Linux loopback run.
+- Remaining physical-device, native UI and installer acceptance is not
+  covered here. None of those tests was ticked off on the basis of a Linux
+  loopback run.
 - The clean local Go validation script passed (vet, full root-module race
   suite, IPv4 smoke, HTTPS protocol smoke). A separate IPv6 smoke passed.
   Chromium desktop interaction testing used the mocked Wails bridge.
@@ -394,8 +394,8 @@ To repeat the desktop browser checks, build `apps/desktop/frontend` with
 `npm run build`. In that directory run
 `BROWSER=/path/to/chromium bash tests/run-browser-smoke.sh --window-size=400,760`
 and repeat with `--window-size=1280,900`. Use a Chromium instance dedicated to
-test fixtures. The Android and native screens require the checks in
-[V1-HARDWARE.md](V1-HARDWARE.md).
+test fixtures. The Android and native screens need their own checks, see
+[mobile/README.md](../mobile/README.md) and [apps/desktop/README.md](../apps/desktop/README.md).
 
 ### Android device-first debug build
 

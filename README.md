@@ -65,7 +65,7 @@ until you accept them.
 - Your own devices save files by themselves. Other people are asked first.
 - Works on the same Wi-Fi, and over Tailscale.
 - Keeps sending when a device comes back. Files wait until it is reachable.
-- Send from the file manager with right-click.
+- Send files from your file manager.
 - Keeps folders the same between two computers, one way.
 - Has a terminal app for servers and keyboard use.
 
@@ -90,9 +90,9 @@ Every command is in the [terminal reference](docs/CLI-REFERENCE.md).
 
 ## Build from source
 
-You need Go 1.25 or newer. `go build -o share ./cmd/share` builds the terminal app.
-The desktop app needs Node.js and the Wails v2 command; see
-[CLI-REFERENCE](docs/CLI-REFERENCE.md#build-from-source). Before a change, run
+The terminal app needs Go 1.25 or newer: `go build -o share ./cmd/share`.
+The desktop app needs Go 1.26, Node.js 24 and Wails; see
+[apps/desktop/README.md](apps/desktop/README.md). Before a change, run
 `./scripts/check.sh`.
 
 ## License

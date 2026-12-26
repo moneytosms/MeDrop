@@ -50,9 +50,9 @@ try {
   expect(copy.elapsed !== null && copy.elapsed < 100,
     `copy shows no status within 100 ms (${copy.elapsed} ms)`);
 
-  // Every control and navigation link is at least 32 px high.
+  // Every shown control and navigation link is at least 32 px high (hidden ones have no box).
   const small = await browser.js(`[...document.querySelectorAll('button, .button, .brand, .top nav a, footer nav a')]
-    .filter(el => el.getBoundingClientRect().height < 32).map(el => el.textContent.trim())`);
+    .filter(el => el.getClientRects().length && el.getBoundingClientRect().height < 32).map(el => el.textContent.trim())`);
   expect(small.length === 0, `targets shorter than 32 px: ${small.join(', ')}`);
 
   console.log('Motion checks: feedback time, reduced motion and target size checked at 1440 px.');

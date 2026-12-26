@@ -13,6 +13,14 @@ function choose(button) {
   status.textContent = '';
 }
 
+// Android visitors get the APK button first, above the install command.
+const android = document.querySelector('#android-download');
+const androidHint = document.querySelector('#android-hint');
+if (android && androidHint && /Android/i.test(navigator.userAgent)) {
+  android.hidden = false;
+  androidHint.hidden = false;
+}
+
 if (code && copy && status && choices.length) {
   const platform = navigator.userAgentData?.platform || navigator.platform || '';
   choose(choices.find(button => /win/i.test(platform) && button.textContent.includes('Windows')) || choices[0]);
