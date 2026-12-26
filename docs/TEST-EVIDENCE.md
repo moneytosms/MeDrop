@@ -885,3 +885,45 @@ Not verified at `8a109a4`:
   a phone. Only its Go binding has a test.
 - A person using `share tui` and the Android home by hand. The PTY scripts above drive the terminal, not a person.
 - Right-click menus in a real Finder, Explorer or Linux file manager.
+
+## 1.1.0 (Dec 26, 2026)
+
+Numbers are from single machines on the day, not guarantees.
+
+Between two real computers (a Mac on a Linux laptop's hotspot, both also on one
+tailnet, isolated engines):
+
+- The Linux laptop saw the Mac 0.3 s after its window opened, and 2.9 s after
+  the Mac's engine started. Its firewall drops everything arriving from the
+  hotspot. Turning receiving off took the Mac away in 7.1 s, quitting in 9.0 s.
+- Pairing started on the firewalled laptop, then 3 KB and 30 MB both ways,
+  intact. The connection stayed inside the Wi-Fi.
+
+Between different networks (this home network and GitHub runners in their data
+centers, real public helper servers, the connection layer only):
+
+- Routers that keep one outside port: 21 of 21 connected in 2.3 to 7.8 s, up to
+  100 MB each way with matching SHA-256.
+- Strict routers, with a new port for each destination: 0 of 4. The file waits.
+- Speed: 0.3 to 2.2 MB/s from the Mac's crowded Wi-Fi, mostly 11 to 16 MB/s
+  from a wired laptop.
+
+Android, on emulators only (x86-64, Android 15):
+
+- The shipped APK is 16.9 MB, 1.0.0 was 103.5 MB. Cold start 170 to 176 ms
+  (median), 1.0.0 took 188 to 194 ms on the same emulator.
+- CI installs the shrunk APK, connects it to a real engine and compares the
+  SHA-256 of files sent both ways.
+
+On a Windows runner, bytes accepted from a device were counted after it was
+removed, blocked, or receiving was turned off: no more in 9 of 9 cases.
+
+Not verified for 1.1.0:
+
+- Tap to send on real phones, with a second phone or a sticker. The steps are in
+  [the checklist](../mobile/android/NFC-PHONE-CHECKLIST.md).
+- A real Android phone, a phone on mobile data, and IPv6.
+- The whole app between two different networks.
+- Sending to and from the LocalSend apps themselves.
+- The shared clipboard with a person copying in real apps.
+- Windows and Linux desktops by hand, notifications, and right-click menus.
