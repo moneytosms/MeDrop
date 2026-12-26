@@ -52,7 +52,10 @@ MeDrop has not had an independent security audit yet.
   not trusted until you pair.
 - While a home screen is open, MeDrop looks for other MeDrop devices. It calls
   out on UDP port 49822, and asks up to 254 addresses on each of up to three
-  local networks, on port 49821. It does not look when no home screen is open.
+  local networks, on port 49821. It does not look when no home screen is open, except
+  that with **Everyone nearby** on it greets the online devices on your Tailscale
+  network when it starts, or when its network or this setting changes. It nudges
+  them once more when it stops or is switched to **Off**.
 - With **Everyone nearby** on, it answers those calls with the name shown in
   MeDrop and the kind of device. The answer carries no key and no computer name.
 - Devices on your Tailscale network are listed by name. MeDrop contacts only

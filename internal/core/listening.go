@@ -434,7 +434,7 @@ func (a *autoListener) follow(ctx context.Context, d *daemon) {
 	}
 	if netsChanged {
 		d.onNetworksChanged(mode)
-	} else if modeChanged && mode != visibilityOff && running {
+	} else if modeChanged && mode == visibilityEveryone && running {
 		d.refreshTailnetNow(true)
 	}
 }

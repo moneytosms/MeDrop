@@ -337,7 +337,8 @@ func (d *daemon) onNetworksChanged(mode string) {
 	}
 	// Check tailnet once on start / network change even with the window closed,
 	// so other tailnet devices hear the connect and discover us immediately.
-	if mode != visibilityOff {
+	// Only when everyone may see us.
+	if mode == visibilityEveryone || d.isHomeWindowOpen() {
 		d.refreshTailnetNow(true)
 	}
 	if !d.isHomeWindowOpen() {

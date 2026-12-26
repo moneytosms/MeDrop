@@ -809,3 +809,43 @@ func TestNudgeTailnetDepartureConnectsOnce(t *testing.T) {
 		t.Fatal("departure nudge did not connect to recently checked tailnet address")
 	}
 }
+
+// With no home screen open only Everyone nearby may greet the tailnet. In My
+// devices a stranger there has nothing to learn, not even that it is running.
+func TestMyDevicesDoesNotGreetTheTailnetUnseen(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	greeted := make(chan struct{}, 8)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+			greeted <- struct{}{}
+		}
+	}()
+	cert, err := identity(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for mode, want := range map[string]bool{visibilityMine: false, visibilityEveryone: true} {
+		ctx, cancel := context.WithCancel(context.Background())
+		d := &daemon{cert: cert, runCtx: ctx, auto: &autoListener{open: map[string]*openListener{}}, data: db{Config: DaemonConfig{Visibility: mode}}}
+		d.tailscaleInventory = tailscaleInventoryCache{refreshed: time.Now(), hasDevices: true, result: discovery.TailscaleInventory{Available: true,
+			Candidates: []discovery.TailscaleCandidate{{Candidate: discovery.Candidate{Name: "Stranger", Address: ln.Addr().String()}}}}}
+		d.onNetworksChanged(mode)
+		d.background.Wait()
+		cancel()
+		if got := len(greeted) > 0; got != want {
+			t.Errorf("%s: greeted a tailnet device: %v", mode, got)
+		}
+		for len(greeted) > 0 {
+			<-greeted
+		}
+	}
+}
