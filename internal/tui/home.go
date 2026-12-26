@@ -30,18 +30,21 @@ const (
 )
 
 type homeView struct {
-	Revision  string         `json:"revision"`
-	Self      homeSelf       `json:"self"`
-	Listening homeListening  `json:"listening"`
-	People    []homePeer     `json:"people"`
-	Nearby    []homeNearby   `json:"nearby"`
-	Tailnet   []homeTailnet  `json:"tailnet"`
-	Pairing   *homePairing   `json:"pairing,omitempty"`
-	Incoming  []homeIncoming `json:"incoming"`
-	SyncAsks  []homeSyncAsk  `json:"sync_asks"`
-	Sending   []homeSend     `json:"sending"`
-	Received  []homeReceived `json:"received"`
-	Folder    string         `json:"folder"`
+	Revision   string             `json:"revision"`
+	Self       homeSelf           `json:"self"`
+	Listening  homeListening      `json:"listening"`
+	Visibility string             `json:"visibility,omitempty"`
+	Remote     client.RemoteState `json:"remote"`
+	Guest      *client.GuestPage  `json:"guest,omitempty"`
+	People     []homePeer         `json:"people"`
+	Nearby     []homeNearby       `json:"nearby"`
+	Tailnet    []homeTailnet      `json:"tailnet"`
+	Pairing    *homePairing       `json:"pairing,omitempty"`
+	Incoming   []homeIncoming     `json:"incoming"`
+	SyncAsks   []homeSyncAsk      `json:"sync_asks"`
+	Sending    []homeSend         `json:"sending"`
+	Received   []homeReceived     `json:"received"`
+	Folder     string             `json:"folder"`
 }
 
 type homeSelf struct {
@@ -64,12 +67,16 @@ type homePeer struct {
 	Fingerprint string `json:"fingerprint"`
 	Mine        bool   `json:"mine"`
 	Presence    string `json:"presence"`
+	Via         string `json:"via,omitempty"`
 }
 
 type homeNearby struct {
 	Name    string `json:"name"`
 	Address string `json:"address"`
 	Device  string `json:"device,omitempty"`
+	OS      string `json:"os,omitempty"`
+	App     string `json:"app,omitempty"`
+	ID      string `json:"id,omitempty"`
 }
 
 type homePairing struct {
@@ -169,6 +176,8 @@ const (
 	promptRename
 	promptFolder
 	promptInstall
+	promptSettings
+	promptGuest
 )
 
 type homeStatus struct {
@@ -189,10 +198,13 @@ type homeRetryMsg struct {
 }
 
 type homeActionMsg struct {
-	kind string
-	id   string
-	on   bool
-	err  error
+	kind     string
+	id       string
+	on       bool
+	mode     string
+	nearbyID string
+	jobID    string
+	err      error
 }
 
 type homeClearSentMsg struct {
@@ -207,6 +219,7 @@ type homeModel struct {
 	ctx             context.Context
 	state           string
 	color           bool
+	lightBG         bool
 	now             func() time.Time
 	width           int
 	height          int
@@ -224,6 +237,9 @@ type homeModel struct {
 	scroll          int
 	prompt          homePrompt
 	targetPeer      homePeer
+	targetNearby    homeNearby
+	targetLocalSend bool
+	localSendJobs   map[string]string
 	targetReceived  homeReceived
 	receivedCount   int
 	receivedSize    int64
@@ -249,6 +265,12 @@ type homeModel struct {
 	syncAskID       string
 	syncAskReadyAt  time.Time
 	syncAskBusyID   string
+	settingsSeq     int
+	hsettings       homeSettingsState
+	guestSeq        int
+	guestBusy       bool
+	guestErr        string
+	guestInvert     bool
 	undo            []homeUndo
 	undoSeq         int
 	advanced        *screen
@@ -256,13 +278,14 @@ type homeModel struct {
 
 func newHomeModel(ctx context.Context, state string, color bool) homeModel {
 	return homeModel{
-		ctx:    ctx,
-		state:  state,
-		color:  color,
-		now:    time.Now,
-		width:  80,
-		height: 24,
-		cursor: -1,
+		ctx:     ctx,
+		state:   state,
+		color:   color,
+		lightBG: isLightTerminal(),
+		now:     time.Now,
+		width:   80,
+		height:  24,
+		cursor:  -1,
 	}
 }
 
@@ -336,6 +359,28 @@ func (m homeModel) postAction(kind, id, route string, payload any, on bool) tea.
 	}
 }
 
+func (m homeModel) postVisibility(kind, mode string) tea.Cmd {
+	ctx := m.ctx
+	state := m.state
+	return func() tea.Msg {
+		c, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		got, err := client.SetVisibility(c, state, mode)
+		return homeActionMsg{kind: kind, mode: got, on: got != client.VisibilityOff, err: err}
+	}
+}
+
+func (m homeModel) postLocalSend(nearbyID string, paths []string, text string) tea.Cmd {
+	ctx := m.ctx
+	state := m.state
+	return func() tea.Msg {
+		c, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		jobID, err := client.SendLocalSend(c, state, nearbyID, paths, text)
+		return homeActionMsg{kind: "localsend-send", nearbyID: nearbyID, jobID: jobID, err: err}
+	}
+}
+
 func (m homeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch x := msg.(type) {
 	case homePollMsg:
@@ -389,6 +434,12 @@ func (m homeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case homeActionMsg:
 		return m.onAction(x)
 
+	case homeSettingsReply:
+		return m.onHomeSettingsReply(x), nil
+
+	case guestReply:
+		return m.onGuestReply(x), nil
+
 	case tea.WindowSizeMsg:
 		m.width = x.Width
 		m.height = x.Height
@@ -418,18 +469,50 @@ func (m homeModel) onAction(x homeActionMsg) (homeModel, tea.Cmd) {
 		m.firstRunBusy = false
 		if x.err == nil {
 			m.view.Listening.Asked = true
-			m.view.Listening.On = x.on
+			if x.mode != "" {
+				m.view.Visibility = x.mode
+				m.view.Listening.On = x.mode != client.VisibilityOff
+			} else {
+				m.view.Listening.On = x.on
+			}
 			m.actionErr = ""
 		} else {
-			m.actionErr = homeErrorText(x.err)
+			m.actionErr = friendlyFeatureError(x.err)
+		}
+
+	case "visibility":
+		if x.err == nil {
+			m.view.Visibility = x.mode
+			m.view.Listening.On = x.mode != client.VisibilityOff
+			m.actionErr = ""
+		} else {
+			m.actionErr = friendlyFeatureError(x.err)
 		}
 
 	case "toggle-receiving":
 		if x.err == nil {
 			m.view.Listening.On = x.on
+			if x.on {
+				m.view.Visibility = client.VisibilityEveryone
+			} else {
+				m.view.Visibility = client.VisibilityOff
+			}
 			m.actionErr = ""
 		} else {
-			m.actionErr = homeErrorText(x.err)
+			m.actionErr = friendlyFeatureError(x.err)
+		}
+
+	case "localsend-send":
+		m.sendBusy = false
+		if x.err != nil {
+			m.actionErr = friendlyFeatureError(x.err)
+		} else {
+			if m.localSendJobs == nil {
+				m.localSendJobs = make(map[string]string)
+			}
+			m.localSendJobs[x.nearbyID] = x.jobID
+			m.actionErr = ""
+			m.closePrompt()
 		}
 
 	case "pair-start":
@@ -615,7 +698,18 @@ func (m homeModel) showingIncoming() bool {
 
 // typing holds questions back, or the next letter of a message could answer one.
 func (m homeModel) typing() bool {
-	return m.prompt == promptText || m.prompt == promptFiles || m.prompt == promptRename || m.prompt == promptFolder
+	return m.prompt == promptText || m.prompt == promptFiles || m.prompt == promptRename || m.prompt == promptFolder || m.prompt == promptGuest || m.prompt == promptSettings
+}
+
+func (m homeModel) showingOffLine() bool {
+	return m.hasView && !m.view.Listening.Fixed && m.effectiveVisibility() == client.VisibilityOff
+}
+
+func (m homeModel) targetDisplayName() string {
+	if m.targetLocalSend {
+		return cleanText(m.targetNearby.Name)
+	}
+	return personLabel(m.targetPeer)
 }
 
 func (m homeModel) asked() bool {
@@ -672,9 +766,13 @@ func (m *homeModel) rebuildRows() {
 	if len(m.view.Nearby) > 0 || len(tailnet) > 0 {
 		rows = append(rows, homeRow{kind: rowHeading, heading: "Nearby"})
 		for _, n := range m.view.Nearby {
+			key := "nearby:" + n.Address
+			if n.ID != "" {
+				key = "nearby:" + n.ID
+			}
 			rows = append(rows, homeRow{
 				kind:   rowNearby,
-				key:    "nearby:" + n.Address,
+				key:    key,
 				nearby: n,
 			})
 		}
@@ -802,6 +900,9 @@ func (m *homeModel) moveCursor(delta int) {
 
 func (m homeModel) listVisibleHeight() int {
 	reserved := 3 // header + rule + footer
+	if m.showingOffLine() {
+		reserved++
+	}
 	if m.pollErr != "" || m.actionErr != "" {
 		reserved += len(m.noticeLines())
 	}
@@ -831,6 +932,8 @@ func (m *homeModel) closePrompt() {
 	m.guardKeys()
 	m.prompt = promptNone
 	m.targetPeer = homePeer{}
+	m.targetNearby = homeNearby{}
+	m.targetLocalSend = false
 	m.targetReceived = homeReceived{}
 	m.targetAsk = homeSyncAsk{}
 	m.targetTailnet = homeTailnet{}
@@ -840,6 +943,7 @@ func (m *homeModel) closePrompt() {
 	m.receivedSize = 0
 	m.input = ""
 	m.completions = nil
+	m.guestErr = ""
 }
 
 func (m homeModel) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -873,6 +977,10 @@ func (m homeModel) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleRenameKey(k)
 	case promptFolder:
 		return m.handleFolderKey(k)
+	case promptSettings:
+		return m.handleHomeSettingsKey(k)
+	case promptGuest:
+		return m.handleGuestKey(k)
 	}
 
 	if k.Paste || k.Alt {
@@ -889,10 +997,19 @@ func (m homeModel) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.moveCursor(-1)
 		return m, nil
 	case "r":
-		if m.hasView && !m.view.Listening.Fixed {
+		if m.showingOffLine() {
 			m.actionErr = ""
-			nextOn := !m.view.Listening.On
-			return m, m.postAction("toggle-receiving", "", "listening", map[string]bool{"on": nextOn}, nextOn)
+			return m, m.postVisibility("visibility", client.VisibilityEveryone)
+		}
+		return m, nil
+	case "g":
+		if m.hasView {
+			return m.openGuest()
+		}
+		return m, nil
+	case "S":
+		if m.hasView {
+			return m.openHomeSettings()
 		}
 		return m, nil
 	case "e":
@@ -940,11 +1057,11 @@ func (m homeModel) handleFirstRunKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "y":
 		m.firstRunBusy = true
 		m.actionErr = ""
-		return m, m.postAction("first-run", "", "listening", map[string]bool{"on": true}, true)
+		return m, m.postVisibility("first-run", client.VisibilityEveryone)
 	case "n":
 		m.firstRunBusy = true
 		m.actionErr = ""
-		return m, m.postAction("first-run", "", "listening", map[string]bool{"on": false}, false)
+		return m, m.postVisibility("first-run", client.VisibilityOff)
 	case "q":
 		return m, tea.Quit
 	}
@@ -1044,8 +1161,22 @@ func (m homeModel) activateSelected() (tea.Model, tea.Cmd) {
 		m.actionErr = ""
 		m.prompt = promptSendMenu
 		m.targetPeer = row.peer
+		m.targetNearby = homeNearby{}
+		m.targetLocalSend = false
 		return m, nil
 	case rowNearby:
+		if row.nearby.App == "localsend" {
+			if row.nearby.ID == "" {
+				m.actionErr = "That device is no longer nearby"
+				return m, nil
+			}
+			m.actionErr = ""
+			m.prompt = promptSendMenu
+			m.targetPeer = homePeer{}
+			m.targetNearby = row.nearby
+			m.targetLocalSend = true
+			return m, nil
+		}
 		if m.pairBusy {
 			return m, nil
 		}
@@ -1134,6 +1265,9 @@ func (m homeModel) handleFilesKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			m.sendBusy = true
 			m.actionErr = ""
+			if m.targetLocalSend {
+				return m, m.postLocalSend(m.targetNearby.ID, []string{abs}, "")
+			}
 			peer := m.targetPeer
 			return m, m.postAction("send", "", "send", map[string]any{
 				"peer":               peer.Name,
@@ -1176,6 +1310,9 @@ func (m homeModel) handleTextKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			}
 			m.sendBusy = true
 			m.actionErr = ""
+			if m.targetLocalSend {
+				return m, m.postLocalSend(m.targetNearby.ID, nil, m.input)
+			}
 			peer := m.targetPeer
 			return m, m.postAction("send", "", "send", map[string]any{
 				"peer":               peer.Name,
@@ -1276,6 +1413,11 @@ func (m homeModel) View() string {
 	case m.prompt == promptInstall:
 		body = m.renderInstallBody(width)
 		footer = "esc Back"
+	case m.prompt == promptSettings:
+		body = m.renderHomeSettingsBody(width)
+		footer = fitFooter([]string{"j/k Move", "enter Change", "r Refresh"}, "esc Back", width)
+	case m.prompt == promptGuest:
+		body, footer = m.renderGuestBody(width, height)
 	default:
 		body = m.renderListBody(width, height)
 		footer = m.listFooter(width)
@@ -1284,6 +1426,13 @@ func (m homeModel) View() string {
 	var lines []string
 	lines = append(lines, header)
 	lines = append(lines, rule)
+	if m.prompt == promptNone && !m.showingFirstRun() && !m.showingPairing() && !m.showingIncoming() && !m.showingSyncAsk() && m.showingOffLine() {
+		offLine := "Off · nothing can arrive · r Turn on"
+		if width < 40 {
+			offLine = "Off · r Turn on"
+		}
+		lines = append(lines, m.muted(truncateWidth(offLine, width)))
+	}
 	if !m.down || m.hasView {
 		lines = append(lines, m.noticeLines()...)
 	}
@@ -1309,12 +1458,8 @@ func (m homeModel) renderHeader(width int) string {
 		title += "  /  " + name
 	}
 	badge := ""
-	if m.hasView {
-		if !m.view.Listening.On && !m.view.Listening.Fixed {
-			badge = "Receiving off"
-		} else if !m.view.Listening.Reachable {
-			badge = "No network"
-		}
+	if m.hasView && m.effectiveVisibility() != client.VisibilityOff && !m.view.Listening.Reachable {
+		badge = "No network"
 	}
 	if badge != "" && displayWidth(badge)+4 < width {
 		left := truncateWidth(title, width-displayWidth(badge)-2)
@@ -1340,6 +1485,10 @@ func (m homeModel) noticeLines() []string {
 
 func (m homeModel) listFooter(width int) string {
 	items := []string{"j/k Move", "enter Select"}
+	if m.canUndo() {
+		items = append(items, "u Undo")
+	}
+	items = append(items, "g Phone", "S Settings")
 	if row, ok := m.selectedRow(); ok {
 		switch row.kind {
 		case rowPerson:
@@ -1350,12 +1499,6 @@ func (m homeModel) listFooter(width int) string {
 	}
 	if len(m.view.Received) > 0 {
 		items = append(items, "D Clear list")
-	}
-	if m.canUndo() {
-		items = append(items, "u Undo")
-	}
-	if !m.view.Listening.Fixed {
-		items = append(items, "r Receiving")
 	}
 	items = append(items, "E Rename this device", "A Advanced")
 	return fitFooter(items, "q Quit", width)
@@ -1526,8 +1669,10 @@ func incomingDescription(ask homeIncoming) string {
 func (m homeModel) renderSendMenuBody(width int) []string {
 	var lines []string
 	lines = append(lines, "")
-	lines = append(lines, m.accent(truncateWidth(personLabel(m.targetPeer), width)))
-	if m.targetPeer.Presence == "away" {
+	lines = append(lines, m.accent(truncateWidth(m.targetDisplayName(), width)))
+	if m.targetLocalSend {
+		lines = append(lines, m.muted(truncateWidth("LocalSend", width)))
+	} else if m.targetPeer.Presence == "away" {
 		lines = append(lines, truncateWidth("Away, sends later", width))
 	}
 	lines = append(lines, "")
@@ -1538,7 +1683,7 @@ func (m homeModel) renderSendMenuBody(width int) []string {
 
 func (m homeModel) renderFilesBody(width, height int) []string {
 	var lines []string
-	lines = append(lines, m.accent(truncateWidth("Send files to "+personLabel(m.targetPeer), width)))
+	lines = append(lines, m.accent(truncateWidth("Send files to "+m.targetDisplayName(), width)))
 	if height > 8+len(m.noticeLines()) {
 		lines = append(lines, truncateWidth("Enter a file or folder path", width))
 		lines = append(lines, "")
@@ -1559,7 +1704,7 @@ func (m homeModel) renderFilesBody(width, height int) []string {
 
 func (m homeModel) renderTextBody(width, height int) []string {
 	var lines []string
-	lines = append(lines, m.accent(truncateWidth("Send text to "+personLabel(m.targetPeer), width)))
+	lines = append(lines, m.accent(truncateWidth("Send text to "+m.targetDisplayName(), width)))
 	if height > 6+len(m.noticeLines()) {
 		lines = append(lines, "")
 	}
@@ -1592,7 +1737,11 @@ func (m homeModel) renderListBody(width, height int) []string {
 		lines := []string{"", truncateWidth("No devices yet", width)}
 		return append(lines, wrapWidth("Open MeDrop on your other device", width)...)
 	}
-	visible := max(1, height-3-len(m.noticeLines()))
+	offExtra := 0
+	if m.showingOffLine() {
+		offExtra = 1
+	}
+	visible := max(1, height-3-offExtra-len(m.noticeLines()))
 	start := min(max(0, m.scroll), max(0, len(m.rows)-visible))
 	end := min(len(m.rows), start+visible)
 	lines := make([]string, 0, end-start)
@@ -1609,7 +1758,26 @@ func (m homeModel) renderListBody(width, height int) []string {
 			if selected {
 				prefix = "> "
 			}
-			line := truncateWidth(prefix+cleanText(row.nearby.Name), width)
+			suffix := ""
+			if row.nearby.App == "localsend" {
+				st := m.localSendStatus(row.nearby)
+				if st.hasProgress {
+					barWidth := 10
+					if width < 50 {
+						barWidth = 6
+					}
+					suffix = renderProgressBar(st.progress, barWidth)
+				}
+				if st.note != "" {
+					if suffix != "" {
+						suffix += " "
+					}
+					suffix += st.note
+				} else {
+					suffix = "LocalSend"
+				}
+			}
+			line := composeRow(prefix, cleanText(row.nearby.Name), suffix, width)
 			if selected {
 				line = m.accent(line)
 			}
@@ -1643,6 +1811,8 @@ func (m homeModel) renderPersonRow(p homePeer, selected bool, width int) string 
 			suffix += " "
 		}
 		suffix += st.note
+	} else if !st.hasProgress && p.Presence == "ready" && p.Via == "internet" {
+		suffix = "Over the internet"
 	}
 	line := composeRow(prefix, name, suffix, width)
 	if selected {
@@ -1825,6 +1995,9 @@ func receivedTitle(item homeReceived) string {
 }
 
 func homeErrorText(err error) string {
+	if client.IsNotAvailable(err) {
+		return notAvailMsg
+	}
 	msg := cleanText(err.Error())
 	lower := strings.ToLower(msg)
 	switch {

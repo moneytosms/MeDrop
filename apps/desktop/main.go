@@ -76,6 +76,7 @@ func main() {
 	}
 	app := &App{state: *state, quick: *quick || *selection, daemon: daemonPath, startupPaths: paths, openInbox: *openInbox}
 	app.background = newRequestWatcher(app)
+	app.startSharedClipboard()
 	width, height := 980, 700
 	if app.quick {
 		width, height = 650, 560
@@ -112,7 +113,7 @@ func (a *App) beforeClose(ctx context.Context) bool {
 	if err != nil || json.Unmarshal(raw, &view) != nil {
 		return false
 	}
-	if !hideOnClose(false, true, view.Listening.On) {
+	if !hideOnClose(false, true, view.canArrive()) {
 		return false
 	}
 	a.closeWindow()

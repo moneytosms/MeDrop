@@ -40,6 +40,29 @@ share revoke laptop               # forget a device
 `KEY` is the transfer key that `share inbox` prints. A saved file is never
 overwritten. It gets a new name.
 
+## Who can reach this device
+
+```sh
+share visibility                  # who can send to me
+share visibility mine             # everyone, mine or off
+share internet off                # reach your devices on other networks, on or off
+share clipboard on                # share the clipboard between your own devices
+```
+
+## Devices without MeDrop
+
+```sh
+share phone open ./photo.jpg      # show a code any phone can scan
+share phone open                  # only receive from that phone
+share phone status
+share phone close
+share send localsend:Pixel ./photo.jpg   # to a device with the LocalSend app
+```
+
+A LocalSend name is whatever that device claims. That is why it needs the
+`localsend:` in front, and why `share send Pixel` only ever reaches a device you
+added.
+
 ## Pairing
 
 Pair in the terminal app, `share tui`. Both screens show the same six-digit code.
@@ -65,7 +88,8 @@ share tui
 ```
 
 Start with `share daemon start`. The terminal app has the same devices as the
-other apps. It also has the clipboard tools, which live only here:
+other apps. Press S for settings and g for the code for a phone without
+MeDrop. It also has these clipboard tools, which live only here:
 
 - `share clip` offers, pulls and receives clipboard text.
 - `share history` lists the clipboard history.
@@ -118,7 +142,7 @@ device already trusts.
 
 ## Build from source
 
-You need Go 1.25 or newer for the terminal tools.
+You need Go 1.26 or newer for the terminal tools.
 
 ```sh
 go build -o share ./cmd/share

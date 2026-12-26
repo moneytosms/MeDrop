@@ -1,9 +1,9 @@
 // Types, calls and small parts shared by every screen.
-import {useEffect, useRef, type CSSProperties, type ReactNode} from 'react';
+import {useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode} from 'react';
 import type {NativePairingCameraAPI} from './native-pair-camera';
 
-export type Person = {name: string, device?: string, fingerprint: string, mine: boolean, presence: 'ready' | 'away' | 'unknown', label?: string, os?: string, picture?: string, picture_chosen?: boolean};
-export type Nearby = {name: string, address: string, device?: string, os?: string};
+export type Person = {name: string, device?: string, fingerprint: string, mine: boolean, presence: 'ready' | 'away' | 'unknown', via?: 'lan' | 'mesh' | 'internet', label?: string, os?: string, picture?: string, picture_chosen?: boolean};
+export type Nearby = {name: string, address: string, device?: string, os?: string, app?: string, id?: string};
 export type Tailnet = {name: string, device?: string, os?: string, online: boolean}; // on the tailnet, but MeDrop does not answer there
 export type Pairing = {id: string, name: string, device?: string, code?: string, state: 'connecting' | 'compare' | 'waiting' | 'done' | 'declined' | 'failed', reason?: string, incoming: boolean};
 export type Ask = {id: string, peer: string, fingerprint: string, name: string, kind: string, size: number, files?: number, bytes?: number};
@@ -11,9 +11,13 @@ export type SyncAsk = {id: string, peer: string, label: string, fingerprint: str
 export type Sending = {id: string, peer: string, fingerprint: string, kind: string, name: string, files: number, bytes: number, sent: number, state: string, error?: string, skipped?: number};
 export type Received = {transfer_key: string, digest: string, name: string, path: string, kind: string, size: number, sender: string, received: string};
 export type HomeView = {
-  revision: string, self: {name: string, fingerprint: string, picture?: string, picture_shared?: boolean, picture_chosen?: boolean}, listening: {asked: boolean, on: boolean, reachable: boolean, fixed?: boolean},
+  revision: string, self: {name: string, fingerprint: string, address?: string, picture?: string, picture_shared?: boolean, picture_chosen?: boolean}, listening: {asked: boolean, on: boolean, reachable: boolean, fixed?: boolean},
   people: Person[], nearby: Nearby[], pairing?: Pairing, incoming: Ask[], sync_asks?: SyncAsk[], sending: Sending[], received: Received[], folder: string, tailnet?: Tailnet[],
+  visibility?: Visibility, remote?: {on: boolean, state: 'off' | 'connecting' | 'ready' | 'blocked'}, guest?: Guest,
 };
+export type Visibility = 'everyone' | 'mine' | 'off';
+export type Guest = {url: string, expires: string, files: string[], visited: boolean};
+export type SharedClipboard = {on: boolean, last?: {from: string, at: string, kind: string}};
 export type API = NativePairingCameraAPI & {
   Home(since: string, hidden: boolean): Promise<HomeView>; SetWindowHidden?(hidden: boolean): Promise<boolean>; WindowIsHidden?(): Promise<boolean>; SetRequestNotifications?(enabled: boolean): Promise<void>; RememberRequestNotification?(id: string): Promise<void>; CanQuit?(): Promise<boolean>; Quit?(): Promise<void>; StartEngine(): Promise<void>; RestartEngine(): Promise<void>;
   SetReceiving(on: boolean): Promise<void>; ChooseSaveFolder(): Promise<void>;
@@ -31,6 +35,9 @@ export type API = NativePairingCameraAPI & {
   Picture(pin: string, version: string): Promise<string>; Thumbnail(path: string): Promise<string>;
   DismissReceived(keys: {transfer_key: string, digest: string}[]): Promise<void>; ClearReceived(): Promise<void>;
   RestoreReceived?(keys: {transfer_key: string, digest: string}[]): Promise<void>;
+  SetVisibility(mode: Visibility): Promise<void>; SetRemote(on: boolean): Promise<void>; GetSharedClipboard(): Promise<SharedClipboard>; SetSharedClipboard(on: boolean): Promise<void>;
+  OpenGuest(paths: string[]): Promise<Guest>; CloseGuest(): Promise<void>; SendNearby(id: string, paths: string[], text: string): Promise<void>;
+  QRCode(text: string): Promise<string>;
   GetShareMenu?(): Promise<{supported: boolean, installed: boolean}>; SetShareMenu?(on: boolean): Promise<void>;
 };
 export type Runtime = {OnFileDrop?(fn: (x: number, y: number, paths: string[]) => void, targetOnly: boolean): void, OnFileDropOff?(): void, EventsOn?(name: string, fn: (files: string[]) => void): () => void};
@@ -126,12 +133,19 @@ export function when(stamp: string) {
   if (at.toDateString() === new Date().toDateString()) return at.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
   return at.toLocaleDateString([], {day: 'numeric', month: 'short'});
 }
+// What keeps a send from going on, in words, or nothing when it only waits for its device.
+export function sendReason(e = '') {
+  if (/permission denied|access is denied|operation not permitted/i.test(e)) return 'Can’t read the file';
+  if (/^source|snapshotted|no such file|cannot find/.test(e)) return 'The file changed or is gone';
+  if (/receiver status 507/.test(e)) return 'Can’t save there. Is it full?';
+  return '';
+}
 export function sendProblem(s: Sending) {
   if (s.state === 'declined') return 'Declined';
   if (s.state === 'expired') return 'Took too long';
   const e = s.error || '';
   if (e === 'no answer') return 'No answer';
-  if (/^source|snapshotted|no such file|cannot find/.test(e)) return 'The file changed';
+  if (sendReason(e)) return sendReason(e);
   if (/dial|connect|timeout|unreachable|deadline/i.test(e)) return 'Can’t reach it';
   return 'Didn’t send';
 }
@@ -147,7 +161,10 @@ export function problem(e: unknown) {
   if (/not a pairing code|invalid address/.test(text)) return 'That code isn’t from MeDrop';
   if (/receiving is off/.test(text)) return 'Turn on receiving first';
   if (/finish the current request/.test(text)) return 'Finish the other request first';
-  if (/moved or deleted/.test(text)) return 'That file was moved or deleted';
+  if (/stale or already decided/.test(text)) return 'That request has ended';
+  if (/invalid sources/.test(text)) return 'Too much at once. Send less, or a folder';
+  if (/permission denied|access is denied/i.test(text)) return 'MeDrop can’t read that';
+  if (/moved or deleted|missing source/.test(text)) return 'That file was moved or deleted';
   if (/did not confirm this send/.test(text)) return 'Check before sending that again';
   return 'That didn’t work. Try again';
 }
@@ -164,6 +181,7 @@ export const paths: Record<string, ReactNode> = {
   settings: <><path d="M4 8h9M17 8h3M4 16h3M11 16h9"/><circle cx="15" cy="8" r="2"/><circle cx="9" cy="16" r="2"/></>,
   pencil: <><path d="M16.5 4.5a2.1 2.1 0 0 1 3 3L8 19l-4 1 1-4Z"/></>,
   back: <path d="M15 6l-6 6 6 6"/>,
+  next: <path d="m9 6 6 6-6 6"/>,
   plus: <path d="M12 5v14M5 12h14"/>,
   close: <path d="m7 7 10 10M17 7 7 17"/>,
   check: <path d="m6 12.5 4 4 8-9"/>,
@@ -175,38 +193,57 @@ export function Mark({size = 28}: {size?: number}) {
 export function Icon({name, size = 18}: {name: string, size?: number}) {
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
 }
-// The ring closes only when the other device has checked and kept everything.
-export function Avatar({icon, badge, name, progress, size = 48}: {icon?: string, badge?: string, name: string, progress?: number, size?: number}) {
-  const r = size / 2 - 1.5, around = 2 * Math.PI * r;
-  return <span className="avatar" style={{width: size, height: size}} data-done={progress === 1 || undefined}>
-    {progress === 1 ? <Icon name="check" size={size / 2}/> : icon ? <Icon name={icon} size={size / 2}/> : <span style={{fontSize: size * .4}}>{[...clean(name).trim()][0]?.toUpperCase() || '?'}</span>}
-    {badge && <span className="badge"><Icon name={badge} size={12}/></span>}
-    {progress !== undefined && <svg className="ring" width={size} height={size} aria-hidden="true">
-      <circle cx={size / 2} cy={size / 2} r={r} strokeDasharray={around} strokeDashoffset={around * (1 - progress)}/>
-    </svg>}
-  </span>;
-}
 export const personLabel = (p: {name: string, label?: string}) => clean(p.label?.trim() || p.name);
 export const deviceIcon = (device?: string) => device === 'phone' || device === 'tablet' ? device : 'computer';
-export const personIcon = (p: {mine?: boolean, device?: string}) => p.mine ? deviceIcon(p.device) : undefined;
 
-export function Sheet({title, onClose, error, pin, children}: {title: string, onClose?: () => void, error?: string, pin?: string, children: ReactNode}) {
+// A closed sheet leaves faster than it came: a dead copy of it fades while the page is already free.
+function farewell(dialog: HTMLDialogElement) {
+  const box = dialog.getBoundingClientRect();
+  if (!box.width || matchMedia('(prefers-reduced-motion:reduce)').matches) return;
+  const shade = document.createElement('div'), ghost = document.createElement('div');
+  shade.className = 'sheet-shade';
+  ghost.className = 'sheet-ghost ' + dialog.className;
+  ghost.inert = true;
+  ghost.setAttribute('aria-hidden', 'true');
+  Object.assign(ghost.style, {left: box.left + 'px', top: box.top + 'px', width: box.width + 'px', height: box.height + 'px'});
+  ghost.append(dialog.firstElementChild!.cloneNode(true));
+  document.body.append(shade, ghost);
+  shade.animate({opacity: [1, 0]}, {duration: 150, fill: 'forwards'});
+  ghost.animate({opacity: [1, 0], transform: ['none', 'translateY(8px) scale(.98)']}, {duration: 140, easing: 'ease-in', fill: 'forwards'}).finished.finally(() => { shade.remove(); ghost.remove(); });
+}
+export function Sheet({title, onClose, onBack, error, pin, className, children}: {title: string, onClose?: () => void, onBack?: () => void, error?: string, pin?: string, className?: string, children: ReactNode}) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const dialog = ref.current!;
     dialog.showModal();
-    dialog.focus(); // no button is one stray Enter away
-    return () => { dialog.close(); if (opener?.isConnected) opener.focus(); };
+    (dialog.querySelector('textarea') || dialog).focus(); // ready to type, or no button is one stray Enter away
+    return () => { farewell(dialog); dialog.close(); if (opener?.isConnected) opener.focus(); };
   }, []);
-  return <dialog ref={ref} tabIndex={-1} aria-label={title} data-pin={pin} onCancel={e => { e.preventDefault(); onClose?.(); }} onClick={e => { if (e.target === e.currentTarget) onClose?.(); }}>
+  return <dialog ref={ref} className={className} tabIndex={-1} aria-label={title} data-pin={pin} onCancel={e => { e.preventDefault(); (onBack || onClose)?.(); }} onClick={e => { if (e.target === e.currentTarget) onClose?.(); }}>
     <div className="sheet">
-      <div className="sheet-head"><h1><bdi>{title}</bdi></h1>{onClose && <button className="icon" aria-label="Close" onClick={onClose}><Icon name="close"/></button>}</div>
+      <div className="sheet-head">{onBack && <button className="icon" aria-label="Back" onClick={onBack}><Icon name="back"/></button>}<h1><bdi>{title}</bdi></h1>{onClose && <button className="icon" aria-label="Close" onClick={onClose}><Icon name="close"/></button>}</div>
       {children}
       {error && <p role="alert" className="error">{error}</p>}
     </div>
   </dialog>;
 }
-export function Switch({label, on, disabled, onChange}: {label: string, on: boolean, disabled?: boolean, onChange: (on: boolean) => void}) {
-  return <label className="row"><span>{label}</span><input type="checkbox" role="switch" checked={on} disabled={disabled} onChange={e => onChange(e.target.checked)}/></label>;
+export function Switch({label, hint, on, disabled, onChange}: {label: ReactNode, hint?: ReactNode, on: boolean, disabled?: boolean, onChange: (on: boolean) => void}) {
+  return <label className="row"><span className="row-label">{label}{hint && <small>{hint}</small>}</span><input type="checkbox" role="switch" checked={on} disabled={disabled} onChange={e => onChange(e.target.checked)}/></label>;
+}
+// One of a few short choices, side by side. The raised thumb slides to the chosen one.
+export function Segments<T extends string>({label, options, value, inline, onChange}: {label: string, options: readonly (readonly [T, ReactNode])[], value: T, inline?: boolean, onChange: (value: T) => void}) {
+  const at = options.findIndex(([id]) => id === value);
+  return <div className={inline ? 'inline-segments' : 'segments'} role="group" aria-label={label}>
+    {at >= 0 && <span className="thumb" aria-hidden="true" style={{'--of': options.length, '--at': at} as CSSProperties}/>}
+    {options.map(([id, text]) => <button key={id} type="button" aria-pressed={id === value} onClick={() => onChange(id)}>{text}</button>)}
+  </div>;
+}
+// Digits roll into place one after another; everything else just stands there.
+export function Roll({value, className = ''}: {value: string, className?: string}) {
+  const [shown, setShown] = useState(() => value.replace(/\d/g, '0'));
+  useEffect(() => { const id = setTimeout(() => setShown(value), 20); return () => clearTimeout(id); }, [value]);
+  return <span className={className}><span className="sr">{value}</span><span className="roll" aria-hidden="true">
+    {[...shown].map((c, i) => <span key={i}>{/\d/.test(c) ? <i style={{'--d': c, '--wait': i * 45 + 'ms'} as CSSProperties}>{[...'0123456789'].map(n => <b key={n}>{n}</b>)}</i> : c}</span>)}
+  </span></span>;
 }

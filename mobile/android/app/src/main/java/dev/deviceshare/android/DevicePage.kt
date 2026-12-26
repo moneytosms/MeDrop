@@ -1,8 +1,10 @@
 package dev.deviceshare.android
 
+import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -52,6 +55,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import bindings.Session
+import dev.deviceshare.android.desk.DeskRoomBackground
+import dev.deviceshare.android.desk.DeviceWallGlow
+import dev.deviceshare.android.desk.LocalAnimatedVisibilityScope
+import dev.deviceshare.android.desk.LocalDeskPalette
+import dev.deviceshare.android.desk.LocalSharedTransitionScope
+import dev.deviceshare.android.desk.WallGlowCache
+import dev.deviceshare.android.desk.deskPressScale
 
 internal data class PeerPermissions(
     val files: Boolean = true,
@@ -68,8 +78,10 @@ internal data class PeerPermissions(
 }
 
 /**
- * Full-screen device page replacing the old bottom sheet. Matches look/m-device.png.
+ * Full-screen device page with Desk room lighting and shared-element arrival
+ * from the home scene.
  */
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 internal fun DevicePage(
     person: HomePerson,
@@ -90,10 +102,15 @@ internal fun DevicePage(
     onSetMine: (Boolean) -> Unit,
     onSavePermissions: (PeerPermissions) -> Unit,
     onRemove: () -> Unit,
+    showTapSticker: Boolean = false,
+    hasTapSticker: Boolean = false,
+    onSetupTapSticker: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
-    val liveColor = LocalLiveColor.current
+    val palette = LocalDeskPalette.current
     val context = LocalContext.current
+    val sharedScope = LocalSharedTransitionScope.current
+    val visibilityScope = LocalAnimatedVisibilityScope.current
     val status = deviceStatus(person, sending, sentRecently)
     val jobs = sending.filter { it.fingerprint == person.fingerprint }
     val activeJobs = jobs.filter(::isActiveSend)
@@ -108,6 +125,10 @@ internal fun DevicePage(
         }
     }
 
+    val glowColor = remember(person.fingerprint, person.picture, picture, palette.dark) {
+        WallGlowCache.colorFor("${person.fingerprint}|${person.picture}|${palette.dark}", picture, palette.dark)
+    }
+
     var renameOpen by remember(person.fingerprint) { mutableStateOf(false) }
     var textOpen by remember(person.fingerprint) { mutableStateOf(false) }
     var textValue by remember(person.fingerprint) { mutableStateOf("") }
@@ -116,273 +137,338 @@ internal fun DevicePage(
     var showCode by remember(person.fingerprint) { mutableStateOf(false) }
     var confirmRemove by remember(person.fingerprint) { mutableStateOf(false) }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(scheme.background)
-            .safeDrawingPadding(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Column(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier.semantics { contentDescription = "Back" },
-            ) {
-                HomeIcon(HomeIconKind.Back, size = 20.dp, tint = scheme.onSurface)
-            }
+    val frameSharedModifier = if (sharedScope != null && visibilityScope != null) {
+        with(sharedScope) {
+            Modifier.sharedElement(
+                sharedContentState = rememberSharedContentState(key = "device-frame-${person.fingerprint}"),
+                animatedVisibilityScope = visibilityScope,
+            )
         }
+    } else Modifier
+
+    val glowSharedModifier = if (sharedScope != null && visibilityScope != null) {
+        with(sharedScope) {
+            Modifier.sharedBounds(
+                sharedContentState = rememberSharedContentState(key = "device-glow-${person.fingerprint}"),
+                animatedVisibilityScope = visibilityScope,
+            )
+        }
+    } else Modifier
+
+    Box(Modifier.fillMaxSize()) {
+        DeskRoomBackground(deskEdgeFraction = 0.42f)
 
         Column(
             Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+                .fillMaxSize()
+                .safeDrawingPadding(),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // Large device picture card
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = scheme.surface,
-                border = BorderStroke(1.dp, scheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    Modifier.fillMaxWidth().padding(vertical = 24.dp, horizontal = 16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    DeviceFrame(
-                        name = person.displayLabel,
-                        form = person.form,
-                        picture = picture,
-                        height = when (person.form) {
-                            DeviceForm.Phone -> 200.dp
-                            DeviceForm.Tablet -> 184.dp
-                            DeviceForm.Computer -> 136.dp
-                        },
-                        large = true,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = onChangePicture,
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, scheme.outlineVariant),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                        ) {
-                            Text("Change picture", color = scheme.onSurface, fontWeight = FontWeight.Medium)
-                        }
-                        if (person.picture.isNotEmpty()) {
-                            TextButton(onClick = onResetPicture) {
-                                Text("Reset", color = scheme.onSurfaceVariant)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Label + status
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
                 Row(
+                    Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(role = Role.Button) { renameOpen = true }
-                        .padding(vertical = 2.dp),
                 ) {
-                    Text(
-                        person.displayLabel,
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Medium,
-                        color = scheme.onBackground,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    HomeIcon(HomeIconKind.Edit, size = 16.dp, tint = scheme.onSurfaceVariant)
-                }
-                if (status.note.isNotEmpty()) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.semantics { contentDescription = "Back" },
                     ) {
-                        if (status.live && status.progress == null) {
-                            Box(Modifier.size(7.dp).clip(CircleShape).background(liveColor))
-                        }
-                        Text(
-                            status.note,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (status.bad) scheme.error else scheme.onSurfaceVariant,
-                        )
+                        HomeIcon(HomeIconKind.Back, size = 20.dp, tint = palette.ink)
                     }
                 }
-            }
 
-            // Send action buttons
-            if (textOpen) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = scheme.surface,
-                    border = BorderStroke(1.dp, scheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        OutlinedTextField(
-                            value = textValue,
-                            onValueChange = { textValue = it.take(16_384) },
-                            label = { Text("Text") },
-                            minLines = 3,
-                            maxLines = 6,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = { textOpen = false; textValue = "" },
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, scheme.outlineVariant),
-                                modifier = Modifier.weight(1f).height(44.dp),
-                            ) { Text("Cancel", color = scheme.onSurface) }
-                            Button(
-                                enabled = textValue.isNotEmpty(),
-                                onClick = {
-                                    onSendText(textValue)
-                                    textValue = ""
-                                    textOpen = false
+                    // Hero device standing on the desk with its own ambient wall glow.
+                    Column(
+                        Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(220.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            DeviceWallGlow(
+                                glowColor = glowColor,
+                                intensity = if (person.presence == "away") palette.glowAlphaBase * 0.55f else palette.glowAlphaActive,
+                                modifier = Modifier
+                                    .size(260.dp)
+                                    .then(glowSharedModifier),
+                            )
+                            DeviceFrame(
+                                name = person.displayLabel,
+                                form = person.form,
+                                picture = picture,
+                                height = when (person.form) {
+                                    DeviceForm.Phone -> 200.dp
+                                    DeviceForm.Tablet -> 182.dp
+                                    DeviceForm.Computer -> 140.dp
                                 },
-                                shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = scheme.primary,
-                                    contentColor = scheme.onPrimary,
-                                ),
-                                modifier = Modifier.weight(1f).height(44.dp),
-                            ) { Text("Send", fontWeight = FontWeight.Medium) }
-                        }
-                    }
-                }
-            } else {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = onPickFiles,
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = scheme.primary,
-                            contentColor = scheme.onPrimary,
-                        ),
-                        contentPadding = PaddingValues(horizontal = 12.dp),
-                        modifier = Modifier.weight(1.2f).height(44.dp),
-                    ) {
-                        HomeIcon(HomeIconKind.File, size = 16.dp, tint = scheme.onPrimary)
-                        Spacer(Modifier.width(6.dp))
-                        Text("Send files", maxLines = 1, fontWeight = FontWeight.Medium)
-                    }
-                    ActionChipButton("Photos", HomeIconKind.Photo, onPickPhotos, Modifier.weight(1f))
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ActionChipButton("Text", HomeIconKind.Text, { textOpen = true }, Modifier.weight(1f))
-                    ActionChipButton("Clipboard", HomeIconKind.Clipboard, onOpenClipboard, Modifier.weight(1f))
-                }
-            }
-
-            // Running and failed sends
-            if (activeJobs.isNotEmpty() || failedJobs.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Sending", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = scheme.surface,
-                        border = BorderStroke(1.dp, scheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column {
-                            val all = activeJobs + failedJobs
-                            all.forEachIndexed { index, job ->
-                                val label = when {
-                                    job.kind != "file" -> "Text"
-                                    job.files > 1 -> countLabel(job.files, "file")
-                                    else -> cleanUntrustedText(job.name).ifBlank { "File" }
-                                }
-                                val isStopped = isStoppedSend(job)
-                                val sub = when {
-                                    isStopped -> sendProblemText(job)
-                                    job.state == "paused" -> "Paused"
-                                    job.state == "asking" -> "Waiting for a yes"
-                                    job.etaSeconds != null -> formatEta(job.etaSeconds)
-                                    job.bytes > 0L && job.sent > 0L -> "${((job.sent.toFloat() / job.bytes.toFloat()) * 100).toInt().coerceAtMost(99)}%"
-                                    else -> "Waiting"
-                                }
-                                Row(
-                                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(sub, style = MaterialTheme.typography.labelSmall, color = if (isStopped) scheme.error else scheme.onSurfaceVariant)
-                                    }
-                                    if (isStopped) {
-                                        TextButton(onClick = { onQueueAction(job.id, "discard") }) { Text("Clear", color = scheme.onSurfaceVariant) }
-                                        TextButton(onClick = { onQueueAction(job.id, "retry") }) { Text("Retry", color = scheme.primary) }
-                                    } else {
-                                        if (job.state == "paused") {
-                                            TextButton(onClick = { onQueueAction(job.id, "resume") }) { Text("Resume", color = scheme.primary) }
-                                        } else {
-                                            TextButton(onClick = { onQueueAction(job.id, "pause") }) { Text("Pause", color = scheme.onSurfaceVariant) }
-                                        }
-                                        TextButton(onClick = { onQueueAction(job.id, "cancel") }) { Text("Cancel", color = scheme.error) }
-                                    }
-                                }
-                                if (index < all.lastIndex) HorizontalDivider(color = scheme.outlineVariant)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // This device rows
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("This device", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = scheme.surface,
-                    border = BorderStroke(1.dp, scheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column {
-                        ValueRow("Whose is it", if (person.mine) "Mine" else "Someone else’s") { whoseOpen = true }
-                        HorizontalDivider(color = scheme.outlineVariant, modifier = Modifier.padding(horizontal = 16.dp))
-                        ValueRow("It can send", permissions.summary()) { permsOpen = true }
-                        HorizontalDivider(color = scheme.outlineVariant, modifier = Modifier.padding(horizontal = 16.dp))
-                        ValueRow("Security code", if (showCode) "Hide" else "Show") { showCode = !showCode }
-                        if (showCode) {
-                            Text(
-                                person.fingerprint.chunked(4).joinToString(" "),
-                                fontFamily = FontFamily.Monospace,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = scheme.onSurfaceVariant,
-                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                                large = true,
+                                modifier = frameSharedModifier,
                             )
                         }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = onChangePicture,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, palette.pillEdge),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = palette.pillBg,
+                                    contentColor = palette.ink,
+                                ),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                            ) {
+                                Text("Change picture", fontWeight = FontWeight.Medium)
+                            }
+                            if (person.picture.isNotEmpty()) {
+                                TextButton(onClick = onResetPicture) {
+                                    Text("Reset", color = palette.muted)
+                                }
+                            }
+                        }
                     }
+
+                    // Label + status + via
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(role = Role.Button) { renameOpen = true }
+                                .padding(vertical = 2.dp),
+                        ) {
+                            Text(
+                                person.displayLabel,
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = palette.ink,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            HomeIcon(HomeIconKind.Edit, size = 16.dp, tint = palette.muted)
+                        }
+                        val via = viaLabel(person.via)
+                        val noteLine = buildString {
+                            append(status.note)
+                            if (via.isNotEmpty() && person.presence == "ready") {
+                                if (isNotEmpty()) append(" · ")
+                                append(via)
+                            }
+                        }
+                        if (noteLine.isNotEmpty()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                if (status.live && status.progress == null) {
+                                    Box(Modifier.size(7.dp).clip(CircleShape).background(palette.live))
+                                }
+                                Text(
+                                    noteLine,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (status.bad) palette.error else palette.muted,
+                                )
+                            }
+                        }
+                    }
+
+                    // Send actions
+                    if (textOpen) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = palette.cardSurface,
+                            border = BorderStroke(1.dp, palette.hairline),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                OutlinedTextField(
+                                    value = textValue,
+                                    onValueChange = { textValue = it.take(16_384) },
+                                    label = { Text("Text") },
+                                    minLines = 3,
+                                    maxLines = 6,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        onClick = { textOpen = false; textValue = "" },
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, palette.hairline),
+                                        modifier = Modifier.weight(1f).height(44.dp),
+                                    ) { Text("Cancel", color = palette.ink) }
+                                    Button(
+                                        enabled = textValue.isNotEmpty(),
+                                        onClick = {
+                                            onSendText(textValue)
+                                            textValue = ""
+                                            textOpen = false
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = palette.ink,
+                                            contentColor = if (palette.dark) Color(0xFF141413) else Color.White,
+                                        ),
+                                        modifier = Modifier.weight(1f).height(44.dp),
+                                    ) { Text("Send", fontWeight = FontWeight.Medium) }
+                                }
+                            }
+                        }
+                    } else {
+                        val sendFilesInteraction = remember { MutableInteractionSource() }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = onPickFiles,
+                                interactionSource = sendFilesInteraction,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = palette.ink,
+                                    contentColor = if (palette.dark) Color(0xFF141413) else Color.White,
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp),
+                                modifier = Modifier
+                                    .weight(1.2f)
+                                    .height(46.dp)
+                                    .deskPressScale(sendFilesInteraction),
+                            ) {
+                                HomeIcon(HomeIconKind.File, size = 16.dp, tint = if (palette.dark) Color(0xFF141413) else Color.White)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Send files", maxLines = 1, fontWeight = FontWeight.Medium)
+                            }
+                            ActionChipButton("Photos", HomeIconKind.Photo, onPickPhotos, Modifier.weight(1f))
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ActionChipButton("Text", HomeIconKind.Text, { textOpen = true }, Modifier.weight(1f))
+                            ActionChipButton("Clipboard", HomeIconKind.Clipboard, onOpenClipboard, Modifier.weight(1f))
+                        }
+                    }
+
+                    // Running and failed sends
+                    if (activeJobs.isNotEmpty() || failedJobs.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Sending", style = MaterialTheme.typography.labelMedium, color = palette.muted)
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = palette.cardSurface,
+                                border = BorderStroke(1.dp, palette.hairline),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column {
+                                    val all = activeJobs + failedJobs
+                                    all.forEachIndexed { index, job ->
+                                        val label = when {
+                                            job.kind != "file" -> "Text"
+                                            job.files > 1 -> countLabel(job.files, "file")
+                                            else -> cleanUntrustedText(job.name).ifBlank { "File" }
+                                        }
+                                        val isStopped = isStoppedSend(job)
+                                        val sub = when {
+                                            isStopped -> sendProblemText(job)
+                                            job.state == "paused" -> "Paused"
+                                            job.state == "asking" -> "Waiting for a yes"
+                                            job.etaSeconds != null -> formatEta(job.etaSeconds)
+                                            job.bytes > 0L && job.sent > 0L -> "${((job.sent.toFloat() / job.bytes.toFloat()) * 100).toInt().coerceAtMost(99)}%"
+                                            else -> "Waiting"
+                                        }
+                                        Row(
+                                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text(
+                                                    label,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = palette.ink,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                Text(
+                                                    sub,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (isStopped) palette.error else palette.muted,
+                                                )
+                                            }
+                                            if (isStopped) {
+                                                TextButton(onClick = { onQueueAction(job.id, "discard") }) { Text("Clear", color = palette.muted) }
+                                                TextButton(onClick = { onQueueAction(job.id, "retry") }) { Text("Try again", color = palette.ink) }
+                                            } else {
+                                                if (job.state == "paused") {
+                                                    TextButton(onClick = { onQueueAction(job.id, "resume") }) { Text("Resume", color = palette.ink) }
+                                                } else {
+                                                    TextButton(onClick = { onQueueAction(job.id, "pause") }) { Text("Pause", color = palette.muted) }
+                                                }
+                                                TextButton(onClick = { onQueueAction(job.id, "cancel") }) { Text("Cancel", color = palette.error) }
+                                            }
+                                        }
+                                        if (index < all.lastIndex) HorizontalDivider(color = palette.hairline)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // This device rows
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("This device", style = MaterialTheme.typography.labelMedium, color = palette.muted)
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = palette.cardSurface,
+                            border = BorderStroke(1.dp, palette.hairline),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column {
+                                ValueRow("Whose is it", if (person.mine) "Mine" else "Someone else’s") { whoseOpen = true }
+                                HorizontalDivider(color = palette.hairline, modifier = Modifier.padding(horizontal = 16.dp))
+                                ValueRow("It can send", permissions.summary()) { permsOpen = true }
+                                HorizontalDivider(color = palette.hairline, modifier = Modifier.padding(horizontal = 16.dp))
+                                ValueRow("Security code", if (showCode) "Hide" else "Show") { showCode = !showCode }
+                                if (showCode) {
+                                    Text(
+                                        person.fingerprint.chunked(4).joinToString(" "),
+                                        fontFamily = FontFamily.Monospace,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = palette.muted,
+                                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                                    )
+                                }
+                                if (showTapSticker) {
+                                    HorizontalDivider(color = palette.hairline, modifier = Modifier.padding(horizontal = 16.dp))
+                                    ValueRow(
+                                        "Set up a tap sticker",
+                                        if (hasTapSticker) "Replace" else "",
+                                        onClick = onSetupTapSticker,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    TextButton(
+                        onClick = { confirmRemove = true },
+                        modifier = Modifier.fillMaxWidth().height(44.dp),
+                    ) {
+                        Text("Remove ${person.displayLabel}", color = palette.error, fontWeight = FontWeight.Medium)
+                    }
+
+                    if (error.isNotBlank()) {
+                        Text(error, color = palette.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Spacer(Modifier.height(16.dp))
                 }
             }
-
-            TextButton(
-                onClick = { confirmRemove = true },
-                modifier = Modifier.fillMaxWidth().height(44.dp),
-            ) {
-                Text("Remove ${person.displayLabel}", color = scheme.error, fontWeight = FontWeight.Medium)
-            }
-
-            if (error.isNotBlank()) {
-                Text(error, color = scheme.error, style = MaterialTheme.typography.bodySmall)
-            }
-            Spacer(Modifier.height(16.dp))
-        }
         }
     }
 
@@ -453,19 +539,23 @@ internal fun DevicePage(
 
 @Composable
 private fun ActionChipButton(label: String, icon: HomeIconKind, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val scheme = MaterialTheme.colorScheme
+    val palette = LocalDeskPalette.current
+    val interaction = remember { MutableInteractionSource() }
     OutlinedButton(
         onClick = onClick,
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, scheme.outlineVariant),
+        interactionSource = interaction,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, palette.pillEdge),
         colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = scheme.surface,
-            contentColor = scheme.onSurface,
+            containerColor = palette.pillBg,
+            contentColor = palette.ink,
         ),
         contentPadding = PaddingValues(horizontal = 12.dp),
-        modifier = modifier.height(44.dp),
+        modifier = modifier
+            .height(46.dp)
+            .deskPressScale(interaction),
     ) {
-        HomeIcon(icon, size = 16.dp, tint = scheme.onSurface)
+        HomeIcon(icon, size = 16.dp, tint = palette.ink)
         Spacer(Modifier.width(6.dp))
         Text(label, maxLines = 1, fontWeight = FontWeight.Medium)
     }
@@ -473,7 +563,7 @@ private fun ActionChipButton(label: String, icon: HomeIconKind, onClick: () -> U
 
 @Composable
 internal fun ValueRow(label: String, value: String, onClick: () -> Unit) {
-    val scheme = MaterialTheme.colorScheme
+    val palette = LocalDeskPalette.current
     Row(
         Modifier
             .fillMaxWidth()
@@ -483,12 +573,12 @@ internal fun ValueRow(label: String, value: String, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurface)
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = palette.ink)
         Spacer(Modifier.width(12.dp))
         Text(
             value,
             style = MaterialTheme.typography.bodyMedium,
-            color = scheme.onSurfaceVariant,
+            color = palette.muted,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -497,16 +587,16 @@ internal fun ValueRow(label: String, value: String, onClick: () -> Unit) {
 
 @Composable
 private fun ChoiceRow(title: String, detail: String, selected: Boolean, onClick: () -> Unit) {
-    val scheme = MaterialTheme.colorScheme
+    val palette = LocalDeskPalette.current
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = if (selected) LocalWellColor.current else scheme.surface,
-        border = BorderStroke(1.dp, if (selected) scheme.primary else scheme.outlineVariant),
+        color = if (selected) palette.well else palette.cardSurface,
+        border = BorderStroke(1.dp, if (selected) palette.ink else palette.hairline),
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick),
     ) {
         Column(Modifier.padding(12.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-            Text(detail, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = palette.ink)
+            Text(detail, style = MaterialTheme.typography.labelSmall, color = palette.muted)
         }
     }
 }

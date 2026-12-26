@@ -41,7 +41,10 @@ func validIncomingID(id string) bool {
 	return err == nil
 }
 func validIncomingNotice(n IncomingNotice) bool {
-	if !validIncomingID(n.ID) || !validIncomingID(n.Fingerprint) || !validIncomingID(n.Digest) || !strings.HasPrefix(n.TransferKey, n.Fingerprint+"-") || len(n.TransferKey) > 135 || n.Size < 0 || n.Expires.IsZero() ||
+	// A LocalSend sender has no verified identity, and may not announce a digest.
+	known := validIncomingID(n.Fingerprint) && validIncomingID(n.Digest) && strings.HasPrefix(n.TransferKey, n.Fingerprint+"-")
+	localSend := n.Fingerprint == "" && (n.Digest == "" || validIncomingID(n.Digest)) && strings.HasPrefix(n.TransferKey, "localsend-")
+	if !validIncomingID(n.ID) || !known && !localSend || len(n.TransferKey) > 135 || n.Size < 0 || n.Expires.IsZero() ||
 		n.Peer == "" || len(n.Peer) > 100 || n.Name == "" || len(n.Name) > 240 || len(n.Relative) > 1024 || len(n.ReceivingDirectory) > 4096 || len(n.Mtime) > 32 || len(n.Mode) > 8 {
 		return false
 	}
@@ -68,18 +71,30 @@ func validIncomingNotice(n IncomingNotice) bool {
 	return true
 }
 
+const incomingListLimit = 64
+
+// ListIncoming returns the requests that can be shown, up to its limit. A bad
+// one must not hide the others.
 func ListIncoming(ctx context.Context, state string) ([]IncomingNotice, error) {
 	raw, _, code, e := callWithReplyHeaders(ctx, state, http.MethodGet, "incoming", nil, 1<<20, nil)
-	var notices []IncomingNotice
-	if e != nil || code != http.StatusOK || !utf8.Valid(raw) || json.Unmarshal(raw, &notices) != nil || notices == nil || len(notices) > 64 {
+	var records []json.RawMessage
+	if e != nil || code != http.StatusOK || !utf8.Valid(raw) || json.Unmarshal(raw, &records) != nil || records == nil {
 		return nil, errors.New("incoming requests unavailable")
 	}
+	notices := []IncomingNotice{}
 	ids := make(map[string]bool)
-	for _, n := range notices {
-		if !validIncomingNotice(n) || ids[n.ID] {
-			return nil, errors.New("invalid incoming requests receipt")
+	for _, record := range records {
+		var n IncomingNotice
+		if json.Unmarshal(record, &n) != nil || !validIncomingNotice(n) || ids[n.ID] {
+			continue
 		}
 		ids[n.ID] = true
+		if notices = append(notices, n); len(notices) == incomingListLimit {
+			break
+		}
+	}
+	if len(notices) == 0 && len(records) != 0 {
+		return nil, errors.New("invalid incoming requests receipt")
 	}
 	return notices, nil
 }

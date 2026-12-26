@@ -35,7 +35,12 @@ type backgroundHome struct {
 	SyncAsks  []backgroundSyncAsk  `json:"sync_asks"`
 	Pairing   *backgroundPairing   `json:"pairing"`
 	Received  []backgroundReceived `json:"received"`
+	Guest     *struct{}            `json:"guest"` // a page for a phone without the app is open
 }
+
+// canArrive: a person showing the code for a phone expects something, also
+// when nobody else can send here.
+func (h backgroundHome) canArrive() bool { return h.Listening.On || h.Guest != nil }
 
 type backgroundListening struct {
 	On bool `json:"on"`
@@ -149,7 +154,7 @@ func nextWatchDelay(delay time.Duration) time.Duration {
 }
 
 func (w *requestWatcher) process(h backgroundHome) {
-	if !w.hidden.Load() || !h.Listening.On {
+	if !w.hidden.Load() || !h.canArrive() {
 		return
 	}
 	for _, n := range h.Incoming {

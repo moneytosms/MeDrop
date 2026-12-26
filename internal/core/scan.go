@@ -21,35 +21,32 @@ import (
 // Some Wi-Fi networks drop announcements, so ask nearby addresses even when
 // other devices announce themselves.
 const (
-	scanSlots    = 50
-	scanTimeout  = 500 * time.Millisecond
-	scanInterval = time.Minute
-	scanNetworks = 3
+	scanSlots        = 50
+	scanTimeout      = 500 * time.Millisecond
+	scanFastInterval = 10 * time.Second
+	scanIdleInterval = time.Minute
+	scanNetworks     = 3
 )
 
-func nearbyScanInterval(announced bool) time.Duration {
-	if announced {
-		return 5 * scanInterval
+func nearbyScanInterval(foundLastScan bool) time.Duration {
+	if foundLastScan {
+		return scanIdleInterval
 	}
-	return scanInterval
+	return scanFastInterval
 }
 
 type nearbyAbout struct{ name, device string }
 
-// scanNearby runs after a refresh, so current announcements are known first.
+// scanNearby runs when a home window is open (including while receiving is off
+// or set to my devices) so networks that drop multicast still discover peers.
 func (d *daemon) scanNearby(ctx context.Context) {
-	if d.auto == nil || !d.listeningView().On {
+	if d.auto == nil {
 		return
 	}
-	select {
-	case <-ctx.Done():
-		return
-	case <-time.After(time.Second):
-	}
-	d.scanNearbyNow(ctx, len(d.discoveryStatus().Candidates) > 0)
+	d.scanNearbyNow(ctx)
 }
 
-func (d *daemon) scanNearbyNow(ctx context.Context, announced bool) {
+func (d *daemon) scanNearbyNow(ctx context.Context) {
 	l := &d.live
 	networks, err := localNetworks()
 	if err != nil {
@@ -57,14 +54,87 @@ func (d *daemon) scanNearbyNow(ctx context.Context, announced bool) {
 	}
 	hosts, key := scanHosts(networks)
 	l.mu.Lock()
-	due := key != l.scanKey || time.Since(l.scanAt) >= nearbyScanInterval(announced)
+	due := !l.scanBusy && (key != l.scanKey || l.scanAt.IsZero() || time.Since(l.scanAt) >= nearbyScanInterval(l.scanFound))
 	if due {
+		l.scanBusy = true
 		l.scanKey, l.scanAt = key, time.Now()
 	}
 	l.mu.Unlock()
-	if due {
-		d.findAt(ctx, hosts)
+	if !due {
+		return
 	}
+	defer func() {
+		l.mu.Lock()
+		l.scanBusy = false
+		l.mu.Unlock()
+	}()
+	hosts = orderScanHosts(hosts, d.knownScanAddresses())
+	d.findAt(ctx, hosts)
+}
+
+// knownScanAddresses collects addresses worth checking first during a scan:
+// paired peers, previously seen scanned/peeked addresses, and announced hints.
+func (d *daemon) knownScanAddresses() []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(ep string) {
+		if ep != "" && !seen[ep] {
+			seen[ep] = true
+			out = append(out, ep)
+		}
+	}
+	d.mu.Lock()
+	for _, p := range d.data.Peers {
+		add(p.Address)
+		for _, ep := range p.Endpoints {
+			add(ep)
+		}
+	}
+	d.mu.Unlock()
+	d.live.mu.Lock()
+	for _, c := range d.live.scanned {
+		add(c.Address)
+	}
+	for addr, v := range d.live.peeked {
+		if v.pin != "" {
+			add(addr)
+		}
+	}
+	d.live.mu.Unlock()
+	for _, c := range d.auto.fastCandidates() {
+		add(c.Address)
+	}
+	for _, c := range d.discoveryStatus().Candidates {
+		add(c.Address)
+	}
+	return out
+}
+
+// orderScanHosts moves any known addresses present in hosts to the front while
+// keeping the exact same host set and limits.
+func orderScanHosts(hosts, known []string) []string {
+	if len(hosts) == 0 || len(known) == 0 {
+		return hosts
+	}
+	allowed := make(map[string]bool, len(hosts))
+	for _, h := range hosts {
+		allowed[h] = true
+	}
+	out := make([]string, 0, len(hosts))
+	added := make(map[string]bool, len(hosts))
+	for _, k := range known {
+		if allowed[k] && !added[k] {
+			added[k] = true
+			out = append(out, k)
+		}
+	}
+	for _, h := range hosts {
+		if !added[h] {
+			added[h] = true
+			out = append(out, h)
+		}
+	}
+	return out
 }
 
 // scanHosts lists the addresses to ask, and names the networks they are on.
@@ -119,8 +189,13 @@ func (d *daemon) findAt(ctx context.Context, addresses []string) {
 	slices.SortFunc(found, func(a, b discovery.Candidate) int { return strings.Compare(a.Address, b.Address) })
 	d.peekNearby(ctx, found)
 	d.live.mu.Lock()
+	changed := !slices.Equal(d.live.scanned, found)
 	d.live.scanned = found
+	d.live.scanFound = len(found) > 0
 	d.live.mu.Unlock()
+	if changed {
+		d.wakeHome()
+	}
 }
 
 // aboutPeer asks a nearby device for the label it would announce. It is a hint

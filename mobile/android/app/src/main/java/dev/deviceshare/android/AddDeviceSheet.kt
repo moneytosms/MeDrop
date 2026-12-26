@@ -7,24 +7,32 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -43,28 +51,39 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.deviceshare.android.desk.LocalDeskPalette
+import dev.deviceshare.android.desk.encodeLocalQrBitmap
+
+private enum class AddSheetMode { Main, Scan, Guest }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AddDeviceSheet(
     listening: HomeListening,
     nearby: List<HomeNearby>,
+    guest: HomeGuest?,
     localNetworkDenied: Boolean,
+    nfcDisabled: Boolean = false,
     error: String,
     onDismiss: () -> Unit,
     onPairNearby: (HomeNearby) -> Unit,
+    onSendLocalSend: (HomeNearby) -> Unit,
     onPairCard: (String) -> Unit,
     onLoadCard: suspend () -> Pair<String, String>?,
+    onStartGuest: (pickFiles: Boolean) -> Unit,
+    onCloseGuest: () -> Unit,
     onTurnOnReceiving: () -> Unit,
     onOpenAppSettings: () -> Unit,
+    onOpenNfcSettings: () -> Unit = {},
+    onOpenNotShowingUp: () -> Unit,
 ) {
-    val scheme = MaterialTheme.colorScheme
+    val palette = LocalDeskPalette.current
     val ready = (listening.on || listening.fixed) && listening.reachable
-    var scanning by remember { mutableStateOf(false) }
+    var mode by remember { mutableStateOf(if (guest != null) AddSheetMode.Guest else AddSheetMode.Main) }
     var qrBitmap by remember { mutableStateOf<Bitmap?>(null) }
 
-    LaunchedEffect(ready, scanning) {
-        if (!ready || scanning) {
+    LaunchedEffect(ready, mode) {
+        if (!ready || mode != AddSheetMode.Main) {
             qrBitmap = null
             return@LaunchedEffect
         }
@@ -75,126 +94,332 @@ internal fun AddDeviceSheet(
         }
     }
 
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = scheme.surface,
-        scrimColor = Color.Black.copy(alpha = 0.32f),
-        shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+        sheetState = sheetState,
+        containerColor = palette.cardSurface,
+        scrimColor = Color.Black.copy(alpha = 0.36f),
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
     ) {
         Column(
-            Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            SheetHeader(title = "Add a device", onClose = onDismiss)
-            if (nearby.isNotEmpty() && !scanning) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (item in nearby.take(6)) {
+            SheetHeader(
+                title = when (mode) {
+                    AddSheetMode.Guest -> "A phone without MeDrop"
+                    AddSheetMode.Scan -> "Scan a code"
+                    AddSheetMode.Main -> "Add a device"
+                },
+                onClose = onDismiss,
+            )
+
+            when (mode) {
+                AddSheetMode.Main -> {
+                    // 1. Found devices first
+                    if (nearby.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                "Found nearby",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.muted,
+                            )
+                            for (item in nearby.take(8)) {
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 50.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable(role = Role.Button) {
+                                            if (item.isLocalSend) onSendLocalSend(item)
+                                            else onPairNearby(item)
+                                        },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = palette.well,
+                                    border = BorderStroke(1.dp, palette.hairline),
+                                ) {
+                                    Row(
+                                        Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        HomeIcon(HomeIconKind.Plus, size = 16.dp, tint = palette.ink)
+                                        Text(
+                                            cleanUntrustedText(item.name).ifBlank { "Nearby device" },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = palette.ink,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        if (item.isLocalSend) {
+                                            Text(
+                                                "LocalSend",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = palette.muted,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (localNetworkDenied) {
+                        LocalNetworkDeniedCard(onOpenSettings = onOpenAppSettings)
+                    }
+
+                    if (nfcDisabled) {
                         Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = palette.well,
+                            border = BorderStroke(1.dp, palette.hairline),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .clickable(role = Role.Button) { onPairNearby(item) },
-                            shape = RoundedCornerShape(12.dp),
-                            color = scheme.background,
-                            border = BorderStroke(1.dp, scheme.outlineVariant),
+                                .clickable(role = Role.Button, onClick = onOpenNfcSettings),
                         ) {
                             Row(
-                                Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                HomeIcon(HomeIconKind.Plus, size = 16.dp, tint = scheme.onSurface)
                                 Text(
-                                    cleanUntrustedText(item.name).ifBlank { "Nearby device" },
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    "NFC is off for tap to send",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.muted,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    "Turn on",
+                                    style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Medium,
+                                    color = palette.ink,
                                 )
                             }
                         }
                     }
-                }
-            }
-            if (localNetworkDenied) {
-                LocalNetworkDeniedCard(onOpenSettings = onOpenAppSettings)
-            }
-            if (scanning) {
-                QrScannerPanel(
-                    onDecoded = { raw -> scanning = false; onPairCard(raw.trim()) },
-                    onError = { scanning = false },
-                    onCancel = { scanning = false },
-                    fallback = "Scan from the other device instead",
-                )
-            } else if (ready) {
-                Column(
-                    Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    qrBitmap?.let { bmp ->
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = Color.White,
-                            modifier = Modifier.size(208.dp),
+
+                    // 2. Show my code
+                    if (ready) {
+                        Column(
+                            Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Image(
-                                bitmap = bmp.asImageBitmap(),
-                                contentDescription = "Code to scan with the other device",
-                                modifier = Modifier.fillMaxSize().padding(8.dp),
+                            qrBitmap?.let { bmp ->
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = Color.White,
+                                    border = BorderStroke(1.dp, palette.hairline),
+                                    modifier = Modifier.size(204.dp),
+                                ) {
+                                    Image(
+                                        bitmap = bmp.asImageBitmap(),
+                                        contentDescription = "Code to scan with the other device",
+                                        modifier = Modifier.fillMaxSize().padding(10.dp),
+                                    )
+                                }
+                            }
+                            Text(
+                                "Scan with MeDrop on the other device",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.muted,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    } else if (listening.on) {
+                        Text(
+                            "Connect to Wi-Fi first",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.muted,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        Column(
+                            Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                "Receiving is off. Turn it on so devices can find this one.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.muted,
+                                textAlign = TextAlign.Center,
+                            )
+                            Button(
+                                onClick = onTurnOnReceiving,
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = palette.ink,
+                                    contentColor = if (palette.dark) Color(0xFF141413) else Color.White,
+                                ),
+                                modifier = Modifier.fillMaxWidth().height(44.dp),
+                            ) { Text("Turn on receiving", fontWeight = FontWeight.Medium) }
+                        }
+                    }
+
+                    // 3. Scan its code
+                    OutlinedButton(
+                        onClick = { mode = AddSheetMode.Scan },
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, palette.hairline),
+                        modifier = Modifier.fillMaxWidth().height(44.dp),
+                    ) { Text("Scan its code", color = palette.ink, fontWeight = FontWeight.Medium) }
+
+                    HorizontalDivider(color = palette.hairline)
+
+                    // 4. Guest page ("A phone without MeDrop")
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = palette.well,
+                        border = BorderStroke(1.dp, palette.hairline),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(role = Role.Button) { mode = AddSheetMode.Guest },
+                    ) {
+                        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                            Text(
+                                "A phone without MeDrop",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = palette.ink,
+                            )
+                            Text(
+                                if (guest != null) "Page is open right now" else "Open a temporary code they can scan with any camera",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (guest != null) palette.live else palette.muted,
                             )
                         }
                     }
-                    Text(
-                        "Scan with MeDrop on the other device",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = scheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                    )
+
+                    // 5. Quiet "It isn't showing up?" link
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        TextButton(onClick = onOpenNotShowingUp) {
+                            Text(
+                                "It isn’t showing up?",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.muted,
+                            )
+                        }
+                    }
                 }
-            } else if (listening.on) {
-                Text(
-                    "Connect to Wi-Fi first",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = scheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            } else {
-                Column(
-                    Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text(
-                        "Others can’t find this device",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = scheme.onSurfaceVariant,
+
+                AddSheetMode.Scan -> {
+                    QrScannerPanel(
+                        onDecoded = { raw -> mode = AddSheetMode.Main; onPairCard(raw.trim()) },
+                        onError = { mode = AddSheetMode.Main },
+                        onCancel = { mode = AddSheetMode.Main },
+                        fallback = "Show my code instead",
                     )
-                    Button(
-                        onClick = onTurnOnReceiving,
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = scheme.primary,
-                            contentColor = scheme.onPrimary,
-                        ),
+                    OutlinedButton(
+                        onClick = { mode = AddSheetMode.Main },
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, palette.hairline),
                         modifier = Modifier.fillMaxWidth().height(44.dp),
-                    ) { Text("Turn on receiving", fontWeight = FontWeight.Medium) }
+                    ) { Text("Show my code", color = palette.ink) }
+                }
+
+                AddSheetMode.Guest -> {
+                    val guestQr = remember(guest?.url) {
+                        guest?.url?.let { encodeLocalQrBitmap(it, 512) }
+                    }
+                    if (guest != null) {
+                        Column(
+                            Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            if (guestQr != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = Color.White,
+                                    border = BorderStroke(1.dp, palette.hairline),
+                                    modifier = Modifier.size(216.dp),
+                                ) {
+                                    Image(
+                                        bitmap = guestQr.asImageBitmap(),
+                                        contentDescription = "Code for a phone without MeDrop",
+                                        modifier = Modifier.fillMaxSize().padding(10.dp),
+                                    )
+                                }
+                            }
+                            Text(
+                                if (guest.visited) "Opened on the other phone" else "Ask them to point their camera at this code",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = if (guest.visited) palette.live else palette.ink,
+                                textAlign = TextAlign.Center,
+                            )
+                            Text(
+                                guest.url,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.muted,
+                                textAlign = TextAlign.Center,
+                            )
+                            if (guest.files.isNotEmpty()) {
+                                Text(
+                                    "Sharing ${countLabel(guest.files.size, "file")}: ${guest.files.joinToString(", ")}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.muted,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = onCloseGuest,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, palette.hairline),
+                                modifier = Modifier.fillMaxWidth().height(44.dp),
+                            ) { Text("Close page", color = palette.ink, fontWeight = FontWeight.Medium) }
+                        }
+                    } else {
+                        Column(
+                            Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                "Share files with any phone using just its camera and browser, or let them send something to you. Nothing is uploaded to the internet.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.muted,
+                            )
+                            Button(
+                                onClick = { onStartGuest(true) },
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = palette.ink,
+                                    contentColor = if (palette.dark) Color(0xFF141413) else Color.White,
+                                ),
+                                modifier = Modifier.fillMaxWidth().height(44.dp),
+                            ) { Text("Choose files to share", fontWeight = FontWeight.Medium) }
+                            OutlinedButton(
+                                onClick = { onStartGuest(false) },
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, palette.hairline),
+                                modifier = Modifier.fillMaxWidth().height(44.dp),
+                            ) { Text("Receive from them", color = palette.ink) }
+                        }
+                    }
+                    TextButton(
+                        onClick = { mode = AddSheetMode.Main },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Back to Add a device", color = palette.muted) }
                 }
             }
-            OutlinedButton(
-                onClick = { scanning = !scanning },
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, scheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth().height(44.dp),
-            ) { Text(if (scanning) "Show my code" else "Scan its code", color = scheme.onSurface) }
-            if (error.isNotBlank()) Text(error, color = scheme.error, style = MaterialTheme.typography.bodySmall)
+
+            if (error.isNotBlank()) Text(error, color = palette.error, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
 
 @Composable
 internal fun SheetHeader(title: String, onClose: (() -> Unit)?) {
-    val scheme = MaterialTheme.colorScheme
+    val palette = LocalDeskPalette.current
     Row(
         Modifier.fillMaxWidth().heightIn(min = 32.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -204,6 +429,7 @@ internal fun SheetHeader(title: String, onClose: (() -> Unit)?) {
             title,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Medium,
+            color = palette.ink,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
@@ -213,7 +439,7 @@ internal fun SheetHeader(title: String, onClose: (() -> Unit)?) {
                 onClick = onClose,
                 modifier = Modifier.size(36.dp).semantics { contentDescription = "Close" },
             ) {
-                HomeIcon(HomeIconKind.Close, size = 18.dp, tint = scheme.onSurfaceVariant)
+                HomeIcon(HomeIconKind.Close, size = 18.dp, tint = palette.muted)
             }
         }
     }

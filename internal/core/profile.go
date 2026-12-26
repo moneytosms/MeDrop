@@ -195,7 +195,7 @@ func (d *daemon) fetchPeerProfile(ctx context.Context, pin, route string) {
 	}
 	c, tr := d.clipboardPeerClient(pin)
 	defer tr.CloseIdleConnections()
-	dial := d.routePolicy.Dialer(2 * time.Second)
+	dial := d.dialRoute(pin, 2*time.Second)
 	tr.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) { return dial(ctx, "tcp", route) }
 	tr.MaxResponseHeaderBytes = 4 << 10
 	tr.DisableCompression = true
@@ -233,6 +233,7 @@ func (d *daemon) fetchPeerProfile(ctx context.Context, pin, route string) {
 	if json.Unmarshal(raw, &prof) != nil {
 		return
 	}
+	d.maybeMeetRemote(ctx, pin, route)
 	d.live.mu.Lock()
 	delete(d.live.profileMissing, pin)
 	prevSeen := d.live.remotePicSeen[pin]

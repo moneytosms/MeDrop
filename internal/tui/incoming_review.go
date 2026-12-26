@@ -89,12 +89,23 @@ func incomingReviewLines(n client.IncomingNotice, action string) []string {
 	}
 	rows := []string{
 		"Review " + action + " of one exact request",
-		"Request: " + n.ID, "Peer: " + q(n.Peer), "Fingerprint: " + n.Fingerprint, "Transfer key: " + q(n.TransferKey),
-		"Name: " + q(n.Name), "Relative: " + q(n.Relative), "Kind: " + n.Kind, fmt.Sprintf("Bytes: %d", n.Size), "SHA-256: " + n.Digest,
-		"Destination: " + dir, "Conflict policy: " + n.ConflictPolicy,
-		fmt.Sprintf("Keep times: %t (%s)", n.PreserveTimes, q(n.Mtime)), fmt.Sprintf("Keep permissions: %t (%s)", n.PreservePermissions, q(n.Mode)),
-		"State: " + n.State, "Expires: " + n.Expires.UTC().Format(time.RFC3339),
+		"Request: " + n.ID, "From: " + q(n.Peer),
 	}
+	if n.Fingerprint != "" {
+		rows = append(rows, "Fingerprint: "+n.Fingerprint)
+	}
+	rows = append(rows,
+		"Transfer key: "+q(n.TransferKey),
+		"Name: "+q(n.Name), "Relative: "+q(n.Relative), "Kind: "+n.Kind, fmt.Sprintf("Bytes: %d", n.Size),
+	)
+	if n.Digest != "" {
+		rows = append(rows, "SHA-256: "+n.Digest)
+	}
+	rows = append(rows,
+		"Destination: "+dir, "Conflict policy: "+n.ConflictPolicy,
+		fmt.Sprintf("Keep times: %t (%s)", n.PreserveTimes, q(n.Mtime)), fmt.Sprintf("Keep permissions: %t (%s)", n.PreservePermissions, q(n.Mode)),
+		"State: "+n.State, "Expires: "+n.Expires.UTC().Format(time.RFC3339),
+	)
 	if action == "approve" {
 		rows = append(rows, "Permits this item only. Delivery is not confirmed.")
 		if n.ConflictPolicy == "replace" {

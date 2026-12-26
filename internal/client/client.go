@@ -28,6 +28,17 @@ func callWithReplyHeaders(ctx context.Context, state, method, route string, payl
 	return callWithReplyHeadersTimeout(ctx, state, method, route, payload, limit, headers, 15*time.Second)
 }
 
+// HTTPError keeps the HTTP status alongside the existing error message format.
+type HTTPError struct {
+	Status     int
+	StatusText string
+	Message    string
+}
+
+func (e *HTTPError) Error() string {
+	return fmt.Sprintf("daemon %s: %s", e.StatusText, e.Message)
+}
+
 func callWithReplyHeadersTimeout(ctx context.Context, state, method, route string, payload any, limit int, headers http.Header, timeout time.Duration) (json.RawMessage, http.Header, int, error) {
 	addr, err := os.ReadFile(filepath.Join(state, "control.addr"))
 	if err != nil {
@@ -78,7 +89,11 @@ func callWithReplyHeadersTimeout(ctx context.Context, state, method, route strin
 		return nil, nil, 0, errors.New("daemon reply over limit")
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return nil, nil, 0, fmt.Errorf("daemon %s: %s", res.Status, strings.TrimSpace(string(raw)))
+		return nil, nil, 0, &HTTPError{
+			Status:     res.StatusCode,
+			StatusText: res.Status,
+			Message:    strings.TrimSpace(string(raw)),
+		}
 	}
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return json.RawMessage("{}"), res.Header, res.StatusCode, nil

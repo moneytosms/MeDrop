@@ -218,11 +218,11 @@ func (d *daemon) controlSyncAsk(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
-	for _, route := range d.peerRoutes(p) {
+	for _, route := range d.sendRoutes(ctx, p) {
 		if !permittedProbeEndpoint(route) {
 			continue
 		}
-		dial := d.routePolicy.Dialer(2 * time.Second)
+		dial := d.dialRoute(q.Fingerprint, 2*time.Second)
 		tr.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return dial(ctx, "tcp", route)
 		}
