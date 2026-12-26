@@ -227,10 +227,14 @@ export function SettingsPage({home, error, onBack, onNotificationsChange}: Setti
   // 5. Folders kept the same
   const {grants, watches, loaded: syncLoaded, error: syncError, refresh: refreshSync} = useSyncData();
   const [syncNotice, setSyncNotice] = useState('');
+  const [syncActionError, setSyncActionError] = useState('');
   const [flowOpen, setFlowOpen] = useState(false);
   const [detailWatch, setDetailWatch] = useState<SyncWatch>();
   const [detailGrant, setDetailGrant] = useState<SyncGrant>();
   const [openAsk, setOpenAsk] = useState<SyncAsk>();
+
+  const pendingPictureRef = useRef<{picture: string, chosen: boolean, readyAt?: number} | null>(null);
+  const pendingFolderRef = useRef<{folder: string, readyAt?: number} | null>(null);
 
   // 6. This app
   const [login, setLogin] = useState<{supported: boolean, installed: boolean}>();
@@ -274,6 +278,33 @@ export function SettingsPage({home, error, onBack, onNotificationsChange}: Setti
 
   useEffect(() => { setVisibility(serverVisibility); }, [serverVisibility]);
   useEffect(() => { setRemoteOn(!!home.remote?.on); }, [home.remote?.on]);
+
+  // Flash "Saved" only when a picture or folder chooser actually changed the saved value.
+  useEffect(() => {
+    const pending = pendingPictureRef.current;
+    if (!pending) return;
+    if (pending.readyAt && Date.now() - pending.readyAt > 10_000) {
+      pendingPictureRef.current = null;
+      return;
+    }
+    if ((home.self.picture || '') !== pending.picture || !!home.self.picture_chosen !== pending.chosen) {
+      pendingPictureRef.current = null;
+      flashSaved();
+    }
+  }, [home.self.picture, home.self.picture_chosen, flashSaved]);
+
+  useEffect(() => {
+    const pending = pendingFolderRef.current;
+    if (!pending) return;
+    if (pending.readyAt && Date.now() - pending.readyAt > 10_000) {
+      pendingFolderRef.current = null;
+      return;
+    }
+    if ((home.folder || '') !== pending.folder) {
+      pendingFolderRef.current = null;
+      flashSaved();
+    }
+  }, [home.folder, flashSaved]);
 
   useEffect(() => {
     let live = true;
@@ -382,7 +413,10 @@ export function SettingsPage({home, error, onBack, onNotificationsChange}: Setti
   }, [onBack]);
 
   const runSyncAction = (fn: () => Promise<unknown>) => {
-    void fn().catch(() => {});
+    setSyncActionError('');
+    void fn().catch(e => {
+      setSyncActionError(friendlyError(e, 'Couldn’t finish that folder request. Try again.'));
+    });
   };
 
   // Handlers
@@ -401,10 +435,12 @@ export function SettingsPage({home, error, onBack, onNotificationsChange}: Setti
 
   const changePicture = async () => {
     setSelfError('');
+    pendingPictureRef.current = {picture: home.self.picture || '', chosen: !!home.self.picture_chosen};
     try {
       await api().ChooseMyPicture();
-      flashSaved();
+      if (pendingPictureRef.current) pendingPictureRef.current.readyAt = Date.now();
     } catch (e) {
+      pendingPictureRef.current = null;
       setSelfError(friendlyError(e, 'Couldn’t change the picture. Try again.'));
     }
   };
@@ -457,10 +493,12 @@ export function SettingsPage({home, error, onBack, onNotificationsChange}: Setti
 
   const chooseSaveFolder = async () => {
     setFolderError('');
+    pendingFolderRef.current = {folder: home.folder || ''};
     try {
       await api().ChooseSaveFolder();
-      flashSaved();
+      if (pendingFolderRef.current) pendingFolderRef.current.readyAt = Date.now();
     } catch (e) {
+      pendingFolderRef.current = null;
       setFolderError(friendlyError(e, 'Couldn’t change the folder. Try again.'));
     }
   };
@@ -630,6 +668,7 @@ export function SettingsPage({home, error, onBack, onNotificationsChange}: Setti
   };
 
   const onSyncChanged = (msg: string) => {
+    setSyncActionError('');
     setSyncNotice(msg);
     flashSaved();
     void refreshSync();
@@ -646,7 +685,7 @@ export function SettingsPage({home, error, onBack, onNotificationsChange}: Setti
   const asks = home.sync_asks || [];
   const totalFolders = watches.length + grants.length;
   const showHiddenAndBlocked = hidden.length > 0 || blocked.length > 0 || !!hiddenError || !!blockedError;
-  const version = diag?.app_version || '1.1.0';
+  const version = diag?.app_version || '';
   const pictureChosen = !!home.self.picture_chosen;
 
   return <div className="settings-page">
@@ -857,12 +896,13 @@ export function SettingsPage({home, error, onBack, onNotificationsChange}: Setti
             <button type="button" onClick={() => setFlowOpen(true)}>Add folder</button>
           </div>
           {syncError && <p role="alert" className="s-note s-row-error">{syncError}</p>}
+          {syncActionError && <p role="alert" className="s-note s-row-error">{syncActionError}</p>}
           {syncNotice && <p role="status" className="s-note">{syncNotice}</p>}
           {asks.length > 0 && <>
             <h3 className="s-subhead">Waiting requests</h3>
             <div className="s-panel">
               {asks.map(ask => (
-                <button key={ask.id} type="button" className="bare s-folder-btn" onClick={() => setOpenAsk(ask)}>
+                <button key={ask.id} type="button" className="bare s-folder-btn" onClick={() => { setSyncActionError(''); setOpenAsk(ask); }}>
                   <span className="s-folder-icon"><SyncIcon size={17}/></span>
                   <span className="s-folder-text">
                     <strong><bdi>{clean(ask.name)}</bdi></strong>
@@ -910,7 +950,12 @@ export function SettingsPage({home, error, onBack, onNotificationsChange}: Setti
             />}
             {menu?.supported && typeof api().SetShareMenu === 'function' && <Switch
               label="Right-click menu"
-              hint={menuError ? <span role="alert" className="s-row-error">{menuError}</span> : undefined}
+              hint={
+                <>
+                  Send files straight from their right-click menu.
+                  {menuError && <span role="alert" className="s-row-error">{menuError}</span>}
+                </>
+              }
               on={menu.installed}
               onChange={on => void toggleMenu(on)}
             />}

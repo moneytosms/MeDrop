@@ -73,6 +73,9 @@ const state = {
   failClipboard: '',
   failConfig: '',
   failUnblock: '',
+  failAnswerSync: false,
+  cancelPicture: false,
+  cancelFolder: false,
 };
 
 window.__settingsFixture = {
@@ -104,6 +107,7 @@ window.go = {main: {App: {
   Picture: async (_pin, ver) => ver ? samplePic : '',
   SetMyName: log('SetMyName', name => { window.__settingsFixture.home.self.name = name || 'sms’s MacBook'; window.__settingsFixture.rerender(); }),
   ChooseMyPicture: log('ChooseMyPicture', () => {
+    if (state.cancelPicture) return;
     window.__settingsFixture.home.self.picture = 'v2';
     window.__settingsFixture.home.self.picture_chosen = true;
     window.__settingsFixture.rerender();
@@ -134,7 +138,11 @@ window.go = {main: {App: {
     if (state.failClipboard) throw Error(state.failClipboard);
     state.sharedClipboard = {on};
   }),
-  ChooseSaveFolder: log('ChooseSaveFolder', () => { window.__settingsFixture.home.folder = '/synthetic/Picked'; window.__settingsFixture.rerender(); }),
+  ChooseSaveFolder: log('ChooseSaveFolder', () => {
+    if (state.cancelFolder) return;
+    window.__settingsFixture.home.folder = '/synthetic/Picked';
+    window.__settingsFixture.rerender();
+  }),
   GetAutostart: async () => ({...state.login}),
   InstallAutostart: log('InstallAutostart', () => { state.login.installed = true; }),
   RemoveAutostart: log('RemoveAutostart', () => { state.login.installed = false; }),
@@ -188,6 +196,7 @@ window.go = {main: {App: {
     return {state: askSyncCount === 1 ? 'waiting' : 'allowed'};
   }),
   AnswerSync: log('AnswerSync', id => {
+    if (state.failAnswerSync) throw Error('500 failed to answer sync ask');
     window.__settingsFixture.home.sync_asks = window.__settingsFixture.home.sync_asks.filter(a => a.id !== id);
     window.__settingsFixture.rerender();
   }),
@@ -211,7 +220,7 @@ window.go = {main: {App: {
   StartPrivateDaemon: log('StartPrivateDaemon', () => true),
   RestartEngine: log('RestartEngine'),
   OpenWebsite: log('OpenWebsite'),
-  Diagnostics: async () => ({app_version: '1.1.0', daemon_reachable: true, daemon_version: '1.1.0'}),
+  Diagnostics: async () => ({app_version: '1.1.0-rc1', daemon_reachable: true, daemon_version: '1.1.0-rc1'}),
   CanQuit: async () => state.canQuit,
   Quit: log('Quit'),
 }}};
@@ -348,11 +357,21 @@ addEventListener('load', async () => {
     nameInput2.dispatchEvent(new Event('input', {bubbles: true}));
     await click('Save');
     await until(() => called('SetMyName').some(c => c[0] === 'Desk Mac'), 'SetMyName saved');
-    await text('Saved');
+    await until(() => !!document.querySelector('.s-saved-badge[data-show]'), 'Saved flashed after rename');
 
-    // Change picture & Use my wallpaper.
+    // Change picture: cancelled chooser must NOT flash Saved.
+    await until(() => !document.querySelector('.s-saved-badge[data-show]'), 'saved badge hidden before picture cancel');
+    state.cancelPicture = true;
     await click('Change picture');
-    await until(() => called('ChooseMyPicture').length === 1, 'ChooseMyPicture');
+    await until(() => called('ChooseMyPicture').length === 1, 'ChooseMyPicture cancelled');
+    await new Promise(r => setTimeout(r, 150));
+    check(!document.querySelector('.s-saved-badge[data-show]'), 'Saved flashed when picture chooser was cancelled');
+    state.cancelPicture = false;
+
+    // Change picture (real change) & Use my wallpaper.
+    await click('Change picture');
+    await until(() => called('ChooseMyPicture').length === 2, 'ChooseMyPicture saved');
+    await until(() => !!document.querySelector('.s-saved-badge[data-show]'), 'Saved flashed after picture change');
     await click('Use my wallpaper');
     await until(() => called('ResetMyPicture').length === 1, 'ResetMyPicture');
     await until(() => !document.body.innerText.includes('Use my wallpaper'), 'Use my wallpaper hidden');
@@ -389,10 +408,19 @@ addEventListener('load', async () => {
     window.__settingsFixture.home.listening.fixed = false;
     window.__settingsFixture.rerender();
 
-    // 3. When something arrives: Save to, conflict policy, Keep the original dates of files, Notify me.
+    // 3. When something arrives: Save to (cancelled chooser must NOT flash Saved), conflict policy, Keep the original dates of files, Notify me.
+    await until(() => !document.querySelector('.s-saved-badge[data-show]'), 'saved badge hidden before folder cancel');
+    state.cancelFolder = true;
     await click('Change');
-    await until(() => called('ChooseSaveFolder').length === 1, 'ChooseSaveFolder');
+    await until(() => called('ChooseSaveFolder').length === 1, 'ChooseSaveFolder cancelled');
+    await new Promise(r => setTimeout(r, 150));
+    check(!document.querySelector('.s-saved-badge[data-show]'), 'Saved flashed when folder chooser was cancelled');
+    state.cancelFolder = false;
+
+    await click('Change');
+    await until(() => called('ChooseSaveFolder').length === 2, 'ChooseSaveFolder saved');
     await text('Picked');
+    await until(() => !!document.querySelector('.s-saved-badge[data-show]'), 'Saved flashed after folder change');
 
     const switchByLabel = label => [...document.querySelectorAll('label.row')].find(r => r.textContent.includes(label))?.querySelector('input[role="switch"]');
 
@@ -461,14 +489,18 @@ addEventListener('load', async () => {
     switchByLabel('Show my wallpaper on my other devices').click();
     await until(() => called('SetWallpaperSharing').length === 1, 'wallpaper sharing toggled');
 
-    // 5. Folders kept the same: waiting ask, detail sheet, Add folder flow.
+    // 5. Folders kept the same: waiting ask error path, then success, detail sheet, Add folder flow.
     (await until(() => [...document.querySelectorAll('.s-folder-btn')].find(b => b.textContent.includes('Backups')), 'Backups ask')).click();
     await text('Wants to keep ‘Backups’ in sync here');
     await shot('sync-ask-980x620-light', 980, 620);
     await click('Choose');
     await until(() => scope().textContent.includes('Projects'), 'folder picked');
+    state.failAnswerSync = true;
     await click('Allow');
-    await until(() => called('AnswerSync').length === 1, 'answered sync ask');
+    await until(() => document.body.innerText.includes('Couldn’t finish that folder request. Try again.'), 'plain sync action error shown');
+    state.failAnswerSync = false;
+    await click('Allow');
+    await until(() => called('AnswerSync').length === 2, 'answered sync ask after retry');
 
     (await until(() => [...document.querySelectorAll('.s-folder-btn')].find(b => b.textContent.includes('Camera')), 'Camera row')).click();
     await text('Every 5 minutes');
@@ -497,6 +529,7 @@ addEventListener('load', async () => {
     await click('Turn off');
     await until(() => called('RemoveAutostart').length === 1, 'autostart removed');
 
+    await text('Send files straight from their right-click menu.');
     const menuSwitch = switchByLabel('Right-click menu');
     menuSwitch.click();
     await until(() => called('SetShareMenu').some(c => c[0] === true), 'share menu toggled');
