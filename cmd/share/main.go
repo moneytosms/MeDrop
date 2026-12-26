@@ -470,7 +470,7 @@ func run(ctx context.Context, args []string) error {
 			return nil
 		}
 		if len(a) < 3 {
-			return errors.New("usage: send [--include-hidden] PEER FILE [FILE...] | send PEER - [DISPLAY_FILENAME] | send --snapshot --fingerprint FULL_PIN PEER FILE")
+			return errors.New("usage: send [--include-hidden] PEER FILE [FILE...] | send localsend:NAME FILE [FILE...] | send PEER - [DISPLAY_FILENAME] | send --snapshot --fingerprint FULL_PIN PEER FILE")
 		}
 		paths := make([]string, 0, len(a)-2)
 		for _, name := range a[2:] {
@@ -480,7 +480,14 @@ func run(ctx context.Context, args []string) error {
 			}
 			paths = append(paths, n)
 		}
-		return sendWithLocalSendFallback(ctx, *state, *machine, a[1], paths, "", "file", includeHidden, os.Stdout)
+		if name, ok := localSendTarget(a[1]); ok {
+			if includeHidden {
+				return errors.New("LocalSend does not support --include-hidden")
+			}
+			return sendToLocalSend(ctx, *state, *machine, name, paths, "", os.Stdout)
+		}
+		m = "POST"
+		p = map[string]any{"peer": a[1], "paths": paths, "kind": "file", "include_hidden": includeHidden}
 	case "clip":
 		if len(a) > 1 && a[1] == "request-file" {
 			return clipRequestFile(ctx, *state, *machine, term.IsTerminal(os.Stdin.Fd()) && term.IsTerminal(os.Stdout.Fd()), a[2:], os.Stdin, os.Stdout)
@@ -557,8 +564,8 @@ func run(ctx context.Context, args []string) error {
 			}
 			value = string(b)
 		}
-		if cmd == "text" {
-			return sendWithLocalSendFallback(ctx, *state, *machine, a[1], nil, value, "text", false, os.Stdout)
+		if name, ok := localSendTarget(a[1]); ok && cmd == "text" {
+			return sendToLocalSend(ctx, *state, *machine, name, nil, value, os.Stdout)
 		}
 		p = map[string]string{"peer": a[1], "text": value, "kind": cmd}
 	default:

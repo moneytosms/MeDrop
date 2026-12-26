@@ -168,59 +168,49 @@ func TestCLIPhoneLink(t *testing.T) {
 	}
 }
 
-func TestCLISendLocalSendFallback(t *testing.T) {
-	var homeCalls, lsCalls int
+func TestCLISendsToLocalSendOnlyWhenAsked(t *testing.T) {
+	var lsCalls int
 	state := cliFeatureServer(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.Path {
 		case "POST /v1/send":
-			var req map[string]any
-			_ = json.NewDecoder(r.Body).Decode(&req)
-			if req["peer"] == "PairedDesk" {
-				_, _ = w.Write([]byte(`{"id":"medrop-1"}`))
-				return
-			}
 			http.Error(w, "unknown peer", http.StatusBadRequest)
 		case "GET /v1/home":
-			homeCalls++
-			_, _ = w.Write([]byte(`{"nearby":[{"name":"Pixel","app":"localsend","id":"ls-1"},{"name":"Twin","app":"localsend","id":"ls-2"},{"name":"Twin","app":"localsend","id":"ls-3"}]}`))
+			_, _ = w.Write([]byte(`{"nearby":[{"name":"Pixel","app":"localsend","id":"ls-1"},{"name":"Twin","app":"localsend","id":"ls-2"},{"name":"Twin","app":"localsend","id":"ls-3"},{"name":"Nearby","id":"x"}]}`))
 		case "POST /v1/localsend/send":
 			lsCalls++
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"id":"ls-job-9"}`))
 		}
 	})
-
-	// Paired device wins without touching /v1/home.
-	var out bytes.Buffer
-	if err := sendWithLocalSendFallback(context.Background(), state, true, "PairedDesk", []string{"/tmp/a"}, "", "file", false, &out); err != nil {
-		t.Fatalf("paired send: %v", err)
+	send := func(args ...string) error {
+		return run(context.Background(), append([]string{"--state", state, "--json"}, args...))
 	}
-	if homeCalls != 0 || lsCalls != 0 {
-		t.Fatalf("paired send should not query nearby: home=%d ls=%d", homeCalls, lsCalls)
+	// A name nobody was added under must never reach a stranger who claims it.
+	for _, args := range [][]string{{"send", "Pixel", "/tmp/a"}, {"text", "Pixel", "hi"}} {
+		if err := send(args...); err == nil || !strings.Contains(err.Error(), "unknown peer") {
+			t.Fatalf("%v: %v", args, err)
+		}
 	}
-
-	// LocalSend fallback by case-insensitive name.
-	out.Reset()
-	if err := sendWithLocalSendFallback(context.Background(), state, true, "pixel", nil, "hi", "text", false, &out); err != nil {
-		t.Fatalf("localsend text fallback: %v", err)
+	for _, args := range [][]string{
+		{"send", "localsend:Twin", "/tmp/a"},                      // two devices claim it
+		{"send", "localsend:Ghost", "/tmp/a"},                     // not nearby
+		{"send", "localsend:Nearby", "/tmp/a"},                    // not a LocalSend device
+		{"send", "--include-hidden", "localsend:Pixel", "/tmp/a"}, // unsupported
+	} {
+		if err := send(args...); err == nil {
+			t.Fatalf("%v was sent", args)
+		}
 	}
-	if lsCalls != 1 || strings.TrimSpace(out.String()) != `{"id":"ls-job-9"}` {
-		t.Fatalf("unexpected localsend output: %q calls=%d", out.String(), lsCalls)
+	if lsCalls != 0 {
+		t.Fatalf("%d sends to LocalSend that nobody asked for", lsCalls)
 	}
-
-	// Ambiguous LocalSend name fails closed.
-	if err := sendWithLocalSendFallback(context.Background(), state, true, "Twin", []string{"/tmp/a"}, "", "file", false, &out); err == nil || !strings.Contains(err.Error(), "more than one") {
-		t.Fatalf("expected ambiguity error, got %v", err)
+	for _, args := range [][]string{{"send", "localsend:pixel", "/tmp/a"}, {"text", "localsend:Pixel", "hi"}} {
+		if err := send(args...); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
 	}
-
-	// --include-hidden rejected for LocalSend.
-	if err := sendWithLocalSendFallback(context.Background(), state, true, "Pixel", []string{"/tmp/a"}, "", "file", true, &out); err == nil {
-		t.Fatal("expected include-hidden error for LocalSend")
-	}
-
-	// Unknown device not in LocalSend returns original error.
-	if err := sendWithLocalSendFallback(context.Background(), state, true, "Ghost", []string{"/tmp/a"}, "", "file", false, &out); err == nil {
-		t.Fatal("expected error for unknown device")
+	if lsCalls != 2 {
+		t.Fatalf("%d sends to LocalSend, want 2", lsCalls)
 	}
 }
 

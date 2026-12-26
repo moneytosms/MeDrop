@@ -206,19 +206,22 @@ func TestHomeLongPollWakesImmediately(t *testing.T) {
 		v = controlJSON[homeView](t, a, "/v1/home")
 		return v.People[0].Presence == "ready"
 	})
-	answered := make(chan homeView, 1)
-	start := time.Now()
-	go func() { answered <- controlJSON[homeView](t, a, "/v1/home?since="+v.Revision) }()
+	// Other changes, such as this computer's real tailnet, may answer first, so
+	// keep asking as an app does.
+	answered := make(chan struct{})
+	go func() {
+		defer close(answered)
+		for next := v; len(next.Sending) == 0 && t.Context().Err() == nil; {
+			next = controlJSON[homeView](t, a, "/v1/home?since="+next.Revision)
+		}
+	}()
 	time.Sleep(40 * time.Millisecond)
 	post(t, a, "/v1/visibility", map[string]string{"mode": "everyone"}, 409) // fixed mode, no change
+	start := time.Now()
 	post(t, a, "/v1/send", map[string]any{"peer": "B", "kind": "text", "text": "ping"}, 202)
 	select {
-	case next := <-answered:
-		elapsed := time.Since(start)
-		if next.Revision == v.Revision || len(next.Sending) != 1 {
-			t.Fatalf("did not return new send: %+v", next)
-		}
-		t.Logf("home long-poll woke on send in %v", elapsed)
+	case <-answered:
+		t.Logf("home long-poll woke on send in %v", time.Since(start))
 	case <-time.After(2 * time.Second):
 		t.Fatal("home long-poll did not wake")
 	}

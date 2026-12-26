@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -317,16 +316,6 @@ func runPhone(ctx context.Context, state string, machine bool, args []string, ou
 	}
 }
 
-func isUnknownPeerErr(err error) bool {
-	var he *client.HTTPError
-	if errors.As(err, &he) {
-		lower := strings.ToLower(he.Message)
-		return (he.Status == http.StatusBadRequest || he.Status == http.StatusNotFound) &&
-			strings.Contains(lower, "unknown peer")
-	}
-	return false
-}
-
 func findLocalSendByName(nearby []client.HomeNearby, target string) (client.HomeNearby, error) {
 	var exact, fold []client.HomeNearby
 	for _, n := range nearby {
@@ -352,44 +341,32 @@ func findLocalSendByName(nearby []client.HomeNearby, target string) (client.Home
 	return matches[0], nil
 }
 
-func sendWithLocalSendFallback(ctx context.Context, state string, machine bool, target string, paths []string, text, kind string, includeHidden bool, out io.Writer) error {
-	var payload any
-	if kind == "file" {
-		payload = map[string]any{"peer": target, "paths": paths, "kind": "file", "include_hidden": includeHidden}
-	} else {
-		payload = map[string]string{"peer": target, "text": text, "kind": kind}
+// localSendTarget reports the name in "localsend:NAME". A LocalSend name is
+// whatever that device claims, so it is only used when asked for by prefix,
+// never because no added device has the name.
+func localSendTarget(target string) (string, bool) {
+	return strings.CutPrefix(target, "localsend:")
+}
+
+func sendToLocalSend(ctx context.Context, state string, machine bool, name string, paths []string, text string, out io.Writer) error {
+	nearby, err := client.NearbyDevices(ctx, state)
+	if err != nil {
+		return cliFeatureError(err)
 	}
-	b, err := client.Call(ctx, state, http.MethodPost, "send", payload)
-	if err != nil && (kind == "file" || kind == "text") && isUnknownPeerErr(err) {
-		nearby, nErr := client.NearbyDevices(ctx, state)
-		if nErr == nil {
-			match, mErr := findLocalSendByName(nearby, target)
-			if mErr != nil {
-				return mErr
-			}
-			if match.ID != "" {
-				if includeHidden {
-					return errors.New("LocalSend does not support --include-hidden")
-				}
-				jobID, lErr := client.SendLocalSend(ctx, state, match.ID, paths, text)
-				if lErr != nil {
-					return cliFeatureError(lErr)
-				}
-				b, err = json.Marshal(struct {
-					ID string `json:"id"`
-				}{jobID})
-			}
-		}
-	}
+	match, err := findLocalSendByName(nearby, name)
 	if err != nil {
 		return err
 	}
-	if !machine {
-		var w bytes.Buffer
-		if json.Indent(&w, b, "", "  ") == nil {
-			b = w.Bytes()
-		}
+	if match.ID == "" {
+		return fmt.Errorf("no LocalSend device named %q is nearby", cleanCLI(name))
 	}
-	_, err = io.WriteString(out, string(b)+"\n")
-	return err
+	id, err := client.SendLocalSend(ctx, state, match.ID, paths, text)
+	if err != nil {
+		return cliFeatureError(err)
+	}
+	enc := json.NewEncoder(out)
+	if !machine {
+		enc.SetIndent("", "  ")
+	}
+	return enc.Encode(map[string]string{"id": id})
 }
