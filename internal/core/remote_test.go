@@ -46,6 +46,17 @@ func startApart(t *testing.T, modes ...string) (*testNetwork, *testDaemon, *test
 
 func (n *testNetwork) start(t *testing.T, opts remote.Options, mode string) (a, b *testDaemon) {
 	t.Helper()
+	a, b = n.engines(t, opts)
+	pairApart(t, a, b, mode)
+	n.set(false)
+	for _, d := range []*testDaemon{a, b} {
+		waitFor(t, "the local network to go", func() bool { return strings.HasSuffix(getStatus(t, d).Address, ":0") })
+	}
+	return a, b
+}
+
+func (n *testNetwork) engines(t *testing.T, opts remote.Options) (a, b *testDaemon) {
+	t.Helper()
 	oldNetworks, oldOptions := localNetworks, remoteOptions
 	localNetworks = func() ([]localNetwork, error) {
 		n.mu.Lock()
@@ -66,11 +77,6 @@ func (n *testNetwork) start(t *testing.T, opts remote.Options, mode string) (a, 
 	for _, d := range []*testDaemon{a, b} {
 		post(t, d, "/v1/listening", map[string]bool{"on": true}, 200)
 		waitFor(t, "an address", func() bool { d.status = getStatus(t, d); return !strings.HasSuffix(d.status.Address, ":0") })
-	}
-	pairApart(t, a, b, mode)
-	n.set(false)
-	for _, d := range []*testDaemon{a, b} {
-		waitFor(t, "the local network to go", func() bool { return strings.HasSuffix(getStatus(t, d).Address, ":0") })
 	}
 	return a, b
 }
@@ -399,6 +405,15 @@ func TestRevokedMidwayIsCutOff(t *testing.T) {
 	}
 }
 
+// The command line names only the device.
+func TestRemovedByNameLosesItsSecretAtOnce(t *testing.T) {
+	_, _, b := startApart(t)
+	post(t, b, "/v1/revoke", map[string]string{"name": "A"}, 200)
+	if len(secretsOf(t, b)) != 0 {
+		t.Fatal("the secret was kept")
+	}
+}
+
 func TestReceivingOffClosesTheInternetRouteToo(t *testing.T) {
 	_, a, b := startApart(t)
 	id, _ := midway(t, a)
@@ -448,7 +463,7 @@ func TestSecretExchangeIsForPairedDevicesNearby(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		d := &daemon{cert: cert}
+		d := &daemon{dir: t.TempDir(), cert: cert}
 		c, tr := d.clipboardPeerClient(b.status.Fingerprint)
 		defer tr.CloseIdleConnections()
 		tr.DialContext = nil
@@ -509,6 +524,55 @@ func TestAConnectionActsOnlyForItsOwnDevice(t *testing.T) {
 	}
 }
 
+func TestANewPairIsReadyAtOnce(t *testing.T) {
+	n := &testNetwork{near: true, relay: remotetest.NewRelay(t), nodes: map[string]*daemon{}}
+	a, b := n.engines(t, remote.Options{Relays: []string{n.relay.URL}, Test: remote.TestOptions{Loopback: true, HTTP: n.relay.HTTP}})
+	va, vb := startPair(t, a, b)
+	post(t, a, "/v1/pair/nearby/confirm", map[string]string{"id": va.ID, "mode": "automatic"}, 200)
+	// The first look comes too early: the other person has not agreed yet.
+	for range 20 {
+		controlJSON[homeView](t, a, "/v1/home")
+		time.Sleep(100 * time.Millisecond)
+	}
+	post(t, b, "/v1/pair/nearby/confirm", map[string]string{"id": vb.ID, "mode": "automatic"}, 200)
+	// The next one comes after 10 seconds.
+	waitLong(t, "ready", 5*time.Second, func() bool {
+		p := controlJSON[homeView](t, a, "/v1/home").People
+		return len(p) == 1 && p[0].Presence == "ready"
+	})
+}
+
+// A firewall that drops everything coming in: only the direct connection
+// works, but the device is still on this network and is shown that way.
+func TestFirewalledDeviceNearby(t *testing.T) {
+	n := &testNetwork{near: true, relay: remotetest.NewRelay(t), nodes: map[string]*daemon{}}
+	a, b := n.start(t, remote.Options{Relays: []string{n.relay.URL}, STUN: []string{remotetest.NewSTUN(t, true)},
+		Hosts: func() []netip.Prefix { return []netip.Prefix{netip.MustParsePrefix("127.0.0.1/8")} },
+		Test:  remote.TestOptions{Loopback: true, HTTP: n.relay.HTTP}}, "automatic")
+	pin := b.status.Fingerprint
+	n.mu.Lock()
+	d := n.nodes[a.status.Fingerprint]
+	n.mu.Unlock()
+	check := func() {
+		t.Helper()
+		waitLong(t, "ready over a direct connection", 30*time.Second, func() bool {
+			p := controlJSON[homeView](t, a, "/v1/home").People[0]
+			d.live.mu.Lock()
+			defer d.live.mu.Unlock()
+			return p.Presence == "ready" && d.live.presence[pin].route == remoteRoute(pin)
+		})
+		if p := controlJSON[homeView](t, a, "/v1/home").People[0]; p.Via != "lan" {
+			t.Fatalf("shown as %q", p.Via)
+		}
+	}
+	check()
+	src := canonicalTempDir(t)
+	randomFile(t, src, "x.bin", 100)
+	id := sendPaths(t, a, "B", filepath.Join(src, "x.bin"))
+	waitLong(t, "the file", 20*time.Second, func() bool { return sendState(t, a, id).State == "done" })
+	check()
+}
+
 func TestAnOlderPartnerHasNoInternetRoute(t *testing.T) {
 	// 1.0 has no secret. Sends go on waiting for the same network.
 	d := &daemon{data: db{Peers: map[string]Peer{}}}
@@ -560,7 +624,7 @@ func TestRemoteRouteStandsForOneDevice(t *testing.T) {
 		t.Fatal(remoteRoute(a))
 	}
 	for route, want := range map[string]string{remoteRoute(a): "internet", "100.101.2.3:49821": "mesh", "192.168.1.4:49821": "lan"} {
-		if got := routeVia(a, route); got != want {
+		if got := routeVia(a, presence{route: route}); got != want {
 			t.Errorf("%s: %s", route, got)
 		}
 	}

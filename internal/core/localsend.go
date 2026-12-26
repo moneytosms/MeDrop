@@ -175,7 +175,7 @@ func (d *daemon) newLocalSendService() *localsend.Service {
 			RequestApproval:    d.requestLocalSendApproval,
 			StoreFile:          d.storeLocalSendFile,
 			OnSessionCancelled: d.cancelLocalSendIncomingBySession,
-			OnDevicesChanged:   d.wakeHome,
+			OnDevicesChanged:   d.wakeHomeFromAnnounce,
 		},
 		ScanHosts: func(prefix netip.Prefix, self netip.Addr) []netip.Addr {
 			return discovery.IPv4ScanHosts(prefix, self)
