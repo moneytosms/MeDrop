@@ -10,7 +10,7 @@ const view = {
   listening: {asked: false, on: false, reachable: false},
   visibility: 'everyone', remote: {on: true, state: 'ready'}, people: [], nearby: [], tailnet: [], incoming: [], sending: [], received: [], folder: '',
 };
-let revision = 1, dropFiles, handOver, picked = ['/synthetic/report.pdf'], clipboardText = '', down = '', engineStarts = 0, guestFails = '', sendFails = '', answerFails = '';
+let revision = 1, dropFiles, handOver, picked = ['/synthetic/report.pdf'], clipboardText = '', down = '', engineStarts = 0, closing = 0, guestFails = '', sendFails = '', answerFails = '';
 let choosePicVersion = 0;
 const set = patch => { Object.assign(view, patch); revision++; };
 const log = (name, reply) => async (...args) => { calls.push([name, ...args]); return typeof reply === 'function' ? reply(...args) : reply; };
@@ -28,7 +28,7 @@ window.go = {main: {App: {
     for (let i = 0; i < 100 && since === String(revision); i++) { await new Promise(r => setTimeout(r, 20)); if (down) throw Error(down); }
     return JSON.parse(JSON.stringify({revision: String(revision), ...view}));
   },
-  StartEngine: async () => { engineStarts++; if (down) throw Error('no engine'); },
+  StartEngine: async () => { engineStarts++; if (closing && !--closing) down = ''; if (down) throw Error('no engine'); },
   RestartEngine: log('RestartEngine', () => { down = ''; }),
   SetReceiving: log('SetReceiving', on => set({listening: {asked: true, on, reachable: on}, visibility: on ? 'everyone' : 'off', folder: '/synthetic/Downloads'})),
   ChooseSaveFolder: log('ChooseSaveFolder'),
@@ -719,9 +719,15 @@ addEventListener('load', async () => {
     await text('MeDrop stopped');
     check(await onTop('Start again'), 'something covers Start again');
     check(engineStarts === started + 1, 'engine starts ' + engineStarts);
+    const again = engineStarts;
     await click('Start again');
-    check(engineStarts === started + 2, 'Start again did not start');
+    check(engineStarts === again + 1, 'Start again did not start');
     await click('Restart MeDrop');
+    await dev('Pixel');
+    down = 'local daemon did not respond'; closing = 2; // the old one needs a moment to close
+    set({});
+    await text('MeDrop stopped');
+    await noDev('Pixel');
     await dev('Pixel');
     down = 'daemon rejected the request (HTTP 404)';
     set({});
