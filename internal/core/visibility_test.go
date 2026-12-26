@@ -617,3 +617,39 @@ func TestEnsureAnnouncerRetryBackoff(t *testing.T) {
 		t.Fatalf("expected retry backoff to skip start, got %v", got)
 	}
 }
+
+// Off opens no port to other devices, except while this device looks for them.
+func TestOffClosesTheAnnounceSocket(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	hub := newLoopbackHub()
+	at := netip.MustParseAddrPort("127.0.0.1:49822")
+	ann, err := discovery.StartAnnouncer(ctx, discovery.AnnounceOptions{Transport: hub.add(at), AllowLoopback: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ann.Stop()
+	open := func() bool {
+		hub.mu.Lock()
+		defer hub.mu.Unlock()
+		return hub.nodes[at] != nil
+	}
+	a := &autoListener{open: map[string]*openListener{}, announcer: ann, wakeCh: make(chan struct{}, 1)}
+	d := &daemon{auto: a, runCtx: ctx, data: db{Config: DaemonConfig{Visibility: visibilityOff}}}
+	d.noteHomeWindowOpen()
+	a.follow(ctx, d)
+	if !open() {
+		t.Fatal("closed while a home screen looks for devices")
+	}
+	d.live.windowUntil = time.Time{}
+	a.follow(ctx, d)
+	if open() {
+		t.Fatal("still open to the network in Off")
+	}
+	a.noteWindowOpen()
+	select {
+	case <-a.wakeCh:
+	default:
+		t.Fatal("a home screen that opens must bring it back at once")
+	}
+}

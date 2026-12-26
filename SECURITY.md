@@ -20,8 +20,10 @@ MeDrop has not had an independent security audit yet.
 ## Receiving
 
 - **Who can send to me** has three choices. **Everyone nearby** shows this
-  device's name to the network, and you accept each time. **My devices** answers
-  only devices you added. **Off** opens no port to other devices.
+  device's name to the network, and you accept each time. **My devices** serves
+  only devices you added; anyone else finds an open port that refuses them and
+  gives no name. **Off** opens no port to other devices, except UDP 49822 and
+  53317 while a home screen is open, to hear who is near.
 - MeDrop listens only on private IPv4 addresses of Wi-Fi, Ethernet, hotspots and
   Tailscale (100.64.0.0/10). Other VPN tunnels, public and IPv6 addresses are
   not listened on.

@@ -233,10 +233,15 @@ func (a *autoListener) noteWindowOpen() {
 		return
 	}
 	a.mu.Lock()
-	ann := a.announcer
+	ann, wakeCh := a.announcer, a.wakeCh
 	a.mu.Unlock()
 	if ann != nil {
 		ann.NoteWindowOpen()
+		return
+	}
+	select {
+	case wakeCh <- struct{}{}: // follow starts it again
+	default:
 	}
 }
 
@@ -259,7 +264,6 @@ func (a *autoListener) run(ctx context.Context, d *daemon) {
 		activeAutoMu.Unlock()
 	}()
 
-	_ = a.ensureAnnouncer(ctx, d)
 	defer func() {
 		a.mu.Lock()
 		ann := a.announcer
@@ -337,8 +341,18 @@ func (a *autoListener) follow(ctx context.Context, d *daemon) {
 	prevMode := a.lastMode
 	prevNets := a.lastNetworks
 	a.mu.Unlock()
-	if ann == nil && running {
-		ann = a.ensureAnnouncer(ctx, d)
+	if looking := d.isHomeWindowOpen(); mode == visibilityOff && !looking {
+		if ann != nil {
+			a.mu.Lock()
+			a.announcer = nil
+			a.mu.Unlock()
+			ann.Stop() // says goodbye
+			ann = nil
+		}
+	} else if ann == nil && running {
+		if ann = a.ensureAnnouncer(ctx, d); looking {
+			ann.NoteWindowOpen()
+		}
 	}
 
 	// Send goodbye before closing listeners when leaving "everyone".
