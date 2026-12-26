@@ -165,6 +165,20 @@ internal fun parseSharedClipboard(raw: String): HomeSharedClipboard =
         )
     }.getOrDefault(HomeSharedClipboard())
 
+internal fun parseSharedClipboardTake(raw: String): dev.deviceshare.android.desk.SharedClipboardTake =
+    runCatching {
+        val obj = JSONObject(raw)
+        val kind = obj.optString("kind").lowercase().trim()
+        dev.deviceshare.android.desk.SharedClipboardTake(
+            on = obj.optBoolean("on", false),
+            seq = obj.optLong("n", 0L),
+            from = cleanUntrustedText(obj.optString("from")).trim(),
+            kind = kind,
+            text = if (kind == "text" || kind == "link") obj.optString("text") else "",
+            pictureBase64 = if (kind == "picture") obj.optString("picture") else "",
+        )
+    }.getOrDefault(dev.deviceshare.android.desk.SharedClipboardTake())
+
 internal fun parseConflictPolicy(raw: String): String =
     runCatching {
         val obj = JSONObject(raw)

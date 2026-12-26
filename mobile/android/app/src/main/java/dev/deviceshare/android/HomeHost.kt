@@ -2,16 +2,21 @@ package dev.deviceshare.android
 
 import android.Manifest
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.net.nsd.NsdManager
 import android.os.Build
 import android.os.PersistableBundle
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import android.util.Base64
+import androidx.core.content.FileProvider
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -47,8 +52,18 @@ import androidx.compose.ui.platform.LocalContext
 import bindings.Session
 import dev.deviceshare.android.desk.DeskMotion
 import dev.deviceshare.android.desk.ProvideSharedScopes
+import dev.deviceshare.android.desk.SHARED_CLIPBOARD_EXTRA_SENSITIVE
+import dev.deviceshare.android.desk.SHARED_CLIPBOARD_PICTURE_LIMIT
+import dev.deviceshare.android.desk.computeClipSignature
+import dev.deviceshare.android.desk.isValidSharedPng
+import dev.deviceshare.android.desk.isWithinSharedTextLimit
 import dev.deviceshare.android.desk.rememberDeskHaptics
 import dev.deviceshare.android.desk.rememberReducedMotion
+import dev.deviceshare.android.desk.shouldShareClipOnOpen
+import dev.deviceshare.android.desk.shouldShareClipOnTap
+import java.io.ByteArrayOutputStream
+import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -128,6 +143,7 @@ internal fun HomeHost(
     var conflictPolicy by remember { mutableStateOf("rename") }
     var remoteOverride by remember { mutableStateOf<HomeRemote?>(null) }
     var sharedClipboard by remember { mutableStateOf(HomeSharedClipboard()) }
+    var lastSharedClipSig by remember { mutableStateOf("") }
     var blockedDevices by remember { mutableStateOf<List<BlockedDevice>>(emptyList()) }
     var hasArchivedInbox by remember { mutableStateOf(false) }
     var guestOverride by remember { mutableStateOf<HomeGuest?>(null) }
@@ -403,6 +419,146 @@ internal fun HomeHost(
         }
     }
 
+    fun isClipSensitive(desc: ClipDescription?): Boolean {
+        val extras = desc?.extras ?: return false
+        val key = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ClipDescription.EXTRA_IS_SENSITIVE
+        } else {
+            SHARED_CLIPBOARD_EXTRA_SENSITIVE
+        }
+        return extras.getBoolean(key, false)
+    }
+
+    fun readClipImageAsPng(uri: Uri): ByteArray? {
+        if (uri.scheme != "content") return null
+        val mime = context.contentResolver.getType(uri).orEmpty()
+        if (!mime.startsWith("image/")) return null
+        return runCatching {
+            val resolver = context.contentResolver
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+            var sample = 1
+            while (max(bounds.outWidth / sample, bounds.outHeight / sample) > 4096) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            var bmp = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+                ?: return@runCatching null
+            try {
+                while (true) {
+                    val out = ByteArrayOutputStream()
+                    bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    val bytes = out.toByteArray()
+                    if (bytes.size <= SHARED_CLIPBOARD_PICTURE_LIMIT) return@runCatching bytes
+                    val nextW = (bmp.width * 0.7f).roundToInt()
+                    val nextH = (bmp.height * 0.7f).roundToInt()
+                    if (nextW < 64 || nextH < 64) return@runCatching null
+                    val scaled = Bitmap.createScaledBitmap(bmp, nextW, nextH, true)
+                    if (scaled !== bmp) bmp.recycle()
+                    bmp = scaled
+                }
+            } finally {
+                if (!bmp.isRecycled) bmp.recycle()
+            }
+        }.getOrNull()
+    }
+
+    suspend fun shareCurrentClipboardIfAllowed(active: Session, onOpenOnly: Boolean): String? {
+        val desc = clipboard.primaryClipDescription ?: return if (onOpenOnly) null else "Nothing copied"
+        if (isClipSensitive(desc)) {
+            return if (onOpenOnly) null else "Not shared. Your phone marked this as private."
+        }
+        val ts = desc.timestamp
+        if (onOpenOnly && !shouldShareClipOnOpen(
+                sharedOn = sharedClipboard.on,
+                isSensitive = false,
+                timestampMs = ts,
+                nowMs = System.currentTimeMillis(),
+                signature = "pending-$ts",
+                lastSharedSignature = "",
+            )
+        ) {
+            return null
+        }
+        val clip = clipboard.primaryClip ?: return if (onOpenOnly) null else "Nothing copied"
+        if (clip.itemCount == 0) return if (onOpenOnly) null else "Nothing copied"
+        val first = clip.getItemAt(0)
+        val uri = first.uri
+        if (uri != null && uri.scheme == "content" && context.contentResolver.getType(uri).orEmpty().startsWith("image/")) {
+            val png = withContext(Dispatchers.IO) { readClipImageAsPng(uri) }
+                ?: return if (onOpenOnly) null else "That picture couldn’t be shared"
+            if (!isValidSharedPng(png)) return if (onOpenOnly) null else "That picture is too large"
+            val sig = computeClipSignature("picture", png)
+            if (onOpenOnly && !shouldShareClipOnOpen(sharedClipboard.on, false, ts, System.currentTimeMillis(), sig, lastSharedClipSig)) {
+                return null
+            }
+            if (!onOpenOnly && !shouldShareClipOnTap(sharedClipboard.on, false, true)) return null
+            withContext(Dispatchers.IO) { active.shareClipboardPicture(png) }
+            lastSharedClipSig = sig
+            return if (onOpenOnly) null else "Shared picture with your devices"
+        }
+        val text = first.coerceToText(context)?.toString().orEmpty()
+        if (!isWithinSharedTextLimit(text)) {
+            return if (onOpenOnly) null else if (text.isEmpty()) "Nothing copied" else "That text is too large"
+        }
+        val sig = computeClipSignature("text", text.toByteArray(Charsets.UTF_8))
+        if (onOpenOnly && !shouldShareClipOnOpen(sharedClipboard.on, false, ts, System.currentTimeMillis(), sig, lastSharedClipSig)) {
+            return null
+        }
+        if (!onOpenOnly && !shouldShareClipOnTap(sharedClipboard.on, false, true)) return null
+        withContext(Dispatchers.IO) { active.shareClipboardText(text) }
+        lastSharedClipSig = sig
+        return if (onOpenOnly) null else "Shared with your devices"
+    }
+
+    fun takeSharedClipboardNow() {
+        runAction { active ->
+            val raw = withContext(Dispatchers.IO) { active.takeSharedClipboard() }
+            val item = parseSharedClipboardTake(raw)
+            if (!item.on) {
+                sharedClipboard = sharedClipboard.copy(on = false)
+                showMessage("Turn on Shared clipboard in Settings first")
+                return@runAction
+            }
+            if (!item.hasContent) {
+                showMessage("Nothing new on your other devices")
+                return@runAction
+            }
+            val fromLabel = item.from.ifBlank { "your device" }
+            if (item.kind == "picture") {
+                val png = withContext(Dispatchers.IO) {
+                    if (item.pictureBase64.length > 12 shl 20) null
+                    else runCatching { Base64.decode(item.pictureBase64, Base64.DEFAULT) }.getOrNull()
+                }
+                if (png == null || !isValidSharedPng(png)) {
+                    showMessage("That picture couldn’t be copied")
+                    return@runAction
+                }
+                val uri = withContext(Dispatchers.IO) {
+                    val dir = File(context.cacheDir, "shared-clipboard").apply { mkdirs() }
+                    val file = File(dir, "clip.png")
+                    val tmp = File(dir, "clip.png.tmp")
+                    tmp.writeBytes(png)
+                    if (!tmp.renameTo(file)) file.writeBytes(png)
+                    FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+                }
+                lastSharedClipSig = computeClipSignature("picture", png)
+                clipboard.setPrimaryClip(ClipData.newUri(context.contentResolver, "Shared image", uri))
+                showMessage("Copied picture from $fromLabel")
+            } else {
+                if (!isWithinSharedTextLimit(item.text)) {
+                    showMessage("That text couldn’t be copied")
+                    return@runAction
+                }
+                lastSharedClipSig = computeClipSignature("text", item.text.toByteArray(Charsets.UTF_8))
+                clipboard.setPrimaryClip(ClipData.newPlainText("Shared clipboard", item.text))
+                showMessage("Copied from $fromLabel")
+            }
+            haptics.done()
+        }
+    }
+
     // Load 1.1 Settings state whenever Settings opens or session becomes ready.
     LaunchedEffect(route, session) {
         val active = session ?: return@LaunchedEffect
@@ -410,11 +566,27 @@ internal fun HomeHost(
         withContext(Dispatchers.IO) {
             runCatching { conflictPolicy = parseConflictPolicy(active.call("GET", "config", "")) }
             runCatching { remoteOverride = parseRemoteView(active.call("GET", "remote", "")) }
-            runCatching { sharedClipboard = parseSharedClipboard(active.call("GET", "clipboard/shared", "")) }
+            runCatching { sharedClipboard = parseSharedClipboard(active.sharedClipboard()) }
             runCatching { blockedDevices = parseBlockedDevices(active.call("GET", "peers/blocked", "")) }
             runCatching {
                 val arr = JSONArray(active.archivedInbox())
                 hasArchivedInbox = arr.length() > 0
+            }
+        }
+    }
+
+    // When the app opens: check Shared clipboard state, and share only a non-sensitive
+    // clip copied within the last 2 minutes. Never calls TakeSharedClipboard here.
+    LaunchedEffect(foreground, session) {
+        val active = session ?: return@LaunchedEffect
+        if (!foreground) return@LaunchedEffect
+        val latest = withContext(Dispatchers.IO) {
+            runCatching { parseSharedClipboard(active.sharedClipboard()) }.getOrNull()
+        }
+        if (latest != null) {
+            sharedClipboard = latest
+            if (latest.on) {
+                runCatching { shareCurrentClipboardIfAllowed(active, onOpenOnly = true) }
             }
         }
     }
@@ -847,6 +1019,13 @@ internal fun HomeHost(
                     }
                 }
             },
+            onTakeSharedClipboard = ::takeSharedClipboardNow,
+            onShareSharedClipboard = {
+                runAction { active ->
+                    val note = shareCurrentClipboardIfAllowed(active, onOpenOnly = false)
+                    if (!note.isNullOrEmpty()) showMessage(note)
+                }
+            },
             onOpenAppSettings = { LocalNetworkPermission.openAppSettings(context) },
         )
     }
@@ -897,6 +1076,7 @@ internal fun HomeHost(
                             receivedItems = mergedReceived,
                             localNetworkDenied = localNetDenied,
                             copiedKey = copiedKey,
+                            sharedClipboardOn = sharedClipboard.on,
                             snackbarHostState = snackbarHostState,
                             callbacks = homeCallbacks,
                         )
@@ -1051,8 +1231,7 @@ internal fun HomeHost(
                             },
                             onSetSharedClipboard = { on ->
                                 runAction { active ->
-                                    val payload = JSONObject().put("on", on).toString()
-                                    val raw = withContext(Dispatchers.IO) { active.call("POST", "clipboard/shared", payload) }
+                                    val raw = withContext(Dispatchers.IO) { active.setSharedClipboard(on) }
                                     sharedClipboard = parseSharedClipboard(raw)
                                     flashSettingsNotice("Saved")
                                 }

@@ -106,6 +106,8 @@ internal data class HomeScreenCallbacks(
     val onRetrySave: (HomeReceived) -> Unit,
     val onHideReceived: (List<HomeReceived>) -> Unit,
     val onClearReceived: (List<HomeReceived>) -> Unit,
+    val onTakeSharedClipboard: () -> Unit,
+    val onShareSharedClipboard: () -> Unit,
     val onOpenAppSettings: () -> Unit,
 )
 
@@ -133,6 +135,7 @@ internal fun HomeScreen(
     receivedItems: List<HomeReceived>,
     localNetworkDenied: Boolean,
     copiedKey: String?,
+    sharedClipboardOn: Boolean = false,
     snackbarHostState: SnackbarHostState,
     callbacks: HomeScreenCallbacks,
 ) {
@@ -424,6 +427,48 @@ internal fun HomeScreen(
                                 onClear = callbacks.onClearHeld,
                                 modifier = Modifier.padding(horizontal = 16.dp),
                             )
+                        }
+
+                        // Quiet shared clipboard pills (only when turned on in Settings).
+                        // Taking runs strictly when tapped, never automatically.
+                        if (sharedClipboardOn) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                DeskPillButton(
+                                    onClick = callbacks.onTakeSharedClipboard,
+                                    contentPadding = PaddingValues(horizontal = 13.dp, vertical = 8.dp),
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        HomeIcon(HomeIconKind.Clipboard, size = 14.dp, tint = palette.ink)
+                                        Text(
+                                            "Get copied",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = palette.ink,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                                DeskPillButton(
+                                    onClick = callbacks.onShareSharedClipboard,
+                                    contentPadding = PaddingValues(horizontal = 13.dp, vertical = 8.dp),
+                                ) {
+                                    Text(
+                                        "Share copy",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = palette.muted,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
                         }
 
                         // Nearby & LocalSend devices discovered close by.

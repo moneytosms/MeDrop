@@ -3,14 +3,22 @@ package dev.deviceshare.android
 import dev.deviceshare.android.desk.DeskColors
 import dev.deviceshare.android.desk.DeskRect
 import dev.deviceshare.android.desk.DeskThingKind
+import dev.deviceshare.android.desk.SHARED_CLIPBOARD_FRESH_MS
+import dev.deviceshare.android.desk.SHARED_CLIPBOARD_TEXT_LIMIT
+import dev.deviceshare.android.desk.SharedClipboardTake
 import dev.deviceshare.android.desk.changedCodeIndices
+import dev.deviceshare.android.desk.computeClipSignature
 import dev.deviceshare.android.desk.computeDeskMetrics
 import dev.deviceshare.android.desk.contrastRatio
 import dev.deviceshare.android.desk.deskDropTargetIndex
 import dev.deviceshare.android.desk.dragLeanDegrees
 import dev.deviceshare.android.desk.extractWallGlowRgb
 import dev.deviceshare.android.desk.formatCodeSlots
+import dev.deviceshare.android.desk.isValidSharedPng
+import dev.deviceshare.android.desk.isWithinSharedTextLimit
 import dev.deviceshare.android.desk.naturalRestAngle
+import dev.deviceshare.android.desk.shouldShareClipOnOpen
+import dev.deviceshare.android.desk.shouldShareClipOnTap
 import dev.deviceshare.android.desk.thingKindFor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -166,5 +174,51 @@ class DeskUiTest {
 
         assertNull(parseGuestView("null"))
         assertEquals(HomeGuest(), HomeGuest())
+    }
+
+    @Test
+    fun enforcesSharedClipboardSensitivityFreshnessAndLimits() {
+        val now = 1_700_000_000_000L
+        val freshTs = now - 30_000L
+        val boundaryTs = now - SHARED_CLIPBOARD_FRESH_MS
+        val staleTs = now - SHARED_CLIPBOARD_FRESH_MS - 1L
+        val futureTs = now + 5_000L
+
+        assertTrue(shouldShareClipOnOpen(true, false, freshTs, now, "sig1", ""))
+        assertTrue(shouldShareClipOnOpen(true, false, boundaryTs, now, "sig1", "sig0"))
+        assertFalse(shouldShareClipOnOpen(false, false, freshTs, now, "sig1", ""))
+        assertFalse(shouldShareClipOnOpen(true, true, freshTs, now, "sig1", ""))
+        assertFalse(shouldShareClipOnOpen(true, false, staleTs, now, "sig1", ""))
+        assertFalse(shouldShareClipOnOpen(true, false, 0L, now, "sig1", ""))
+        assertFalse(shouldShareClipOnOpen(true, false, futureTs, now, "sig1", ""))
+        assertFalse(shouldShareClipOnOpen(true, false, freshTs, now, "sig1", "sig1"))
+
+        assertTrue(shouldShareClipOnTap(true, false, true))
+        assertFalse(shouldShareClipOnTap(true, true, true))
+        assertFalse(shouldShareClipOnTap(false, false, true))
+        assertFalse(shouldShareClipOnTap(true, false, false))
+
+        assertTrue(isWithinSharedTextLimit("hello"))
+        assertFalse(isWithinSharedTextLimit(""))
+        assertFalse(isWithinSharedTextLimit("a".repeat(SHARED_CLIPBOARD_TEXT_LIMIT + 1)))
+        // Multi-byte UTF-8 characters must be measured in bytes, not chars.
+        assertFalse(isWithinSharedTextLimit("é".repeat((SHARED_CLIPBOARD_TEXT_LIMIT / 2) + 1)))
+
+        val pngHeader = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00)
+        assertTrue(isValidSharedPng(pngHeader))
+        assertFalse(isValidSharedPng("not a png".toByteArray()))
+        assertFalse(isValidSharedPng(ByteArray(4)))
+
+        val s1 = computeClipSignature("text", "hello".toByteArray())
+        val s2 = computeClipSignature("text", "hello".toByteArray())
+        val s3 = computeClipSignature("picture", "hello".toByteArray())
+        assertEquals(s1, s2)
+        assertTrue(s1 != s3)
+
+        assertTrue(SharedClipboardTake(on = true, kind = "text", text = "hi").hasContent)
+        assertTrue(SharedClipboardTake(on = true, kind = "link", text = "https://example.org").hasContent)
+        assertTrue(SharedClipboardTake(on = true, kind = "picture", pictureBase64 = "iVBORw0KGgo=").hasContent)
+        assertFalse(SharedClipboardTake(on = true, kind = "", text = "ignored").hasContent)
+        assertFalse(SharedClipboardTake(on = true, kind = "picture", pictureBase64 = "").hasContent)
     }
 }
