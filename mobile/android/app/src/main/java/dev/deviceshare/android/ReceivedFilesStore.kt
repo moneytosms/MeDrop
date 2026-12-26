@@ -319,9 +319,10 @@ internal object ReceivedFilesStore {
         }
 
         val mediaState = checkMediaStoreBatch(context, mediaItems.values.toSet())
+        val treeRootCache = HashMap<String, Boolean?>()
         val otherState = HashMap<String, SavedExistence>(otherItems.size)
         for (item in otherItems) {
-            otherState[item.rowKey] = checkDocumentExists(context, Uri.parse(item.savedUri))
+            otherState[item.rowKey] = checkDocumentExists(context, Uri.parse(item.savedUri), treeRootCache)
         }
 
         synchronized(lock) {
@@ -380,25 +381,51 @@ internal object ReceivedFilesStore {
         }
     }
 
-    private fun checkDocumentExists(context: Context, uri: Uri): SavedExistence = try {
+    private fun checkDocumentExists(
+        context: Context,
+        uri: Uri,
+        treeRootCache: MutableMap<String, Boolean?>,
+    ): SavedExistence {
+        val hasRow = queryHasRow(context, uri)
+        if (hasRow == true) return SavedExistence.EXISTS
+
+        val treeRootUri = runCatching {
+            val treeId = DocumentsContract.getTreeDocumentId(uri)
+            DocumentsContract.buildDocumentUriUsingTree(uri, treeId)
+        }.getOrNull()
+
+        if (treeRootUri != null) {
+            val rootKey = treeRootUri.toString()
+            val rootAccessible = if (treeRootCache.containsKey(rootKey)) {
+                treeRootCache[rootKey]
+            } else {
+                queryHasRow(context, treeRootUri).also { treeRootCache[rootKey] = it }
+            }
+            return resolveDocumentExistence(documentHasRow = false, treeRootAccessible = rootAccessible)
+        }
+
+        // Non-tree document URI: treat an explicit FileNotFound/empty cursor as gone, errors as unknown.
+        return if (hasRow == false) SavedExistence.GONE else SavedExistence.UNKNOWN
+    }
+
+    /** Returns true if the URI yields a row, false if empty/FileNotFound, null on security/provider error. */
+    private fun queryHasRow(context: Context, uri: Uri): Boolean? = try {
         val cursor = context.contentResolver.query(
             uri,
             arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID),
             null,
             null,
             null,
-        ) ?: return SavedExistence.UNKNOWN
-        cursor.use { c ->
-            if (c.moveToFirst()) SavedExistence.EXISTS else SavedExistence.GONE
-        }
+        ) ?: return null
+        cursor.use { it.moveToFirst() }
     } catch (_: FileNotFoundException) {
-        SavedExistence.GONE
+        false
     } catch (_: SecurityException) {
-        SavedExistence.UNKNOWN
+        null
     } catch (_: IllegalArgumentException) {
-        SavedExistence.UNKNOWN
+        null
     } catch (_: RuntimeException) {
-        SavedExistence.UNKNOWN
+        null
     }
 
     private fun copyVerifiedToUri(

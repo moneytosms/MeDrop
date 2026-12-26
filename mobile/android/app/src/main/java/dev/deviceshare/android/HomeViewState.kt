@@ -397,6 +397,21 @@ internal fun deviceStatus(
 internal enum class SavedExistence { EXISTS, GONE, UNKNOWN }
 
 /**
+ * Decision table for checking a SAF document URI.
+ * If the document itself answered with a row, it EXISTS.
+ * Otherwise, if the parent tree root is still accessible, the file is definitely GONE.
+ * If the tree root is inaccessible (card ejected, permission lost, provider missing), keep UNKNOWN.
+ */
+internal fun resolveDocumentExistence(
+    documentHasRow: Boolean,
+    treeRootAccessible: Boolean?,
+): SavedExistence = when {
+    documentHasRow -> SavedExistence.EXISTS
+    treeRootAccessible == true -> SavedExistence.GONE
+    else -> SavedExistence.UNKNOWN
+}
+
+/**
  * Drops saved file rows only when [check] reports a definite GONE result.
  * Security errors, missing providers, or unmounted storage (UNKNOWN) keep rows.
  */

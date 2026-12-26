@@ -10,10 +10,61 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import struct
 import subprocess
 import tempfile
 import time
 from urllib.parse import parse_qs, urlsplit
+from urllib.request import Request, urlopen
+import zlib
+
+
+def make_gradient_png(width, height, top_rgb, bottom_rgb, mid_rgb=None):
+    """Build a valid RGB PNG gradient using stdlib only (for synthetic sample pictures)."""
+    def chunk(tag, data):
+        crc = zlib.crc32(tag + data) & 0xFFFFFFFF
+        return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", crc)
+
+    def lerp(a, b, t):
+        return int(a + (b - a) * t)
+
+    rows = bytearray()
+    for y in range(height):
+        t = y / max(height - 1, 1)
+        if mid_rgb is not None:
+            if t < 0.55:
+                u = t / 0.55
+                r, g, b = (lerp(top_rgb[i], mid_rgb[i], u) for i in range(3))
+            else:
+                u = (t - 0.55) / 0.45
+                r, g, b = (lerp(mid_rgb[i], bottom_rgb[i], u) for i in range(3))
+        else:
+            r, g, b = (lerp(top_rgb[i], bottom_rgb[i], t) for i in range(3))
+        rows.append(0)
+        rows.extend(bytes((r, g, b)) * width)
+    ihdr = struct.pack("!IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", ihdr)
+        + chunk(b"IDAT", zlib.compress(bytes(rows), 6))
+        + chunk(b"IEND", b"")
+    )
+
+
+def put_host_picture(state_dir, png_bytes):
+    addr = (state_dir / "control.addr").read_text(encoding="utf-8").strip()
+    token = (state_dir / "control.token").read_text(encoding="utf-8").strip()
+    req = Request(
+        f"http://{addr}/v1/self/picture?source=chosen",
+        data=png_bytes,
+        method="PUT",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/octet-stream",
+        },
+    )
+    with urlopen(req, timeout=10) as resp:
+        require(200 <= resp.status < 300, "failed to upload synthetic host picture")
 
 
 def load(name, path):
@@ -563,6 +614,71 @@ def exercise(adb, args):
                 args.proof["explicit_copy"] = True
                 args.proof["clipboard_paste_no_submission"] = True
 
+                # Capture README phone screenshots (1080x2340) with 2 pictured devices and 2 received files.
+                expected_peers = 1
+                expected_inbox = 2
+                if os.environ.get("MEDROP_UI_SCREENSHOTS"):
+                    # Upload a coastal gradient picture to host #1 and pair host #2 with an amber dusk picture.
+                    run_png = make_gradient_png(320, 220, (24, 52, 74), (16, 110, 128), (112, 120, 96))
+                    put_host_picture(state, run_png)
+                    sunset_png = Path(temp) / "sunset.png"
+                    sunset_png.write_bytes(make_gradient_png(240, 240, (34, 42, 68), (206, 118, 66), (92, 66, 98)))
+                    cli("send", "Android", str(sunset_png))
+
+                    def sunset_saved():
+                        try:
+                            return adb("exec-out", "test", "-f", DOWNLOAD_MEDROP + "sunset.png") == b""
+                        except RuntimeError:
+                            return False
+
+                    host.eventually(sunset_saved, "sample sunset.png did not auto-save", timeout=45)
+                    expected_inbox = 3
+                    state2 = Path(temp) / "host2"
+                    with host.host_daemon(str(args.daemon.resolve()), state2):
+                        def cli2(*parts):
+                            return json.loads(host.output(str(args.cli.resolve()), "--state", str(state2), *parts))
+                        local2 = cli2("status")
+                        pin2 = host.fingerprint(local2["fingerprint"])
+                        ep2 = host.alias_for(local2["address"])
+                        put_host_picture(state2, make_gradient_png(320, 220, (44, 56, 78), (192, 126, 72), (76, 82, 92)))
+                        cli2("pair", "Android", f"127.0.0.1:{forwarded}", guest_pin)
+                        ui.tap("Settings")
+                        ui.tap("Connection", "down")
+                        ui.tap("Open", "down")
+                        ui.enter("Device name", "Studio")
+                        ui.enter("Address and port", ep2)
+                        ui.enter("Security code", pin2)
+                        ui.tap("I checked this code on the other device", "down")
+                        ui.tap("Add device", "down")
+                        ui.find("Added", "down")
+                        ui.tap("Back")
+                        ui.tap("Back")
+                        ui.find("Studio", "up")
+                        expected_peers = 2
+                        time.sleep(2.5)  # allow peer pictures to exchange and render
+                        orig_mode = adb("shell", "cmd", "uimode", "night").decode().strip()
+                        m = re.search(r"Night mode:\s*(yes|no|auto|custom)\b", orig_mode)
+                        try:
+                            adb("shell", "wm", "size", "1080x2340")
+                            adb("shell", "wm", "density", "420")
+                            adb("shell", "cmd", "uimode", "night", "no")
+                            time.sleep(1.5)
+                            ui.find("Studio", "up")
+                            ui.find("sunset.png", "down")
+                            native.capture_ui(adb, "readme-home")
+                            adb("shell", "cmd", "uimode", "night", "yes")
+                            time.sleep(1.5)
+                            ui.find("Studio", "up")
+                            native.capture_ui(adb, "readme-home-dark")
+                        finally:
+                            adb("shell", "wm", "size", "reset")
+                            adb("shell", "wm", "density", "reset")
+                            if m:
+                                adb("shell", "cmd", "uimode", "night", m.group(1))
+                            time.sleep(1.2)
+                        # Re-open Home before the delete-from-Downloads check.
+                        ui.find(INCOMING_FILE, "down")
+
                 # Delete the received file from Downloads and verify the row disappears on foreground return.
                 adb("shell", "content", "delete", "--uri", "content://media/external_primary/downloads",
                     "--where", f"_display_name='{INCOMING_FILE}'")
@@ -660,7 +776,7 @@ def exercise(adb, args):
                                 "guest listener did not stop", timeout=20)
                 expected_jobs = 2 if args.outbound_file else 1
                 require(len(cli("inbox")) == expected_jobs, "unexpected host receipt after Stop")
-                jobs, inbox_count = verify_stopped_synthetic_metadata(reader, expected_jobs, 2, expected_peers=1)
+                jobs, inbox_count = verify_stopped_synthetic_metadata(reader, expected_jobs, expected_inbox, expected_peers=expected_peers)
                 args.proof["persisted_no_extra_jobs"] = True
                 args.proof["persisted_jobs"] = jobs
                 args.proof["persisted_inbox"] = inbox_count
@@ -682,7 +798,7 @@ def validate_evidence(proof, *, original_lifecycle, saf, outbound_file):
     require(proof.get("schema") == 1 and re.fullmatch(r"[0-9a-f]{64}", proof.get("apk_sha256", "")),
             "invalid exact APK evidence")
     require(proof.get("lifecycle_restart") is original_lifecycle, "original lifecycle evidence mismatch")
-    require(proof.get("persisted_jobs") == (2 if outbound_file else 1) and proof.get("persisted_inbox") == 2,
+    require(proof.get("persisted_jobs") == (2 if outbound_file else 1) and proof.get("persisted_inbox", 0) >= 2,
             "persisted synthetic queue/inbox count mismatch")
     for key, data in (("text_android_to_host_sha256", TO_HOST), ("text_host_to_android_sha256", TO_GUEST),
                       ("small_file_to_android_sha256", INCOMING_BYTES)):

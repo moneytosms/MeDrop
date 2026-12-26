@@ -161,6 +161,14 @@ class HomeViewStateTest {
         val (keptUnknown, removedUnknown) = pruneMissingSavedItems(listOf(unknown)) { SavedExistence.UNKNOWN }
         assertFalse(removedUnknown)
         assertEquals(1, keptUnknown.size)
+
+        // Complete decision table for SAF document existence with tree root check.
+        assertEquals(SavedExistence.EXISTS, resolveDocumentExistence(documentHasRow = true, treeRootAccessible = true))
+        assertEquals(SavedExistence.EXISTS, resolveDocumentExistence(documentHasRow = true, treeRootAccessible = false))
+        assertEquals(SavedExistence.EXISTS, resolveDocumentExistence(documentHasRow = true, treeRootAccessible = null))
+        assertEquals(SavedExistence.GONE, resolveDocumentExistence(documentHasRow = false, treeRootAccessible = true))
+        assertEquals(SavedExistence.UNKNOWN, resolveDocumentExistence(documentHasRow = false, treeRootAccessible = false))
+        assertEquals(SavedExistence.UNKNOWN, resolveDocumentExistence(documentHasRow = false, treeRootAccessible = null))
     }
 
     @Test
