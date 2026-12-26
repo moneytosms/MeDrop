@@ -384,6 +384,23 @@ func TestSharedClipboardTooOldIsDropped(t *testing.T) {
 	}
 }
 
+// After a computer sleeps the timer has not run out, but the copy is old.
+func TestSharedClipboardAfterSleep(t *testing.T) {
+	pin := strings.Repeat("b", 64)
+	d := &daemon{dir: t.TempDir()}
+	d.data.Peers = map[string]Peer{"B": {Name: "B", Address: "127.0.0.1:1", Fingerprint: pin}}
+	item := sharedItem{order: 1, from: "me", at: sharedNow().Add(-time.Hour), kind: "text", data: []byte("x")}
+	d.shared = sharedClipboard{loaded: true, on: true, item: item}
+	cert, err := identity(canonicalTempDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.cert = cert
+	if !d.sendShared(t.Context(), pin, item) {
+		t.Fatal("still trying to send an hour-old copy")
+	}
+}
+
 // A device that was not there for earlier copies counts behind. Its copy is
 // still the newest one.
 func TestSharedClipboardCountBehind(t *testing.T) {
