@@ -13,6 +13,8 @@ import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import android.util.LruCache
 import android.util.Size
 import android.webkit.MimeTypeMap
@@ -347,7 +349,7 @@ internal object ReceivedFilesStore {
             val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
             val hasTrashed = Build.VERSION.SDK_INT >= 30
             val projection = if (hasTrashed) {
-                arrayOf(MediaStore.Downloads._ID, MediaStore.MediaColumns.IS_TRASHED)
+                arrayOf(MediaStore.Downloads._ID, MediaStore.MediaColumns.IS_TRASHED, MediaStore.MediaColumns.DATA)
             } else {
                 arrayOf(MediaStore.Downloads._ID)
             }
@@ -364,11 +366,14 @@ internal object ReceivedFilesStore {
                 val live = HashSet<Long>(c.count)
                 val idIdx = c.getColumnIndex(MediaStore.Downloads._ID)
                 val trashedIdx = if (hasTrashed) c.getColumnIndex(MediaStore.MediaColumns.IS_TRASHED) else -1
+                val pathIdx = if (hasTrashed) c.getColumnIndex(MediaStore.MediaColumns.DATA) else -1
                 if (idIdx < 0) return ids.associateWith { SavedExistence.UNKNOWN }
                 while (c.moveToNext()) {
                     val id = c.getLong(idIdx)
                     val trashed = trashedIdx >= 0 && c.getInt(trashedIdx) == 1
-                    if (!trashed) live.add(id)
+                    // The index can keep a row after the file was removed outside it, over USB for example.
+                    val removed = pathIdx >= 0 && fileIsGone(c.getString(pathIdx))
+                    if (!trashed && !removed) live.add(id)
                 }
                 ids.associateWith { id -> if (id in live) SavedExistence.EXISTS else SavedExistence.GONE }
             }
@@ -378,6 +383,16 @@ internal object ReceivedFilesStore {
             ids.associateWith { SavedExistence.UNKNOWN }
         } catch (_: RuntimeException) {
             ids.associateWith { SavedExistence.UNKNOWN }
+        }
+    }
+
+    private fun fileIsGone(path: String?): Boolean {
+        if (path.isNullOrEmpty()) return false
+        return try {
+            Os.stat(path)
+            false
+        } catch (e: ErrnoException) {
+            e.errno == OsConstants.ENOENT
         }
     }
 

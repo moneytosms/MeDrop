@@ -697,14 +697,19 @@ def exercise(adb, args):
                         ui.find(INCOMING_FILE, "down")
 
                 # Delete the received file from Downloads and verify the row disappears on foreground return.
-                adb("shell", "content", "delete", "--uri", "content://media/external_primary/downloads",
-                    "--where", f"_display_name='{INCOMING_FILE}'")
+                # Removing it directly is the hard case: Android's media index may keep a stale row.
                 adb("shell", "rm", "-f", "--", download_path)
                 adb("shell", "input", "keyevent", "KEYCODE_HOME")
                 time.sleep(1.0)
                 adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
-                host.eventually(lambda: native.find_control(ui.tree(), INCOMING_FILE) is None,
-                                "deleted Downloads file stayed in Received list", timeout=20)
+                try:
+                    host.eventually(lambda: native.find_control(ui.tree(), INCOMING_FILE) is None,
+                                    "deleted Downloads file stayed in Received list", timeout=30)
+                except RuntimeError:
+                    print(adb("shell", "ls", "-l", DOWNLOAD_MEDROP).decode(), flush=True)
+                    print(adb("shell", "content", "query", "--uri", "content://media/external_primary/downloads",
+                              "--projection", "_id:_display_name:is_trashed").decode(), flush=True)
+                    raise
                 args.proof["deleted_file_pruned"] = True
                 print("PASS deleted Downloads file pruned from Received list", flush=True)
 
