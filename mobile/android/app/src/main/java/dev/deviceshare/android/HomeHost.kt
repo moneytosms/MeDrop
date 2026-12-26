@@ -112,7 +112,10 @@ internal fun HomeHost(
         val intent = Intent(context, TransferService::class.java)
             .setAction(TransferService.START)
             .putExtra("listen", listen)
-            .putExtra("name", AppSettings.name(context))
+            .apply {
+                val chosen = AppSettings.chosenName(context)
+                if (chosen.isNotEmpty()) putExtra("name", chosen)
+            }
         runCatching { context.startForegroundService(intent) }
             .onFailure {
                 engineDown = true

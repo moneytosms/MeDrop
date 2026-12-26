@@ -48,10 +48,15 @@ object AppSettings {
         prefs(context).edit().putString(KEY_LISTEN, value).apply()
     }
 
-    fun name(context: Context): String {
+    /** Returns only a name explicitly typed by the user in the app, or empty. */
+    fun chosenName(context: Context): String {
         val stored = prefs(context).getString(KEY_NAME, "").orEmpty().trim()
-        return if (stored.isEmpty() || stored == "Android") defaultDeviceName(context) else stored
+        return if (stored == "Android") "" else stored
     }
+
+    /** Returns the user-chosen name, or the live system device name when none is set. */
+    fun name(context: Context): String =
+        chosenName(context).ifEmpty { defaultDeviceName(context) }
 
     fun setName(context: Context, value: String) {
         val cleaned = cleanUntrustedText(value).trim()

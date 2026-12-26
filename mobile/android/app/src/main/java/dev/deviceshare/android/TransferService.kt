@@ -84,14 +84,14 @@ class TransferService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
-        if (action == START && intent != null) return start(intent)
-        if (action == CONFIGURE && intent != null) {
+        if (action == START) return start(intent)
+        if (action == CONFIGURE) {
             if (owned != null && intent.hasExtra("advertise")) {
                 configureAdvertising(intent.getBooleanExtra("advertise", false))
             }
             return START_NOT_STICKY
         }
-        if ((action == ACTION_INCOMING_APPROVE || action == ACTION_INCOMING_DECLINE) && intent != null) {
+        if (action == ACTION_INCOMING_APPROVE || action == ACTION_INCOMING_DECLINE) {
             handleIncomingDecision(
                 requestId = intent.getStringExtra(EXTRA_REQUEST_ID),
                 approve = action == ACTION_INCOMING_APPROVE,
@@ -104,7 +104,9 @@ class TransferService : Service() {
 
     private fun start(intent: Intent): Int {
         val listen = (intent.getStringExtra("listen") ?: AppSettings.listen(this)).trim()
-        val name = intent.getStringExtra("name")?.trim().orEmpty().ifEmpty { AppSettings.name(this) }
+        val explicitName = intent.getStringExtra("name")?.trim().orEmpty().takeIf { it.isNotEmpty() && it != "Android" }
+        val chosen = explicitName ?: AppSettings.chosenName(this)
+        val name = chosen.ifEmpty { defaultDeviceName(this) }
         val existing = owned
         if (existing != null) {
             if (!existing.ended()) {
@@ -128,7 +130,6 @@ class TransferService : Service() {
             return START_NOT_STICKY
         }
         AppSettings.setListen(this, listen)
-        AppSettings.setName(this, name)
         ReceivedFilesStore.ensureLoaded(this)
 
         val nm = requireNotNull(getSystemService(NotificationManager::class.java))
@@ -182,6 +183,7 @@ class TransferService : Service() {
             AndroidLocalNetworks.push(this)
             registerNetworkCallback()
         }
+        Bindings.setTablet(detectIsTablet(this))
         val session = Bindings.start(File(filesDir, "engine").absolutePath, listen, name)
         owned = session
         current.value = session
