@@ -1061,6 +1061,8 @@ func (d *daemon) homeViewWithAnnounced(name string, announced []discovery.Candid
 	v.Remote = d.remoteView()
 	v.Guest = d.guestView()
 	v.Nearby = append(v.Nearby, d.localSendNearby()...)
+	v.Incoming = append(v.Incoming, d.localSendIncoming()...)
+	v.Sending = append(v.Sending, d.localSendSending()...)
 	v.Received = d.filterPresentReceived(candidates)
 	return v
 }
@@ -1162,6 +1164,7 @@ func (d *daemon) controlHome(w http.ResponseWriter, r *http.Request) {
 			opened := d.noteHomeWindowOpen()
 			d.auto.noteWindowOpen()
 			d.refreshLive(opened)
+			d.localSendLook()
 		}
 		waitCh := d.homeWaitCh()
 		v := d.homeView(d.selfLabel())
