@@ -48,12 +48,17 @@ func (a *App) RestartEngine() error {
 	if !a.CanStartDaemon() {
 		return errors.New("reinstall MeDrop to finish updating")
 	}
+	_, old, _ := a.loopbackControl()
 	if err := a.request(context.Background(), http.MethodPost, "stop", map[string]string{}, nil); err != nil {
 		return err
 	}
 	for range 50 {
-		if _, _, err := a.loopbackControl(); err != nil {
+		_, token, err := a.loopbackControl()
+		if err != nil {
 			return a.StartEngine()
+		}
+		if token != old {
+			return nil // the page noticed first and started the new one
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
