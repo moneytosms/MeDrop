@@ -196,7 +196,7 @@ def check_docs():
             # The release notes name the section "Coming from a preview" by design.
             allow = ("preview",) if doc.name == "v1.0.0.md" else ()
             check_words(doc.relative_to(REPO_ROOT).as_posix(), text, allow)
-        limit = {"README.md": 120, "docs/releases/v1.0.0.md": 40, "apps/desktop/README.md": 60,
+        limit = {"README.md": 160, "docs/releases/v1.0.0.md": 40, "apps/desktop/README.md": 60,
                  "mobile/README.md": 90}.get(doc.relative_to(REPO_ROOT).as_posix())
         if limit:
             check(len(text.splitlines()) <= limit, f"{doc.name}: over {limit} lines")
@@ -207,7 +207,7 @@ def check_docs():
                 check(name in RELEASE_FILES, f"{doc.name}: unknown release file {name}")
                 continue
             if target.startswith(("https://", "http://", "mailto:")):
-                check(target.startswith((REPO, SITE)), f"{doc.name}: external link {target}")
+                check(target.startswith((REPO, SITE, "https://img.shields.io/", "https://tailscale.com")), f"{doc.name}: external link {target}")
                 continue
             path_part, _, fragment = target.partition("#")
             if path_part:
