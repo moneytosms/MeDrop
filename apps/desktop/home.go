@@ -22,7 +22,7 @@ func (a *App) Home(since string, hidden bool) (json.RawMessage, error) {
 	raw, err := a.fetchHome(context.Background(), since, hidden || a.WindowIsHidden())
 	if err == nil && a.notificationsEnabled.Load() && !a.notificationsAsked() {
 		var view backgroundHome
-		if json.Unmarshal(raw, &view) == nil && view.Listening.On {
+		if json.Unmarshal(raw, &view) == nil && view.canArrive() {
 			go a.prepareNotifications()
 		}
 	}

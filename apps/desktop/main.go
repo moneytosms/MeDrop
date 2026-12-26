@@ -113,7 +113,7 @@ func (a *App) beforeClose(ctx context.Context) bool {
 	if err != nil || json.Unmarshal(raw, &view) != nil {
 		return false
 	}
-	if !hideOnClose(false, true, view.Listening.On) {
+	if !hideOnClose(false, true, view.canArrive()) {
 		return false
 	}
 	a.closeWindow()
