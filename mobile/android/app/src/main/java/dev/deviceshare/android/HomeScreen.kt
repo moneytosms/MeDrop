@@ -1117,14 +1117,14 @@ internal fun HomeBlankView(
                             containerColor = palette.ink,
                             contentColor = if (palette.dark) Color(0xFF141413) else Color.White,
                         ),
-                        modifier = Modifier.fillMaxWidth().height(44.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     ) {
                         Text(primaryLabel, fontWeight = FontWeight.Medium)
                     }
                     if (quietLabel != null && onQuiet != null) {
                         TextButton(
                             onClick = onQuiet,
-                            modifier = Modifier.fillMaxWidth().height(40.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         ) {
                             Text(quietLabel, color = palette.muted)
                         }

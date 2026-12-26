@@ -259,7 +259,7 @@ internal fun AddDeviceSheet(
                                     containerColor = palette.ink,
                                     contentColor = if (palette.dark) Color(0xFF141413) else Color.White,
                                 ),
-                                modifier = Modifier.fillMaxWidth().height(44.dp),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                             ) { Text("Turn on receiving", fontWeight = FontWeight.Medium) }
                         }
                     }
@@ -269,7 +269,7 @@ internal fun AddDeviceSheet(
                         onClick = { mode = AddSheetMode.Scan },
                         shape = CircleShape,
                         border = BorderStroke(1.dp, palette.hairline),
-                        modifier = Modifier.fillMaxWidth().height(44.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     ) { Text("Scan its code", color = palette.ink, fontWeight = FontWeight.Medium) }
 
                     HorizontalDivider(color = palette.hairline)
@@ -325,7 +325,7 @@ internal fun AddDeviceSheet(
                         onClick = { mode = AddSheetMode.Main },
                         shape = CircleShape,
                         border = BorderStroke(1.dp, palette.hairline),
-                        modifier = Modifier.fillMaxWidth().height(44.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     ) { Text("Show my code", color = palette.ink) }
                 }
 

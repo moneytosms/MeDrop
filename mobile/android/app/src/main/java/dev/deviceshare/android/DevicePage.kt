@@ -296,7 +296,7 @@ internal fun DevicePage(
                                         onClick = { textOpen = false; textValue = "" },
                                         shape = RoundedCornerShape(12.dp),
                                         border = BorderStroke(1.dp, palette.hairline),
-                                        modifier = Modifier.weight(1f).height(44.dp),
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                                     ) { Text("Cancel", color = palette.ink) }
                                     Button(
                                         enabled = textValue.isNotEmpty(),
@@ -310,7 +310,7 @@ internal fun DevicePage(
                                             containerColor = palette.ink,
                                             contentColor = if (palette.dark) Color(0xFF141413) else Color.White,
                                         ),
-                                        modifier = Modifier.weight(1f).height(44.dp),
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                                     ) { Text("Send", fontWeight = FontWeight.Medium) }
                                 }
                             }
@@ -329,7 +329,7 @@ internal fun DevicePage(
                                 contentPadding = PaddingValues(horizontal = 12.dp),
                                 modifier = Modifier
                                     .weight(1.2f)
-                                    .height(46.dp)
+                                    .heightIn(min = 48.dp)
                                     .deskPressScale(sendFilesInteraction),
                             ) {
                                 HomeIcon(HomeIconKind.File, size = 16.dp, tint = if (palette.dark) Color(0xFF141413) else Color.White)
@@ -559,7 +559,7 @@ private fun ActionChipButton(label: String, icon: HomeIconKind, onClick: () -> U
         ),
         contentPadding = PaddingValues(horizontal = 12.dp),
         modifier = modifier
-            .height(46.dp)
+            .heightIn(min = 48.dp)
             .deskPressScale(interaction),
     ) {
         HomeIcon(icon, size = 16.dp, tint = palette.ink)

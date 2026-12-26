@@ -428,7 +428,7 @@ internal fun DeskDeviceStand(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp),
+                .heightIn(min = 48.dp),
             contentAlignment = Alignment.TopCenter,
         ) {
             if (picture != null && !reduced) {
