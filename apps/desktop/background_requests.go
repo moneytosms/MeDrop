@@ -32,6 +32,7 @@ type backgroundHome struct {
 	Revision  string               `json:"revision"`
 	Listening backgroundListening  `json:"listening"`
 	Incoming  []backgroundIncoming `json:"incoming"`
+	SyncAsks  []backgroundSyncAsk  `json:"sync_asks"`
 	Pairing   *backgroundPairing   `json:"pairing"`
 	Received  []backgroundReceived `json:"received"`
 }
@@ -44,6 +45,10 @@ type backgroundIncoming struct {
 	Peer  string `json:"peer"`
 	State string `json:"state"`
 	Files int    `json:"files"`
+}
+type backgroundSyncAsk struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
 }
 type backgroundPairing struct {
 	ID       string `json:"id"`
@@ -156,6 +161,9 @@ func (w *requestWatcher) process(h backgroundHome) {
 			body = fmt.Sprintf("wants to send %d items", n.Files)
 		}
 		w.send("transfer:"+n.ID, n.Peer, body)
+	}
+	for _, ask := range h.SyncAsks {
+		w.send("sync:"+ask.ID, ask.Label, "wants to sync a folder")
 	}
 	if p := h.Pairing; p != nil && p.Incoming && p.State == "compare" {
 		w.send("pairing:"+p.ID, p.Name, "wants to connect")

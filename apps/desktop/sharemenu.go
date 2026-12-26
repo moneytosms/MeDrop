@@ -130,7 +130,7 @@ func (a *App) GetShareMenu() (ShareMenuStatus, error) {
 		} else if err != nil {
 			return out, errors.New("could not inspect the share menu")
 		}
-		exe, err := os.Executable()
+		exe, err := appRestartExecutable()
 		if err != nil {
 			return out, errors.New("cannot determine the desktop executable path")
 		}
@@ -161,7 +161,7 @@ func (a *App) SetShareMenu(on bool) error {
 	}
 	if !on {
 		if desktopGOOS == "windows" {
-			exe, err := os.Executable()
+			exe, err := appRestartExecutable()
 			if err != nil {
 				return errors.New("cannot determine the desktop executable path")
 			}
@@ -193,14 +193,11 @@ func (a *App) SetShareMenu(on bool) error {
 		}
 		return nil
 	}
-	exe, err := os.Executable()
+	exe, err := appRestartExecutable()
 	if err != nil {
 		return errors.New("cannot determine the desktop executable path")
 	}
-	if !filepath.IsAbs(exe) {
-		exe, err = filepath.Abs(exe)
-	}
-	if err != nil || validAutostartTarget(exe, nil) != nil {
+	if validAutostartTarget(exe, nil) != nil {
 		return errors.New("invalid desktop executable path")
 	}
 	for _, path := range paths {
@@ -256,7 +253,9 @@ $target = $env:DEVICE_SHARE_MENU_TARGET
 $shell = New-Object -ComObject WScript.Shell
 if (Test-Path -LiteralPath $path) {
   $old = $shell.CreateShortcut($path)
-  if ($old.TargetPath -ne $target -or $old.Arguments -ne '--share-selection --' -or $old.Description -ne 'MeDrop user share menu v1') { throw 'existing shortcut is not ours' }
+  $oldLeaf = Split-Path -Leaf $old.TargetPath
+  $ours = ($old.TargetPath -ieq $target -or $oldLeaf -ieq 'device-share-desktop.exe')
+  if (-not $ours -or $old.Arguments -ne '--share-selection --' -or $old.Description -ne 'MeDrop user share menu v1') { throw 'existing shortcut is not ours' }
   if ($env:DEVICE_SHARE_MENU_ACTION -eq 'remove') { Remove-Item -LiteralPath $path -Force; exit }
   if ($env:DEVICE_SHARE_MENU_ACTION -eq 'check') { exit }
 }
@@ -268,6 +267,16 @@ $shortcut.Arguments = '--share-selection --'
 $shortcut.Description = 'MeDrop user share menu v1'
 $shortcut.WorkingDirectory = (Split-Path -Parent $target)
 $shortcut.Save()`
+
+// migrateLegacyShareMenu refreshes existing owned right-click entries to the
+// current program path without creating any entry when none is installed.
+func (a *App) migrateLegacyShareMenu() {
+	status, err := a.GetShareMenu()
+	if err != nil || !status.Supported || !status.Installed {
+		return
+	}
+	_ = a.SetShareMenu(true)
+}
 
 func runWindowsShareMenu(path, exe, action string) error {
 	if err := autostartRunner(commandPlan{Name: "powershell.exe", Args: []string{"-NoProfile", "-NonInteractive", "-Command", shareMenuShortcutPS}, Env: []string{

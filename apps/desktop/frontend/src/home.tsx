@@ -1,26 +1,74 @@
-import {useEffect, useEffectEvent, useRef, useState} from 'react';
+import {useEffect, useEffectEvent, useRef, useState, type CSSProperties} from 'react';
 import {createRoot} from 'react-dom/client';
 import './home.css';
+import {DevicePage} from './device';
 import {NativePairCamera} from './native-pair-camera';
 import {PairCamera} from './pair-camera';
-import {Avatar, Icon, Mark, NOTIFY, Sheet, Switch, THEME, active, api, baseName, clean, count, dropTarget, errorText, firstLine, isTextField, pairProblem, paths, personIcon, problem, sameRates, sendProblem, size, stopped, store, updateRates, wails, when, type Ask, type HomeView, type Nearby, type Pairing, type Person, type RateSample, type Received, type Sending} from './ui';
+import {DeviceFigure, deviceForm, useThumbnail} from './picture';
+import {SettingsPage, type SettingsSection} from './settings';
+import {SyncAskSheet} from './sync';
+import {Avatar, Icon, Mark, NOTIFY, Sheet, active, api, baseName, clean, count, dropTarget, errorText, eta, firstLine, isTextField, pairProblem, personLabel, problem, sameRates, sendProblem, size, stopped, store, updateRates, wails, when, type Ask, type HomeView, type Pairing, type Person, type RateSample, type Received, type Sending, type Tailnet} from './ui';
 
-function status(p: Person, sending: Sending[], sent: boolean): {note?: string, bad?: boolean, progress?: number} {
+const MAX_CHIPS = 6;
+const UNDO_MS = 6000;
+const INSTALL_SH = 'curl -fsSL https://moneytosms.github.io/MeDrop/install.sh | sh';
+const INSTALL_PS1 = 'irm https://moneytosms.github.io/MeDrop/install.ps1 | iex';
+const WEBSITE = 'moneytosms.github.io/MeDrop';
+
+type InstallKind = 'phone' | 'unix' | 'windows';
+const INSTALL_KINDS: [InstallKind, string][] = [['phone', 'Phone'], ['unix', 'Mac or Linux'], ['windows', 'Windows']];
+
+function installKind(t: Tailnet): InstallKind {
+  if (deviceForm(t.device, t.os) === 'phone') return 'phone';
+  return (t.os || '').toLowerCase().includes('win') ? 'windows' : 'unix';
+}
+
+// The one thing to do on the other device to get MeDrop there.
+function InstallSteps({kind, onError}: {kind: InstallKind, onError: (e: unknown) => void}) {
+  const [copied, setCopied] = useState(false);
+  const value = kind === 'phone' ? WEBSITE : kind === 'windows' ? INSTALL_PS1 : INSTALL_SH;
+  useEffect(() => { setCopied(false); }, [kind]);
+  const copy = async () => {
+    try {
+      await api().CopyText(value);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch (e) { onError(e); }
+  };
+  return <div className="install-box">
+    <p>{{phone: 'Open this in the phone’s browser', unix: 'Paste this into Terminal', windows: 'Paste this into PowerShell'}[kind]}</p>
+    <p className="install-cmd">{value}</p>
+    <button className="primary" onClick={() => void copy()}>{copied ? 'Copied' : 'Copy'}</button>
+  </div>;
+}
+
+type CardStatus = {text: string, tone?: 'live' | 'bad' | 'muted', progress?: number, done?: boolean};
+
+function deviceStatus(p: Person, sending: Sending[], sent: boolean, samples: Map<string, RateSample>): CardStatus {
   const jobs = sending.filter(s => s.fingerprint === p.fingerprint), now = jobs.filter(active);
   if (now.length) {
     const total = now.reduce((n, s) => n + s.bytes, 0), done = now.reduce((n, s) => n + s.sent, 0);
     const progress = total ? Math.min(done / total, .97) : 0;
-    if (now.some(s => s.state === 'sending')) return {progress, note: done ? Math.floor(progress * 100) + '%' : 'Starting'};
-    if (now.some(s => s.state === 'asking')) return {progress, note: 'Waiting for a yes'};
-    if (now.every(s => s.state === 'paused')) return {progress, note: 'Paused'};
-    return {progress, note: p.presence === 'away' ? 'Away, sends later' : 'Waiting'};
+    const sendingJob = now.find(s => s.state === 'sending');
+    if (sendingJob) {
+      const sample = samples.get(sendingJob.id);
+      if (sample && sample.bps > 0 && sendingJob.bytes > sendingJob.sent) {
+        return {text: 'Sending, ' + eta((sendingJob.bytes - sendingJob.sent) / sample.bps) + ' left', progress, tone: 'muted'};
+      }
+      return {text: done ? 'Sending, ' + Math.floor(progress * 100) + '%' : 'Sending', progress, tone: 'muted'};
+    }
+    if (now.some(s => s.state === 'asking')) return {text: 'Waiting for a yes', progress, tone: 'muted'};
+    if (now.every(s => s.state === 'paused')) return {text: 'Paused', progress, tone: 'muted'};
+    return {text: p.presence === 'away' ? 'Away, sends when back' : 'Waiting', progress, tone: 'muted'};
   }
-  if (jobs[0] && stopped(jobs[0])) return {note: sendProblem(jobs[0]), bad: true};
+  if (jobs[0] && stopped(jobs[0])) return {text: sendProblem(jobs[0]), tone: 'bad'};
   if (sent && jobs[0]?.state === 'done') {
     const skipped = Math.max(0, Math.floor(jobs[0].skipped || 0));
-    return {progress: 1, note: skipped > 0 ? 'Sent, ' + skipped + ' skipped' : 'Sent'};
+    return {text: skipped > 0 ? 'Sent, ' + skipped + ' skipped' : 'Sent', done: true, tone: 'live'};
   }
-  return p.presence === 'away' ? {note: 'Away'} : {};
+  if (p.presence === 'ready') return {text: 'Ready', tone: 'live'};
+  if (p.presence === 'away') return {text: 'Away, sends when back', tone: 'muted'};
+  return {text: '', tone: 'muted'};
 }
 
 // One row per transfer, however many files it had.
@@ -32,10 +80,14 @@ function transfers(items: Received[]) {
   }
   return [...groups];
 }
-function ReceivedRow({items, onError}: {items: Received[], onError: (e: unknown) => void}) {
+
+function ReceivedRow({items, leaving, onDismiss, onError}: {
+  items: Received[], leaving: boolean, onDismiss: (items: Received[]) => void, onError: (e: unknown) => void,
+}) {
   const [copied, setCopied] = useState(false);
   const [preview, setPreview] = useState('');
   const item = items[0]!, isText = item.kind !== 'file';
+  const thumb = useThumbnail(item.path, !isText);
   useEffect(() => {
     setPreview('');
     if (!isText) return;
@@ -52,11 +104,61 @@ function ReceivedRow({items, onError}: {items: Received[], onError: (e: unknown)
       setTimeout(() => setCopied(false), 1500);
     } catch (e) { onError(e); }
   };
-  return <li className="received">
-    <Icon name={item.kind === 'url' ? 'link' : isText ? 'text' : 'file'}/>
-    <span><strong title={title}><bdi>{title}</bdi></strong><small>{items.length > 1 && '+' + (items.length - 1) + ' · '}<bdi>{clean(item.sender)}</bdi>, {when(item.received)}</small></span>
-    <button className="link" onClick={() => void act()} aria-label={(isText ? 'Copy ' : 'Show ') + title}>{copied ? 'Copied' : isText ? 'Copy' : 'Show'}</button>
+  return <li className={`received${leaving ? ' leaving' : ''}`}>
+    <button className="received-main" onClick={() => void act()} aria-label={(isText ? 'Copy ' : 'Show ') + title}>
+      <span className="received-thumb" aria-hidden="true">
+        {thumb ? <img src={thumb} alt=""/> : <Icon name={item.kind === 'url' ? 'link' : isText ? 'text' : 'file'} size={18}/>}
+      </span>
+      <span className="received-copy">
+        <strong title={title}><bdi>{title}</bdi></strong>
+        <small>{copied ? 'Copied' : <>{items.length > 1 && '+' + (items.length - 1) + ' · '}<bdi>{clean(item.sender)}</bdi>, {when(item.received)}</>}</small>
+      </span>
+    </button>
+    <button className="received-dismiss" onClick={() => onDismiss(items)} aria-label={'Hide ' + title}><Icon name="close" size={14}/></button>
   </li>;
+}
+
+function FirstPairPanel({listening, run, onError}: {
+  listening: HomeView['listening'], run: (f: () => Promise<unknown>) => void, onError: (e: unknown) => void,
+}) {
+  const {on, reachable, fixed} = listening, ready = (on || !!fixed) && reachable;
+  const [qr, setQR] = useState('');
+  const [qrError, setQRError] = useState('');
+  const [kind, setKind] = useState<InstallKind>('phone');
+  const [retryTick, setRetryTick] = useState(0);
+  useEffect(() => {
+    if (!ready) { setQR(''); setQRError(''); return; }
+    let live = true;
+    setQRError('');
+    void api().PairingCode().then(c => { if (live) setQR(c.qr_png); }).catch(() => { if (live) setQRError('Couldn’t load the code'); });
+    return () => { live = false; };
+  }, [ready, retryTick]);
+  return <section className="first-pair" aria-label="Connect your first device">
+    <div className="first-card first-card-left">
+      {ready ? qr ? <>
+        <img className="qr" src={'data:image/png;base64,' + qr} alt="Code to scan with the other device"/>
+        <p>Scan with MeDrop on your other device</p>
+      </> : qrError ? <>
+        <p className="error">{qrError}</p>
+        <button onClick={() => setRetryTick(t => t + 1)}>Try again</button>
+      </> : <>
+        <div className="qr-empty" aria-hidden="true"><Mark size={40}/></div>
+        <p>Scan with MeDrop on your other device</p>
+      </>
+      : (on || fixed) ? <p>Connect to Wi-Fi first</p>
+      : <>
+        <p>Others can’t find this device</p>
+        <button className="primary" onClick={() => run(() => api().SetReceiving(true))}>Turn on receiving</button>
+      </>}
+    </div>
+    <div className="first-card first-card-right">
+      <h2>Get MeDrop on it</h2>
+      <div className="segments" role="group" aria-label="Kind of device">
+        {INSTALL_KINDS.map(([id, label]) => <button key={id} aria-pressed={kind === id} onClick={() => setKind(id)}>{label}</button>)}
+      </div>
+      <InstallSteps kind={kind} onError={onError}/>
+    </div>
+  </section>;
 }
 
 function PairingSheet({pairing, error, run}: {pairing: Pairing, error?: string, run: (f: () => Promise<unknown>) => void}) {
@@ -116,52 +218,20 @@ function AskSheet({ask, error, run}: {ask: Ask, error?: string, run: (f: () => P
   </Sheet>;
 }
 
-function PersonSheet({person, sending, rates, error, run, send, onClose}: {
-  person: Person, sending: Sending[], rates: Record<string, string>, error?: string, run: (f: () => Promise<unknown>) => void, send: (p: Person, paths: string[], text?: string) => void, onClose: () => void,
-}) {
-  const [text, setText] = useState<string>();
-  const [removing, setRemoving] = useState(false);
-  const jobs = sending.filter(s => s.fingerprint === person.fingerprint);
-  const failed = jobs[0] && stopped(jobs[0]) ? jobs[0] : undefined;
-  const setMine = (mine: boolean) => { if (mine !== person.mine) run(() => api().SetMine(person.name, person.fingerprint, mine)); };
-  if (text !== undefined) return <Sheet title={clean(person.name)} pin={person.fingerprint} onClose={onClose} error={error}>
-    <form className="stack" onSubmit={e => { e.preventDefault(); if (text) send(person, [], text); }}>
-      <textarea aria-label="Text" autoFocus rows={5} value={text} onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) e.currentTarget.form!.requestSubmit(); }}/>
-      <button className="primary" disabled={!text}>Send</button>
-    </form>
-  </Sheet>;
-  return <Sheet title={clean(person.name)} pin={person.fingerprint} onClose={onClose} error={error}>
-    <div className="choices">
-      <button onClick={() => run(async () => { const picked = await api().ChooseFiles(); if (picked?.length) send(person, picked); })}><Icon name="file" size={24}/>Files</button>
-      <button onClick={() => run(async () => { const picked = await api().ChooseFolder(); if (picked) send(person, [picked]); })}><Icon name="folder" size={24}/>Folder</button>
-      <button onClick={() => setText('')}><Icon name="text" size={24}/>Text</button>
-    </div>
-    {jobs.filter(active).map(s => {
-      const rate = rates[s.id];
-      return <div className="row" key={s.id}><span className="send-info"><span className="cut"><bdi>{s.kind !== 'file' ? 'Text' : s.files > 1 ? count(s.files, 'file') : clean(s.name)}</bdi></span>{rate && <small>{rate}</small>}</span><button className="link" onClick={() => run(() => api().QueueAction(s.id, 'cancel'))}>Cancel</button></div>;
-    })}
-    {failed && <div className="row"><span className="cut error">{sendProblem(failed)}</span>
-      <button className="link" onClick={() => run(() => api().QueueAction(failed.id, 'discard'))}>Clear</button>
-      <button className="link" onClick={() => run(() => api().QueueAction(failed.id, 'retry'))}>Try again</button></div>}
-    <div>
-      <div className="segments" role="group" aria-label="Whose device">
-        <button aria-pressed={person.mine} onClick={() => setMine(true)}>My device</button>
-        <button aria-pressed={!person.mine} onClick={() => setMine(false)}>Someone else’s</button>
-      </div>
-      <small>{person.mine ? 'Files from it save by themselves' : 'You’re asked before anything is saved'}</small>
-    </div>
-    <div className="row">
-      <details><summary>Security code</summary><code>{person.fingerprint.match(/.{1,4}/g)?.join(' ')}</code></details>
-      <button className="link danger" onClick={() => removing ? run(async () => { await api().Revoke(person.name, person.fingerprint); onClose(); }) : setRemoving(true)}>{removing ? 'Really remove?' : 'Remove'}</button>
-    </div>
+function InstallSheet({target, onClose, onError}: {target: Tailnet, onClose: () => void, onError: (e: unknown) => void}) {
+  return <Sheet title={'Get MeDrop on ' + clean(target.name)} onClose={onClose}>
+    <InstallSteps kind={installKind(target)} onError={onError}/>
   </Sheet>;
 }
 
-function AddSheet({home, error, run, onClose}: {home: HomeView, error?: string, run: (f: () => Promise<unknown>) => void, onClose: () => void}) {
+function AddSheet({home, error, run, onInstall, onClose}: {
+  home: HomeView, error?: string, run: (f: () => Promise<unknown>) => void, onInstall: (t: Tailnet) => void, onClose: () => void,
+}) {
   const {on, reachable, fixed} = home.listening, ready = (on || !!fixed) && reachable;
   const [qr, setQR] = useState('');
   const [qrError, setQRError] = useState('');
   const [scan, setScan] = useState<'' | 'web' | 'native'>('');
+  const tailnet = home.tailnet || [];
   useEffect(() => {
     if (!ready) return;
     let live = true;
@@ -171,49 +241,22 @@ function AddSheet({home, error, run, onClose}: {home: HomeView, error?: string, 
   }, [ready]);
   const found = (card: string) => { setScan(''); run(() => api().PairWith('', '', card)); };
   return <Sheet title="Add a device" onClose={onClose} error={error || qrError}>
-    {home.nearby.length > 0 && <div className="stack">{home.nearby.map(n => <NearbyTile key={n.address} nearby={n} run={run}/>)}</div>}
+    {home.nearby.length > 0 && <div className="stack">{home.nearby.map(n => <button key={n.address} className="nearby-row" onClick={() => run(() => api().PairWith(n.name, n.address, ''))}><Icon name="plus" size={16}/><span className="cut"><bdi>{clean(n.name)}</bdi></span></button>)}</div>}
     {scan ? scan === 'native' ? <NativePairCamera getAPI={api} onCard={found}/> : <PairCamera onCard={found} fallback="Scan from the other device instead"/>
       : ready ? <div className="center">{qr && <img className="qr" src={'data:image/png;base64,' + qr} alt="Code to scan with the other device"/>}<p>Scan with MeDrop on the other device</p></div>
       : (on || fixed) ? <p className="center">Connect to Wi-Fi first</p>
       : <div className="center"><p>Others can’t find this device</p><button className="primary" onClick={() => run(() => api().SetReceiving(true))}>Turn on receiving</button></div>}
     <button onClick={() => { if (scan) setScan(''); else void api().NativePairingCameraAvailable().catch(() => false).then(yes => setScan(yes ? 'native' : 'web')); }}>{scan ? 'Show my code' : 'Scan its code'}</button>
+    {tailnet.length > 0 && <section aria-label="On your Tailscale">
+      <h2>On your Tailscale</h2>
+      <div className="tailnet-list">
+        {tailnet.map(t => <button key={t.name} className="tailnet-row" data-offline={!t.online || undefined} onClick={() => onInstall(t)}>
+          <span className="cut"><bdi>{clean(t.name)}</bdi></span>
+          <small>{t.online ? 'Needs MeDrop' : 'Offline'}</small>
+        </button>)}
+      </div>
+    </section>}
   </Sheet>;
-}
-
-function SettingsSheet({home, error, run, onClose, onNotificationsChange}: {home: HomeView, error?: string, run: (f: () => Promise<unknown>) => void, onClose: () => void, onNotificationsChange: (enabled: boolean) => void}) {
-  const [login, setLogin] = useState<{supported: boolean, installed: boolean}>();
-  const [menu, setMenu] = useState<{supported: boolean, installed: boolean}>();
-  const [notify, setNotify] = useState(store.get(NOTIFY) !== '0');
-  const [showQuit, setShowQuit] = useState(false);
-  useEffect(() => { let live = true; void api().CanQuit?.().then(value => { if (live) setShowQuit(value); }); return () => { live = false; }; }, []);
-  const [theme, setTheme] = useState(document.documentElement.dataset.theme || 'system');
-  useEffect(() => {
-    let live = true;
-    void api().GetAutostart().then(v => { if (live) setLogin(v); }).catch(() => {});
-    if (typeof api().GetShareMenu === 'function') {
-      void api().GetShareMenu!().then(v => { if (live) setMenu(v); }).catch(() => {});
-    }
-    return () => { live = false; };
-  }, []);
-  return <Sheet title="Settings" onClose={onClose} error={error}>
-    <div className="rows">
-      <Switch label="Receiving" on={home.listening.on || !!home.listening.fixed} disabled={home.listening.fixed} onChange={on => run(() => api().SetReceiving(on))}/>
-      <div className="row"><span>Save to</span><button className="link folder" title={clean(home.folder)} onClick={() => run(() => api().ChooseSaveFolder())}>{home.folder ? <bdi>{clean(baseName(home.folder))}</bdi> : 'Choose'}</button></div>
-      <Switch label="Notifications" on={notify} onChange={on => { setNotify(on); store.set(NOTIFY, on ? '1' : '0'); onNotificationsChange(on); }}/>
-      {login?.supported && <Switch label="Open at login" on={login.installed} onChange={on => run(async () => { await (on ? api().InstallAutostart() : api().RemoveAutostart()); setLogin(await api().GetAutostart()); })}/>}
-      {menu?.supported && typeof api().SetShareMenu === 'function' && <Switch label="Right-click menu" on={menu.installed} onChange={on => run(async () => { await api().SetShareMenu!(on); setMenu(await api().GetShareMenu!()); })}/>}
-      <label className="row"><span>Appearance</span><select value={theme} onChange={e => { setTheme(e.target.value); document.documentElement.dataset.theme = e.target.value; store.set(THEME, e.target.value); }}>
-        <option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option>
-      </select></label>
-    </div>
-    {showQuit && <button className="quiet" onClick={() => { void api().Quit?.(); }}>Quit MeDrop</button>}
-    <button className="quiet" onClick={() => { location.hash = 'advanced'; location.reload(); }}>Advanced</button>
-  </Sheet>;
-}
-
-function NearbyTile({nearby, run}: {nearby: Nearby, run: (f: () => Promise<unknown>) => void}) {
-  const icon = nearby.device === 'phone' || nearby.device === 'computer' ? nearby.device : undefined;
-  return <button className="tile" onClick={() => run(() => api().PairWith(nearby.name, nearby.address, ''))}><Avatar name={nearby.name} icon={icon || 'plus'} badge={icon ? 'plus' : undefined}/><strong><bdi>{clean(nearby.name)}</bdi></strong></button>;
 }
 
 async function notifyNew(before: HomeView, now: HomeView) {
@@ -232,6 +275,7 @@ async function notifyNew(before: HomeView, now: HomeView) {
   for (const ask of now.incoming) if (!before.incoming.some(a => a.id === ask.id)) {
     await say('transfer:' + ask.id, clean(ask.peer) + (ask.files && ask.files > 1 ? ` wants to send ${ask.files} items` : ' wants to send an item'));
   }
+  for (const ask of now.sync_asks || []) if (!before.sync_asks?.some(a => a.id === ask.id)) await say('sync:' + ask.id, clean(ask.label || ask.peer) + ' wants to sync a folder');
   if (now.pairing?.incoming && now.pairing.state === 'compare' && before.pairing?.state !== 'compare') await say('pairing:' + now.pairing.id, clean(now.pairing.name) + ' wants to connect');
 }
 
@@ -240,12 +284,28 @@ function Home() {
   const [down, setDown] = useState('');
   const [error, setError] = useState('');
   const [held, setHeld] = useState<string[]>([]);
-  const [heldSent, setHeldSent] = useState<string[]>([]); // who already got them
-  const [sheet, setSheet] = useState(''); // add, settings or a device's identity
+  const [heldText, setHeldText] = useState('');
+  const [heldSent, setHeldSent] = useState<string[]>([]);
+  const [dragging, setDragging] = useState(false);
+  const [view, setView] = useState(''); // '', 'add', 'settings', or a device's fingerprint
+  const [settingsSection, setSettingsSection] = useState<SettingsSection | undefined>(undefined);
+  const [installTarget, setInstallTarget] = useState<Tailnet | null>(null);
+  const [laterAsks, setLaterAsks] = useState<string[]>([]); // closed without an answer; still listed in Settings
+  const [editingSelf, setEditingSelf] = useState(false);
+  const [selfDraft, setSelfDraft] = useState('');
+  const [leavingKeys, setLeavingKeys] = useState<Set<string>>(() => new Set());
+  const [undoItems, setUndoItems] = useState<{transfer_key: string, digest: string}[] | null>(null);
+  const undoTimer = useRef<number | undefined>(undefined);
+  const pendingHide = useRef(new Set<number>());
+  const dragDepth = useRef(0);
   const [sent, setSent] = useState<Record<string, number>>({});
-  const [rates, setRates] = useState<Record<string, string>>({});
+  const [, setRates] = useState<Record<string, string>>({});
   const rateSamples = useRef(new Map<string, RateSample>());
   const last = useRef<HomeView>(undefined);
+  const lastOpener = useRef<HTMLElement | null>(null);
+  const lastOpenerKey = useRef('');
+  const restoreFocus = useRef(false);
+  const selfInputRef = useRef<HTMLInputElement>(null);
 
   const arrived = useEffectEvent((next: HomeView) => {
     const before = last.current;
@@ -254,7 +314,7 @@ function Home() {
     setDown('');
     const nextRates = updateRates(rateSamples.current, next.sending, Date.now());
     setRates(old => sameRates(old, nextRates) ? old : nextRates);
-    if (next.pairing && sheet === 'add') setSheet('');
+    if (next.pairing && view === 'add') setView('');
     if (!before || before.revision === next.revision) return;
     void notifyNew(before, next);
     const done = next.sending.filter(s => s.state === 'done' && before.sending.find(b => b.id === s.id)?.state !== 'done');
@@ -280,7 +340,6 @@ function Home() {
         }
       }
     })();
-    // Look around at once when the window comes back.
     const reportVisibility = () => {
       void api().SetWindowHidden?.(document.hidden).then(resumed => {
         if (!live || !resumed || document.hidden) return;
@@ -305,22 +364,73 @@ function Home() {
     }, wait);
     return () => clearTimeout(timer);
   }, [sent]);
+  useEffect(() => {
+    if (editingSelf) {
+      selfInputRef.current?.focus();
+      selfInputRef.current?.select();
+    }
+  }, [editingSelf]);
+  useEffect(() => () => {
+    if (undoTimer.current !== undefined) clearTimeout(undoTimer.current);
+    for (const id of pendingHide.current) clearTimeout(id);
+    pendingHide.current.clear();
+  }, []);
   const pairingID = home?.pairing?.id, incomingID = home?.incoming[0]?.id;
-  useEffect(() => { setError(''); }, [sheet, pairingID, incomingID]);
+  useEffect(() => { setError(''); }, [view, pairingID, incomingID, installTarget]);
 
   const run = (f: () => Promise<unknown>) => { setError(''); f().catch(e => setError(problem(e))); };
-  const clearHeld = () => { setHeld([]); setHeldSent([]); };
+  const clearHeld = () => { setHeld([]); setHeldText(''); setHeldSent([]); };
+  const hasHeld = held.length > 0 || heldText !== '';
+  const open = (next: string, section?: SettingsSection) => {
+    setError('');
+    if (next && !view) {
+      lastOpenerKey.current = next;
+      lastOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    }
+    if (!next && view) restoreFocus.current = true;
+    setSettingsSection(section);
+    setView(next);
+  };
+  useEffect(() => {
+    if (view || !restoreFocus.current) return;
+    restoreFocus.current = false;
+    const key = lastOpenerKey.current;
+    lastOpenerKey.current = '';
+    const prev = lastOpener.current;
+    lastOpener.current = null;
+    requestAnimationFrame(() => {
+      if (prev?.isConnected) { prev.focus(); return; }
+      const target = key === 'add' ? document.querySelector<HTMLElement>('.add-btn')
+        : key === 'settings' ? document.querySelector<HTMLElement>('button[aria-label="Settings"]')
+        : key ? document.querySelector<HTMLElement>(`.tile[data-pin="${key}"]`)
+        : null;
+      target?.focus();
+    });
+  }, [view]);
+  const close = () => open('');
   const send = (p: Person, files: string[], text = '', keepHeld = false) => run(async () => {
     if (keepHeld) setHeldSent(old => [...old, p.fingerprint]);
     try { await api().Send(p.name, p.fingerprint, files, text); }
     catch (e) { setHeldSent(old => old.filter(pin => pin !== p.fingerprint)); throw e; }
-    if (!keepHeld) setSheet('');
   });
-  const open = (name: string) => { setError(''); setSheet(name); };
-  // More files join those still held, unless somebody already got them.
-  const hold = (files: string[]) => { setHeld([...new Set([...(heldSent.length ? [] : held), ...files])]); setHeldSent([]); };
-  const handed = useEffectEvent((files: string[] | null) => { if (!files?.length) return; hold(files); setSheet(old => old === 'add' || old === 'settings' ? '' : old); }); // a half-written text stays
+  const hold = (files: string[]) => {
+    setHeldText('');
+    setHeld([...new Set([...(heldSent.length ? [] : held), ...files])]);
+    setHeldSent([]);
+  };
+  const holdText = (text: string) => {
+    setHeld([]);
+    setHeldText(text);
+    setHeldSent([]);
+  };
+  const handed = useEffectEvent((files: string[] | null) => {
+    if (!files?.length) return;
+    hold(files);
+    setView(old => old === 'add' || old === 'settings' ? '' : old);
+  });
   const dropped = useEffectEvent((x: number, y: number, files: string[]) => {
+    dragDepth.current = 0;
+    setDragging(false);
     const pin = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-pin]')?.dataset.pin;
     const person = home?.people.find(p => p.fingerprint === pin);
     if (person) send(person, files); else hold(files);
@@ -328,10 +438,88 @@ function Home() {
   useEffect(() => {
     void api().InitialShareSelection().then(files => handed(files)).catch(() => {});
     wails()?.OnFileDrop?.((x, y, files) => dropped(x, y, files), true);
-    // Files chosen in the file manager while the app is already open.
     const off = wails()?.EventsOn?.('share-selection', files => handed(files));
     return () => { off?.(); wails()?.OnFileDropOff?.(); };
   }, []);
+
+  // Drag-over visual highlight for the whole window while files are dragged in.
+  useEffect(() => {
+    const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types && [...e.dataTransfer.types].includes('Files');
+    const onEnter = (e: DragEvent) => { if (!hasFiles(e)) return; dragDepth.current++; setDragging(true); };
+    const onOver = (e: DragEvent) => { if (hasFiles(e)) e.preventDefault(); };
+    const onLeave = (e: DragEvent) => { if (!hasFiles(e)) return; dragDepth.current = Math.max(0, dragDepth.current - 1); if (dragDepth.current === 0) setDragging(false); };
+    const onDrop = () => { dragDepth.current = 0; setDragging(false); };
+    window.addEventListener('dragenter', onEnter);
+    window.addEventListener('dragover', onOver);
+    window.addEventListener('dragleave', onLeave);
+    window.addEventListener('drop', onDrop);
+    return () => {
+      window.removeEventListener('dragenter', onEnter);
+      window.removeEventListener('dragover', onOver);
+      window.removeEventListener('dragleave', onLeave);
+      window.removeEventListener('drop', onDrop);
+    };
+  }, []);
+
+  // Home keyboard shortcuts: Escape clears held items, Ctrl/Cmd+O picks files, Ctrl/Cmd+V holds clipboard text.
+  const onHomeKey = useEffectEvent((e: KeyboardEvent) => {
+    if (view || installTarget || editingSelf || e.defaultPrevented || document.querySelector('dialog[open]')) return;
+    if (isTextField(e.target) || isTextField(document.activeElement)) return;
+    if (e.key === 'Escape' && hasHeld) {
+      e.preventDefault();
+      clearHeld();
+      return;
+    }
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'o') {
+      e.preventDefault();
+      run(async () => {
+        const picked = await api().ChooseFiles();
+        if (picked?.length) hold(picked);
+      });
+    }
+  });
+  const onHomePaste = useEffectEvent((e: ClipboardEvent) => {
+    if (view || installTarget || editingSelf || e.defaultPrevented || document.querySelector('dialog[open]')) return;
+    if (isTextField(e.target) || isTextField(document.activeElement)) return;
+    const text = e.clipboardData?.getData('text/plain') || '';
+    if (text.trim()) {
+      e.preventDefault();
+      holdText(text);
+      return;
+    }
+    if (api().PasteClipboard) {
+      e.preventDefault();
+      void api().PasteClipboard!().then(raw => { if (raw && raw.trim()) holdText(raw); }).catch(() => {});
+    }
+  });
+  useEffect(() => {
+    window.addEventListener('keydown', onHomeKey);
+    window.addEventListener('paste', onHomePaste);
+    return () => {
+      window.removeEventListener('keydown', onHomeKey);
+      window.removeEventListener('paste', onHomePaste);
+    };
+  }, []);
+
+  const showUndo = (keys: {transfer_key: string, digest: string}[]) => {
+    if (!keys.length) return;
+    if (undoTimer.current !== undefined) clearTimeout(undoTimer.current);
+    setUndoItems(keys);
+    undoTimer.current = window.setTimeout(() => {
+      undoTimer.current = undefined;
+      setUndoItems(null);
+    }, UNDO_MS);
+  };
+  const undoReceived = () => {
+    if (!undoItems?.length) return;
+    const keys = undoItems;
+    for (const id of pendingHide.current) clearTimeout(id);
+    pendingHide.current.clear();
+    setLeavingKeys(new Set());
+    if (undoTimer.current !== undefined) { clearTimeout(undoTimer.current); undoTimer.current = undefined; }
+    setUndoItems(null);
+    if (api().RestoreReceived) run(() => api().RestoreReceived!(keys));
+  };
 
   if (down || !home) return <main className="home blank" style={dropTarget}>
     <Mark size={64}/>
@@ -348,42 +536,197 @@ function Home() {
   </main>;
 
   const {people, nearby, pairing, incoming, sending, received, listening} = home;
-  const group = (title: string, list: Person[]) => list.length > 0 && <section aria-label={title}><h2>{title}</h2><div className="tiles">{list.map(p => {
-    const {note, bad, progress} = status(p, sending, p.fingerprint in sent);
-    return <button className="tile" key={p.fingerprint} data-pin={p.fingerprint} data-away={p.presence === 'away' || undefined} style={dropTarget} onClick={() => held.length && !heldSent.includes(p.fingerprint) ? send(p, held, '', true) : open(p.fingerprint)}>
-      <Avatar name={p.name} icon={personIcon(p)} progress={progress}/>
-      <span><strong><bdi>{clean(p.name)}</bdi></strong>{note && <small className={bad ? 'error' : undefined}>{note}</small>}</span>
-    </button>;
-  })}</div></section>;
-  const person = people.find(p => p.fingerprint === sheet);
-  const close = () => open('');
+  const tailnet = home.tailnet || [];
+  const onlineTailnet = tailnet.filter(t => t.online);
+  const selfName = clean(home.self.name);
+  const startEditSelf = () => { setSelfDraft(selfName); setEditingSelf(true); };
+  const saveSelfName = () => {
+    if (!editingSelf) return;
+    const next = selfDraft.trim();
+    setEditingSelf(false);
+    if (next === selfName) return;
+    run(() => api().SetMyName(next));
+  };
+  const cancelSelfName = () => { setSelfDraft(selfName); setEditingSelf(false); };
+
+  const dismissRow = (rowKey: string, items: Received[]) => {
+    const keys = items.map(i => ({transfer_key: i.transfer_key, digest: i.digest || ''}));
+    setLeavingKeys(old => new Set([...old, rowKey]));
+    showUndo(keys.filter(k => k.digest));
+    const timer = window.setTimeout(() => {
+      pendingHide.current.delete(timer);
+      run(async () => {
+        await api().DismissReceived(keys);
+        setLeavingKeys(old => { const next = new Set(old); next.delete(rowKey); return next; });
+      });
+    }, 120);
+    pendingHide.current.add(timer);
+  };
+  const clearAllReceived = (groups: [string, Received[]][]) => {
+    const keys = groups.flatMap(([, items]) => items.map(i => ({transfer_key: i.transfer_key, digest: i.digest || ''})));
+    setLeavingKeys(new Set(groups.map(([k]) => k)));
+    showUndo(keys.filter(k => k.digest));
+    const timer = window.setTimeout(() => {
+      pendingHide.current.delete(timer);
+      run(async () => {
+        await api().ClearReceived();
+        setLeavingKeys(new Set());
+      });
+    }, 120);
+    pendingHide.current.add(timer);
+  };
+
+  const activeRates: Record<string, string> = {};
+  for (const [id, sample] of rateSamples.current) {
+    const job = sending.find(s => s.id === id);
+    if (job && job.state === 'sending' && sample.bps > 0) {
+      const remaining = job.bytes - job.sent;
+      activeRates[id] = remaining > 0 ? size(sample.bps) + '/s, ' + eta(remaining / sample.bps) : size(sample.bps) + '/s';
+    }
+  }
+
+  const person = people.find(p => p.fingerprint === view);
   const groups = transfers(received);
-  return <div className="home" style={dropTarget}>
-    <header>
-      <Mark size={24}/><strong><bdi>{clean(home.self.name)}</bdi></strong>
-      {!listening.on && !listening.fixed ? <button className="link" onClick={() => run(() => api().SetReceiving(true))}>Receiving is off</button> : !listening.reachable && <small>No network</small>}
+
+  const mineCount = people.filter(p => p.mine).length;
+  const biggestGroup = Math.max(mineCount, people.length - mineCount);
+  const group = (title: string, list: Person[]) => list.length > 0 && <section aria-label={title}>
+    <h2>{title}</h2>
+    <div className="tiles" style={{'--n': biggestGroup} as CSSProperties}>{list.map(p => {
+      const label = personLabel(p);
+      const st = deviceStatus(p, sending, p.fingerprint in sent, rateSamples.current);
+      return <button className="tile" key={p.fingerprint} data-pin={p.fingerprint} data-away={p.presence === 'away' || undefined} data-done={st.done || undefined} style={dropTarget} onClick={() => {
+        if (hasHeld) {
+          if (!heldSent.includes(p.fingerprint)) send(p, held, heldText, true);
+          return;
+        }
+        open(p.fingerprint);
+      }}>
+        <div className="tile-stage">
+          <DeviceFigure name={label} device={p.device} os={p.os} pin={p.fingerprint} version={p.picture} size="card"/>
+        </div>
+        <div className="tile-meta">
+          <strong><bdi>{label}</bdi></strong>
+          <span className={`tile-status${st.tone === 'bad' ? ' error' : ''}`}>
+            {st.tone === 'live' && <span className="live-dot" aria-hidden="true"/>}
+            {st.text}
+          </span>
+        </div>
+        {st.progress !== undefined && <span className="tile-bar" aria-hidden="true"><span className="tile-bar-fill" style={{width: `${Math.max(2, Math.round(st.progress * 100))}%`}}/></span>}
+      </button>;
+    })}</div>
+  </section>;
+
+  const chipItems: ({kind: 'nearby', item: typeof nearby[number]} | {kind: 'tailnet', item: Tailnet})[] = [
+    ...nearby.map(item => ({kind: 'nearby' as const, item})),
+    ...onlineTailnet.map(item => ({kind: 'tailnet' as const, item})),
+  ];
+  const shownChips = chipItems.slice(0, MAX_CHIPS);
+  const extraChips = chipItems.length - shownChips.length;
+  const chipTitle = tailnet.length > 0 ? 'Nearby and on Tailscale' : 'Nearby';
+
+  const syncAsk = home.sync_asks?.find(a => !laterAsks.includes(a.id));
+  const overlay = <>
+    {installTarget && <InstallSheet target={installTarget} onClose={() => setInstallTarget(null)} onError={e => setError(problem(e))}/>}
+    {pairing ? <PairingSheet key={pairing.id} pairing={pairing} error={error} run={run}/>
+      : incoming[0] ? <AskSheet key={incoming[0].id} ask={incoming[0]} error={error} run={run}/>
+      : syncAsk && !installTarget && view !== 'add' && <SyncAskSheet key={syncAsk.id} ask={syncAsk} run={run} onClose={() => setLaterAsks(old => [...old, syncAsk.id])}/>}
+  </>;
+
+  if (person) {
+    const st = deviceStatus(person, sending, person.fingerprint in sent, rateSamples.current);
+    return <div className="home" data-dragging={dragging || undefined} style={dropTarget}>
+      <DevicePage
+        person={person}
+        sending={sending}
+        rates={activeRates}
+        statusText={st.text}
+        statusTone={st.tone}
+        error={error}
+        onClearError={() => setError('')}
+        run={run}
+        send={send}
+        onBack={close}
+      />
+      {overlay}
+    </div>;
+  }
+
+  if (view === 'settings') {
+    return <div className="home" style={dropTarget}>
+      <SettingsPage
+        home={home}
+        section={settingsSection}
+        error={error}
+        run={run}
+        onBack={close}
+        onNotificationsChange={enabled => { void api().SetRequestNotifications?.(enabled); }}
+      />
+      {overlay}
+    </div>;
+  }
+
+  return <div className="home" data-dragging={dragging || undefined} style={dropTarget}>
+    <header className="home-header">
+      <Mark size={32}/>
+      <div className="self-title">
+        {editingSelf ? <input
+          ref={selfInputRef}
+          className="inline-rename"
+          aria-label="This device name"
+          value={selfDraft}
+          onChange={e => setSelfDraft(e.target.value)}
+          onBlur={saveSelfName}
+          onKeyDown={e => {
+            if (e.key === 'Enter') { e.preventDefault(); saveSelfName(); }
+            else if (e.key === 'Escape') { e.preventDefault(); cancelSelfName(); }
+          }}
+        /> : <>
+          <button className="self-name" onClick={startEditSelf} title="Rename this device"><bdi>{selfName}</bdi></button>
+          <button className="icon self-pencil" aria-label="Rename this device" onClick={startEditSelf}><Icon name="pencil" size={14}/></button>
+        </>}
+      </div>
+      {!listening.on && !listening.fixed ? <button className="link recv-off" onClick={() => run(() => api().SetReceiving(true))}>Receiving is off</button> : !listening.reachable && <small className="recv-off">No network</small>}
       <span className="space"/>
-      <button onClick={() => open('add')}><Icon name="plus" size={16}/>Add</button>
-      <button className="icon" aria-label="Settings" onClick={() => open('settings')}><Icon name="settings"/></button>
+      <button className="add-btn" onClick={() => open('add')}><Icon name="plus" size={16}/>Add device</button>
+      <button className="icon-box" aria-label="Settings" onClick={() => open('settings')}><Icon name="settings" size={18}/></button>
     </header>
     <div className="columns">
       <main>
-        {held.length > 0 && <div className="held" role="status"><Icon name="file"/><span className="cut"><strong>{held.length > 1 ? count(held.length, 'item') : <bdi>{clean(baseName(held[0]!))}</bdi>}</strong><small>Choose who gets it</small></span>{heldSent.length ? <button onClick={clearHeld}>Done</button> : <button className="icon" aria-label="Don’t send" onClick={clearHeld}><Icon name="close"/></button>}</div>}
+        {hasHeld && <div className="held" role="status">
+          <Icon name={heldText ? 'text' : 'file'}/>
+          <span className="cut">
+            <strong>{heldText ? <bdi>{firstLine(heldText) || 'Text'}</bdi> : held.length > 1 ? count(held.length, 'item') : <bdi>{clean(baseName(held[0]!))}</bdi>}</strong>
+            <small>Choose who gets it</small>
+          </span>
+          {heldSent.length ? <button onClick={clearHeld}>Done</button> : <button className="icon" aria-label="Don’t send" onClick={clearHeld}><Icon name="close"/></button>}
+        </div>}
         {group('My devices', people.filter(p => p.mine))}
         {group('People', people.filter(p => !p.mine))}
-        {nearby.length > 0 && <section aria-label="Nearby"><h2>Nearby</h2><div className="tiles">{nearby.map(n => <NearbyTile key={n.address} nearby={n} run={run}/>)}</div></section>}
-        {!people.length && !nearby.length && <div className="nobody"><svg viewBox="0 0 240 240" aria-hidden="true"><circle cx="120" cy="120" r="48"/><circle cx="120" cy="120" r="80"/><circle cx="120" cy="120" r="112"/></svg><Mark size={48}/><p>Open MeDrop on your other device</p></div>}
-        {people.length > 0 && !sending.length && !held.length && <p className="hint">Drop files on a device</p>}
-        {error && !sheet && <p role="alert" className="error">{error}</p>}
+        {!people.length && <FirstPairPanel listening={listening} run={run} onError={e => setError(problem(e))}/>}
+        {chipItems.length > 0 && <section className="chips-section" aria-label={chipTitle}>
+          <h2>{chipTitle}</h2>
+          <div className="chips">
+            {shownChips.map(entry => entry.kind === 'nearby'
+              ? <button className="chip" key={'n:' + entry.item.address} onClick={() => run(() => api().PairWith(entry.item.name, entry.item.address, ''))}><Icon name="plus" size={14}/><span className="cut"><bdi>{clean(entry.item.name)}</bdi></span></button>
+              : <button className="chip chip-dim" key={'t:' + entry.item.name} onClick={() => setInstallTarget(entry.item)}><span className="cut"><bdi>{clean(entry.item.name)}</bdi> · needs MeDrop</span></button>)}
+            {extraChips > 0 && <button className="chip chip-more" onClick={() => open('add')}>+{extraChips}</button>}
+          </div>
+        </section>}
+        {people.length > 0 && !sending.length && !hasHeld && <p className="hint">Drop files on a device</p>}
+        {error && !view && !installTarget && <div className="error-bar" role="alert"><p className="error">{error}</p><button className="quiet" onClick={() => setError('')}>Dismiss</button></div>}
       </main>
-      {groups.length > 0 && <aside aria-label="Received"><h2>Received</h2><ul>{groups.map(([key, items]) => <ReceivedRow key={key} items={items} onError={e => setError(problem(e))}/>)}</ul></aside>}
+      {(groups.length > 0 || undoItems) && <aside className="received-col" aria-label="Received">
+        <div className="received-head">
+          <h2>Received</h2>
+          {undoItems ? <button className="clear-btn" onClick={undoReceived}>Undo</button>
+            : <button className="clear-btn" onClick={() => clearAllReceived(groups)}>Clear</button>}
+        </div>
+        {groups.length > 0 && <ul className="received-list">{groups.map(([key, items]) => <ReceivedRow key={key} items={items} leaving={leavingKeys.has(key)} onDismiss={rows => dismissRow(key, rows)} onError={e => setError(problem(e))}/>)}</ul>}
+      </aside>}
     </div>
-    {person ? <PersonSheet key={sheet} person={person} sending={sending} rates={rates} error={error} run={run} send={send} onClose={close}/>
-      : sheet === 'add' ? <AddSheet home={home} error={error} run={run} onClose={close}/>
-      : sheet === 'settings' ? <SettingsSheet home={home} error={error} run={run} onClose={close} onNotificationsChange={enabled => { void api().SetRequestNotifications?.(enabled); }}/> : null}
-    {/* Requests open on top, so nothing being written is lost. */}
-    {pairing ? <PairingSheet key={pairing.id} pairing={pairing} error={error} run={run}/>
-      : incoming[0] && <AskSheet key={incoming[0].id} ask={incoming[0]} error={error} run={run}/>}
+    {view === 'add' && <AddSheet home={home} error={error} run={run} onInstall={t => { setView(''); setInstallTarget(t); }} onClose={close}/>}
+    {overlay}
   </div>;
 }
 

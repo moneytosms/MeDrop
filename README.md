@@ -1,172 +1,100 @@
 <div align="center">
 
-<img src="site/assets/mark.svg" width="72" height="72" alt="">
+<img src="site/assets/mark.svg" width="72" height="72" alt="MeDrop logo">
 
 # MeDrop
 
-**Anything, anywhere, between your devices.**
+Send files between your own devices and people you trust, directly.
+No account and no cloud.
 
-A local-first way to share files, text and clipboard content across the
-devices you already own. No mandatory account, cloud relay or network provider.
-
-[**Download preview**](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.7)
- · [Project site](https://moneytosms.github.io/MeDrop/)
- · [Quick start](docs/USAGE.md)
- · [Specification](SPEC.md)
+[Website](https://moneytosms.github.io/MeDrop/) · [Guide](docs/USAGE.md) · [Downloads](docs/DOWNLOADS.md) · [Security](SECURITY.md)
 
 </div>
 
-![MeDrop home screen showing sample devices Phone, Laptop sending at 64 percent, Maya, a nearby Tablet, and two received items](site/assets/home-preview.webp)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/assets/home-dark.webp">
+  <img src="site/assets/home.webp" alt="The MeDrop home screen: your devices with their pictures, nearby devices, and received files">
+</picture>
 
-<sub>Home screen with sample devices and files, captured from a browser build rather than an installed app.</sub>
+## Install
 
-## Download the testing preview
-
-**0.1.0-preview.7** opens on one home screen across desktop, Android and
-terminal. See who is near, pair once with a matching six-digit code, tap,
-sent. Files from your own devices save by themselves; files from others ask
-first. One Receiving switch controls when others can find this device, and
-desktop sharing works from the right-click menu.
-
-Use [release assets](https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.7)
-and verify [SHA-256](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/SHA256SUMS).
-This is a test build and is not signed for production. Android 8+ can send
-and 11+ is needed to receive; Preview 7 uses a fresh debug certificate, so
-upgrading from Preview 6 requires reinstalling (which deletes the app's data).
-Export anything important first and use disposable test data. It has not yet
-been tried by hand on two real devices.
-
-| Platform | App and tools | Terminal only |
-| --- | --- | --- |
-| Android 8+ (receive 11+) | [Universal test APK](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/MeDrop-0.1.0-preview.7-debug.apk) | Not needed on Android |
-| macOS | [ARM64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/device-share-desktop-0.1.0-preview.7-darwin-arm64.zip) · [x64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/device-share-desktop-0.1.0-preview.7-darwin-amd64.zip) | [ARM64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/device-share-0.1.0-preview.7-darwin-arm64.zip) · [x64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/device-share-0.1.0-preview.7-darwin-amd64.zip) |
-| Windows | [x64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/device-share-desktop-0.1.0-preview.7-windows-amd64.zip) | [x64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/device-share-0.1.0-preview.7-windows-amd64.zip) · [ARM64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/device-share-0.1.0-preview.7-windows-arm64.zip) |
-| Linux | [x64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/device-share-desktop-0.1.0-preview.7-linux-amd64.zip) · [ARM64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/device-share-desktop-0.1.0-preview.7-linux-arm64.zip) | [x64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/device-share-0.1.0-preview.7-linux-amd64.tar.gz) · [ARM64](https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/device-share-0.1.0-preview.7-linux-arm64.tar.gz) |
-
-**Desktop includes the matching daemon and terminal tools.** Extract the
-complete ZIP, keep `bin` beside the GUI, then open the app and turn on
-Receiving. Windows ARM64 has terminal tools only;
-desktop packages are portable ZIPs, not OS installers.
-See [installation steps and runtime dependencies](docs/DOWNLOADS.md).
-
-### Install terminal tools with curl (Linux and macOS)
+**Mac and Linux**
 
 ```sh
-curl -fL --proto '=https' https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/install.sh -o install.sh
+curl -fsSL https://moneytosms.github.io/MeDrop/install.sh | sh
 ```
 
-Review the downloaded script and compare its SHA-256 with the release
-checksum before running it:
+**Windows** (PowerShell)
+
+```powershell
+irm https://moneytosms.github.io/MeDrop/install.ps1 | iex
+```
+
+**Server, terminal only** (Mac or Linux)
 
 ```sh
-sh install.sh
+curl -fsSL https://moneytosms.github.io/MeDrop/install.sh | sh -s -- --cli
 ```
 
-The installer selects the supported OS and CPU, verifies the archive and installs
-into `~/.local/bin` for your user. It refuses conflicting existing files and
-does not edit PATH or start the daemon. Use a fresh absolute directory with
-`sh install.sh --bin-dir "$HOME/.local/bin/medrop-preview7"` if needed.
-See [installer details](docs/DOWNLOADS.md#terminal-installer).
-Windows users can extract the matching terminal ZIP without an installer.
+### Or download
 
-## Built for your own devices
+| Platform | File |
+| --- | --- |
+| Mac, Apple silicon | [MeDrop-mac-arm64.dmg](https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-mac-arm64.dmg) |
+| Mac, Intel | [MeDrop-mac-intel.dmg](https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-mac-intel.dmg) |
+| Windows | [MeDrop-windows-x64-setup.exe](https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-windows-x64-setup.exe) |
+| Linux, x64 | [MeDrop-linux-x64.AppImage](https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-linux-x64.AppImage) |
+| Linux, arm64 | [MeDrop-linux-arm64.AppImage](https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-linux-arm64.AppImage) |
+| Android | [MeDrop-android.apk](https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-android.apk) |
 
-**One engine, several ways to share.** Pick a trusted device in the desktop
-or Android app, use a keyboard-first terminal, or queue a file directly from
-a script. All native clients use the same transfer engine.
+The Mac app is not notarized by Apple. The first time you open it, choose
+System Settings > Privacy & Security > Open Anyway. The install command does not
+need this. Windows may show a SmartScreen warning: choose More info, then Run anyway.
 
-**Direct transfer, not a cloud upload.** Send files, text and links over
-reachable LAN or private VPN addresses. Tailscale and WireGuard are optional
-routes, not account requirements. Desktop receiving uses Wi-Fi/Ethernet and
-Tailscale addresses on its own. Other VPNs, such as WireGuard, need an explicit
-listen address. Queued work waits for the peer to become
-reachable; there is no central store-and-forward.
+## Use it
 
-**Pair deliberately, then share.** Both screens show the same six-digit code, made
-from both devices' certificates. Being nearby never makes a device trusted. Receiving permissions, review and
-conflict handling are explicit.
+1. Open MeDrop on both devices.
+2. Click the other device. Check that both show the same code.
+3. Drop files on it.
 
-**A useful clipboard without a clipboard watcher.** Offer text or supported
-rich content and explicitly choose when to accept or copy it. Headless
-devices have an inbox. App-owned source delivery is scoped and opt-in;
-ambient OS-wide background capture remains unavailable.
+Files from your own devices save by themselves. Files from other people wait
+until you accept them.
 
-**Incremental updates when files change.** The source includes native one-way
-CLI sync, preview, block reuse and receiver-granted destinations, alongside
-optional SSH/rsync compatibility. Ordinary existing-file sync and advanced
-interface parity are not fully qualified; consult the
-[implementation map](docs/V1-IMPLEMENTATION-MAP.md).
+## What it does
 
-## Quick start
+- Your own devices save files by themselves. Other people are asked first.
+- Works on the same Wi-Fi, and over Tailscale.
+- Keeps sending when a device comes back. Files wait until it is reachable.
+- Send from the file manager with right-click.
+- Keeps folders the same between two computers, one way.
+- Has a terminal app for servers and keyboard use.
 
-**Preview 7 home screen**
+## Private by design
 
-1. **Turn on receiving.** The first open asks "Receive files here?". Turn it on
-   once. Receiving listens on your private Wi-Fi/Ethernet and Tailscale
-   addresses and follows network changes. Off means no port is open to other
-   devices. This also applies on public Wi-Fi: a private address there is still
-   listened on.
-2. **Pair.** Select a device under **Nearby**, or choose **Add** → **Scan its
-   code**. Both screens show the same 6-digit code. Confirm it matches, then
-   choose **Yes, it’s mine** or **Yes, it’s someone else’s**.
-   Your own devices save without asking again. Someone else's device asks every
-   time.
-3. **Send.** Click a device, then **Files**, **Folder** or **Text**. Or start
-   with files and click who gets them. Your own devices save by themselves.
-   For other people, **Accept** or **Decline** covers the whole transfer.
+Files go straight from one of your devices to another, over TLS 1.3. Nothing goes
+through a server, and there is no account and no telemetry. Two devices trust each
+other only after you check that both show the same code. MeDrop listens only on
+your private networks, and only while Receiving is on. See [SECURITY.md](SECURITY.md).
 
-The desktop app, Android and terminal app (`share tui`) open on this home flow.
-The older **Devices**, **Send**, **Pair**, **Inbox** and **Settings** screens
-remain under **Settings → Advanced**. See
-[USAGE](docs/USAGE.md#2-put-two-devices-on-the-same-private-route).
-
-**Already using Tailscale?** The desktop Nearby list checks each device on your
-tailnet once (32 at most) and shows only those that answer as MeDrop. Pairing
-one still needs the matching code on both screens. Android cannot enumerate the separate
-Tailscale app's peer inventory; use QR, a private IP or a working MagicDNS
-address instead. No auto-trust. Android's Tailscale suggestions from a paired
-computer are described in [USAGE](docs/USAGE.md#tailscale-on-android).
-
-For servers/headless peers, start the terminal engine with your actual
-private address (example only):
+## From the terminal
 
 ```sh
-shared --name laptop --listen 192.168.1.20:49821
+share daemon start              # start MeDrop
+share devices                   # list your devices
+share send laptop ./report.pdf  # send a file
+share text laptop "on my way"   # send text
+share tui                       # open the terminal app
 ```
 
-[Complete two-device guide](docs/USAGE.md#2-put-two-devices-on-the-same-private-route)
- · [Terminal commands](docs/USAGE.md#cli-cookbook)
- · [Test checklist](docs/TESTING.md)
+Every command is in the [terminal reference](docs/CLI-REFERENCE.md).
 
-## Status and testing
+## Build from source
 
-This is a testing preview, not stable V1 or a production-signed release.
-Desktop windows, notifications, right-click menus and phones have not yet been tried by hand
-on two real devices. See [test evidence](docs/TEST-EVIDENCE.md) for current
-records and open items.
+You need Go 1.25 or newer. `go build -o share ./cmd/share` builds the terminal app.
+The desktop app needs Node.js and the Wails v2 command; see
+[CLI-REFERENCE](docs/CLI-REFERENCE.md#build-from-source). Before a change, run
+`./scripts/check.sh`.
 
-- [Testing guide](docs/TESTING.md)
-- [Preview release notes](docs/RELEASE-PREVIEW.md)
-- [V1 implementation map](docs/V1-IMPLEMENTATION-MAP.md)
-- [Benchmark methods and evidence](BENCHMARKS.md)
+## License
 
-## Under the hood
-
-Local Go daemon · TLS 1.3 with explicit peer pins · authenticated local IPC ·
-SQLite-backed queue metadata · Wails/React desktop · Bubble Tea terminal ·
-Kotlin/Compose Android with Go Mobile bindings.
-
-The project targets broad cross-platform coverage, but implementation and
-device qualification vary. The [specification](SPEC.md) describes the target,
-not a release claim. [Architecture](ARCHITECTURE.md), [design](DESIGN.md),
-[scope](docs/SCOPE.md) and [development notes](AGENTS.md) explain how to
-contribute and where the boundaries are.
-
-Run `go vet ./...`, `go test ./...` and `./scripts/check.sh` before proposing
-core changes. See [testing instructions](docs/TESTING.md#5-developer--repeatable-tests)
-for separate desktop/Android builds, real loopback integration, and the
-physical matrix.
-
-Keep private networks private. Never publish daemon/control ports, trust an
-unverified fingerprint, execute received content, or silently overwrite files.
-[Security model and reporting](SECURITY.md) · [License](LICENSE)
+MIT. See [LICENSE](LICENSE).

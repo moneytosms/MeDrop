@@ -11,8 +11,7 @@
         <key>CFBundleExecutable</key>
         <string>{{.OutputFilename}}</string>
         <key>CFBundleIdentifier</key>
-        <!-- Preserve the previously shipped bundle identity across the display-name change. -->
-        <string>com.wails.Device Share</string>
+        <string>dev.deviceshare.desktop</string>
         <key>CFBundleVersion</key>
         <string>{{.Info.ProductVersion}}</string>
         <key>CFBundleGetInfoString</key>

@@ -184,6 +184,71 @@ func localSyncRoot(p string) (string, error) {
 	return p, nil
 }
 
+func (d *daemon) createSyncGrant(g SyncGrant, requireNew bool, expectedRaw string) (SyncGrant, int, string) {
+	expected := strings.ToLower(expectedRaw)
+	if expected != "" && !validSyncDigest(expected) {
+		return SyncGrant{}, http.StatusBadRequest, "invalid expected peer fingerprint"
+	}
+	if !grantName.MatchString(g.Name) {
+		return SyncGrant{}, http.StatusBadRequest, "invalid grant name"
+	}
+	dir, e := localSyncRoot(g.Root)
+	if e != nil {
+		return SyncGrant{}, http.StatusBadRequest, e.Error()
+	}
+	// A sync destination must not write daemon state or an ancestor of it.
+	grantPath, err := filepath.Abs(dir)
+	if err != nil {
+		return SyncGrant{}, http.StatusBadRequest, "invalid destination"
+	}
+	state, err := filepath.Abs(d.dir)
+	if err != nil {
+		return SyncGrant{}, http.StatusInternalServerError, "invalid state directory"
+	}
+	if canonical, e := filepath.EvalSymlinks(state); e == nil {
+		state = canonical
+	}
+	if under(grantPath, state) || under(state, grantPath) {
+		return SyncGrant{}, http.StatusBadRequest, "destination overlaps daemon state"
+	}
+	g.Root = dir
+	g.Revision = random()
+	d.syncMu.Lock()
+	defer d.syncMu.Unlock()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	p, ok := d.data.Peers[g.Peer]
+	if expected != "" && (!ok || p.Fingerprint != expected) {
+		return SyncGrant{}, http.StatusConflict, "paired sender changed; select it again"
+	}
+	if !ok {
+		return SyncGrant{}, http.StatusBadRequest, "unknown peer"
+	}
+	g.Fingerprint = p.Fingerprint
+	if d.data.Grants == nil {
+		d.data.Grants = map[string]SyncGrant{}
+	}
+	old, exists := d.data.Grants[g.Name]
+	if requireNew && exists {
+		return SyncGrant{}, http.StatusConflict, "grant already exists"
+	}
+	if !exists && len(d.data.Grants) >= 64 {
+		return SyncGrant{}, http.StatusInsufficientStorage, "grant limit"
+	}
+	d.data.Grants[g.Name] = g
+	if e = d.save(); e != nil {
+		if exists {
+			d.data.Grants[g.Name] = old
+		} else {
+			delete(d.data.Grants, g.Name)
+		}
+		return SyncGrant{}, http.StatusInternalServerError, "could not save grant"
+	}
+	// A new grant revision invalidates any previously recorded baseline.
+	d.removeSyncManifest(g.Name)
+	return g, 0, ""
+}
+
 func (d *daemon) controlSync(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/v1/sync/watches" {
 		d.controlWatch(w, r)
@@ -207,79 +272,11 @@ func (d *daemon) controlSync(w http.ResponseWriter, r *http.Request) {
 		if !decode(w, r, &request) {
 			return
 		}
-		g := request.SyncGrant
-		expected := strings.ToLower(request.ExpectedPeerFingerprint)
-		if expected != "" && !validSyncDigest(expected) {
-			http.Error(w, "invalid expected peer fingerprint", http.StatusBadRequest)
+		g, status, msg := d.createSyncGrant(request.SyncGrant, request.RequireNew, request.ExpectedPeerFingerprint)
+		if status != 0 {
+			http.Error(w, msg, status)
 			return
 		}
-		if !grantName.MatchString(g.Name) {
-			http.Error(w, "invalid grant name", 400)
-			return
-		}
-		dir, e := localSyncRoot(g.Root)
-		if e != nil {
-			http.Error(w, e.Error(), 400)
-			return
-		}
-		// A sync destination must not write daemon state or an ancestor of it.
-		grantPath, err := filepath.Abs(dir)
-		if err != nil {
-			http.Error(w, "invalid destination", 400)
-			return
-		}
-		state, err := filepath.Abs(d.dir)
-		if err != nil {
-			http.Error(w, "invalid state directory", 500)
-			return
-		}
-		if canonical, e := filepath.EvalSymlinks(state); e == nil {
-			state = canonical
-		}
-		if under(grantPath, state) || under(state, grantPath) {
-			http.Error(w, "destination overlaps daemon state", 400)
-			return
-		}
-		g.Root = dir
-		g.Revision = random()
-		d.syncMu.Lock()
-		defer d.syncMu.Unlock()
-		d.mu.Lock()
-		defer d.mu.Unlock()
-		p, ok := d.data.Peers[g.Peer]
-		if expected != "" && (!ok || p.Fingerprint != expected) {
-			http.Error(w, "paired sender changed; select it again", http.StatusConflict)
-			return
-		}
-		if !ok {
-			http.Error(w, "unknown peer", 400)
-			return
-		}
-		g.Fingerprint = p.Fingerprint
-		if d.data.Grants == nil {
-			d.data.Grants = map[string]SyncGrant{}
-		}
-		old, exists := d.data.Grants[g.Name]
-		if request.RequireNew && exists {
-			http.Error(w, "grant already exists", http.StatusConflict)
-			return
-		}
-		if !exists && len(d.data.Grants) >= 64 {
-			http.Error(w, "grant limit", 507)
-			return
-		}
-		d.data.Grants[g.Name] = g
-		if e = d.save(); e != nil {
-			if exists {
-				d.data.Grants[g.Name] = old
-			} else {
-				delete(d.data.Grants, g.Name)
-			}
-			http.Error(w, "could not save grant", 500)
-			return
-		}
-		// A new grant revision invalidates any previously recorded baseline.
-		d.removeSyncManifest(g.Name)
 		emit(w, g)
 	case "POST /v1/sync":
 		var q SyncRequest
