@@ -32,6 +32,31 @@ internal data class HomeListening(
 
 internal enum class DeviceForm { Phone, Tablet, Computer }
 
+internal data class HomeRemote(
+    val on: Boolean = false,
+    val state: String = "off", // off, connecting, ready, blocked
+)
+
+internal data class HomeGuest(
+    val url: String = "",
+    val expires: String = "",
+    val files: List<String> = emptyList(),
+    val visited: Boolean = false,
+)
+
+internal data class HomeSharedClipboard(
+    val on: Boolean = false,
+    val lastFrom: String = "",
+    val lastAt: String = "",
+    val lastKind: String = "",
+)
+
+internal data class BlockedDevice(
+    val fingerprint: String,
+    val name: String = "",
+    val revision: String = "",
+)
+
 internal data class HomePerson(
     val name: String,
     val label: String = "",
@@ -41,6 +66,7 @@ internal data class HomePerson(
     val fingerprint: String,
     val mine: Boolean = false,
     val presence: String = "unknown", // ready, away, unknown
+    val via: String = "", // lan, mesh, internet
 ) {
     val displayLabel: String
         get() = cleanUntrustedText(label.ifBlank { name }).ifBlank { "Device" }
@@ -53,7 +79,13 @@ internal data class HomeNearby(
     val name: String,
     val address: String,
     val os: String = "",
-)
+    val device: String = "",
+    val app: String = "", // "localsend" or empty
+    val id: String = "",
+) {
+    val isLocalSend: Boolean
+        get() = app.equals("localsend", ignoreCase = true) && id.isNotEmpty()
+}
 
 internal data class HomeTailnet(
     val name: String,
@@ -128,7 +160,9 @@ internal data class HomeView(
     val sending: List<HomeSend> = emptyList(),
     val received: List<HomeReceived> = emptyList(),
     val folder: String = "",
-    val visibility: String = "",
+    val visibility: String = "everyone", // everyone, mine, off
+    val remote: HomeRemote = HomeRemote(),
+    val guest: HomeGuest? = null,
 )
 
 internal data class DeviceStatus(
@@ -334,6 +368,46 @@ internal fun pairingStatusText(state: String, reason: String = ""): String = whe
     else -> ""
 }
 
+internal fun resolveVisibility(raw: String, listening: HomeListening): String = when (raw.lowercase(Locale.ROOT).trim()) {
+    "everyone", "mine", "off" -> raw.lowercase(Locale.ROOT).trim()
+    else -> if (listening.on || listening.fixed) "everyone" else "off"
+}
+
+internal fun visibilityLabel(mode: String): String = when (mode) {
+    "everyone" -> "Everyone nearby"
+    "mine" -> "My devices"
+    "off" -> "Off"
+    else -> "Everyone nearby"
+}
+
+internal fun visibilityDescription(mode: String): String = when (mode) {
+    "everyone" -> "People nearby see this device. You accept each time."
+    "mine" -> "Only devices you added can see it."
+    "off" -> "Nothing can arrive."
+    else -> ""
+}
+
+internal fun remoteStateLabel(remote: HomeRemote): String = when {
+    !remote.on -> ""
+    remote.state == "ready" -> "Ready"
+    remote.state == "connecting" -> "Connecting"
+    remote.state == "blocked" -> "This network does not allow it"
+    else -> "Connecting"
+}
+
+internal fun conflictPolicyLabel(policy: String): String = when (policy) {
+    "overwrite" -> "Replace"
+    "reject" -> "Skip"
+    else -> "Keep both"
+}
+
+internal fun viaLabel(via: String): String = when (via.lowercase(Locale.ROOT).trim()) {
+    "lan" -> "Nearby"
+    "mesh" -> "Private network"
+    "internet" -> "Over the internet"
+    else -> ""
+}
+
 internal fun friendlyErrorText(raw: String): String = when {
     Regex("unsupported source|not a regular file|invalid filename|no regular files").containsMatchIn(raw) ->
         "Some of that can’t be sent"
@@ -347,6 +421,8 @@ internal fun friendlyErrorText(raw: String): String = when {
         "That file was moved or deleted"
     raw.contains("did not confirm this send") ->
         "Check before sending that again"
+    raw.contains("status 501") || raw.contains("not available yet") ->
+        "Not ready in this version yet"
     raw.contains("status 404") ->
         "Update MeDrop to use this"
     else ->
@@ -505,10 +581,25 @@ internal fun mergeNearbyDevices(
     val result = mutableListOf<HomeNearby>()
     val excluded = selfAddresses + pairedAddresses
     for (candidate in engineNearby + nsdCandidates) {
+        val label = cleanUntrustedText(candidate.name).trim().ifBlank { "Nearby device" }
+        if (candidate.isLocalSend) {
+            val key = "localsend:${candidate.id}"
+            if (!seen.add(key)) continue
+            result.add(candidate.copy(name = label))
+            continue
+        }
         val address = candidate.address.trim()
         if (address.isEmpty() || address in excluded || !seen.add(address)) continue
-        val label = cleanUntrustedText(candidate.name).trim().ifBlank { "Nearby device" }
-        result.add(HomeNearby(name = label, address = address, os = candidate.os))
+        result.add(
+            HomeNearby(
+                name = label,
+                address = address,
+                os = candidate.os,
+                device = candidate.device,
+                app = candidate.app,
+                id = candidate.id,
+            ),
+        )
     }
     return result
 }

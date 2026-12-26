@@ -1386,3 +1386,38 @@ func TestSendTakesManyPickedFiles(t *testing.T) {
 		t.Fatal("no upper limit")
 	}
 }
+
+func TestLookForgetsDevicesThatLeft(t *testing.T) {
+	here := testCert(t, "here")
+	ip, port, _, _ := startTestServer(t, "127.0.0.1:0", here, ServerConfig{
+		AllowLoopback: true,
+		Hooks: Hooks{
+			CanAnnounce: func() bool { return true },
+			SelfInfo: func() DeviceInfo {
+				return DeviceInfo{Alias: "Here", Fingerprint: CertFingerprint(here.Certificate[0]), Protocol: "https"}
+			},
+		},
+	})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gonePort := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+
+	svc := NewService(ServiceConfig{Cert: testCert(t, "me"), AllowLoopback: true})
+	long := time.Now().Add(-time.Minute)
+	svc.devices.upsert(testDevice(ip, port, here, "Here"), long)
+	svc.devices.upsert(testDevice(ip, gonePort, testCert(t, "gone"), "Gone"), long)
+	svc.RecordDevice(testDevice(ip, gonePort+1, testCert(t, "new"), "Just seen"))
+
+	svc.Look(t.Context())
+	svc.wg.Wait()
+	var names []string
+	for _, d := range svc.Nearby() {
+		names = append(names, d.Alias)
+	}
+	if got := strings.Join(names, ","); got != "Here,Just seen" {
+		t.Fatalf("nearby = %q", got)
+	}
+}

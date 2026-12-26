@@ -53,6 +53,7 @@ const (
 	DefaultSessionTTL      = 30 * time.Minute
 	DefaultDeviceTTL       = 3 * time.Minute
 	DefaultPortRetry       = 30 * time.Second
+	quietAfter             = 15 * time.Second
 	DefaultSafetyReserve   = int64(16) << 20 // 16 MiB free-space headroom
 )
 
