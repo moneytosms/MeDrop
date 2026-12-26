@@ -609,6 +609,7 @@ type oneShotAnnounceTransport struct {
 	pkt    []byte
 	from   netip.AddrPort
 	sent   bool
+	joined chan struct{} // the announcer drops what arrives before it knows its networks
 	closed chan struct{}
 }
 
@@ -620,12 +621,17 @@ func newOneShotAnnounceTransport(name string, from netip.AddrPort) *oneShotAnnou
 		Port:    from.Port(),
 		Name:    name,
 	})
-	return &oneShotAnnounceTransport{pkt: raw, from: from, closed: make(chan struct{})}
+	return &oneShotAnnounceTransport{pkt: raw, from: from, joined: make(chan struct{}, 1), closed: make(chan struct{})}
 }
 
 func (t *oneShotAnnounceTransport) ReadFrom(buf []byte) (int, netip.AddrPort, discovery.AnnouncePacketMeta, error) {
 	if !t.sent {
 		t.sent = true
+		select {
+		case <-t.joined:
+		case <-t.closed:
+			return 0, netip.AddrPort{}, discovery.AnnouncePacketMeta{}, net.ErrClosed
+		}
 		n := copy(buf, t.pkt)
 		return n, t.from, discovery.AnnouncePacketMeta{IfIndex: 1, TTL: 255, Dst: netip.MustParseAddr("127.0.0.1"), HasMeta: true}, nil
 	}
@@ -634,8 +640,14 @@ func (t *oneShotAnnounceTransport) ReadFrom(buf []byte) (int, netip.AddrPort, di
 }
 
 func (t *oneShotAnnounceTransport) WriteTo([]byte, netip.AddrPort, int, netip.Addr) error { return nil }
-func (t *oneShotAnnounceTransport) JoinGroup(int, string, netip.Addr) error               { return nil }
-func (t *oneShotAnnounceTransport) LeaveGroup(int, string, netip.Addr) error              { return nil }
+func (t *oneShotAnnounceTransport) JoinGroup(int, string, netip.Addr) error {
+	select {
+	case t.joined <- struct{}{}:
+	default:
+	}
+	return nil
+}
+func (t *oneShotAnnounceTransport) LeaveGroup(int, string, netip.Addr) error { return nil }
 func (t *oneShotAnnounceTransport) Close() error {
 	select {
 	case <-t.closed:
