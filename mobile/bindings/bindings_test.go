@@ -346,3 +346,62 @@ func TestAndroidClipboardOfferBridge(t *testing.T) {
 		}
 	}
 }
+
+func TestV11ControlRouteAllowlist(t *testing.T) {
+	s := Start(t.TempDir(), "127.0.0.1:0", "android-v11")
+	defer s.Stop()
+	awaitStatus(t, s)
+
+	// Allowed exact method+path pairs must reach the engine (never "unsupported operation").
+	allowed := []struct {
+		method, op, body string
+	}{
+		{"POST", "visibility", `{"mode":"mine"}`},
+		{"GET", "remote", ""},
+		{"POST", "remote", `{"on":true}`},
+		{"GET", "guest", ""},
+		{"POST", "guest", `{"paths":[]}`},
+		{"DELETE", "guest", ""},
+		{"POST", "localsend/send", `{"id":"abc","paths":[],"text":"hi"}`},
+		{"GET", "clipboard/shared", ""},
+		{"POST", "clipboard/shared", `{"on":true}`},
+		{"GET", "peers/blocked", ""},
+		{"POST", "peers/unblock", `{}`},
+	}
+	for _, tc := range allowed {
+		_, err := s.Call(tc.method, tc.op, tc.body)
+		if err != nil && err.Error() == "unsupported operation" {
+			t.Fatalf("%s %s was rejected by bindings allowlist", tc.method, tc.op)
+		}
+	}
+
+	if raw, err := s.Call("GET", "peers/blocked", ""); err != nil || strings.TrimSpace(raw) != "[]" {
+		t.Fatalf("GET peers/blocked: got %q (%v)", raw, err)
+	}
+
+	// Wrong methods, extra paths, and disallowed clipboard auto routes must stay rejected.
+	denied := []struct {
+		method, op, body string
+	}{
+		{"GET", "visibility", ""},
+		{"DELETE", "visibility", ""},
+		{"DELETE", "remote", ""},
+		{"GET", "localsend/send", ""},
+		{"DELETE", "clipboard/shared", ""},
+		{"POST", "peers/blocked", "{}"},
+		{"GET", "peers/unblock", ""},
+		{"GET", "clipboard/auto", ""},
+		{"POST", "clipboard/auto", `{"action":"status"}`},
+		{"POST", "visibility?extra=1", `{"mode":"off"}`},
+	}
+	for _, tc := range denied {
+		if _, err := s.Call(tc.method, tc.op, tc.body); err == nil || err.Error() != "unsupported operation" {
+			t.Fatalf("%s %s was not rejected as unsupported: %v", tc.method, tc.op, err)
+		}
+	}
+
+	// UpdateConfig must still reject clipboard.auto_sync.
+	if _, err := s.Call("POST", "config", `{"clipboard":{"auto_sync":true}}`); err == nil {
+		t.Fatal("POST config accepted clipboard.auto_sync")
+	}
+}

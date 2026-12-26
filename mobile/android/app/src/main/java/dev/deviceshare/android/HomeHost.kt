@@ -3,20 +3,34 @@ package dev.deviceshare.android
 import android.Manifest
 import android.app.Activity
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.net.nsd.NsdManager
 import android.os.Build
 import android.os.PersistableBundle
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
-import androidx.activity.compose.BackHandler
+import android.util.Base64
+import androidx.core.content.FileProvider
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.AlertDialog
@@ -30,15 +44,32 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import bindings.Session
+import dev.deviceshare.android.desk.DeskMotion
+import dev.deviceshare.android.desk.ProvideSharedScopes
+import dev.deviceshare.android.desk.SHARED_CLIPBOARD_EXTRA_SENSITIVE
+import dev.deviceshare.android.desk.SHARED_CLIPBOARD_PICTURE_LIMIT
+import dev.deviceshare.android.desk.computeClipSignature
+import dev.deviceshare.android.desk.isValidSharedPng
+import dev.deviceshare.android.desk.isWithinSharedTextLimit
+import dev.deviceshare.android.desk.rememberDeskHaptics
+import dev.deviceshare.android.desk.rememberReducedMotion
+import dev.deviceshare.android.desk.shouldShareClipOnOpen
+import dev.deviceshare.android.desk.shouldShareClipOnTap
+import java.io.ByteArrayOutputStream
+import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -46,6 +77,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 private sealed class AppRoute {
     data object Home : AppRoute()
@@ -57,10 +89,11 @@ private sealed class AppRoute {
 }
 
 private sealed class PendingLocalNetAction {
-    data object TurnOnReceiving : PendingLocalNetAction()
+    data class SetVisibility(val mode: String) : PendingLocalNetAction()
     data class PairNearby(val nearby: HomeNearby) : PendingLocalNetAction()
 }
 
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 internal fun HomeHost(
     activity: Activity,
@@ -82,17 +115,42 @@ internal fun HomeHost(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val haptics = rememberDeskHaptics()
+    val reducedMotion = rememberReducedMotion()
     val session by TransferService.sessions.collectAsState()
     val serviceError by TransferService.serviceError.collectAsState()
     val savedLedger by ReceivedFilesStore.savedItems.collectAsState()
     val hiddenKeys by ReceivedFilesStore.hiddenKeys.collectAsState()
     val saveErrors by ReceivedFilesStore.errors.collectAsState()
 
-    var route by remember { mutableStateOf<AppRoute>(AppRoute.Home) }
-    var addSheetOpen by remember { mutableStateOf(false) }
+    var routeKey by rememberSaveable { mutableStateOf("home") }
+    val route = remember(routeKey) {
+        when {
+            routeKey == "settings" -> AppRoute.Settings
+            routeKey == "hidden" -> AppRoute.Hidden
+            routeKey == "connection" -> AppRoute.Connection
+            routeKey == "about" -> AppRoute.About
+            routeKey.startsWith("device:") -> AppRoute.Device(routeKey.removePrefix("device:"))
+            else -> AppRoute.Home
+        }
+    }
+    fun setRoute(next: AppRoute) {
+        routeKey = when (next) {
+            AppRoute.Home -> "home"
+            AppRoute.Settings -> "settings"
+            AppRoute.Hidden -> "hidden"
+            AppRoute.Connection -> "connection"
+            AppRoute.About -> "about"
+            is AppRoute.Device -> "device:${next.fingerprint}"
+        }
+    }
+    var connectionReturnKey by rememberSaveable { mutableStateOf("home") }
+    var backProgress by remember { mutableFloatStateOf(0f) }
+    var addSheetOpen by rememberSaveable { mutableStateOf(false) }
     var home by remember { mutableStateOf<HomeView?>(null) }
     var engineDown by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    var settingsNotice by remember { mutableStateOf("") }
     var sentRecently by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     var copiedKey by remember { mutableStateOf<String?>(null) }
     var nsdCandidates by remember { mutableStateOf<List<HomeNearby>>(emptyList()) }
@@ -115,8 +173,19 @@ internal fun HomeHost(
     var stickerMessage by remember { mutableStateOf("") }
     var stickerVersion by remember { mutableLongStateOf(0L) }
     var pendingSendTarget by remember { mutableStateOf<HomePerson?>(null) }
+    var pendingLocalSendTarget by remember { mutableStateOf<HomeNearby?>(null) }
+    var pendingGuestPick by remember { mutableStateOf(false) }
     var pendingPeerPicTarget by remember { mutableStateOf<HomePerson?>(null) }
     var startAttempted by remember { mutableStateOf(false) }
+
+    // 1.1 settings state loaded from engine control routes
+    var conflictPolicy by remember { mutableStateOf("rename") }
+    var remoteOverride by remember { mutableStateOf<HomeRemote?>(null) }
+    var sharedClipboard by remember { mutableStateOf(HomeSharedClipboard()) }
+    var lastSharedClipSig by remember { mutableStateOf("") }
+    var blockedDevices by remember { mutableStateOf<List<BlockedDevice>>(emptyList()) }
+    var hasArchivedInbox by remember { mutableStateOf(false) }
+    var guestOverride by remember { mutableStateOf<HomeGuest?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val lan = remember { LanDiscovery(requireNotNull(context.getSystemService(NsdManager::class.java))) }
@@ -124,6 +193,16 @@ internal fun HomeHost(
 
     val defaultSaveLabel = if (Build.VERSION.SDK_INT >= 29) "Downloads/MeDrop" else "App inbox"
     val effectiveSaveLabel = saveTreeLabel.ifBlank { defaultSaveLabel }
+
+    fun flashSettingsNotice(text: String) {
+        settingsNotice = text
+    }
+
+    LaunchedEffect(settingsNotice) {
+        if (settingsNotice.isEmpty()) return@LaunchedEffect
+        delay(2200)
+        settingsNotice = ""
+    }
 
     fun startEngine(listen: String? = null) {
         engineDown = false
@@ -166,6 +245,7 @@ internal fun HomeHost(
                 throw e
             } catch (e: Exception) {
                 error = friendlyErrorText(e.message.orEmpty())
+                haptics.error()
             }
         }
     }
@@ -176,17 +256,44 @@ internal fun HomeHost(
         }
     }
 
-    fun performSetReceiving(on: Boolean) {
-        if (on) localNetDenied = false
+    fun performSetVisibility(mode: String) {
+        if (mode != "off") localNetDenied = false
         runAction { active ->
-            if (on) withContext(Dispatchers.IO) { AndroidLocalNetworks.push(context) }
-            withContext(Dispatchers.IO) { active.setListening(on) }
+            if (mode != "off") withContext(Dispatchers.IO) { AndroidLocalNetworks.push(context) }
+            val usedFallback = withContext(Dispatchers.IO) {
+                try {
+                    val payload = JSONObject().put("mode", mode).toString()
+                    active.call("POST", "visibility", payload)
+                    false
+                } catch (e: Exception) {
+                    val msg = e.message.orEmpty()
+                    if (msg.contains("status 501") || msg.contains("not available yet")) {
+                        active.setListening(mode != "off")
+                        true
+                    } else {
+                        throw e
+                    }
+                }
+            }
+            if (route == AppRoute.Settings) {
+                flashSettingsNotice(if (usedFallback && mode == "mine") "On (My devices needs an engine update)" else "Saved")
+            }
         }
     }
 
     fun performPairNearby(nearby: HomeNearby) {
         runAction { active ->
             withContext(Dispatchers.IO) { active.pairNearbyStart(nearby.name, nearby.address, "") }
+        }
+    }
+
+    fun navigateBack() {
+        error = ""
+        backProgress = 0f
+        routeKey = when (route) {
+            AppRoute.Hidden, AppRoute.About -> "settings"
+            AppRoute.Connection -> connectionReturnKey
+            else -> "home"
         }
     }
 
@@ -198,13 +305,14 @@ internal fun HomeHost(
         if (granted) {
             localNetDenied = false
             when (action) {
-                PendingLocalNetAction.TurnOnReceiving -> performSetReceiving(true)
+                is PendingLocalNetAction.SetVisibility -> performSetVisibility(action.mode)
                 is PendingLocalNetAction.PairNearby -> performPairNearby(action.nearby)
                 null -> Unit
             }
         } else {
             localNetDenied = true
             error = "Allow nearby devices in Settings"
+            haptics.error()
         }
     }
 
@@ -223,22 +331,44 @@ internal fun HomeHost(
     ) { granted ->
         notificationsEnabled = granted
         AppSettings.setNotifications(context, granted)
+        flashSettingsNotice("Saved")
     }
 
     val pickFiles = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments(),
     ) { uris ->
         val target = pendingSendTarget
+        val lsTarget = pendingLocalSendTarget
+        val forGuest = pendingGuestPick
         pendingSendTarget = null
-        if (target == null || uris.isEmpty()) return@rememberLauncherForActivityResult
-        runAction { active ->
-            val staged = withContext(Dispatchers.IO) { stageDocuments(uris.take(32)) }
-            val payload = JSONObject()
-                .put("peer", target.name)
-                .put("target_fingerprint", target.fingerprint)
-                .put("kind", "file")
-                .put("paths", JSONArray(staged))
-            withContext(Dispatchers.IO) { active.call("POST", "send", payload.toString()) }
+        pendingLocalSendTarget = null
+        pendingGuestPick = false
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        when {
+            target != null -> runAction { active ->
+                val staged = withContext(Dispatchers.IO) { stageDocuments(uris.take(32)) }
+                val payload = JSONObject()
+                    .put("peer", target.name)
+                    .put("target_fingerprint", target.fingerprint)
+                    .put("kind", "file")
+                    .put("paths", JSONArray(staged))
+                withContext(Dispatchers.IO) { active.call("POST", "send", payload.toString()) }
+            }
+            lsTarget != null -> runAction { active ->
+                val staged = withContext(Dispatchers.IO) { stageDocuments(uris.take(32)) }
+                val payload = JSONObject()
+                    .put("id", lsTarget.id)
+                    .put("paths", JSONArray(staged))
+                    .put("text", "")
+                withContext(Dispatchers.IO) { active.call("POST", "localsend/send", payload.toString()) }
+                showMessage("Sending to ${cleanUntrustedText(lsTarget.name)}")
+            }
+            forGuest -> runAction { active ->
+                val staged = withContext(Dispatchers.IO) { stageDocuments(uris.take(32)) }
+                val payload = JSONObject().put("paths", JSONArray(staged)).toString()
+                val raw = withContext(Dispatchers.IO) { active.call("POST", "guest", payload) }
+                guestOverride = parseGuestView(raw)
+            }
         }
     }
 
@@ -269,6 +399,7 @@ internal fun HomeHost(
                 active.putSelfPicture(jpeg, "chosen")
                 DevicePictureStore.invalidate(context, "")
             }
+            flashSettingsNotice("Saved")
         }
     }
 
@@ -299,16 +430,20 @@ internal fun HomeHost(
             AppSettings.setSaveTree(context, treeUri.toString(), label)
             saveTreeUri = treeUri.toString()
             saveTreeLabel = label
+            flashSettingsNotice("Saved")
         }.onFailure {
             showMessage("Couldn’t use that folder")
         }
     }
 
-    BackHandler(enabled = route !is AppRoute.Home) {
-        error = ""
-        route = when (route) {
-            AppRoute.Hidden, AppRoute.Connection, AppRoute.About -> AppRoute.Settings
-            else -> AppRoute.Home
+    PredictiveBackHandler(enabled = route !is AppRoute.Home) { events ->
+        try {
+            events.collect { event ->
+                backProgress = event.progress
+            }
+            navigateBack()
+        } catch (_: CancellationException) {
+            backProgress = 0f
         }
     }
 
@@ -333,6 +468,179 @@ internal fun HomeHost(
         bootError = bErr as String
         saveTreeUri = treeUri as String
         saveTreeLabel = treeLabel as String
+    }
+
+    fun isClipSensitive(desc: ClipDescription?): Boolean {
+        val extras = desc?.extras ?: return false
+        val key = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ClipDescription.EXTRA_IS_SENSITIVE
+        } else {
+            SHARED_CLIPBOARD_EXTRA_SENSITIVE
+        }
+        return extras.getBoolean(key, false)
+    }
+
+    fun readClipImageAsPng(uri: Uri): ByteArray? {
+        if (uri.scheme != "content") return null
+        val mime = context.contentResolver.getType(uri).orEmpty()
+        if (!mime.startsWith("image/")) return null
+        return runCatching {
+            val resolver = context.contentResolver
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+            var sample = 1
+            while (max(bounds.outWidth / sample, bounds.outHeight / sample) > 4096) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            var bmp = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+                ?: return@runCatching null
+            try {
+                repeat(8) {
+                    val out = ByteArrayOutputStream()
+                    bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    val bytes = out.toByteArray()
+                    if (bytes.size <= SHARED_CLIPBOARD_PICTURE_LIMIT) return@runCatching bytes
+                    val nextW = (bmp.width * 0.7f).roundToInt()
+                    val nextH = (bmp.height * 0.7f).roundToInt()
+                    if (nextW < 64 || nextH < 64) return@runCatching null
+                    val scaled = Bitmap.createScaledBitmap(bmp, nextW, nextH, true)
+                    if (scaled !== bmp) bmp.recycle()
+                    bmp = scaled
+                }
+                null
+            } finally {
+                if (!bmp.isRecycled) bmp.recycle()
+            }
+        }.getOrNull()
+    }
+
+    suspend fun shareCurrentClipboardIfAllowed(active: Session, onOpenOnly: Boolean): String? {
+        val desc = clipboard.primaryClipDescription ?: return if (onOpenOnly) null else "Nothing copied"
+        if (isClipSensitive(desc)) {
+            return if (onOpenOnly) null else "Not shared. Your phone marked this as private."
+        }
+        val ts = desc.timestamp
+        if (onOpenOnly && !shouldShareClipOnOpen(
+                sharedOn = sharedClipboard.on,
+                isSensitive = false,
+                timestampMs = ts,
+                nowMs = System.currentTimeMillis(),
+                signature = "pending-$ts",
+                lastSharedSignature = "",
+            )
+        ) {
+            return null
+        }
+        val clip = clipboard.primaryClip ?: return if (onOpenOnly) null else "Nothing copied"
+        if (clip.itemCount == 0) return if (onOpenOnly) null else "Nothing copied"
+        val first = clip.getItemAt(0)
+        val uri = first.uri
+        if (uri != null && uri.scheme == "content" && context.contentResolver.getType(uri).orEmpty().startsWith("image/")) {
+            val png = withContext(Dispatchers.IO) { readClipImageAsPng(uri) }
+                ?: return if (onOpenOnly) null else "That picture couldn’t be shared"
+            if (!isValidSharedPng(png)) return if (onOpenOnly) null else "That picture is too large"
+            val sig = computeClipSignature("picture", png)
+            if (onOpenOnly && !shouldShareClipOnOpen(sharedClipboard.on, false, ts, System.currentTimeMillis(), sig, lastSharedClipSig)) {
+                return null
+            }
+            if (!onOpenOnly && !shouldShareClipOnTap(sharedClipboard.on, false, true)) return null
+            withContext(Dispatchers.IO) { active.shareClipboardPicture(png) }
+            lastSharedClipSig = sig
+            return if (onOpenOnly) null else "Shared picture with your devices"
+        }
+        val text = first.coerceToText(context)?.toString().orEmpty()
+        if (!isWithinSharedTextLimit(text)) {
+            return if (onOpenOnly) null else if (text.isEmpty()) "Nothing copied" else "That text is too large"
+        }
+        val sig = computeClipSignature("text", text.toByteArray(Charsets.UTF_8))
+        if (onOpenOnly && !shouldShareClipOnOpen(sharedClipboard.on, false, ts, System.currentTimeMillis(), sig, lastSharedClipSig)) {
+            return null
+        }
+        if (!onOpenOnly && !shouldShareClipOnTap(sharedClipboard.on, false, true)) return null
+        withContext(Dispatchers.IO) { active.shareClipboardText(text) }
+        lastSharedClipSig = sig
+        return if (onOpenOnly) null else "Shared with your devices"
+    }
+
+    fun takeSharedClipboardNow() {
+        runAction { active ->
+            val raw = withContext(Dispatchers.IO) { active.takeSharedClipboard() }
+            val item = parseSharedClipboardTake(raw)
+            if (!item.on) {
+                sharedClipboard = sharedClipboard.copy(on = false)
+                showMessage("Turn on Shared clipboard in Settings first")
+                return@runAction
+            }
+            if (!item.hasContent) {
+                showMessage("Nothing new on your other devices")
+                return@runAction
+            }
+            val fromLabel = item.from.ifBlank { "your device" }
+            if (item.kind == "picture") {
+                val png = withContext(Dispatchers.IO) {
+                    if (item.pictureBase64.length > 12 shl 20) null
+                    else runCatching { Base64.decode(item.pictureBase64, Base64.DEFAULT) }.getOrNull()
+                }
+                if (png == null || !isValidSharedPng(png)) {
+                    showMessage("That picture couldn’t be copied")
+                    return@runAction
+                }
+                val uri = withContext(Dispatchers.IO) {
+                    val dir = File(context.cacheDir, "shared-clipboard").apply { mkdirs() }
+                    val file = File(dir, "clip.png")
+                    val tmp = File(dir, "clip.png.tmp")
+                    tmp.writeBytes(png)
+                    if (!tmp.renameTo(file)) file.writeBytes(png)
+                    FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+                }
+                lastSharedClipSig = computeClipSignature("picture", png)
+                clipboard.setPrimaryClip(ClipData.newUri(context.contentResolver, "Shared image", uri))
+                showMessage("Copied picture from $fromLabel")
+            } else {
+                if (!isWithinSharedTextLimit(item.text)) {
+                    showMessage("That text couldn’t be copied")
+                    return@runAction
+                }
+                lastSharedClipSig = computeClipSignature("text", item.text.toByteArray(Charsets.UTF_8))
+                clipboard.setPrimaryClip(ClipData.newPlainText("Shared clipboard", item.text))
+                showMessage("Copied from $fromLabel")
+            }
+            haptics.done()
+        }
+    }
+
+    // Load 1.1 Settings state whenever Settings opens or session becomes ready.
+    LaunchedEffect(route, session) {
+        val active = session ?: return@LaunchedEffect
+        if (route != AppRoute.Settings) return@LaunchedEffect
+        withContext(Dispatchers.IO) {
+            runCatching { conflictPolicy = parseConflictPolicy(active.call("GET", "config", "")) }
+            runCatching { remoteOverride = parseRemoteView(active.call("GET", "remote", "")) }
+            runCatching { sharedClipboard = parseSharedClipboard(active.sharedClipboard()) }
+            runCatching { blockedDevices = parseBlockedDevices(active.call("GET", "peers/blocked", "")) }
+            runCatching {
+                val arr = JSONArray(active.archivedInbox())
+                hasArchivedInbox = arr.length() > 0
+            }
+        }
+    }
+
+    // When the app opens: check Shared clipboard state, and share only a non-sensitive
+    // clip copied within the last 2 minutes. Never calls TakeSharedClipboard here.
+    LaunchedEffect(foreground, session) {
+        val active = session ?: return@LaunchedEffect
+        if (!foreground) return@LaunchedEffect
+        val latest = withContext(Dispatchers.IO) {
+            runCatching { parseSharedClipboard(active.sharedClipboard()) }.getOrNull()
+        }
+        if (latest != null) {
+            sharedClipboard = latest
+            if (latest.on) {
+                runCatching { shareCurrentClipboardIfAllowed(active, onOpenOnly = true) }
+            }
+        }
     }
 
     LaunchedEffect(foreground) {
@@ -360,13 +668,13 @@ internal fun HomeHost(
 
     LaunchedEffect(sentRecently) {
         if (sentRecently.isEmpty()) return@LaunchedEffect
-        delay(4000)
+        delay(3600)
         sentRecently = emptyMap()
     }
 
     LaunchedEffect(copiedKey) {
         if (copiedKey == null) return@LaunchedEffect
-        delay(3000)
+        delay(2800)
         copiedKey = null
     }
 
@@ -391,6 +699,7 @@ internal fun HomeHost(
                 since = next.revision
                 misses = 0
                 home = next
+                if (next.guest != null) guestOverride = next.guest
                 if (next.pairing != null && addSheetOpen) {
                     addSheetOpen = false
                 }
@@ -409,7 +718,12 @@ internal fun HomeHost(
                     if (finishedNow.isNotEmpty()) {
                         val now = System.currentTimeMillis()
                         sentRecently = sentRecently + finishedNow.associate { it.fingerprint to now }
+                        haptics.done()
                     }
+                    val failedNow = next.sending.any { s ->
+                        isStoppedSend(s) && before.sending.find { it.id == s.id }?.let(::isStoppedSend) != true
+                    }
+                    if (failedNow) haptics.error()
                 }
                 val peopleKey = next.people.joinToString(",") { "${it.fingerprint}:${it.displayLabel}" }
                 if (peopleKey != lastPeopleKey) {
@@ -567,6 +881,7 @@ internal fun HomeHost(
         AppSettings.setName(context, next)
         runAction { active ->
             withContext(Dispatchers.IO) { active.setSelfName(next) }
+            flashSettingsNotice("Saved")
         }
     }
 
@@ -610,25 +925,94 @@ internal fun HomeHost(
         }
     }
 
+    fun sendReceivedTo(item: HomeReceived, person: HomePerson) {
+        runAction { active ->
+            if (item.kind != "file") {
+                val text = withContext(Dispatchers.IO) { ReceivedFilesStore.readTextContent(context, item) }
+                val payload = JSONObject()
+                    .put("peer", person.name)
+                    .put("target_fingerprint", person.fingerprint)
+                    .put("kind", "text")
+                    .put("text", text)
+                withContext(Dispatchers.IO) { active.call("POST", "send", payload.toString()) }
+                showMessage("Sending to ${person.displayLabel}")
+            } else {
+                val paths = withContext(Dispatchers.IO) {
+                    if (item.savedUri.isNotEmpty()) {
+                        stageDocuments(listOf(Uri.parse(item.savedUri)))
+                    } else {
+                        val inboxRoot = File(context.filesDir, "engine/inbox").canonicalFile
+                        val candidate = File(context.filesDir, "engine/${item.path}").canonicalFile
+                        require(candidate.toPath().startsWith(inboxRoot.toPath()) && candidate.isFile) {
+                            "That file was moved or deleted"
+                        }
+                        listOf(candidate.absolutePath)
+                    }
+                }
+                val payload = JSONObject()
+                    .put("peer", person.name)
+                    .put("target_fingerprint", person.fingerprint)
+                    .put("kind", "file")
+                    .put("paths", JSONArray(paths))
+                withContext(Dispatchers.IO) { active.call("POST", "send", payload.toString()) }
+                showMessage("Sending to ${person.displayLabel}")
+            }
+        }
+    }
+
+    fun sendLocalSend(nearby: HomeNearby) {
+        val uris = currentSharedUris
+        val text = currentSharedText
+        if (uris.isNotEmpty() || text.isNotBlank()) {
+            val fromShare = currentStartedFromShare
+            runAction { active ->
+                val staged = if (uris.isNotEmpty()) {
+                    withContext(Dispatchers.IO) { stageDocuments(uris.take(32)) }
+                } else emptyList()
+                val payload = JSONObject()
+                    .put("id", nearby.id)
+                    .put("paths", JSONArray(staged))
+                    .put("text", text)
+                withContext(Dispatchers.IO) { active.call("POST", "localsend/send", payload.toString()) }
+                currentOnClearHeldShare()
+                if (fromShare) currentOnShareSent()
+                showMessage("Sending to ${cleanUntrustedText(nearby.name)}")
+            }
+        } else {
+            pendingLocalSendTarget = nearby
+            runCatching { pickFiles.launch(arrayOf("*/*")) }
+                .onFailure { pendingLocalSendTarget = null; error = "No file picker available" }
+        }
+    }
+
     val homeCallbacks = remember(context) {
         HomeScreenCallbacks(
             onStartEngine = { startEngine() },
             onSetReceiving = { on ->
-                if (on) withLocalNetworkPermission(PendingLocalNetAction.TurnOnReceiving) {
-                    performSetReceiving(true)
+                val mode = if (on) "everyone" else "off"
+                if (on) withLocalNetworkPermission(PendingLocalNetAction.SetVisibility(mode)) {
+                    performSetVisibility(mode)
                 } else {
-                    performSetReceiving(false)
+                    performSetVisibility(mode)
+                }
+            },
+            onSetVisibility = { mode ->
+                if (mode != "off") withLocalNetworkPermission(PendingLocalNetAction.SetVisibility(mode)) {
+                    performSetVisibility(mode)
+                } else {
+                    performSetVisibility(mode)
                 }
             },
             onRenameSelf = ::renameSelf,
             onOpenAdd = { error = ""; addSheetOpen = true },
-            onOpenSettings = { error = ""; route = AppRoute.Settings },
-            onOpenPerson = { person -> error = ""; route = AppRoute.Device(person.fingerprint) },
+            onOpenSettings = { error = ""; setRoute(AppRoute.Settings) },
+            onOpenPerson = { person -> error = ""; setRoute(AppRoute.Device(person.fingerprint)) },
             onPairNearby = { nearby ->
                 withLocalNetworkPermission(PendingLocalNetAction.PairNearby(nearby)) {
                     performPairNearby(nearby)
                 }
             },
+            onSendLocalSend = ::sendLocalSend,
             onSendHeld = { person ->
                 val uris = currentSharedUris
                 val text = currentSharedText
@@ -656,6 +1040,13 @@ internal fun HomeHost(
                 }
             },
             onClearHeld = { currentOnClearHeldShare() },
+            onRetrySend = { jobId ->
+                runAction { active ->
+                    val payload = JSONObject().put("id", jobId).put("action", "retry")
+                    withContext(Dispatchers.IO) { active.call("POST", "queue", payload.toString()) }
+                }
+            },
+            onSendReceivedTo = ::sendReceivedTo,
             onOpenReceived = { item ->
                 val intent = ReceivedFilesStore.buildOpenIntent(context, item)
                 if (intent != null) {
@@ -718,8 +1109,14 @@ internal fun HomeHost(
                     }
                 }
             },
+            onTakeSharedClipboard = ::takeSharedClipboardNow,
+            onShareSharedClipboard = {
+                runAction { active ->
+                    val note = shareCurrentClipboardIfAllowed(active, onOpenOnly = false)
+                    if (!note.isNullOrEmpty()) showMessage(note)
+                }
+            },
             onOpenAppSettings = { LocalNetworkPermission.openAppSettings(context) },
-            onOpenNfcSettings = { NfcTapController.openNfcSettings(context) },
         )
     }
 
@@ -741,7 +1138,7 @@ internal fun HomeHost(
             currentCallbacks.onSendHeld(person)
         } else {
             error = ""
-            route = AppRoute.Device(person.fingerprint)
+            setRoute(AppRoute.Device(person.fingerprint))
         }
     }
 
@@ -780,7 +1177,7 @@ internal fun HomeHost(
                         currentCallbacks.onSendHeld(existing)
                     } else {
                         error = ""
-                        route = AppRoute.Device(existing.fingerprint)
+                        setRoute(AppRoute.Device(existing.fingerprint))
                     }
                 } else {
                     val myPin = currentHome?.self?.fingerprint.orEmpty()
@@ -842,220 +1239,311 @@ internal fun HomeHost(
     }
 
     Box(Modifier.fillMaxSize()) {
-    when (val current = route) {
-        AppRoute.Home -> HomeScreen(
-            home = home,
-            session = session,
-            engineDown = engineDown,
-            error = error.ifBlank { if (engineDown) serviceError else "" },
-            heldCount = heldCount,
-            heldLabel = heldLabel,
-            highlightedPin = highlightedPin,
-            sentRecently = sentRecently,
-            nearbyMerged = nearbyMerged,
-            receivedItems = mergedReceived,
-            localNetworkDenied = localNetDenied,
-            nfcDisabled = nfcAvailability == NfcAvailability.Disabled,
-            copiedKey = copiedKey,
-            snackbarHostState = snackbarHostState,
-            callbacks = homeCallbacks,
-        )
-        is AppRoute.Device -> {
-            val person = home?.people?.find { it.fingerprint == current.fingerprint }
-            if (person == null) {
-                route = AppRoute.Home
-            } else {
-                DevicePage(
-                    person = person,
-                    session = session,
-                    sending = home?.sending.orEmpty(),
-                    sentRecently = person.fingerprint in sentRecently,
-                    permissions = peerPerms[person.fingerprint] ?: PeerPermissions(),
-                    error = error,
-                    onBack = { error = ""; route = AppRoute.Home },
-                    onChangePicture = {
-                        pendingPeerPicTarget = person
-                        runCatching {
-                            pickPeerPicture.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        }.onFailure { pendingPeerPicTarget = null }
-                    },
-                    onResetPicture = {
-                        runAction { active ->
-                            withContext(Dispatchers.IO) {
-                                active.deletePeerPicture(person.fingerprint)
-                                DevicePictureStore.invalidate(context, person.fingerprint)
-                            }
-                        }
-                    },
-                    onRename = { next ->
-                        runAction { active ->
-                            withContext(Dispatchers.IO) { active.setPeerLabel(person.name, person.fingerprint, next) }
-                        }
-                    },
-                    onPickFiles = {
-                        pendingSendTarget = person
-                        runCatching { pickFiles.launch(arrayOf("*/*")) }
-                            .onFailure { pendingSendTarget = null; error = "No file picker available" }
-                    },
-                    onPickPhotos = {
-                        pendingSendTarget = person
-                        runCatching {
-                            pickPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-                        }.onFailure { pendingSendTarget = null; error = "No photo picker available" }
-                    },
-                    onSendText = { text ->
-                        runAction { active ->
-                            val payload = JSONObject()
-                                .put("peer", person.name)
-                                .put("target_fingerprint", person.fingerprint)
-                                .put("kind", "text")
-                                .put("text", text)
-                            withContext(Dispatchers.IO) { active.call("POST", "send", payload.toString()) }
-                        }
-                    },
-                    onOpenClipboard = { sendClipboardTo(person) },
-                    onQueueAction = { id, action ->
-                        runAction { active ->
-                            val payload = JSONObject().put("id", id).put("action", action)
-                            withContext(Dispatchers.IO) { active.call("POST", "queue", payload.toString()) }
-                        }
-                    },
-                    onSetMine = { mineFlag ->
-                        runAction { active ->
-                            withContext(Dispatchers.IO) { active.setDeviceMine(person.name, person.fingerprint, mineFlag) }
-                        }
-                    },
-                    onSavePermissions = { perms ->
-                        runAction { active ->
-                            val req = JSONObject()
-                                .put("name", person.name)
-                                .put("fingerprint", person.fingerprint)
-                                .put("require_existing", true)
-                                .put(
-                                    "permissions",
-                                    JSONObject()
-                                        .put("files", perms.files)
-                                        .put("text", perms.text)
-                                        .put("clipboard", perms.clipboard),
-                                )
-                            withContext(Dispatchers.IO) { active.call("POST", "peers", req.toString()) }
-                            peerPerms = peerPerms + (person.fingerprint to perms)
-                        }
-                    },
-                    onRemove = {
-                        runAction { active ->
-                            val payload = JSONObject()
-                                .put("name", person.name)
-                                .put("fingerprint", person.fingerprint)
-                                .put("require_existing", true)
-                            withContext(Dispatchers.IO) {
-                                active.call("POST", "revoke", payload.toString())
-                                NfcTapStore.removeStickersFor(context, person.fingerprint)
-                            }
-                            stickerVersion++
-                            route = AppRoute.Home
-                        }
-                    },
-                    showTapSticker = nfcAvailability != NfcAvailability.Unavailable && person.form == DeviceForm.Computer,
-                    hasTapSticker = remember(person.fingerprint, stickerVersion) {
-                        NfcTapStore.hasStickerFor(context, person.fingerprint)
-                    },
-                    onSetupTapSticker = {
-                        if (nfcAvailability == NfcAvailability.Disabled) {
-                            NfcTapController.openNfcSettings(context)
-                        } else {
-                            stickerMessage = ""
-                            stickerOverwriteConfirm = false
-                            stickerAllowOverwrite = false
-                            stickerWritePerson = person
-                        }
-                    },
-                )
-            }
-        }
-        AppRoute.Settings -> SettingsScreen(
-            self = home?.self ?: HomeSelf(name = AppSettings.name(context)),
-            session = session,
-            listening = home?.listening ?: HomeListening(),
-            saveToLabel = effectiveSaveLabel,
-            customSaveFolder = saveTreeUri.isNotBlank(),
-            notificationsEnabled = notificationsEnabled,
-            bootStartEnabled = bootStartEnabled,
-            bootError = bootError,
-            appearance = appearance,
-            error = error,
-            onBack = { error = ""; route = AppRoute.Home },
-            onRenameSelf = ::renameSelf,
-            onChooseMyPicture = {
-                runCatching {
-                    pickSelfPicture.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    SharedTransitionLayout(Modifier.fillMaxSize()) {
+        AnimatedContent(
+            targetState = route,
+            transitionSpec = {
+                if (reducedMotion) {
+                    fadeIn(tween(DeskMotion.REDUCED_FADE_MS)) togetherWith fadeOut(tween(DeskMotion.REDUCED_FADE_MS))
+                } else if (targetState is AppRoute.Home) {
+                    (fadeIn(tween(200)) + slideInHorizontally(DeskMotion.settleSpring()) { -it / 10 }) togetherWith
+                        (fadeOut(tween(150)) + slideOutHorizontally(tween(160)) { it / 8 })
+                } else {
+                    (fadeIn(tween(220)) + slideInHorizontally(DeskMotion.settleSpring()) { it / 10 }) togetherWith
+                        (fadeOut(tween(140)) + slideOutHorizontally(tween(150)) { -it / 12 })
                 }
             },
-            onResetMyPicture = {
-                runAction { active ->
-                    withContext(Dispatchers.IO) {
-                        active.deleteSelfPicture()
-                        DevicePictureStore.pushWallpaperIfChanged(context, active, force = true)
+            label = "desk-route",
+        ) { current ->
+            val previewScale = if (current != AppRoute.Home) (1f - backProgress * 0.045f) else 1f
+            val previewOffset = if (current != AppRoute.Home) backProgress * 42f else 0f
+
+            ProvideSharedScopes(
+                sharedTransitionScope = this@SharedTransitionLayout,
+                animatedVisibilityScope = this@AnimatedContent,
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = previewScale
+                            scaleY = previewScale
+                            translationX = previewOffset * density
+                        },
+                ) {
+                    when (current) {
+                        AppRoute.Home -> HomeScreen(
+                            home = home,
+                            session = session,
+                            engineDown = engineDown,
+                            error = error.ifBlank { if (engineDown) serviceError else "" },
+                            heldCount = heldCount,
+                            heldLabel = heldLabel,
+                            highlightedPin = highlightedPin,
+                            sentRecently = sentRecently,
+                            nearbyMerged = nearbyMerged,
+                            receivedItems = mergedReceived,
+                            localNetworkDenied = localNetDenied,
+                            copiedKey = copiedKey,
+                            sharedClipboardOn = sharedClipboard.on,
+                            snackbarHostState = snackbarHostState,
+                            callbacks = homeCallbacks,
+                        )
+                        is AppRoute.Device -> {
+                            val person = home?.people?.find { it.fingerprint == current.fingerprint }
+                            if (person == null) {
+                                LaunchedEffect(current.fingerprint) { setRoute(AppRoute.Home) }
+                            } else {
+                                DevicePage(
+                                    person = person,
+                                    session = session,
+                                    sending = home?.sending.orEmpty(),
+                                    sentRecently = person.fingerprint in sentRecently,
+                                    permissions = peerPerms[person.fingerprint] ?: PeerPermissions(),
+                                    error = error,
+                                    onBack = ::navigateBack,
+                                    onChangePicture = {
+                                        pendingPeerPicTarget = person
+                                        runCatching {
+                                            pickPeerPicture.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                        }.onFailure { pendingPeerPicTarget = null }
+                                    },
+                                    onResetPicture = {
+                                        runAction { active ->
+                                            withContext(Dispatchers.IO) {
+                                                active.deletePeerPicture(person.fingerprint)
+                                                DevicePictureStore.invalidate(context, person.fingerprint)
+                                            }
+                                        }
+                                    },
+                                    onRename = { next ->
+                                        runAction { active ->
+                                            withContext(Dispatchers.IO) { active.setPeerLabel(person.name, person.fingerprint, next) }
+                                        }
+                                    },
+                                    onPickFiles = {
+                                        pendingSendTarget = person
+                                        runCatching { pickFiles.launch(arrayOf("*/*")) }
+                                            .onFailure { pendingSendTarget = null; error = "No file picker available" }
+                                    },
+                                    onPickPhotos = {
+                                        pendingSendTarget = person
+                                        runCatching {
+                                            pickPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                                        }.onFailure { pendingSendTarget = null; error = "No photo picker available" }
+                                    },
+                                    onSendText = { text ->
+                                        runAction { active ->
+                                            val payload = JSONObject()
+                                                .put("peer", person.name)
+                                                .put("target_fingerprint", person.fingerprint)
+                                                .put("kind", "text")
+                                                .put("text", text)
+                                            withContext(Dispatchers.IO) { active.call("POST", "send", payload.toString()) }
+                                        }
+                                    },
+                                    onOpenClipboard = { sendClipboardTo(person) },
+                                    onQueueAction = { id, action ->
+                                        runAction { active ->
+                                            val payload = JSONObject().put("id", id).put("action", action)
+                                            withContext(Dispatchers.IO) { active.call("POST", "queue", payload.toString()) }
+                                        }
+                                    },
+                                    onSetMine = { mineFlag ->
+                                        runAction { active ->
+                                            withContext(Dispatchers.IO) { active.setDeviceMine(person.name, person.fingerprint, mineFlag) }
+                                        }
+                                    },
+                                    onSavePermissions = { perms ->
+                                        runAction { active ->
+                                            val req = JSONObject()
+                                                .put("name", person.name)
+                                                .put("fingerprint", person.fingerprint)
+                                                .put("require_existing", true)
+                                                .put(
+                                                    "permissions",
+                                                    JSONObject()
+                                                        .put("files", perms.files)
+                                                        .put("text", perms.text)
+                                                        .put("clipboard", perms.clipboard),
+                                                )
+                                            withContext(Dispatchers.IO) { active.call("POST", "peers", req.toString()) }
+                                            peerPerms = peerPerms + (person.fingerprint to perms)
+                                        }
+                                    },
+                                    onRemove = {
+                                        runAction { active ->
+                                            val payload = JSONObject()
+                                                .put("name", person.name)
+                                                .put("fingerprint", person.fingerprint)
+                                                .put("require_existing", true)
+                                            withContext(Dispatchers.IO) {
+                                                active.call("POST", "revoke", payload.toString())
+                                                NfcTapStore.removeStickersFor(context, person.fingerprint)
+                                            }
+                                            stickerVersion++
+                                            setRoute(AppRoute.Home)
+                                        }
+                                    },
+                                    showTapSticker = nfcAvailability != NfcAvailability.Unavailable && person.form == DeviceForm.Computer,
+                                    hasTapSticker = remember(person.fingerprint, stickerVersion) {
+                                        NfcTapStore.hasStickerFor(context, person.fingerprint)
+                                    },
+                                    onSetupTapSticker = {
+                                        if (nfcAvailability == NfcAvailability.Disabled) {
+                                            NfcTapController.openNfcSettings(context)
+                                        } else {
+                                            stickerMessage = ""
+                                            stickerOverwriteConfirm = false
+                                            stickerAllowOverwrite = false
+                                            stickerWritePerson = person
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                        AppRoute.Settings -> SettingsScreen(
+                            self = home?.self ?: HomeSelf(name = AppSettings.name(context)),
+                            session = session,
+                            listening = home?.listening ?: HomeListening(),
+                            visibility = home?.visibility ?: "everyone",
+                            localNetworkDenied = localNetDenied,
+                            conflictPolicy = conflictPolicy,
+                            remote = remoteOverride ?: home?.remote ?: HomeRemote(),
+                            sharedClipboard = sharedClipboard,
+                            hasHiddenItems = hiddenKeys.isNotEmpty() || hasArchivedInbox,
+                            blockedDevices = blockedDevices,
+                            saveToLabel = effectiveSaveLabel,
+                            customSaveFolder = saveTreeUri.isNotBlank(),
+                            notificationsEnabled = notificationsEnabled,
+                            bootStartEnabled = bootStartEnabled,
+                            bootError = bootError,
+                            appearance = appearance,
+                            error = error,
+                            statusNotice = settingsNotice,
+                            onBack = ::navigateBack,
+                            onRenameSelf = ::renameSelf,
+                            onChooseMyPicture = {
+                                runCatching {
+                                    pickSelfPicture.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                }
+                            },
+                            onResetMyPicture = {
+                                runAction { active ->
+                                    withContext(Dispatchers.IO) {
+                                        active.deleteSelfPicture()
+                                        DevicePictureStore.pushWallpaperIfChanged(context, active, force = true)
+                                    }
+                                    flashSettingsNotice("Saved")
+                                }
+                            },
+                            onSetVisibility = homeCallbacks.onSetVisibility,
+                            onSetConflictPolicy = { policy ->
+                                runAction { active ->
+                                    val payload = JSONObject()
+                                        .put("receiving", JSONObject().put("conflict_policy", policy))
+                                        .toString()
+                                    withContext(Dispatchers.IO) { active.call("POST", "config", payload) }
+                                    conflictPolicy = policy
+                                    flashSettingsNotice("Saved")
+                                }
+                            },
+                            onSetRemote = { on ->
+                                runAction { active ->
+                                    val payload = JSONObject().put("on", on).toString()
+                                    val raw = withContext(Dispatchers.IO) { active.call("POST", "remote", payload) }
+                                    remoteOverride = parseRemoteView(raw)
+                                    flashSettingsNotice("Saved")
+                                }
+                            },
+                            onSetSharedClipboard = { on ->
+                                runAction { active ->
+                                    val raw = withContext(Dispatchers.IO) { active.setSharedClipboard(on) }
+                                    sharedClipboard = parseSharedClipboard(raw)
+                                    flashSettingsNotice("Saved")
+                                }
+                            },
+                            onPickSaveFolder = { runCatching { pickSaveFolder.launch(null) } },
+                            onResetSaveFolder = {
+                                AppSettings.setSaveTree(context, "", "")
+                                saveTreeUri = ""
+                                saveTreeLabel = ""
+                                flashSettingsNotice("Saved")
+                            },
+                            onSetPictureSharing = { on ->
+                                runAction { active ->
+                                    withContext(Dispatchers.IO) { active.setPictureSharing(on) }
+                                    flashSettingsNotice("Saved")
+                                }
+                            },
+                            onToggleNotifications = { want ->
+                                if (want && Build.VERSION.SDK_INT >= 33 &&
+                                    context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                                ) {
+                                    notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    notificationsEnabled = want
+                                    AppSettings.setNotifications(context, want)
+                                    flashSettingsNotice("Saved")
+                                }
+                            },
+                            onToggleBootStart = { want ->
+                                bootStartEnabled = want
+                                AppSettings.setBootStart(context, want)
+                                flashSettingsNotice("Saved")
+                            },
+                            onSetAppearance = { mode ->
+                                AppSettings.setAppearance(context, mode)
+                                onAppearanceChange(mode)
+                                flashSettingsNotice("Saved")
+                            },
+                            onOpenHidden = { setRoute(AppRoute.Hidden) },
+                            onUnblockDevice = { device ->
+                                runAction { active ->
+                                    val payload = JSONObject()
+                                        .put("fingerprint", device.fingerprint)
+                                        .put("revision", device.revision)
+                                        .toString()
+                                    withContext(Dispatchers.IO) { active.call("POST", "peers/unblock", payload) }
+                                    blockedDevices = blockedDevices.filterNot { it.fingerprint == device.fingerprint }
+                                    flashSettingsNotice("Unblocked")
+                                }
+                            },
+                            onOpenAppSettings = { LocalNetworkPermission.openAppSettings(context) },
+                        )
+                        AppRoute.Hidden -> HiddenItemsScreen(
+                            session = session,
+                            onBack = ::navigateBack,
+                        )
+                        AppRoute.Connection -> ConnectionScreen(
+                            self = home?.self ?: HomeSelf(name = AppSettings.name(context)),
+                            session = session,
+                            listening = home?.listening ?: HomeListening(),
+                            onBack = ::navigateBack,
+                            onRestartWithListen = ::restartWithListen,
+                            onStopEngine = { context.stopService(Intent(context, TransferService::class.java)) },
+                        )
+                        AppRoute.About -> AboutScreen(onBack = ::navigateBack)
                     }
                 }
-            },
-            onSetReceiving = homeCallbacks.onSetReceiving,
-            onPickSaveFolder = { runCatching { pickSaveFolder.launch(null) } },
-            onResetSaveFolder = {
-                AppSettings.setSaveTree(context, "", "")
-                saveTreeUri = ""
-                saveTreeLabel = ""
-            },
-            onSetPictureSharing = { on ->
-                runAction { active ->
-                    withContext(Dispatchers.IO) { active.setPictureSharing(on) }
-                }
-            },
-            onToggleNotifications = { want ->
-                if (want && Build.VERSION.SDK_INT >= 33 &&
-                    context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                ) {
-                    notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                } else {
-                    notificationsEnabled = want
-                    AppSettings.setNotifications(context, want)
-                }
-            },
-            onToggleBootStart = { want ->
-                bootStartEnabled = want
-                AppSettings.setBootStart(context, want)
-            },
-            onSetAppearance = { mode ->
-                AppSettings.setAppearance(context, mode)
-                onAppearanceChange(mode)
-            },
-            onOpenHidden = { route = AppRoute.Hidden },
-            onOpenConnection = { route = AppRoute.Connection },
-            onOpenAbout = { route = AppRoute.About },
-        )
-        AppRoute.Hidden -> HiddenItemsScreen(
-            session = session,
-            onBack = { route = AppRoute.Settings },
-        )
-        AppRoute.Connection -> ConnectionScreen(
-            self = home?.self ?: HomeSelf(name = AppSettings.name(context)),
-            session = session,
-            listening = home?.listening ?: HomeListening(),
-            onBack = { route = AppRoute.Settings },
-            onRestartWithListen = ::restartWithListen,
-            onStopEngine = { context.stopService(Intent(context, TransferService::class.java)) },
-        )
-        AppRoute.About -> AboutScreen(onBack = { route = AppRoute.Settings })
+            }
+        }
     }
 
     if (addSheetOpen && home != null) {
         AddDeviceSheet(
             listening = home!!.listening,
             nearby = nearbyMerged,
+            guest = guestOverride ?: home?.guest,
             localNetworkDenied = localNetDenied,
+            nfcDisabled = nfcAvailability == NfcAvailability.Disabled,
             error = error,
             onDismiss = { error = ""; addSheetOpen = false },
             onPairNearby = homeCallbacks.onPairNearby,
+            onSendLocalSend = { item ->
+                addSheetOpen = false
+                sendLocalSend(item)
+            },
             onPairCard = { card ->
                 runAction { active ->
                     withContext(Dispatchers.IO) { active.pairNearbyStart("", "", card) }
@@ -1069,8 +1557,34 @@ internal fun HomeHost(
                     obj.optString("card") to obj.optString("qr_png")
                 }.getOrNull()
             },
-            onTurnOnReceiving = { homeCallbacks.onSetReceiving(true) },
+            onStartGuest = { pick ->
+                if (pick) {
+                    pendingGuestPick = true
+                    runCatching { pickFiles.launch(arrayOf("*/*")) }
+                        .onFailure { pendingGuestPick = false; error = "No file picker available" }
+                } else {
+                    runAction { active ->
+                        val payload = JSONObject().put("paths", JSONArray()).toString()
+                        val raw = withContext(Dispatchers.IO) { active.call("POST", "guest", payload) }
+                        guestOverride = parseGuestView(raw)
+                    }
+                }
+            },
+            onCloseGuest = {
+                runAction { active ->
+                    withContext(Dispatchers.IO) { active.call("DELETE", "guest", "") }
+                    guestOverride = null
+                }
+            },
+            onTurnOnReceiving = { homeCallbacks.onSetVisibility("everyone") },
             onOpenAppSettings = { LocalNetworkPermission.openAppSettings(context) },
+            onOpenNfcSettings = { NfcTapController.openNfcSettings(context) },
+            onOpenNotShowingUp = {
+                error = ""
+                addSheetOpen = false
+                connectionReturnKey = "home"
+                setRoute(AppRoute.Connection)
+            },
         )
     }
 
