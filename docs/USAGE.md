@@ -21,8 +21,12 @@ addresses. Turn it off and no device can reach this one.
 Your own devices save files without asking. Someone else's device asks
 every time.
 
-If nothing is nearby, the home screen shows a code and an install command.
-Run the command on the other device.
+If nothing is nearby, the home screen shows a code on the left. Scan it with
+MeDrop on your other device. On the right, **Get MeDrop on it** gives the step
+for that device. Pick **Phone**, **Mac or Linux**, or **Windows**. A phone gets
+a web address to open in its browser. A computer gets a command to paste into
+Terminal or PowerShell. **Copy** copies it. If receiving is off, the code is
+replaced by **Turn on receiving**.
 
 **Tailscale.** Devices on your Tailscale network show under **Nearby and on
 Tailscale**. A device without MeDrop shows as "needs MeDrop". Click it to see
@@ -36,8 +40,10 @@ On the home screen:
 - Click a device, then **Files**, **Folder** or **Text** on its page.
 - Press Ctrl+V (Cmd+V on a Mac) to send copied text or files, or Ctrl+O (Cmd+O)
   to pick files. Then choose who gets them.
-- In your file manager, right-click a file and choose **Send with MeDrop**.
-  Turn this on or off under **Settings > General**, **Right-click menu**.
+- On Linux, right-click a file in your file manager and choose **Send with MeDrop**.
+  On Windows, right-click the file, choose **Send to**, then **MeDrop**. On a
+  Mac, use the Services menu. Turn the menu on or off under **Settings > General**,
+  **Right-click menu**.
 
 When you have held files, press Enter on a device to send. Press Escape to let
 go of them.
@@ -104,17 +110,22 @@ send what you copied. Received text copies with one click.
 
 ## Sync a folder
 
-Use this when you want the same folder on two computers. Changes go one way:
-from the folder you pick to the other computer.
+Use this to keep one folder the same on two computers. Changes go one way.
 
 1. Open **Settings > Sync folders**, then **Sync a folder**.
-2. Choose the other device and the folder on this computer.
-3. Choose what happens. Read what will change. Then press **Start**.
+2. Choose **Send to** a device to send a folder from this computer. Choose
+   **Save here** to keep a folder from another computer here.
+3. Pick the device and the folder. Pick **Keep in sync** or **Sync once**, then
+   press **Start**.
 
-The other computer must agree. MeDrop asks it for you, or tells you what to
-click there. Each folder shows its status in plain words, such as
-"Up to date, 2 min ago". Deleting files on the other side is off unless the
-other computer allows it.
+With **Send to**, MeDrop asks the other computer. The request appears there as
+"Wants to keep ... in sync here". The person at that computer picks the folder
+to save in, then presses **Allow** or **Not now**. The sync starts once it is
+allowed. If the other device is a phone or an older MeDrop, MeDrop shows the
+exact step to take there.
+
+Each folder shows its status in plain words, such as "Up to date, 2 min ago".
+Deleting files on the other side is off unless the other computer allows it.
 
 The terminal app can sync too. See [CLI-REFERENCE](CLI-REFERENCE.md#sync).
 

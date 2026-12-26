@@ -10,6 +10,7 @@ const DOWNLOADS = [
   'MeDrop-mac-arm64.dmg', 'MeDrop-mac-intel.dmg', 'MeDrop-windows-x64-setup.exe',
   'MeDrop-linux-x64.AppImage', 'MeDrop-linux-arm64.AppImage', 'MeDrop-android.apk',
 ];
+const ANDROID_UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36';
 const failures = [];
 const expect = (condition, message) => { if (!condition) failures.push(message); };
 
@@ -20,12 +21,12 @@ try {
     await browser.open(width, { scheme });
     const layout = await browser.js(`(() => {
       const img = document.querySelector('.shot img');
-      const attrW = Number(img.getAttribute('width')), attrH = Number(img.getAttribute('height'));
       return {
         viewport: innerWidth,
         scrollWidth: document.documentElement.scrollWidth,
         imagesLoaded: [...document.images].every(i => i.complete && i.naturalWidth > 0),
-        shotRatioMatches: Math.abs(img.naturalWidth / img.naturalHeight - attrW / attrH) < 0.01,
+        shotAttrs: img.getAttribute('width') + 'x' + img.getAttribute('height'),
+        shotNatural: img.naturalWidth + 'x' + img.naturalHeight,
         anchorsResolve: [...document.querySelectorAll('a[href^="#"]')].every(a => document.querySelector(a.hash)),
         command: document.querySelector('#install-command').textContent,
         downloads: [...document.querySelectorAll('.platform a')].map(a => a.href),
@@ -37,7 +38,8 @@ try {
     const label = `${width}px ${scheme}`;
     expect(layout.scrollWidth <= layout.viewport, `${label}: horizontal overflow (${layout.scrollWidth} > ${layout.viewport})`);
     expect(layout.imagesLoaded, `${label}: an image did not load`);
-    expect(layout.shotRatioMatches, `${label}: screenshot ratio differs from its width and height attributes`);
+    expect(layout.shotAttrs === '1000x640', `${label}: screenshot attributes are ${layout.shotAttrs}, want 1000x640`);
+    expect(layout.shotNatural === '2000x1280', `${label}: screenshot is ${layout.shotNatural}, want 2000x1280`);
     expect(layout.anchorsResolve, `${label}: an in-page link has no target`);
     expect(layout.outside.length === 0, `${label}: requests to other origins: ${layout.outside.join(', ')}`);
     expect(layout.background === (scheme === 'dark' ? 'rgb(22, 22, 21)' : 'rgb(244, 244, 243)'),
@@ -72,6 +74,36 @@ try {
   await browser.open(1440, { scheme: 'light' });
   const anchors = await browser.js(`[...document.querySelectorAll('nav a[href="#downloads"]')].map(a => { a.click(); return location.hash; })[0]`);
   expect(anchors === '#downloads', 'Downloads navigation did not move to its section');
+
+  // Android phone: the APK button is the first and biggest control, above the install command. Last, because the UA stays overridden.
+  await browser.call('Emulation.setUserAgentOverride', { userAgent: ANDROID_UA });
+  await browser.open(390, { scheme: 'light' });
+  const android = await browser.js(`(() => {
+    const button = document.querySelector('#android-download');
+    const rect = button.getBoundingClientRect();
+    const area = r => r.width * r.height;
+    const rivals = [...document.querySelectorAll('.button, .copy, .segments button')].filter(e => e !== button);
+    return {
+      visible: !button.hidden && getComputedStyle(button).display !== 'none' && rect.height > 0,
+      firstControl: document.querySelector('.hero a, .hero button') === button,
+      biggest: rivals.every(e => area(e.getBoundingClientRect()) < area(rect)),
+      aboveInstall: rect.bottom <= document.querySelector('.install').getBoundingClientRect().top,
+      href: button.getAttribute('href'),
+      hintShown: !document.querySelector('#android-hint').hidden,
+      scrollWidth: document.documentElement.scrollWidth,
+      viewport: innerWidth,
+    };
+  })()`);
+  const androidLabel = '390px Android';
+  expect(android.visible, `${androidLabel}: Android download button is not shown`);
+  expect(android.firstControl, `${androidLabel}: Android download is not the first control in the hero`);
+  expect(android.biggest, `${androidLabel}: Android download is not the biggest button`);
+  expect(android.aboveInstall, `${androidLabel}: Android download is not above the install command`);
+  expect(android.hintShown, `${androidLabel}: Android hint is not shown`);
+  expect(android.href === 'https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-android.apk', `${androidLabel}: wrong APK link ${android.href}`);
+  expect(android.scrollWidth <= android.viewport, `${androidLabel}: horizontal overflow`);
+  if (shotDir) await browser.screenshot(join(shotDir, 'site-390-android.png'));
+  console.log(`Chromium ${androidLabel}: Android download first, biggest and above the install command`);
 } finally {
   await browser.close();
 }
