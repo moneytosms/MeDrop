@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Explicit, user-started transfer operation. Android can stop this process. */
@@ -35,6 +36,9 @@ class TransferService : Service() {
         const val EXTRA_REQUEST_ID = "request_id"
         const val EXTRA_OPEN_REQUEST_ID = "open_request_id"
         const val EXTRA_OPEN_RECEIVED_KEY = "open_received_key"
+        private val startExecutor = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "medrop-service-start").apply { isDaemon = true }
+        }
         private const val CHANNEL = "file-transfer"
         private const val INCOMING_CHANNEL = "incoming-requests"
         private const val RECEIVED_CHANNEL = "received-files"
@@ -54,6 +58,7 @@ class TransferService : Service() {
     }
 
     private val lifecycleLock = Any()
+    /** Rises only on shutdown, so a start still in progress knows it was stopped. */
     private var startGeneration = 0L
     private var owned: Session? = null
     private var ownedListen: String = "auto"
@@ -160,8 +165,9 @@ class TransferService : Service() {
             return START_NOT_STICKY
         }
 
-        val gen = synchronized(lifecycleLock) { ++startGeneration }
-        val worker = Thread({
+        val gen = synchronized(lifecycleLock) { startGeneration }
+        // One at a time: two quick starts must not open the same state twice.
+        startExecutor.execute {
             initializeEngine(
                 gen = gen,
                 nm = nm,
@@ -170,9 +176,7 @@ class TransferService : Service() {
                 hasAdvertiseExtra = hasAdvertiseExtra,
                 advertiseExtra = advertiseExtra,
             )
-        }, "medrop-service-start")
-        worker.isDaemon = true
-        worker.start()
+        }
         return START_NOT_STICKY
     }
 
