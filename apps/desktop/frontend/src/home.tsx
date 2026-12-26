@@ -7,7 +7,7 @@ import {PairCamera} from './pair-camera';
 import {DeviceFigure, deviceForm, useThumbnail} from './picture';
 import {SettingsPage, type SettingsSection} from './settings';
 import {SyncAskSheet} from './sync';
-import {Avatar, Icon, Mark, NOTIFY, Sheet, active, api, baseName, clean, count, dropTarget, errorText, eta, firstLine, isTextField, pairProblem, personLabel, problem, sameRates, sendProblem, size, stopped, store, updateRates, wails, when, type Ask, type HomeView, type Pairing, type Person, type RateSample, type Received, type Sending, type Tailnet} from './ui';
+import {Avatar, Icon, Mark, NOTIFY, Sheet, active, api, baseName, clean, count, deviceIcon, dropTarget, errorText, eta, firstLine, isTextField, pairProblem, personLabel, problem, sameRates, sendProblem, size, stopped, store, updateRates, wails, when, type Ask, type HomeView, type Pairing, type Person, type RateSample, type Received, type Sending, type Tailnet} from './ui';
 
 const MAX_CHIPS = 6;
 const UNDO_MS = 6000;
@@ -16,10 +16,10 @@ const INSTALL_PS1 = 'irm https://moneytosms.github.io/MeDrop/install.ps1 | iex';
 const WEBSITE = 'moneytosms.github.io/MeDrop';
 
 type InstallKind = 'phone' | 'unix' | 'windows';
-const INSTALL_KINDS: [InstallKind, string][] = [['phone', 'Phone'], ['unix', 'Mac or Linux'], ['windows', 'Windows']];
+const INSTALL_KINDS: [InstallKind, string][] = [['phone', 'Android'], ['unix', 'Mac or Linux'], ['windows', 'Windows']];
 
 function installKind(t: Tailnet): InstallKind {
-  if (deviceForm(t.device, t.os) === 'phone') return 'phone';
+  if (deviceForm(t.device, t.os) !== 'laptop') return 'phone';
   return (t.os || '').toLowerCase().includes('win') ? 'windows' : 'unix';
 }
 
@@ -36,7 +36,7 @@ function InstallSteps({kind, onError}: {kind: InstallKind, onError: (e: unknown)
     } catch (e) { onError(e); }
   };
   return <div className="install-box">
-    <p>{{phone: 'Open this in the phone’s browser', unix: 'Paste this into Terminal', windows: 'Paste this into PowerShell'}[kind]}</p>
+    <p>{{phone: 'Open this in its browser', unix: 'Paste this into Terminal', windows: 'Paste this into PowerShell'}[kind]}</p>
     <p className="install-cmd">{value}</p>
     <button className="primary" onClick={() => void copy()}>{copied ? 'Copied' : 'Copy'}</button>
   </div>;
@@ -172,7 +172,7 @@ function PairingSheet({pairing, error, run}: {pairing: Pairing, error?: string, 
   }, [state]);
   return <Sheet title={name} onClose={close} error={error}>
     <div className="center">
-      <Avatar name={name} icon={pairing.device === 'phone' ? 'phone' : 'computer'} size={64} progress={state === 'done' ? 1 : undefined}/>
+      <Avatar name={name} icon={deviceIcon(pairing.device)} size={64} progress={state === 'done' ? 1 : undefined}/>
       {pairing.code && (state === 'compare' || state === 'waiting') && <output className="code">{pairing.code.slice(0, 3)} {pairing.code.slice(3)}</output>}
       <p role="status">{{connecting: 'Connecting', compare: 'Same code on both?', waiting: 'Now say yes on the other one', done: 'Connected', declined: 'Not connected', failed: pairProblem(pairing.reason)}[state]}</p>
     </div>

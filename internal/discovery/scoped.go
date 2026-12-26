@@ -175,7 +175,7 @@ func parseScopedResponse(packet []byte, id uint16, source netip.Addr) (Candidate
 				return Candidate{}, false
 			}
 			txtSeen = true
-			label = strings.TrimPrefix(rr.Txt[0], "label=")
+			label = unescapeTXT(strings.TrimPrefix(rr.Txt[0], "label="))
 		}
 	}
 	if target == "" || !cleanLabel(label) {

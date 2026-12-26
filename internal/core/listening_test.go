@@ -45,9 +45,11 @@ func TestReceivingIsOneSwitch(t *testing.T) {
 	}
 	defer active.Close()
 	post(t, a, "/v1/listening", map[string]bool{"on": false}, 200)
-	if v := controlJSON[listeningView](t, a, "/v1/listening"); v.On || !v.Asked || v.Reachable || reachable() {
-		t.Fatal("still listening after it was turned off")
+	if v := controlJSON[listeningView](t, a, "/v1/listening"); v.On || !v.Asked || v.Reachable {
+		t.Fatalf("still listening after it was turned off: %+v", v)
 	}
+	// macOS can answer for a moment after the socket is closed.
+	waitFor(t, "the port to close", func() bool { return !reachable() })
 	_ = active.SetReadDeadline(time.Now().Add(time.Second))
 	if _, err := active.Read(make([]byte, 1)); err == nil {
 		t.Fatal("receiving off left an established peer connection open")

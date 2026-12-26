@@ -130,7 +130,7 @@ func TestParseTailscaleSnapshotIncludesOfflineAndOS(t *testing.T) {
 	}{
 		{"alpha", "linux", true},
 		{"weird", "", true},
-		{"Works MacBook", "macos", true},
+		{"Work's MacBook", "macos", true},
 		{"Android Phone", "android", false},
 		{"Old iPad", "ios", false},
 	}
