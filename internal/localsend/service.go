@@ -378,11 +378,34 @@ func (svc *Service) Look(ctx context.Context) {
 	nets := slices.Clone(svc.networks)
 	svc.mu.Unlock()
 
+	svc.dropGone(ctx, now)
 	if can && !svc.PortTaken() {
 		svc.AnnounceNow()
 		return
 	}
 	svc.maybeScanInfo(ctx, nets, now)
+}
+
+// dropGone asks each device that has been quiet for a while if it is still
+// there, and forgets it when it does not answer. LocalSend has no goodbye.
+func (svc *Service) dropGone(ctx context.Context, now time.Time) {
+	for _, dev := range svc.devices.list(now) {
+		if now.Sub(dev.LastSeen) < quietAfter {
+			continue
+		}
+		svc.wg.Add(1)
+		go func() {
+			defer svc.wg.Done()
+			got, err := svc.client.FetchInfo(ctx, dev.Addr, dev.Port, dev.Fingerprint)
+			switch {
+			case ctx.Err() != nil:
+			case err != nil:
+				svc.devices.forget(dev)
+			default:
+				svc.devices.upsert(got, time.Now())
+			}
+		}()
+	}
 }
 
 func (svc *Service) maybeScanInfo(ctx context.Context, nets []Network, now time.Time) {

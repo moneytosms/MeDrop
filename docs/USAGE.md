@@ -125,27 +125,28 @@ The terminal app can sync too. See [CLI-REFERENCE](CLI-REFERENCE.md#sync).
 
 ## On your phone
 
-The Android app has the same home screen, device pages and Settings, in one column.
+The Android app is the same desk, in one column.
 
-- **Photos** sends several pictures from your gallery.
-- **Share** from another app, then pick a device. Send to several devices in
-  one step.
-- A file from another device saves to **Downloads/MeDrop** when it is complete.
-  Its row stays in the app, and tapping it opens the file. A copy that fails
-  shows **Couldn't save** with **Try again**.
-- Swipe or long-press a row to hide it. **Clear** hides every row. **Undo**
-  appears for a few seconds.
-- Notifications open the file or the request they are about.
-- The phone's picture is a two-tone image made from your wallpaper colors.
-  Choose a photo to use your own.
-- Settings open from the top of the home screen. **Hidden items**,
-  **Connection** and **About** open their own pages.
+- Tap a device for **Send files**, **Photos**, **Text** and **Clipboard**.
+- **Share** from any other app, choose MeDrop, then tap a device.
+- What arrives saves to **Downloads/MeDrop**. Tap it to open it. Change the folder under
+  **Settings**, **When something arrives**.
+- The pill at the top shows who can send to you: **All**, **Mine** or **Off**. Change it
+  under **Settings**, **Who can send to me**.
+- **Add** finds new devices, scans a code, or shows a code for a phone without MeDrop.
+- **Stay ready after a restart** in **Settings** lets the phone receive without opening
+  MeDrop first.
 
-Pairing on the phone uses the same six-digit code. On the Connection page you
-can also pair by QR code.
+**Tap to send.** Open MeDrop on two Android phones and hold them back to back. If you
+picked something to share, it goes across. Phones that do not know each other yet show
+the six-digit code first. Both need NFC turned on.
 
-Android cannot read the list of devices in the Tailscale app. Use a QR code, a
-private address, or a MagicDNS name for a Tailscale device.
+**A sticker on your computer.** Open your computer's page on the phone and choose
+**Set up a tap sticker**, then hold a blank NFC sticker to the phone. After that,
+touching the sticker opens that computer, or sends it what you picked.
+
+Android cannot read the list of devices in the Tailscale app. Add a Tailscale device
+with a code once. After that it works like the others.
 
 ## Terminal app
 

@@ -152,6 +152,22 @@ func (s *deviceStore) pruneLocked(now time.Time) bool {
 	return removed
 }
 
+// forget removes dev unless it was heard again in the meantime.
+func (s *deviceStore) forget(dev Device) {
+	s.mu.Lock()
+	cur, ok := s.devices[dev.ID]
+	gone := ok && cur.LastSeen.Equal(dev.LastSeen)
+	if gone {
+		delete(s.byAddr, cur.Address)
+		delete(s.devices, dev.ID)
+	}
+	cb := s.onChange
+	s.mu.Unlock()
+	if gone && cb != nil {
+		cb()
+	}
+}
+
 func (s *deviceStore) prune(now time.Time) {
 	s.mu.Lock()
 	pruned := s.pruneLocked(now)
