@@ -510,6 +510,7 @@ func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInter
 	createResultsDone := make(chan struct{})
 	go func() { defer close(createResultsDone); store.sweepSyncCreateResults(ctx) }()
 	go func() { defer close(watchDone); d.watchLoop(ctx) }()
+	d.background.Go(func() { d.runLocalSend(ctx) })
 	go func() { defer close(jobs); d.work(ctx) }()
 	select {
 	case <-ctx.Done():
@@ -1023,6 +1024,9 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 			}
 		}
 		if index < 0 {
+			if d.queueLocalSend(w, req.ID, req.Action) {
+				return
+			}
 			http.NotFound(w, r)
 			return
 		}
