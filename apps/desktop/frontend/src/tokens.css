@@ -1,11 +1,17 @@
-/* Neutral surfaces. Color comes from the devices' own pictures; green only ever means ready or sending. */
+/* The room. Color comes only from wallpapers and files; green only ever means ready or sending. */
 :root{
-  --canvas:#f4f4f3;--surface:#fff;--ink:#1a1a19;--muted:#65655f;--accent:#1a1a19;--on-accent:#fff;--live:#2c8a57;--bad:#b3261e;
+  --wall-1:#f6f5f2;--wall-2:#e9e7e2;--desk-1:#d9d6cf;--desk-2:#e6e4de;
+  --canvas:#efeeea;--surface:#fdfcfa;--control:#fefefd;--ink:#171715;--muted:#56554f;--accent:#171715;--on-accent:#fdfcfa;--live:#2c8a57;--bad:#a3211a;
   --mark:#1a1a19;--mark-ink:#fff;--device:#0c0c0c;
-  --line:color-mix(in srgb,var(--ink) 10%,transparent);--hover:color-mix(in srgb,var(--ink) 5%,var(--surface));
-  --ease:cubic-bezier(.22,1,.36,1);
-  color-scheme:light;background:var(--canvas);color:var(--ink);
+  --line:color-mix(in srgb,var(--ink) 11%,transparent);--hover:color-mix(in srgb,var(--ink) 5%,var(--surface));
+  /* A control lies on the desk: bright top edge, thin outline, soft shadow under it. */
+  --raise:inset 0 1px 0 #fff,0 0 0 .5px rgba(60,50,30,.16),0 1px 2px rgba(60,50,30,.1),0 8px 16px -10px rgba(60,50,30,.34);
+  --float:inset 0 1px 0 #fff,0 0 0 .5px rgba(60,50,30,.16),0 2px 6px rgba(60,50,30,.08),0 28px 60px -20px rgba(60,50,30,.42);
+  --shade:rgba(52,46,34,.3);
+  --ease:cubic-bezier(.22,1,.36,1);--spring:cubic-bezier(.3,1.36,.5,1);
+  color-scheme:light;background:var(--wall-1);color:var(--ink);
   font:400 14px/20px -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
 }
-:root[data-theme=dark]{--canvas:#161615;--surface:#222221;--ink:#f0f0ee;--muted:#9d9d98;--accent:#f0f0ee;--on-accent:#161615;--live:#5fc48c;--bad:#ffb3ad;--mark:#f0f0ee;--mark-ink:#161615;color-scheme:dark}
-@media(prefers-color-scheme:dark){:root[data-theme=system]{--canvas:#161615;--surface:#222221;--ink:#f0f0ee;--muted:#9d9d98;--accent:#f0f0ee;--on-accent:#161615;--live:#5fc48c;--bad:#ffb3ad;--mark:#f0f0ee;--mark-ink:#161615;color-scheme:dark}}
+@supports(transition-timing-function:linear(0,1)){:root{--spring:linear(0,.05,.169,.32,.476,.622,.746,.847,.924,.978,1.014,1.034,1.044,1.046,1.043,1.037,1.03,1.023,1.016,1.011,1.006,1.003,1.001,.999,1)}}
+:root[data-theme=dark]{--wall-1:#141413;--wall-2:#1b1a19;--desk-1:#2a2826;--desk-2:#161514;--canvas:#191817;--surface:#262422;--control:#383532;--ink:#f1f0ec;--muted:#a5a39c;--accent:#f1f0ec;--on-accent:#171715;--live:#5fc48c;--bad:#ffb3ad;--mark:#f1f0ec;--mark-ink:#161615;--raise:inset 0 1px 0 rgba(255,255,255,.11),0 0 0 .5px rgba(255,255,255,.07),0 1px 2px rgba(0,0,0,.4),0 10px 18px -10px rgba(0,0,0,.8);--float:inset 0 1px 0 rgba(255,255,255,.12),0 0 0 .5px rgba(255,255,255,.09),0 2px 6px rgba(0,0,0,.4),0 30px 64px -18px rgba(0,0,0,.85);--shade:rgba(0,0,0,.55);color-scheme:dark}
+@media(prefers-color-scheme:dark){:root[data-theme=system]{--wall-1:#141413;--wall-2:#1b1a19;--desk-1:#2a2826;--desk-2:#161514;--canvas:#191817;--surface:#262422;--control:#383532;--ink:#f1f0ec;--muted:#a5a39c;--accent:#f1f0ec;--on-accent:#171715;--live:#5fc48c;--bad:#ffb3ad;--mark:#f1f0ec;--mark-ink:#161615;--raise:inset 0 1px 0 rgba(255,255,255,.11),0 0 0 .5px rgba(255,255,255,.07),0 1px 2px rgba(0,0,0,.4),0 10px 18px -10px rgba(0,0,0,.8);--float:inset 0 1px 0 rgba(255,255,255,.12),0 0 0 .5px rgba(255,255,255,.09),0 2px 6px rgba(0,0,0,.4),0 30px 64px -18px rgba(0,0,0,.85);--shade:rgba(0,0,0,.55);color-scheme:dark}}
