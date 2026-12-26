@@ -4,13 +4,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 browser=${BROWSER:-chromium}
 command -v "$browser" >/dev/null || { echo "Set BROWSER to a Chromium-compatible browser" >&2; exit 1; }
-qa=$(mktemp -d)
+qa=$(python3 -c 'import os, tempfile; print(os.path.realpath(tempfile.mkdtemp()))')
 cleanup() {
-  for pid in "${home_pid:-}" "${bridge_pid:-}" "${server:-}"; do
+  for pid in "${home_pid:-}" "${settings_pid:-}" "${server:-}"; do
     if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
   done
-  # Chrome child processes may finish flushing the isolated profile after
-  # the parent exits. Retry only this private temporary directory, bounded.
   for _ in {1..20}; do
     if rm -rf -- "$qa" 2>/dev/null; then return; fi
     sleep .1
@@ -19,26 +17,87 @@ cleanup() {
 }
 trap cleanup EXIT
 cp -r dist/. "$qa"
-if [[ ${REQUIRE_PAIRING_FIXTURES:-0} == 1 ]]; then
-  for fixture in "${PAIR_CARD_PNG:-}" "${PAIR_CARD_TEXT:-}" "${PRIVATE_PAIR_PNG:-}" "${PRIVATE_PAIR_TEXT:-}"; do
-    [[ -s "$fixture" ]] || { echo "Both pairing fixtures are required" >&2; exit 1; }
-  done
-fi
-if [[ -n ${PAIR_CARD_PNG:-} || -n ${PAIR_CARD_TEXT:-} ]]; then
-  cp "${PAIR_CARD_PNG:?provide an exported pairing PNG}" "$qa/pair-smoke.png"
-  cp "${PAIR_CARD_TEXT:?provide matching pairing card text}" "$qa/pair-smoke.txt"
-fi
-if [[ -n ${PRIVATE_PAIR_PNG:-} || -n ${PRIVATE_PAIR_TEXT:-} ]]; then
-  cp "${PRIVATE_PAIR_PNG:?provide a private QR PNG}" "$qa/private-pair-smoke.png"
-  cp "${PRIVATE_PAIR_TEXT:?provide matching private card text}" "$qa/private-pair-smoke.txt"
-fi
-python3 - "$qa" "${REQUIRE_PAIRING_FIXTURES:-0}" <<'PY'
+# Build a temporary standalone harness for SettingsPage + DeviceSync + DeviceAccess.
+cat >"$qa/settings-entry.tsx" <<'EOF'
+import {useState} from 'react';
+import {createRoot} from 'react-dom/client';
+import './home.css';
+import {SettingsPage} from './settings';
+import {DeviceAccess, DeviceSync} from './device-tools';
+import type {HomeView} from './ui';
+
+type Fixture = {
+  home: HomeView;
+  backCount: number;
+  notifications: boolean;
+  rerender: () => void;
+  showDeviceTools: () => void;
+};
+
+function Harness() {
+  const f = (window as unknown as {__settingsFixture: Fixture}).__settingsFixture;
+  const [, setTick] = useState(0);
+  const [mode, setMode] = useState<'settings' | 'device'>('settings');
+  const [error, setError] = useState('');
+  f.rerender = () => setTick(t => t + 1);
+  f.showDeviceTools = () => setMode('device');
+  const run = (fn: () => Promise<unknown>) => {
+    setError('');
+    fn().catch(e => setError(e instanceof Error ? e.message : String(e)));
+  };
+  if (mode === 'device') {
+    const person = f.home.people[0]!;
+    return <main style={{padding: 24, maxWidth: 420, display: 'flex', flexDirection: 'column', gap: 24}}>
+      <DeviceSync person={person} run={run}/>
+      <DeviceAccess person={person} run={run}/>
+    </main>;
+  }
+  return <SettingsPage
+    home={f.home}
+    error={error}
+    run={run}
+    onBack={() => { f.backCount++; }}
+    onNotificationsChange={on => { f.notifications = on; }}
+  />;
+}
+
+createRoot(document.getElementById('app')!).render(<Harness/>);
+EOF
+# Stage src/ inside $qa so Vite resolves relative imports without touching the repo.
+mkdir -p "$qa/src"
+ln -s "$(pwd)/node_modules" "$qa/node_modules"
+cp -r src/* "$qa/src/"
+mv "$qa/settings-entry.tsx" "$qa/src/settings-entry.tsx"
+cat >"$qa/settings-src.html" <<'EOF'
+<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Settings</title></head><body><div id="app"></div><script type="module" src="/src/settings-entry.tsx"></script></body></html>
+EOF
+cat >"$qa/vite.config.mjs" <<EOF
+import {defineConfig} from 'vite';
+export default defineConfig({
+  root: '$qa',
+  base: '/',
+  esbuild: {jsx: 'automatic'},
+  build: {
+    outDir: '$qa/settings-dist',
+    rollupOptions: {input: '$qa/settings-src.html'},
+  },
+});
+EOF
+npx vite build --config "$qa/vite.config.mjs" >/dev/null
+cp "$qa/settings-dist/settings-src.html" "$qa/settings.html"
+cp -r "$qa/settings-dist/assets" "$qa/settings-assets" 2>/dev/null || true
+python3 - "$qa" <<'PY'
 import pathlib, sys
 root = pathlib.Path(sys.argv[1])
+# Merge built assets safely so home and settings share the same server root.
+settings_html = root / 'settings.html'
+settings_html.write_text(
+    settings_html.read_text()
+    .replace('/assets/', '/settings-assets/')
+    .replace('<head>', '<head><script src="/settings-smoke.js"></script>', 1)
+)
 index = root / 'index.html'
-strict = ' data-require-pairing-fixtures="1"' if sys.argv[2] == '1' else ''
-for test in 'home', 'bridge':
-    (root / f'{test}.html').write_text(index.read_text().replace('<head>', f'<head><script src="/{test}-smoke.js"{strict}></script>', 1))
+(root / 'home.html').write_text(index.read_text().replace('<head>', '<head><script src="/home-smoke.js"></script>', 1))
 PY
 python3 -u - "$qa" >"$qa/port" 2>"$qa/server.log" <<'PY' &
 import functools, http.server, sys
@@ -50,8 +109,7 @@ server=$!
 for _ in {1..100}; do [[ ! -s "$qa/port" ]] || break; sleep .05; done
 port=$(cat "$qa/port")
 [[ "$port" =~ ^[1-9][0-9]*$ ]]
-cp tests/home-smoke.js tests/bridge-smoke.js "$qa"
-# The home screen and the old full view, at the same time.
+cp tests/home-smoke.js tests/settings-smoke.js "$qa"
 check() {
   "$browser" --headless --disable-gpu --disable-background-networking --no-first-run --disable-dev-shm-usage \
     --user-data-dir="$qa/profile-$1" --remote-debugging-port=0 --remote-debugging-address=127.0.0.1 "${@:3}" "$2" \
@@ -65,10 +123,10 @@ check() {
 }
 check home "http://127.0.0.1:$port/home.html" "$@" &
 home_pid=$!
-check bridge "http://127.0.0.1:$port/bridge.html#advanced" "$@" &
-bridge_pid=$!
+check settings "http://127.0.0.1:$port/settings.html" "$@" &
+settings_pid=$!
 failed=0
 wait "$home_pid" || failed=1
-wait "$bridge_pid" || failed=1
-home_pid= bridge_pid=
+wait "$settings_pid" || failed=1
+home_pid= settings_pid=
 exit "$failed"

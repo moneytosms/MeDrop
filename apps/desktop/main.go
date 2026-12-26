@@ -136,7 +136,6 @@ func (a *App) secondInstanceLaunch(data options.SecondInstanceData) {
 	wailsruntime.Show(a.ctx)
 	paths, err := parseSecondInstanceSelection(data.Args)
 	if err != nil || len(paths) == 0 {
-		wailsruntime.WindowExecJS(a.ctx, `if (location.hash === '#advanced') { location.hash = ''; location.reload(); }`)
 		return
 	}
 	wailsruntime.EventsEmit(a.ctx, "share-selection", paths)

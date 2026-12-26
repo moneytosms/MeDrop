@@ -14,20 +14,8 @@ import (
 func TestSharedDaemon(t *testing.T) {
 	s := Start(t.TempDir(), "127.0.0.1:0", "mobile-test")
 	defer s.Stop()
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		data, err := s.Call("GET", "status", "")
-		if err == nil {
-			var info struct{ Name, Fingerprint string }
-			if err = json.Unmarshal([]byte(data), &info); err != nil || info.Name != "mobile-test" || len(info.Fingerprint) != 64 {
-				t.Fatalf("unexpected shared daemon status: %s (%v)", data, err)
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal(err)
-		}
-		time.Sleep(15 * time.Millisecond)
+	if status := awaitStatus(t, s); status["name"] != "mobile-test" || len(status["fingerprint"]) != 64 {
+		t.Fatalf("unexpected shared daemon status: %v", status)
 	}
 	if _, err := s.Call("POST", "unknown", "{}"); err == nil {
 		t.Fatal("allowed unsupported operation")

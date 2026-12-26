@@ -35,6 +35,7 @@ const (
 	homeMeshLimit      = 32
 	homeTailnetLimit   = 64
 	receivedStatTTL    = 2 * time.Second
+	receivedStatLimit  = 200
 	peekTimeout        = 800 * time.Millisecond
 	peekRetention      = time.Minute
 	peekRetry          = 5 * time.Minute // for devices where MeDrop did not answer
@@ -49,6 +50,7 @@ type homeView struct {
 	Tailnet   []homeTailnet    `json:"tailnet"`
 	Pairing   *pairView        `json:"pairing,omitempty"`
 	Incoming  []incomingNotice `json:"incoming"`
+	SyncAsks  []homeSyncAsk    `json:"sync_asks"`
 	Sending   []homeSend       `json:"sending"`
 	Received  []Item           `json:"received"`
 	Folder    string           `json:"folder"` // empty means the private inbox
@@ -58,17 +60,19 @@ type homeSelf struct {
 	Fingerprint   string `json:"fingerprint"`
 	Address       string `json:"address"`
 	Picture       string `json:"picture,omitempty"`
+	PictureChosen bool   `json:"picture_chosen"`
 	PictureShared bool   `json:"picture_shared"`
 }
 type homePeer struct {
-	Name        string `json:"name"`
-	Label       string `json:"label"`
-	Device      string `json:"device,omitempty"`
-	OS          string `json:"os,omitempty"`
-	Picture     string `json:"picture,omitempty"`
-	Fingerprint string `json:"fingerprint"`
-	Mine        bool   `json:"mine"`     // saves without asking
-	Presence    string `json:"presence"` // ready, away or unknown
+	Name          string `json:"name"`
+	Label         string `json:"label"`
+	Device        string `json:"device,omitempty"`
+	OS            string `json:"os,omitempty"`
+	Picture       string `json:"picture,omitempty"`
+	PictureChosen bool   `json:"picture_chosen"`
+	Fingerprint   string `json:"fingerprint"`
+	Mine          bool   `json:"mine"`     // saves without asking
+	Presence      string `json:"presence"` // ready, away or unknown
 }
 type homeNearby struct {
 	Name    string `json:"name"`
@@ -409,6 +413,15 @@ func deviceKindFromOS(osName string) string {
 	}
 }
 
+func tailnetOSExcluded(osName string) bool {
+	switch strings.ToLower(osName) {
+	case "ios", "tvos", "watchos":
+		return true
+	default:
+		return false
+	}
+}
+
 func hostIP(addr string) string {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -430,12 +443,14 @@ func (d *daemon) homeViewWithAnnounced(name string, announced []discovery.Candid
 		}
 	}
 	v := homeView{Self: homeSelf{Name: name, Fingerprint: d.ownPin(), Address: selfAddr, PictureShared: true}, Listening: d.listeningView(), Pairing: d.pairingView(),
-		People: []homePeer{}, Nearby: []homeNearby{}, Tailnet: []homeTailnet{}, Incoming: []incomingNotice{}, Sending: []homeSend{}, Received: []Item{}}
+		People: []homePeer{}, Nearby: []homeNearby{}, Tailnet: []homeTailnet{}, Incoming: []incomingNotice{}, SyncAsks: []homeSyncAsk{}, Sending: []homeSend{}, Received: []Item{}}
 	now := time.Now()
+	asks := d.syncAsks.snapshot(now)
 
 	d.mu.Lock()
 	d.live.mu.Lock()
 	v.Self.Picture = d.data.Config.SelfPictures.active()
+	v.Self.PictureChosen = d.data.Config.SelfPictures.Chosen != ""
 	v.Self.PictureShared = !d.data.Config.PictureSharingOff
 	hidden := map[string]bool{v.Self.Fingerprint: true}
 	paired := map[string]bool{}    // every address a paired device uses
@@ -451,7 +466,8 @@ func (d *daemon) homeViewWithAnnounced(name string, announced []discovery.Candid
 				pairedIPs[ip] = true
 			}
 		}
-		row := homePeer{Name: p.Name, Label: peerDisplayLabel(p), Device: p.Device, OS: p.OS, Picture: peerDisplayPicture(p), Fingerprint: p.Fingerprint, Mine: !d.requiresIncomingApprovalLocked(p.Name, p.Fingerprint), Presence: "unknown"}
+		mine := !d.requiresIncomingApprovalLocked(p.Name, p.Fingerprint)
+		row := homePeer{Name: p.Name, Label: peerDisplayLabel(p, mine), Device: p.Device, OS: p.OS, Picture: peerDisplayPicture(p), PictureChosen: p.CustomPicture != "", Fingerprint: p.Fingerprint, Mine: mine, Presence: "unknown"}
 		if seen := d.live.presence[p.Fingerprint]; seen.ready {
 			row.Presence = "ready"
 		} else if seen.known {
@@ -494,6 +510,9 @@ func (d *daemon) homeViewWithAnnounced(name string, announced []discovery.Candid
 	}
 	seenTailnet := map[string]bool{}
 	for _, dev := range d.live.tailnet {
+		if tailnetOSExcluded(dev.OS) {
+			continue
+		}
 		skip := false
 		for _, addr := range dev.All {
 			ip := hostIP(addr)
@@ -542,10 +561,34 @@ func (d *daemon) homeViewWithAnnounced(name string, announced []discovery.Candid
 	d.sweepIncomingApprovalsLocked(now)
 	for _, n := range d.incomingApprovals {
 		if n.State == "pending" {
+			n.Peer = d.homeLabelLocked(n.Peer)
 			v.Incoming = append(v.Incoming, n)
 		}
 	}
 	slices.SortFunc(v.Incoming, func(a, b incomingNotice) int { return a.Expires.Compare(b.Expires) })
+	for _, a := range asks {
+		peerName, p, ok := d.findPeerByFingerprintLocked(a.fingerprint)
+		if !ok {
+			continue
+		}
+		if _, blocked := d.data.BlockedPeers[a.fingerprint]; blocked {
+			continue
+		}
+		mine := !d.requiresIncomingApprovalLocked(peerName, a.fingerprint)
+		v.SyncAsks = append(v.SyncAsks, homeSyncAsk{
+			ID:          a.id,
+			Peer:        peerName,
+			Label:       peerDisplayLabel(p, mine),
+			Fingerprint: a.fingerprint,
+			Name:        a.name,
+		})
+	}
+	slices.SortFunc(v.SyncAsks, func(a, b homeSyncAsk) int {
+		if c := strings.Compare(strings.ToLower(a.Label), strings.ToLower(b.Label)); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
 	finished := 0
 	for i := len(d.data.Queue) - 1; i >= 0; i-- {
 		j := d.data.Queue[i]
@@ -569,7 +612,9 @@ func (d *daemon) homeViewWithAnnounced(name string, announced []discovery.Candid
 	candidates := make([]Item, 0, min(len(d.data.Inbox), homeReceived))
 	for i := len(d.data.Inbox) - 1; i >= 0; i-- {
 		if !d.data.Inbox[i].Dismissed {
-			candidates = append(candidates, d.data.Inbox[i])
+			item := d.data.Inbox[i]
+			item.Sender = d.homeLabelLocked(item.Sender)
+			candidates = append(candidates, item)
 		}
 	}
 	v.Folder = d.data.Config.Receiving.DefaultDir
@@ -580,17 +625,35 @@ func (d *daemon) homeViewWithAnnounced(name string, announced []discovery.Candid
 	return v
 }
 
+// homeLabelLocked is the name shown for a paired device, or name itself when it is gone.
+func (d *daemon) homeLabelLocked(name string) string {
+	p, ok := d.data.Peers[name]
+	if !ok {
+		return name
+	}
+	return peerDisplayLabel(p, !d.requiresIncomingApprovalLocked(p.Name, p.Fingerprint))
+}
+
 func (d *daemon) filterPresentReceived(candidates []Item) []Item {
 	if len(candidates) == 0 {
 		return []Item{}
 	}
 	now := time.Now()
+	budget := receivedStatLimit
 	out := make([]Item, 0, min(len(candidates), homeReceived))
 	for _, item := range candidates {
 		if len(out) >= homeReceived {
 			break
 		}
-		if item.Kind != "file" || d.fileExistsCached(item.Path, now) {
+		if item.Kind != "file" {
+			out = append(out, item)
+			continue
+		}
+		exists, ok := d.fileExistsCached(item.Path, now, &budget)
+		if !ok {
+			break // stat budget exhausted; never show an unchecked file as present
+		}
+		if exists {
 			out = append(out, item)
 		}
 	}
@@ -599,26 +662,34 @@ func (d *daemon) filterPresentReceived(candidates []Item) []Item {
 
 // fileExistsCached runs Lstat outside d.mu and caches results for receivedStatTTL.
 // Only "does not exist" hides a row; permission or drive errors keep it visible.
-func (d *daemon) fileExistsCached(itemPath string, now time.Time) bool {
+// Returns checked=false when the per-call stat budget is exhausted.
+func (d *daemon) fileExistsCached(itemPath string, now time.Time, budget *int) (exists, checked bool) {
 	if itemPath == "" {
-		return false
+		return false, true
 	}
 	full := itemPath
 	if !filepath.IsAbs(full) {
 		if d.dir == "" {
-			return false
+			return false, true
 		}
 		full = filepath.Join(d.dir, full)
 	}
 	d.live.mu.Lock()
 	if entry, ok := d.live.fileStats[full]; ok && now.Sub(entry.at) < receivedStatTTL {
 		d.live.mu.Unlock()
-		return entry.exists
+		return entry.exists, true
 	}
 	d.live.mu.Unlock()
 
+	if budget != nil {
+		if *budget <= 0 {
+			return false, false
+		}
+		*budget--
+	}
+
 	_, err := os.Lstat(full)
-	exists := !errors.Is(err, os.ErrNotExist)
+	exists = !errors.Is(err, os.ErrNotExist)
 
 	d.live.mu.Lock()
 	if d.live.fileStats == nil {
@@ -633,7 +704,7 @@ func (d *daemon) fileExistsCached(itemPath string, now time.Time) bool {
 	}
 	d.live.fileStats[full] = statEntry{exists: exists, at: now}
 	d.live.mu.Unlock()
-	return exists
+	return exists, true
 }
 
 func (d *daemon) controlHome(w http.ResponseWriter, r *http.Request) {

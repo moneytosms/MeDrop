@@ -9,7 +9,12 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
-func (a *App) startup(ctx context.Context) { a.ctx = ctx }
+func (a *App) startup(ctx context.Context) {
+	a.ctx = ctx
+	a.startWallpaperLoop(ctx)
+	a.migrateLegacyAutostart()
+	a.migrateLegacyShareMenu()
+}
 
 func (a *App) ClearClipboardHistory() (DesktopClipboardHistoryClear, error) {
 	return a.clearClipboardHistory(a.ctx, func() (bool, error) {

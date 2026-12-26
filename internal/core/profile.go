@@ -364,11 +364,11 @@ func (d *daemon) selfLabelLocked() string {
 	return d.defaultLabel
 }
 
-func peerDisplayLabel(p Peer) string {
+func peerDisplayLabel(p Peer, mine bool) string {
 	if p.Label != "" {
 		return p.Label
 	}
-	if p.RemoteName != "" {
+	if mine && p.RemoteName != "" {
 		return p.RemoteName
 	}
 	return p.Name
@@ -511,9 +511,10 @@ func (d *daemon) controlPeerLabel(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "could not save label", http.StatusInternalServerError)
 		return
 	}
+	mine := !d.requiresIncomingApprovalLocked(p.Name, p.Fingerprint)
 	emit(w, struct {
 		Peer        string `json:"peer"`
 		Fingerprint string `json:"fingerprint"`
 		Label       string `json:"label"`
-	}{p.Name, p.Fingerprint, peerDisplayLabel(p)})
+	}{p.Name, p.Fingerprint, peerDisplayLabel(p, mine)})
 }

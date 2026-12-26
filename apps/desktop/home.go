@@ -108,6 +108,26 @@ func (a *App) CancelPairing(id string) error {
 	return a.request(context.Background(), http.MethodPost, "pair/nearby/cancel", map[string]string{"id": id}, nil)
 }
 
+// SyncAskReply is what the other device said about keeping a folder in sync.
+type SyncAskReply struct {
+	State string `json:"state"`
+}
+
+// AskSync asks another device to accept a folder. It is called again until someone answers there.
+func (a *App) AskSync(peer, pin, name string) (SyncAskReply, error) {
+	var out SyncAskReply
+	err := a.call(context.Background(), http.MethodPost, "sync/ask", map[string]string{"peer": peer, "fingerprint": pin, "name": name}, &out, requestOptions{timeout: 12 * time.Second})
+	return out, err
+}
+
+// AnswerSync allows or refuses a folder another device wants to keep in sync here.
+func (a *App) AnswerSync(id string, accept bool, folder string) error {
+	return a.request(context.Background(), http.MethodPost, "sync/answer", map[string]any{"id": id, "accept": accept, "root": folder}, nil)
+}
+
+// OpenWebsite opens MeDrop's own page and nothing else.
+func (a *App) OpenWebsite() { runtime.BrowserOpenURL(a.ctx, "https://moneytosms.github.io/MeDrop/") }
+
 type PairingCode struct {
 	Card string `json:"card"`
 	PNG  []byte `json:"qr_png"`

@@ -239,3 +239,44 @@ func TestShareMenuInstanceIDIsolatedByState(t *testing.T) {
 		t.Fatalf("IDs not isolated: %q %q %q", defaultID, one, two)
 	}
 }
+
+func TestShareMenuMigrateRefreshesOwnedEntryOnly(t *testing.T) {
+	oldOS := desktopGOOS
+	defer func() { desktopGOOS = oldOS }()
+	oldXDG, hadXDG := os.LookupEnv("XDG_DATA_HOME")
+	defer func() {
+		if hadXDG {
+			_ = os.Setenv("XDG_DATA_HOME", oldXDG)
+		} else {
+			_ = os.Unsetenv("XDG_DATA_HOME")
+		}
+	}()
+	home := t.TempDir()
+	_ = os.Setenv("XDG_DATA_HOME", filepath.Join(home, "data"))
+	desktopGOOS = "linux"
+	a := &App{home: home}
+	paths, _ := shareMenuPaths("linux", home)
+	a.migrateLegacyShareMenu()
+	if _, err := os.Lstat(paths[0]); !os.IsNotExist(err) {
+		t.Fatalf("created share menu when none existed: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(paths[0]), 0700); err != nil {
+		t.Fatal(err)
+	}
+	oldEntry := "#!/bin/sh\n# " + shareMenuMarker + "\nexec '/old/device-share-desktop' --share-selection -- \"$@\"\n"
+	if err := os.WriteFile(paths[0], []byte(oldEntry), 0700); err != nil {
+		t.Fatal(err)
+	}
+	a.migrateLegacyShareMenu()
+	exe, err := appRestartExecutable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(paths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), shellQuote(exe)) || strings.Contains(string(got), "/old/device-share-desktop") {
+		t.Fatalf("owned entry was not refreshed to %q: %s", exe, got)
+	}
+}
