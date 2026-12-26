@@ -218,7 +218,7 @@ export function TextSheet({title, pin, text, error, onChange, onClose, onSend}: 
 }) {
   return <Sheet title={title} pin={pin} onClose={onClose} error={error}>
     <form className="stack" onSubmit={e => { e.preventDefault(); if (text) onSend(); }}>
-      <textarea aria-label="Text" autoFocus rows={5} value={text} onChange={e => onChange(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) e.currentTarget.form!.requestSubmit(); }}/>
+      <textarea aria-label="Text" rows={5} value={text} onChange={e => onChange(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) e.currentTarget.form!.requestSubmit(); }}/>
       <button className="primary" disabled={!text}>Send</button>
     </form>
   </Sheet>;

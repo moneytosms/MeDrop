@@ -187,6 +187,8 @@ function Home() {
 
   const arrived = useEffectEvent((next: HomeView) => {
     const before = last.current;
+    // The engine only counts while it sends. What a paused or waiting send already got across still counts.
+    next.sending = next.sending.map(s => s.sent || !active(s) ? s : {...s, sent: before?.sending.find(b => b.id === s.id)?.sent || 0});
     last.current = next;
     setHome(next);
     setDown('');
