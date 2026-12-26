@@ -34,7 +34,8 @@ members=$(unzip -Z1 "$apk")
 grep -Fxq "$icon_path" <<<"$members" || { echo "Launcher icon entry missing from APK: '$icon_path'" >&2; exit 1; }
 # Resource-table names are stable even if AAPT chooses a different implicit
 # version qualifier in the archive (the minimum Android API is already 26).
-resources=$("$tools/aapt" dump resources "$apk")
+# --values is required so aapt prints the resolved file path (e.g. "res/ZJ.xml").
+resources=$("$tools/aapt" dump --values resources "$apk")
 for resource in mipmap/ic_medrop_launcher drawable/ic_medrop_mark \
   drawable/ic_medrop_foreground drawable/ic_medrop_monochrome drawable/ic_medrop_status; do
   grep -Fq "dev.deviceshare.android:$resource" <<<"$resources" || { echo "Missing resource in APK table: dev.deviceshare.android:$resource" >&2; exit 1; }
@@ -42,7 +43,7 @@ done
 # Confirm mipmap/ic_medrop_launcher actually resolves to the badging icon path.
 if ! awk -v icon="$icon_path" '
   /resource 0x[0-9a-f]+ dev\.deviceshare\.android:mipmap\/ic_medrop_launcher/ { in_res=1; next }
-  in_res && /^[[:space:]]*resource / { in_res=0 }
+  in_res && /^[[:space:]]*(spec )?resource / { in_res=0 }
   in_res && index($0, "\"" icon "\"") { found=1; exit }
   END { exit !found }
 ' <<<"$resources"; then
