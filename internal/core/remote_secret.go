@@ -62,6 +62,7 @@ func (d *daemon) keepRemoteSecret(pin, secret string) (string, error) {
 		return "", err
 	}
 	d.kickRemoteLocked()
+	d.probePeerNow(pin, "") // a new pair should not wait for the next look
 	return secret, nil
 }
 

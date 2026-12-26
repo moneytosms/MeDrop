@@ -154,6 +154,7 @@ export function problem(e: unknown) {
   if (/not a pairing code|invalid address/.test(text)) return 'That code isn’t from MeDrop';
   if (/receiving is off/.test(text)) return 'Turn on receiving first';
   if (/finish the current request/.test(text)) return 'Finish the other request first';
+  if (/stale or already decided/.test(text)) return 'That request has ended';
   if (/moved or deleted/.test(text)) return 'That file was moved or deleted';
   if (/did not confirm this send/.test(text)) return 'Check before sending that again';
   return 'That didn’t work. Try again';
@@ -207,7 +208,7 @@ export function Sheet({title, onClose, onBack, error, pin, className, children}:
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const dialog = ref.current!;
     dialog.showModal();
-    dialog.focus(); // no button is one stray Enter away
+    (dialog.querySelector('textarea') || dialog).focus(); // ready to type, or no button is one stray Enter away
     return () => { farewell(dialog); dialog.close(); if (opener?.isConnected) opener.focus(); };
   }, []);
   return <dialog ref={ref} className={className} tabIndex={-1} aria-label={title} data-pin={pin} onCancel={e => { e.preventDefault(); (onBack || onClose)?.(); }} onClick={e => { if (e.target === e.currentTarget) onClose?.(); }}>
