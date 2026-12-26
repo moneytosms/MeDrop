@@ -1,270 +1,521 @@
 #!/usr/bin/env python3
-"""Offline installer entry-point fixtures: no downloads, sudo, daemon or real user files."""
+"""Offline tests for packaging/install.sh.
+
+A local HTTP server plays the release. Fake uname, sysctl, ditto, mv,
+pkg-config and ldconfig come first on PATH; HOME and the Applications folder
+are temp folders with spaces in their names. Nothing touches the real home
+folder or /Applications.
+"""
 import hashlib
+import http.server
 import io
 import os
-from pathlib import Path
 import shutil
-import struct
 import subprocess
+import sys
 import tarfile
 import tempfile
+import threading
 import unittest
-import warnings
-from zipfile import ZipFile, ZipInfo
+import zipfile
+from pathlib import Path
 
-INSTALLER = Path(__file__).resolve().with_name("install.sh")
-VERSION = "0.1.0-preview.7"
-COMMANDS = ("share", "shared", "share-lan", "share-pair")
+ROOT = Path(__file__).resolve().parent
+INSTALLER = ROOT / "install.sh"
+VERSION = "1.0.0"
+NEXT = "2.0.0"
+RELEASES = "/moneytosms/MeDrop/releases"
+LATEST = f"{RELEASES}/latest/download"
+PINNED = f"{RELEASES}/download/v{VERSION}"
+TOOLS = ("share", "shared", "share-lan", "share-pair")
+REAL_MV = shutil.which("mv") or "/bin/mv"
+# MEDROP_TEST_SHELL=dash runs the same suite under dash (default: this system's sh).
+SHELL = os.environ.get("MEDROP_TEST_SHELL", "sh")
+
+APPIMAGE = (
+    b"#!/bin/sh\n"
+    b'if [ "$1" = --appimage-extract ]; then\n'
+    b"  mkdir -p squashfs-root && printf 'PNG' > squashfs-root/.DirIcon\n"
+    b"  exit 0\n"
+    b"fi\n"
+    b"echo MeDrop\n"
+)
+
+FAKE_TOOLS = {
+    "uname": '#!/bin/sh\ncase "$1" in\n  -s) echo "$TEST_UNAME_S" ;;\n  -m) echo "$TEST_UNAME_M" ;;\n  *) exit 1 ;;\nesac\n',
+    "sysctl": '#!/bin/sh\n[ -n "$TEST_ARM64" ] || exit 1\necho "$TEST_ARM64"\n',
+    "pkg-config": "#!/bin/sh\nexit 1\n",
+    "ldconfig": '#!/bin/sh\n[ -n "$TEST_LDCONFIG" ] && echo "$TEST_LDCONFIG"\nexit 0\n',
+    # Unpacks like `ditto -x -k archive destination` and keeps the executable bits.
+    "ditto": (
+        f"#!{sys.executable}\n"
+        "import os, shutil, sys, zipfile\n"
+        "args = sys.argv[1:]\n"
+        'if args[:2] != ["-x", "-k"] or len(args) != 4:\n'
+        '    sys.exit("ditto: unexpected arguments " + repr(args))\n'
+        "with zipfile.ZipFile(args[2]) as z:\n"
+        "    for info in z.infolist():\n"
+        "        target = os.path.join(args[3], info.filename)\n"
+        "        os.makedirs(os.path.dirname(target), exist_ok=True)\n"
+        "        with z.open(info) as src, open(target, 'wb') as dst:\n"
+        "            shutil.copyfileobj(src, dst)\n"
+        "        os.chmod(target, (info.external_attr >> 16) & 0o777)\n"
+    ),
+    # Real mv, except that TEST_FAIL_APP_SWAP makes the move of the new app into place fail.
+    "mv": (
+        "#!/bin/sh\n"
+        'first=$1\n'
+        "for last; do :; done\n"
+        'if [ -n "$TEST_FAIL_APP_SWAP" ]; then\n'
+        '  case "$first" in\n'
+        '    */.medrop-stage.*/MeDrop.app) case "$last" in */MeDrop.app) exit 1 ;; esac ;;\n'
+        "  esac\n"
+        "fi\n"
+        f'exec "{REAL_MV}" "$@"\n'
+    ),
+}
 
 
-def fake_binary(system, arch, command):
-    if system == "linux":
-        return (b"\x7fELF\x02\x01" + bytes(10) + struct.pack(
-            "<HH", 2, {"amd64": 62, "arm64": 183}[arch])) + command.encode()
-    return struct.pack("<IIIII", 0xFEEDFACF,
-                       {"amd64": 0x01000007, "arm64": 0x0100000C}[arch], 0, 2, 0) + command.encode()
+def tool_script(name, version, runs=True):
+    """A stand-in MeDrop share: prints its version as --json version does."""
+    if not runs:
+        return b"#!/bin/sh\nexit 1\n"
+    text = (
+        "#!/bin/sh\n"
+        'if [ "$1" = --json ] && [ "$2" = version ]; then\n'
+        f"  printf '%s\\n' '{{\"version\":\"{version}\"}}'\n"
+        "  exit 0\n"
+        "fi\n"
+        f"echo '{name} {version}'\n"
+    )
+    return text.encode()
+
+
+def zip_bytes(entries):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for name, data, mode in entries:
+            info = zipfile.ZipInfo(name)
+            info.create_system = 3
+            info.external_attr = (0o100000 | mode) << 16
+            z.writestr(info, data)
+    return buf.getvalue()
+
+
+def tar_bytes(entries):
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as t:
+        for name, data, mode in entries:
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            info.mode = mode
+            t.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+def mac_app(version):
+    entries = [
+        ("MeDrop.app/Contents/MacOS/MeDrop", b"app", 0o755),
+        ("MeDrop.app/Contents/Info.plist", b"<plist/>", 0o644),
+    ]
+    entries += [(f"MeDrop.app/Contents/Helpers/{t}", tool_script(t, version), 0o755) for t in TOOLS]
+    return zip_bytes(entries)
+
+
+def cli_tar(version, broken_share=False):
+    return tar_bytes([(t, tool_script(t, version, runs=not (broken_share and t == "share")), 0o755)
+                      for t in TOOLS])
+
+
+def build_release(version):
+    return {
+        "MeDrop-mac-arm64.zip": mac_app(version),
+        "MeDrop-mac-intel.zip": mac_app(version),
+        "medrop-cli-mac-arm64.tar.gz": cli_tar(version),
+        "medrop-cli-mac-x64.tar.gz": cli_tar(version),
+        "medrop-cli-linux-x64.tar.gz": cli_tar(version),
+        "medrop-cli-linux-arm64.tar.gz": cli_tar(version),
+        "MeDrop-linux-x64.AppImage": APPIMAGE,
+        "MeDrop-linux-arm64.AppImage": APPIMAGE,
+    }
+
+
+def sums_for(assets):
+    return "".join(f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in assets.items())
+
+
+class Server:
+    """Serves release files by exact URL path; records every request."""
+
+    def __init__(self):
+        self.files = {}
+        self.requests = []
+        files, requests = self.files, self.requests
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                requests.append(self.path)
+                body = files.get(self.path)
+                if body is None:
+                    self.send_error(404)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+MAC_ARM = {"TEST_UNAME_S": "Darwin", "TEST_UNAME_M": "arm64", "TEST_ARM64": "1"}
+MAC_INTEL = {"TEST_UNAME_S": "Darwin", "TEST_UNAME_M": "x86_64", "TEST_ARM64": "0"}
+LINUX_X64 = {"TEST_UNAME_S": "Linux", "TEST_UNAME_M": "x86_64"}
+LINUX_ARM = {"TEST_UNAME_S": "Linux", "TEST_UNAME_M": "aarch64"}
+
+# label, extra env, args, release files expected in order, paths that must exist, paths that must not
+# "APPS/..." is inside the Applications folder; anything else is inside HOME.
+CASES = [
+    ("mac arm64 app", MAC_ARM, [], ["MeDrop-mac-arm64.zip"],
+     ["APPS/MeDrop.app/Contents/Helpers/share", ".local/bin/share"], []),
+    ("mac intel app", MAC_INTEL, [], ["MeDrop-mac-intel.zip"],
+     ["APPS/MeDrop.app/Contents/Helpers/share", ".local/bin/share"], []),
+    ("mac under rosetta gets arm64", {**MAC_ARM, "TEST_UNAME_M": "x86_64"}, [], ["MeDrop-mac-arm64.zip"],
+     ["APPS/MeDrop.app"], []),
+    ("mac arm64 cli", MAC_ARM, ["--cli"], ["medrop-cli-mac-arm64.tar.gz"],
+     [".local/bin/share", ".local/bin/shared", ".local/bin/share-lan", ".local/bin/share-pair"],
+     ["APPS/MeDrop.app"]),
+    ("mac intel cli", MAC_INTEL, ["--cli"], ["medrop-cli-mac-x64.tar.gz"],
+     [".local/bin/share-pair"], ["APPS/MeDrop.app"]),
+    ("linux x64 server", LINUX_X64, [], ["medrop-cli-linux-x64.tar.gz"],
+     [".local/bin/share", ".local/bin/shared", ".local/bin/share-lan", ".local/bin/share-pair"],
+     [".local/share/medrop/MeDrop.AppImage"]),
+    ("linux arm64 server", LINUX_ARM, [], ["medrop-cli-linux-arm64.tar.gz"],
+     [".local/bin/share"], [".local/share/medrop/MeDrop.AppImage"]),
+    ("linux x64 desktop", {**LINUX_X64, "DISPLAY": ":0"}, [],
+     ["MeDrop-linux-x64.AppImage", "medrop-cli-linux-x64.tar.gz"],
+     [".local/share/medrop/MeDrop.AppImage", ".local/share/medrop/MeDrop.png",
+      ".local/share/applications/medrop.desktop", ".local/bin/share"], []),
+    ("linux arm64 desktop", {**LINUX_ARM, "WAYLAND_DISPLAY": "wayland-0"}, [],
+     ["MeDrop-linux-arm64.AppImage", "medrop-cli-linux-arm64.tar.gz"],
+     [".local/share/medrop/MeDrop.AppImage", ".local/bin/share"], []),
+    ("linux desktop with --cli", {**LINUX_X64, "DISPLAY": ":0"}, ["--cli"],
+     ["medrop-cli-linux-x64.tar.gz"], [".local/bin/share"], [".local/share/medrop/MeDrop.AppImage"]),
+]
 
 
 class InstallerTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix="medrop-installer-test-")
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        temp = tempfile.mkdtemp(prefix="medrop-installer-test-")
+        self.addCleanup(shutil.rmtree, temp, True)
+        self.root = Path(temp)
+        self.home = self.root / "my home with spaces"
+        self.apps = self.root / "Applications"
+        self.bin = self.home / ".local" / "bin"
+        self.data = self.home / ".local" / "share" / "medrop"
+
         self.tools = self.root / "tools"
         self.tools.mkdir()
-        self.assets = self.root / "assets"
-        self.assets.mkdir()
-        self.home = self.root / "home"
+        for name, body in FAKE_TOOLS.items():
+            path = self.tools / name
+            path.write_text(body)
+            path.chmod(0o755)
+
+        self.server = Server()
+        self.addCleanup(self.server.close)
+        self.assets = build_release(VERSION)
+        self.publish(LATEST, self.assets)
+        self.base_env = {
+            "PATH": f"{self.tools}{os.pathsep}{os.environ['PATH']}",
+            "MEDROP_BASE_URL": f"http://127.0.0.1:{self.server.port}",
+            "TEST_UNAME_S": "Linux",
+            "TEST_UNAME_M": "x86_64",
+            "TEST_ARM64": "",
+            "TEST_LDCONFIG": "libwebkit2gtk-4.1.so.0",
+            "TEST_FAIL_APP_SWAP": "",
+        }
+        self.reset()
+        self.addCleanup(self.restore_apps_mode)
+
+    def restore_apps_mode(self):
+        if self.apps.exists():
+            self.apps.chmod(0o755)
+
+    def reset(self):
+        """Fresh HOME and Applications, no requests seen."""
+        self.restore_apps_mode()
+        for d in (self.home, self.apps):
+            shutil.rmtree(d, ignore_errors=True)
         self.home.mkdir()
-        self.dest = self.home / "chosen bin"
-        self.invocations = self.root / "curl.log"
-        self.exec_tool("uname", """#!/bin/sh
-case "$1" in -s) printf '%s\\n' "$TEST_OS";; -m) printf '%s\\n' "$TEST_ARCH";; *) exit 1;; esac
-""")
-        self.exec_tool("curl", """#!/usr/bin/env python3
-import os, pathlib, shutil, sys
-args=sys.argv[1:]
-assert args[0]=='-q'
-assert args[args.index('--proto')+1]=='=https'
-assert args[args.index('--proto-redir')+1]=='=https'
-assert args[-1].startswith('https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/')
-name=args[-1].rsplit('/',1)[-1]
-with open(os.environ['TEST_CURL_LOG'],'a') as log: log.write(name+'\\n')
-shutil.copyfile(pathlib.Path(os.environ['TEST_ASSETS'])/name, args[args.index('--output')+1])
-""")
-        real_ln = shutil.which("ln")
-        self.exec_tool("ln", f"""#!/bin/sh
-case "$1" in */"$TEST_FAIL_LINK") [ -z "$TEST_FAIL_LINK" ] || exit 2;; esac
-exec "{real_ln}" "$@"
-""")
-        self.env = dict(os.environ, HOME=str(self.home),
-                        PATH=str(self.tools) + os.pathsep + os.environ.get("PATH", ""),
-                        TEST_ASSETS=str(self.assets), TEST_CURL_LOG=str(self.invocations),
-                        TEST_OS="Linux", TEST_ARCH="x86_64", TEST_FAIL_LINK="")
+        self.apps.mkdir()
+        self.server.requests.clear()
 
-    def exec_tool(self, name, source):
-        p = self.tools / name
-        p.write_text(source)
-        p.chmod(0o755)
+    def publish(self, path, assets, sums=None):
+        for name, data in assets.items():
+            self.server.files[f"{path}/{name}"] = data
+        self.server.files[f"{path}/SHA256SUMS"] = (sums if sums is not None else sums_for(assets)).encode()
 
-    def fixture(self, system="linux", arch="amd64", defect=None):
-        stem = f"device-share-{VERSION}-{system}-{arch}"
-        extension = "tar.gz" if system == "linux" else "zip"
-        archive = self.assets / f"{stem}.{extension}"
-        docs = ["LICENSE", "README.md", "SECURITY.md", "GO-MODULES.txt", "GO-TOOLCHAIN.txt"]
-        docs += ["device-share.service", "user-service.py"] if system == "linux" else ["dev.deviceshare.daemon.plist"]
-        members = [(stem + "/" + d, b"sample documentation\n", 0o644) for d in docs]
-        for c in COMMANDS:
-            shape = "arm64" if defect == "wrong-arch" and arch == "amd64" and c == "shared" else arch
-            members.append((f"{stem}/bin/{c}", fake_binary(system, shape, c), 0o755))
-        if defect == "traversal":
-            members.append(("../escape", b"must not exist", 0o755))
-        if defect == "duplicate":
-            members.append(members[-1])
-        if defect == "missing-member":
-            members.pop()
-        if system == "linux":
-            with tarfile.open(archive, "w:gz") as out:
-                for dirname in [stem, f"{stem}/bin"]:
-                    entry = tarfile.TarInfo(dirname)
-                    entry.type = tarfile.DIRTYPE
-                    entry.mode = 0o755
-                    out.addfile(entry)
-                for name, value, mode in members:
-                    entry = tarfile.TarInfo(name)
-                    if defect == "symlink" and name.endswith("/bin/shared"):
-                        entry.type = tarfile.SYMTYPE
-                        entry.linkname = "/unrelated"
-                        out.addfile(entry)
-                        continue
-                    entry.size = len(value)
-                    entry.mode = mode
-                    out.addfile(entry, io.BytesIO(value))
+    def run_installer(self, *args, env=None, script=INSTALLER):
+        full = {"HOME": str(self.home), "MEDROP_APP_DIR": str(self.apps), **self.base_env, **(env or {})}
+        return subprocess.run([SHELL, str(script), *args], env=full, capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL, timeout=120)
+
+    def path(self, rel):
+        return self.apps / rel[len("APPS/"):] if rel.startswith("APPS/") else self.home / rel
+
+    def assert_nothing_installed(self):
+        self.assertFalse((self.data / "installed").exists())
+        self.assertFalse((self.bin / "share").exists() or (self.bin / "share").is_symlink())
+        self.assertFalse((self.apps / "MeDrop.app").exists())
+        self.assertFalse((self.home / ".local/share/applications/medrop.desktop").exists())
+        self.assertFalse((self.data / "MeDrop.AppImage").exists())
+        self.assertEqual(list(self.apps.iterdir()), [])
+
+    def test_platform_matrix(self):
+        for label, env, args, expected, present, absent in CASES:
+            with self.subTest(label):
+                self.reset()
+                res = self.run_installer(*args, env=env)
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertEqual(self.server.requests, [f"{LATEST}/SHA256SUMS"] + [f"{LATEST}/{n}" for n in expected])
+                for rel in present:
+                    self.assertTrue(self.path(rel).exists() or self.path(rel).is_symlink(), f"missing {rel}")
+                for rel in absent:
+                    self.assertFalse(self.path(rel).exists() or self.path(rel).is_symlink(), f"unexpected {rel}")
+                self.assertEqual(list(self.data.glob(".install.*")), [])
+                self.assertIn("Installing latest MeDrop", res.stdout)
+
+    def test_mac_app_links_share_into_the_bundle(self):
+        res = self.run_installer(env=MAC_ARM)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        link = self.bin / "share"
+        self.assertEqual(os.readlink(link), str(self.apps / "MeDrop.app/Contents/Helpers/share"))
+        self.assertIn("Done. Open MeDrop from Applications", res.stdout)
+        run = subprocess.run([str(link), "--json", "version"], capture_output=True, text=True, timeout=30)
+        self.assertEqual(run.stdout.strip(), f'{{"version":"{VERSION}"}}')
+
+    def test_unsupported_system_or_cpu_stops_before_download(self):
+        for env, text in (({"TEST_UNAME_S": "FreeBSD", "TEST_UNAME_M": "amd64"}, "unsupported system"),
+                          ({"TEST_UNAME_S": "Linux", "TEST_UNAME_M": "i686"}, "unsupported CPU")):
+            with self.subTest(text):
+                self.reset()
+                res = self.run_installer(env=env)
+                self.assertEqual(res.returncode, 1)
+                self.assertIn(text, res.stderr)
+                self.assertEqual(self.server.requests, [])
+
+    def test_bad_checksum_installs_nothing(self):
+        cases = [
+            ("linux desktop, AppImage hash wrong", {**LINUX_X64, "DISPLAY": ":0"}, "MeDrop-linux-x64.AppImage"),
+            ("mac app, hash wrong", MAC_ARM, "MeDrop-mac-arm64.zip"),
+            ("cli, hash wrong", LINUX_X64, "medrop-cli-linux-x64.tar.gz"),
+        ]
+        for label, env, bad in cases:
+            with self.subTest(label):
+                self.reset()
+                sums = sums_for(self.assets).replace(hashlib.sha256(self.assets[bad]).hexdigest(), "0" * 64)
+                self.publish(LATEST, self.assets, sums)
+                res = self.run_installer(env=env)
+                self.assertNotEqual(res.returncode, 0)
+                self.assertIn("SHA-256 mismatch", res.stderr)
+                self.assert_nothing_installed()
+                self.assertFalse((self.bin / "shared").exists())
+        self.publish(LATEST, self.assets)
+
+    def test_missing_file_or_checksum_line_installs_nothing(self):
+        with self.subTest("missing file"):
+            self.reset()
+            del self.server.files[f"{LATEST}/medrop-cli-linux-x64.tar.gz"]
+            res = self.run_installer(env=LINUX_X64)
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("cannot download medrop-cli-linux-x64.tar.gz", res.stderr)
+            self.assert_nothing_installed()
+            self.publish(LATEST, self.assets)
+        with self.subTest("no checksum line"):
+            self.reset()
+            lines = sums_for(self.assets).splitlines(keepends=True)
+            self.publish(LATEST, self.assets, "".join(l for l in lines if "medrop-cli-linux-x64" not in l))
+            res = self.run_installer(env=LINUX_X64)
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("no single valid line", res.stderr)
+            self.assertFalse((self.bin / "share").exists())
+            self.publish(LATEST, self.assets)
+
+    def test_binary_that_does_not_run_installs_nothing(self):
+        self.reset()
+        self.publish(LATEST, {**self.assets, "medrop-cli-linux-x64.tar.gz": cli_tar(VERSION, broken_share=True)})
+        res = self.run_installer(env=LINUX_X64)
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("does not run", res.stderr)
+        self.assertFalse((self.bin / "share").exists())
+        self.publish(LATEST, self.assets)
+
+    def test_cut_off_script_runs_nothing(self):
+        text = INSTALLER.read_bytes()
+        last_call = text.rindex(b'main "$@"')
+        cut_dir = self.root / "cut"
+        cut_dir.mkdir()
+        for at in (len(text) // 4, len(text) // 2, (len(text) * 3) // 4, last_call + 3):
+            with self.subTest(cut_at=at):
+                self.reset()
+                script = cut_dir / "install.sh"
+                script.write_bytes(text[:at])
+                res = self.run_installer(env=LINUX_X64, script=script)
+                self.assertNotEqual(res.returncode, 0)
+                self.assertEqual(self.server.requests, [])
+                self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_update_replaces_old_version_and_keeps_user_files(self):
+        self.assertEqual(self.run_installer(env=LINUX_X64).returncode, 0)
+        settings = self.home / ".config" / "device-share" / "settings.json"
+        settings.parent.mkdir(parents=True)
+        settings.write_text('{"name": "kept"}')
+        received = self.home / "Downloads" / "photo.txt"
+        received.parent.mkdir()
+        received.write_text("keep me")
+        self.publish(LATEST, build_release(NEXT))
+        res = self.run_installer(env=LINUX_X64)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        run = subprocess.run([str(self.bin / "share"), "--json", "version"], capture_output=True, text=True)
+        self.assertEqual(run.stdout.strip(), f'{{"version":"{NEXT}"}}')
+        self.assertEqual(settings.read_text(), '{"name": "kept"}')
+        self.assertEqual(received.read_text(), "keep me")
+        self.publish(LATEST, self.assets)
+
+    def test_failing_swap_restores_old_app(self):
+        self.assertEqual(self.run_installer(env=MAC_ARM).returncode, 0)
+        self.publish(LATEST, build_release(NEXT))
+        res = self.run_installer(env={**MAC_ARM, "TEST_FAIL_APP_SWAP": "1"})
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("previous version is back", res.stderr)
+        run = subprocess.run([str(self.apps / "MeDrop.app/Contents/Helpers/share"), "--json", "version"],
+                             capture_output=True, text=True)
+        self.assertEqual(run.stdout.strip(), f'{{"version":"{VERSION}"}}')
+        self.assertEqual(list(self.apps.glob(".medrop-stage.*")), [])
+        self.assertEqual(os.readlink(self.bin / "share"), str(self.apps / "MeDrop.app/Contents/Helpers/share"))
+        self.publish(LATEST, self.assets)
+
+    def test_foreign_share_is_kept_and_medrop_is_used(self):
+        foreign = b"#!/bin/sh\necho some other tool\n"
+        for label, env, args in (("cli", LINUX_X64, []), ("mac app", MAC_ARM, [])):
+            with self.subTest(label):
+                self.reset()
+                self.bin.mkdir(parents=True)
+                (self.bin / "share").write_bytes(foreign)
+                (self.bin / "share").chmod(0o755)
+                res = self.run_installer(*args, env=env)
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertEqual((self.bin / "share").read_bytes(), foreign)
+                self.assertIn("Kept", res.stdout)
+                self.assertIn("medrop", res.stdout)
+                run = subprocess.run([str(self.bin / "medrop"), "--json", "version"], capture_output=True, text=True)
+                self.assertEqual(run.stdout.strip(), f'{{"version":"{VERSION}"}}')
+
+    def test_runs_when_piped_from_curl(self):
+        # curl | sh: the script arrives on stdin, so no child may read it.
+        full = {"HOME": str(self.home), "MEDROP_APP_DIR": str(self.apps), **self.base_env, **LINUX_X64}
+        res = subprocess.run([SHELL, "-s", "--", "--cli"], input=INSTALLER.read_bytes(), env=full,
+                             capture_output=True, timeout=120)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertTrue((self.bin / "share").exists())
+        self.assertIn(b"Done. Run: share tui", res.stdout)
+
+    def test_path_hint_only_when_bin_is_not_on_path(self):
+        res = self.run_installer(env=LINUX_X64)
+        self.assertIn('export PATH="$HOME/.local/bin:$PATH"', res.stdout)
+        res = self.run_installer(env={**LINUX_X64, "PATH": f"{self.bin}:{self.base_env['PATH']}"})
+        self.assertNotIn("export PATH", res.stdout)
+
+    def test_uninstall_linux_desktop_removes_only_what_was_installed(self):
+        env = {**LINUX_X64, "DISPLAY": ":0"}
+        self.assertEqual(self.run_installer(env=env).returncode, 0)
+        other = self.bin / "other-tool"
+        other.write_text("not ours")
+        settings = self.home / ".config" / "device-share" / "settings.json"
+        settings.parent.mkdir(parents=True)
+        settings.write_text("{}")
+        res = self.run_installer("--uninstall", env=env)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        for rel in (".local/share/medrop/MeDrop.AppImage", ".local/share/medrop/MeDrop.png",
+                    ".local/share/applications/medrop.desktop", ".local/bin/share", ".local/bin/shared",
+                    ".local/bin/share-lan", ".local/bin/share-pair"):
+            self.assertFalse(self.path(rel).exists(), rel)
+        self.assertFalse(self.data.exists())
+        self.assertEqual(other.read_text(), "not ours")
+        self.assertEqual(settings.read_text(), "{}")
+        self.assertIn(str(self.home / ".config" / "device-share"), res.stdout)
+
+    def test_uninstall_mac_app_removes_app_and_link(self):
+        self.assertEqual(self.run_installer(env=MAC_ARM).returncode, 0)
+        res = self.run_installer("--uninstall", env=MAC_ARM)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertFalse((self.apps / "MeDrop.app").exists())
+        self.assertFalse((self.bin / "share").is_symlink())
+        self.assertIn("Received files stay", res.stdout)
+
+    def test_uninstall_without_record_removes_nothing(self):
+        res = self.run_installer("--uninstall", env=LINUX_X64)
+        self.assertEqual(res.returncode, 0)
+        self.assertIn("Nothing to remove", res.stdout)
+
+    def test_app_falls_back_to_home_applications_when_not_writable(self):
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            self.skipTest("root ignores directory permissions")
+        self.apps.chmod(0o555)
+        res = self.run_installer(env=MAC_ARM)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertTrue((self.home / "Applications/MeDrop.app/Contents/Helpers/share").exists())
+        self.assertFalse((self.apps / "MeDrop.app").exists())
+
+    def test_pinned_version_uses_the_tagged_release(self):
+        self.publish(PINNED, self.assets)
+        res = self.run_installer(env={**LINUX_X64, "MEDROP_VERSION": VERSION})
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn(f"Installing MeDrop {VERSION}", res.stdout)
+        self.assertEqual(self.server.requests, [f"{PINNED}/SHA256SUMS", f"{PINNED}/medrop-cli-linux-x64.tar.gz"])
+
+    def test_bad_override_values_are_refused(self):
+        bad_urls = ["http://example.com", "https://127.0.0.1:8000", "http://127.0.0.1:", "http://127.0.0.1:8000/x",
+                    "http://127.0.0.1.example.com:80"]
+        for url in bad_urls:
+            with self.subTest(url=url):
+                res = self.run_installer(env={"MEDROP_BASE_URL": url})
+                self.assertEqual(res.returncode, 1)
+                self.assertIn("MEDROP_BASE_URL is only accepted", res.stderr)
+        res = self.run_installer(env={"MEDROP_VERSION": "1.0.0/../x"})
+        self.assertEqual(res.returncode, 1)
+        self.assertEqual(self.server.requests, [])
+
+    def test_webkit_missing_is_reported_and_install_still_succeeds(self):
+        res = self.run_installer(env={**LINUX_X64, "DISPLAY": ":0", "TEST_LDCONFIG": ""})
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertIn("WebKitGTK 4.1, which is missing", res.stdout)
+        res = self.run_installer(env={**LINUX_X64, "DISPLAY": ":0"})
+        self.assertNotIn("WebKitGTK", res.stdout)
+
+    def test_shell_syntax(self):
+        dash = shutil.which("dash")
+        if dash:
+            res = subprocess.run([dash, "-n", str(INSTALLER)], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
         else:
-            with warnings.catch_warnings(), ZipFile(archive, "w") as out:
-                warnings.simplefilter("ignore", UserWarning)
-                for name, value, mode in members:
-                    entry = ZipInfo(name)
-                    entry.create_system = 3
-                    entry.external_attr = ((0o120000 if defect == "symlink" and name.endswith("/bin/shared")
-                                            else 0o100000) | mode) << 16
-                    out.writestr(entry, value)
-        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-        line = f"{digest}  {archive.name}\n"
-        manifest = line
-        if defect == "bad-hash":
-            manifest = "0" * 64 + f"  {archive.name}\n"
-        elif defect == "duplicate-checksum":
-            manifest = line * 2
-        elif defect == "bad-manifest":
-            manifest = "X" * 64 + f"  {archive.name}\n"
-        elif defect == "absent-checksum":
-            manifest = "0" * 64 + "  some-other-file\n"
-        # An unrelated checksum entry is never passed to sha256sum -c.
-        manifest += "0" * 64 + "  /not-an-authorized-input\n"
-        (self.assets / "SHA256SUMS").write_text(manifest)
-        self.env["TEST_OS"] = "Linux" if system == "linux" else "Darwin"
-        self.env["TEST_ARCH"] = {"amd64": "x86_64", "arm64": "aarch64"}[arch]
-        return archive.name
-
-    def run_installer(self, *args, default=False):
-        if not args and not default:
-            args = ("--bin-dir", str(self.dest))
-        return subprocess.run(["sh", str(INSTALLER), *args], env=self.env,
-                              capture_output=True, text=True, timeout=30)
-
-    def check_clean(self, expected=()):
-        self.assertEqual(sorted(p.name for p in self.dest.iterdir()), sorted(expected))
-
-    def assert_success(self, result, system="linux", arch="amd64"):
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.check_clean(COMMANDS)
-        for c in COMMANDS:
-            self.assertEqual((self.dest / c).read_bytes(), fake_binary(system, arch, c))
-            self.assertTrue(os.access(self.dest / c, os.X_OK))
-            self.assertFalse((self.dest / c).is_symlink())
-        self.assertIn("No daemon started", result.stdout)
-
-    def test_four_targets(self):
-        for system in ("linux", "darwin"):
-            for arch in ("amd64", "arm64"):
-                with self.subTest(system=system, arch=arch):
-                    name = self.fixture(system, arch)
-                    self.assert_success(self.run_installer(), system, arch)
-                    self.assertTrue(self.invocations.read_text().endswith(f"SHA256SUMS\n{name}\n"))
-                    shutil.rmtree(self.dest)
-
-    def test_default_bin_directory_and_idempotent_rerun(self):
-        self.dest = self.home / ".local" / "bin"
-        self.fixture()
-        self.assert_success(self.run_installer(default=True))
-        before = {p.name: p.stat().st_ino for p in self.dest.iterdir()}
-        self.assert_success(self.run_installer(default=True))
-        self.assertEqual(before, {p.name: p.stat().st_ino for p in self.dest.iterdir()})
-        self.assertEqual(list(self.home.iterdir()), [self.home / ".local"])
-
-    def test_existing_file_refused_without_partial_install(self):
-        self.fixture()
-        self.dest.mkdir()
-        existing = self.dest / "shared"
-        existing.write_text("do not replace")
-        result = self.run_installer()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("already exists", result.stderr)
-        self.check_clean(["shared"])
-        self.assertEqual(existing.read_text(), "do not replace")
-
-    def test_symlink_destination_refused(self):
-        self.fixture()
-        self.dest.mkdir()
-        (self.dest / "share").symlink_to(self.root / "still-absent")
-        result = self.run_installer()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("symlink", result.stderr)
-        self.check_clean(["share"])
-        self.assertFalse((self.root / "still-absent").exists())
-
-    def test_symlinked_bin_dir_refused_even_with_slash(self):
-        self.fixture()
-        outside = self.root / "outside"
-        outside.mkdir()
-        self.dest.symlink_to(outside, target_is_directory=True)
-        result = self.run_installer("--bin-dir", str(self.dest) + "/")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("symlink", result.stderr)
-        self.assertEqual(list(outside.iterdir()), [])
-        self.assertFalse(self.invocations.exists())
-
-    def test_failed_link_rolls_back_only_new_files(self):
-        self.fixture()
-        self.dest.mkdir()
-        already = self.dest / "share"
-        already.write_bytes(fake_binary("linux", "amd64", "share"))
-        already.chmod(0o755)
-        before = already.stat().st_ino
-        self.env["TEST_FAIL_LINK"] = "share-lan"
-        result = self.run_installer()
-        self.assertNotEqual(result.returncode, 0)
-        self.check_clean(["share"])
-        self.assertEqual(already.stat().st_ino, before)
-
-    def test_bad_architecture_and_archive_members(self):
-        for system in ("linux", "darwin"):
-            for defect in ("wrong-arch", "traversal", "duplicate", "missing-member", "symlink"):
-                with self.subTest(system=system, defect=defect):
-                    self.fixture(system, "amd64", defect)
-                    result = self.run_installer()
-                    self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                    self.check_clean()
-                    self.assertFalse((self.root / "escape").exists())
-
-    def test_bad_checksum_or_manifest(self):
-        for defect in ("bad-hash", "duplicate-checksum", "bad-manifest", "absent-checksum"):
-            with self.subTest(defect=defect):
-                self.fixture(defect=defect)
-                result = self.run_installer()
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("checksum" if defect != "bad-hash" else "SHA-256 mismatch", result.stderr)
-                self.check_clean()
-
-    def test_unsupported_architecture_fails_before_download(self):
-        self.env["TEST_ARCH"] = "i686"
-        result = self.run_installer()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("unsupported CPU", result.stderr)
-        self.assertFalse(self.invocations.exists())
-        self.assertFalse(self.dest.exists())
-
-    def test_existing_directory_not_used_as_nested_destination(self):
-        self.fixture()
-        self.dest.mkdir()
-        (self.dest / "share").mkdir()
-        result = self.run_installer()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("already exists", result.stderr)
-        self.check_clean(["share"])
-        self.assertEqual(list((self.dest / "share").iterdir()), [])
-
-    def test_writable_by_others_refused_before_download(self):
-        self.fixture()
-        self.dest.mkdir()
-        self.dest.chmod(0o777)
-        result = self.run_installer()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("group or others", result.stderr)
-        self.assertFalse(self.invocations.exists())
-        self.check_clean()
-
-    def test_concurrent_lock_not_removed(self):
-        self.fixture()
-        self.dest.mkdir()
-        lock = self.dest / ".medrop-install.lock"
-        lock.mkdir()
-        result = self.run_installer()
-        self.assertNotEqual(result.returncode, 0)
-        self.check_clean([lock.name])
-        self.assertFalse(self.invocations.exists())
+            self.skipTest("dash not installed")
+        res = subprocess.run(["sh", "-n", str(INSTALLER)], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        shellcheck = shutil.which("shellcheck")
+        if shellcheck:
+            res = subprocess.run([shellcheck, "-s", "sh", str(INSTALLER)], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        else:
+            print("\nshellcheck not installed; skipped", file=sys.stderr)
 
 
 if __name__ == "__main__":
