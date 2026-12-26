@@ -33,8 +33,11 @@ class TransferService : Service() {
         const val ACTION_INCOMING_APPROVE = "dev.deviceshare.android.INCOMING_APPROVE"
         const val ACTION_INCOMING_DECLINE = "dev.deviceshare.android.INCOMING_DECLINE"
         const val EXTRA_REQUEST_ID = "request_id"
+        const val EXTRA_OPEN_REQUEST_ID = "open_request_id"
+        const val EXTRA_OPEN_RECEIVED_KEY = "open_received_key"
         private const val CHANNEL = "file-transfer"
         private const val INCOMING_CHANNEL = "incoming-requests"
+        private const val RECEIVED_CHANNEL = "received-files"
         private const val PAIRING_NOTIFICATION_ID = 2001
         private val current = MutableStateFlow<Session?>(null)
         val sessions = current.asStateFlow()
@@ -55,6 +58,7 @@ class TransferService : Service() {
     private var discovery: LanDiscovery? = null
     private var advertisedPort: Int? = null
     private var networkCallbackRegistered = false
+    private var wallpaperToken: Any? = null
     private val watcherStop = AtomicBoolean(false)
     private var watcherThread: Thread? = null
     private val postedIncomingIds = ConcurrentHashMap<String, Int>()
@@ -92,7 +96,6 @@ class TransferService : Service() {
             )
             return START_NOT_STICKY
         }
-        // STOP and unknown actions are safe and idempotent.
         shutdown()
         return START_NOT_STICKY
     }
@@ -103,14 +106,13 @@ class TransferService : Service() {
         val existing = owned
         if (existing != null) {
             if (!existing.ended()) {
-                // A repeated start must not replace the live engine or its queue.
                 if (ownedListen == "auto") AndroidLocalNetworks.push(this)
                 if (intent.hasExtra("advertise")) configureAdvertising(intent.getBooleanExtra("advertise", false))
                 return START_NOT_STICKY
             }
-            // The previous engine exited on its own; drop it so Start again works.
             stopHomeWatcher()
             unregisterNetworkCallback()
+            unregisterWallpaperListener()
             clearAllTransientNotifications()
             advertisedPort = null
             discovery?.stopAdvertising()
@@ -118,8 +120,6 @@ class TransferService : Service() {
             owned = null
             if (current.value === existing) current.value = null
         }
-        // Guard all entry points (including Quick Settings and opt-in boot).
-        // Old saved wildcard/public values must not silently restart a listener.
         if (!isAllowedListen(listen)) {
             errors.value = "Choose a loopback or private network address in MeDrop settings."
             stopSelf()
@@ -127,36 +127,50 @@ class TransferService : Service() {
         }
         AppSettings.setListen(this, listen)
         AppSettings.setName(this, name)
+        ReceivedFilesStore.ensureLoaded(this)
+
         val nm = requireNotNull(getSystemService(NotificationManager::class.java))
         clearLeftoverIncomingNotifications(nm)
-        val channel = NotificationChannel(CHANNEL, getString(R.string.transfer_channel_name), NotificationManager.IMPORTANCE_LOW)
-        nm.createNotificationChannel(channel)
-        val incomingChannel = NotificationChannel(
-            INCOMING_CHANNEL,
-            getString(R.string.incoming_channel_name),
-            NotificationManager.IMPORTANCE_HIGH,
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL, getString(R.string.transfer_channel_name), NotificationManager.IMPORTANCE_LOW),
         )
-        nm.createNotificationChannel(incomingChannel)
-        val pendingOpen = PendingIntent.getActivity(this, 1, Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val pendingStop = PendingIntent.getService(this, 2, Intent(this, TransferService::class.java).setAction(STOP),
-            PendingIntent.FLAG_IMMUTABLE)
-        val statusText = if (listen == "auto") "MeDrop is ready." else "Transfers are limited to the configured address."
+        nm.createNotificationChannel(
+            NotificationChannel(INCOMING_CHANNEL, getString(R.string.incoming_channel_name), NotificationManager.IMPORTANCE_HIGH),
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(RECEIVED_CHANNEL, getString(R.string.transfer_channel_name), NotificationManager.IMPORTANCE_DEFAULT),
+        )
+        val pendingOpen = PendingIntent.getActivity(
+            this,
+            1,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val pendingStop = PendingIntent.getService(
+            this,
+            2,
+            Intent(this, TransferService::class.java).setAction(STOP),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        val statusText = if (listen == "auto") "MeDrop is ready." else "Using the chosen address."
         try {
-            startForeground(1, Notification.Builder(this, CHANNEL)
-                .setSmallIcon(R.drawable.ic_medrop_status)
-                .setContentTitle(getString(R.string.transfer_notification_title))
-                .setContentText(statusText)
-                .setContentIntent(pendingOpen)
-                .addAction(Notification.Action.Builder(null, "Stop", pendingStop).build())
-                .setOngoing(true)
-                .build())
-        } catch (error: IllegalStateException) {
-            errors.value = "Android did not allow the transfer service to start."
+            startForeground(
+                1,
+                Notification.Builder(this, CHANNEL)
+                    .setSmallIcon(R.drawable.ic_medrop_status)
+                    .setContentTitle(getString(R.string.transfer_notification_title))
+                    .setContentText(statusText)
+                    .setContentIntent(pendingOpen)
+                    .addAction(Notification.Action.Builder(null, "Stop", pendingStop).build())
+                    .setOngoing(true)
+                    .build(),
+            )
+        } catch (_: IllegalStateException) {
+            errors.value = "Android did not allow MeDrop to start."
             stopSelf()
             return START_NOT_STICKY
-        } catch (error: SecurityException) {
-            errors.value = "Android denied permission for the transfer service."
+        } catch (_: SecurityException) {
+            errors.value = "Android denied permission for MeDrop."
             stopSelf()
             return START_NOT_STICKY
         }
@@ -169,12 +183,37 @@ class TransferService : Service() {
         val session = Bindings.start(File(filesDir, "engine").absolutePath, listen, name)
         owned = session
         current.value = session
+        registerWallpaperListener(session)
         if (listen != "auto") {
             if (intent.hasExtra("advertise")) configureAdvertising(intent.getBooleanExtra("advertise", false))
             else configureAdvertising(AppSettings.advertise(this))
         }
         startHomeWatcher(session)
         return START_NOT_STICKY
+    }
+
+    private fun registerWallpaperListener(session: Session) {
+        unregisterWallpaperListener()
+        wallpaperToken = DevicePictureStore.registerWallpaperListener(this) { colors ->
+            val active = owned ?: return@registerWallpaperListener
+            if (active === session) {
+                Thread {
+                    DevicePictureStore.pushWallpaperIfChanged(this@TransferService, active, colors)
+                }.start()
+            }
+        }
+        Thread {
+            // Delay briefly so the engine finishes binding its control socket.
+            runCatching { Thread.sleep(800) }
+            if (owned === session && !session.ended()) {
+                DevicePictureStore.pushWallpaperIfChanged(this@TransferService, session)
+            }
+        }.start()
+    }
+
+    private fun unregisterWallpaperListener() {
+        DevicePictureStore.unregisterWallpaperListener(this, wallpaperToken)
+        wallpaperToken = null
     }
 
     private fun registerNetworkCallback() {
@@ -200,7 +239,7 @@ class TransferService : Service() {
     private fun clearLeftoverIncomingNotifications(nm: NotificationManager) {
         runCatching {
             for (active in nm.activeNotifications) {
-                if (active.id != 1 && (active.id == PAIRING_NOTIFICATION_ID || active.id >= 3000)) {
+                if (active.id != 1 && (active.id == PAIRING_NOTIFICATION_ID || active.id in 3000..9999)) {
                     nm.cancel(active.id)
                 }
             }
@@ -217,8 +256,6 @@ class TransferService : Service() {
         runCatching { nm?.cancel(incomingNotificationId(id)) }
         val session = owned
         if (session == null || session.ended()) {
-            // Process was killed or engine ended; remove the stale notification
-            // and open the app via a PendingIntent (respecting BAL restrictions).
             val openPending = PendingIntent.getActivity(
                 this,
                 incomingNotificationId(id),
@@ -259,6 +296,8 @@ class TransferService : Service() {
                     since = view.revision
                     syncAutoAdvertising(view)
                     syncShortcuts(view)
+                    val newlySaved = ReceivedFilesStore.processIncoming(this@TransferService, view.received)
+                    notifyNewlySaved(newlySaved)
                     syncBackgroundNotifications(view)
                 } catch (_: Exception) {
                     since = ""
@@ -311,7 +350,7 @@ class TransferService : Service() {
     }
 
     private fun syncShortcuts(view: HomeView) {
-        val key = view.people.filter { it.mine }.joinToString(",") { "${it.fingerprint}:${it.name}" }
+        val key = view.people.filter { it.mine }.joinToString(",") { "${it.fingerprint}:${it.displayLabel}" }
         if (key == lastShortcutsKey) return
         lastShortcutsKey = key
         DirectShareShortcuts.update(this, view.people)
@@ -320,6 +359,34 @@ class TransferService : Service() {
     private fun canPostNotifications(): Boolean =
         AppSettings.notifications(this) &&
             (Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
+
+    private fun notifyNewlySaved(items: List<HomeReceived>) {
+        if (items.isEmpty() || inForeground.get() || !canPostNotifications()) return
+        val nm = getSystemService(NotificationManager::class.java) ?: return
+        for (item in items) {
+            val notifId = receivedNotificationId(item.rowKey)
+            val openIntent = ReceivedFilesStore.buildOpenIntent(this, item)
+                ?: Intent(this, MainActivity::class.java)
+                    .putExtra(EXTRA_OPEN_RECEIVED_KEY, item.rowKey)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            val pending = PendingIntent.getActivity(
+                this,
+                notifId,
+                openIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            val title = cleanUntrustedText(item.name).ifBlank { "File received" }
+            val sender = cleanUntrustedText(item.sender).ifBlank { "MeDrop" }
+            val notification = Notification.Builder(this, RECEIVED_CHANNEL)
+                .setSmallIcon(R.drawable.ic_medrop_status)
+                .setContentTitle(title)
+                .setContentText("Saved from $sender")
+                .setContentIntent(pending)
+                .setAutoCancel(true)
+                .build()
+            runCatching { nm.notify(notifId, notification) }
+        }
+    }
 
     private fun syncBackgroundNotifications(view: HomeView) {
         val nm = getSystemService(NotificationManager::class.java) ?: return
@@ -349,7 +416,9 @@ class TransferService : Service() {
             val openPending = PendingIntent.getActivity(
                 this,
                 notifId,
-                Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                Intent(this, MainActivity::class.java)
+                    .putExtra(EXTRA_OPEN_REQUEST_ID, ask.id)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
             val approvePending = PendingIntent.getService(
@@ -382,7 +451,6 @@ class TransferService : Service() {
                 postedIncomingIds[ask.id] = notifId
             }
         }
-        // Incoming pairing notifications are informational ONLY — never confirm pairing from a notification.
         val pair = view.pairing
         if (pair != null && pair.incoming && pair.state == "compare") {
             if (pairingNotifiedId != pair.id) {
@@ -390,7 +458,8 @@ class TransferService : Service() {
                 val openPending = PendingIntent.getActivity(
                     this,
                     PAIRING_NOTIFICATION_ID,
-                    Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                    Intent(this, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
                 )
                 val notification = Notification.Builder(this, INCOMING_CHANNEL)
@@ -441,7 +510,7 @@ class TransferService : Service() {
         if (port == null) {
             advertisedPort = null
             lan.stopAdvertising()
-            errors.value = "LAN advertising is off: use an explicit private LAN or VPN address, not loopback."
+            errors.value = "LAN advertising needs a private network address."
             return
         }
         errors.value = ""
@@ -450,13 +519,14 @@ class TransferService : Service() {
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        errors.value = "Android stopped the background transfer service at its time limit."
+        errors.value = "Android stopped sharing at its time limit."
         shutdown()
     }
 
     private fun shutdown() {
         stopHomeWatcher()
         unregisterNetworkCallback()
+        unregisterWallpaperListener()
         clearAllTransientNotifications()
         advertisedPort = null
         discovery?.stopAdvertising()
@@ -474,6 +544,7 @@ class TransferService : Service() {
     override fun onDestroy() {
         stopHomeWatcher()
         unregisterNetworkCallback()
+        unregisterWallpaperListener()
         clearAllTransientNotifications()
         advertisedPort = null
         discovery?.stopAdvertising()

@@ -21,37 +21,40 @@ class HomeViewStateTest {
         )
         assertEquals(
             "Link",
-            receivedTitle(HomeReceived("k", "https://evil", "inbox/b", "url", 10, "Bob", "")),
+            receivedTitle(HomeReceived("k", "", "inbox/b", "url", 10, "Bob", "")),
         )
         assertEquals(
             "Text",
-            receivedTitle(HomeReceived("k", "secret", "inbox/c", "text", 10, "Bob", "")),
+            receivedTitle(HomeReceived("k", "", "inbox/c", "text", 10, "Bob", "")),
         )
     }
 
     @Test
-    fun computesDeviceStatusAndProgressRing() {
-        val ready = HomePerson("Laptop", "computer", "a".repeat(64), mine = true, presence = "ready")
-        val away = HomePerson("Phone", "phone", "b".repeat(64), mine = true, presence = "away")
+    fun computesDeviceStatusAndProgressBar() {
+        val ready = HomePerson(name = "Laptop", device = "computer", fingerprint = "a".repeat(64), mine = true, presence = "ready")
+        val away = HomePerson(name = "Phone", device = "phone", fingerprint = "b".repeat(64), mine = true, presence = "away")
 
-        assertEquals(DeviceStatus(), deviceStatus(ready, emptyList(), false))
-        assertEquals(DeviceStatus(note = "Away"), deviceStatus(away, emptyList(), false))
+        assertEquals(DeviceStatus(note = "Ready", live = true), deviceStatus(ready, emptyList(), false))
+        assertEquals(DeviceStatus(note = "Away, sends when back", live = false), deviceStatus(away, emptyList(), false))
         assertEquals(DeviceStatus(note = "Sent", progress = 1f), deviceStatus(ready, emptyList(), true))
 
         val sending = HomeSend("1", "Laptop", ready.fingerprint, "file", "a.bin", 1, 100, 64, "sending")
-        assertEquals(DeviceStatus(note = "64%", progress = 0.64f), deviceStatus(ready, listOf(sending), false))
+        assertEquals(DeviceStatus(note = "Sending, 64%", live = true, progress = 0.64f), deviceStatus(ready, listOf(sending), false))
+
+        val sendingEta = HomeSend("1", "Laptop", ready.fingerprint, "file", "a.bin", 1, 100, 64, "sending", etaSeconds = 11.2)
+        assertEquals(DeviceStatus(note = "Sending, 12 s left", live = true, progress = 0.64f), deviceStatus(ready, listOf(sendingEta), false))
 
         val cap = HomeSend("1", "Laptop", ready.fingerprint, "file", "a.bin", 1, 100, 100, "sending")
-        assertEquals(DeviceStatus(note = "97%", progress = 0.97f), deviceStatus(ready, listOf(cap), false))
+        assertEquals(DeviceStatus(note = "Sending, 97%", live = true, progress = 0.97f), deviceStatus(ready, listOf(cap), false))
 
         val starting = HomeSend("1", "Laptop", ready.fingerprint, "file", "a.bin", 1, 100, 0, "sending")
-        assertEquals(DeviceStatus(note = "Starting", progress = 0f), deviceStatus(ready, listOf(starting), false))
+        assertEquals(DeviceStatus(note = "Sending", live = true, progress = 0f), deviceStatus(ready, listOf(starting), false))
 
         val asking = HomeSend("1", "Laptop", ready.fingerprint, "file", "a.bin", 1, 100, 0, "asking")
         assertEquals(DeviceStatus(note = "Waiting for a yes", progress = 0f), deviceStatus(ready, listOf(asking), false))
 
         val waitingAway = HomeSend("1", "Phone", away.fingerprint, "file", "a.bin", 1, 100, 0, "waiting")
-        assertEquals(DeviceStatus(note = "Away, sends later", progress = 0f), deviceStatus(away, listOf(waitingAway), false))
+        assertEquals(DeviceStatus(note = "Away, sends when back", progress = 0f), deviceStatus(away, listOf(waitingAway), false))
 
         val declined = HomeSend("1", "Laptop", ready.fingerprint, "file", "a.bin", 1, 100, 0, "declined")
         assertEquals(DeviceStatus(note = "Declined", bad = true), deviceStatus(ready, listOf(declined), false))
@@ -61,6 +64,55 @@ class HomeViewStateTest {
 
         val sourceChanged = HomeSend("1", "Laptop", ready.fingerprint, "file", "a.bin", 1, 100, 0, "failed", "source file modified")
         assertEquals(DeviceStatus(note = "The file changed", bad = true), deviceStatus(ready, listOf(sourceChanged), false))
+    }
+
+    @Test
+    fun resolvesDisplayLabelAndDeviceShape() {
+        val labelled = HomePerson(name = "macbook", label = "Work Mac", os = "darwin", fingerprint = "a".repeat(64))
+        assertEquals("Work Mac", labelled.displayLabel)
+        assertFalse(labelled.isPhone)
+
+        val fallback = HomePerson(name = "pixel", label = "", os = "android", fingerprint = "b".repeat(64))
+        assertEquals("pixel", fallback.displayLabel)
+        assertTrue(fallback.isPhone)
+
+        assertTrue(isPhoneDevice("", "ios"))
+        assertTrue(isPhoneDevice("phone", ""))
+        assertFalse(isPhoneDevice("computer", "linux"))
+    }
+
+    @Test
+    fun mergesSavedAndEngineReceivedWithoutDuplicates() {
+        val saved = HomeReceived(
+            transferKey = "k-0",
+            name = "photo.jpg",
+            path = "inbox/p/k-0/photo.jpg",
+            kind = "file",
+            size = 100,
+            sender = "Pixel",
+            received = "2026-01-01T10:00:00Z",
+            digest = "a".repeat(64),
+            savedUri = "content://media/external_primary/downloads/1",
+        )
+        val liveDup = saved.copy(savedUri = "")
+        val textItem = HomeReceived(
+            transferKey = "t-0",
+            name = "text.txt",
+            path = "inbox/p/t-0/text.txt",
+            kind = "text",
+            size = 5,
+            sender = "Pixel",
+            received = "2026-01-01T11:00:00Z",
+            digest = "b".repeat(64),
+        )
+        val merged = mergeReceivedItems(listOf(liveDup, textItem), listOf(saved), emptySet())
+        assertEquals(2, merged.size)
+        assertEquals(textItem.rowKey, merged[0].rowKey)
+        assertEquals(saved.savedUri, merged[1].savedUri)
+
+        val filtered = mergeReceivedItems(listOf(liveDup, textItem), listOf(saved), setOf(saved.rowKey))
+        assertEquals(1, filtered.size)
+        assertEquals(textItem.rowKey, filtered[0].rowKey)
     }
 
     @Test
@@ -150,14 +202,20 @@ class HomeViewStateTest {
         assertEquals("4.1 KB", formatByteSize(4100))
         assertEquals("1 file", countLabel(1, "file"))
         assertEquals("3 files", countLabel(3, "file"))
+        assertEquals("12 s left", formatEta(11.1))
+        assertEquals("2 min left", formatEta(90.0))
         assertEquals("Can’t reach it. Is MeDrop open there?", pairProblemText("not reachable"))
         assertEquals("Same code on both?", pairingStatusText("compare"))
         assertFalse(needsLocalNetworkPermission(36))
         assertTrue(needsLocalNetworkPermission(37))
+        assertTrue(isMediaFilename("photo.JPG"))
+        assertTrue(isVideoFilename("clip.mp4"))
+        assertFalse(isMediaFilename("doc.pdf"))
 
         val now = Instant.parse("2026-01-10T12:00:00Z").toEpochMilli()
         assertEquals("now", formatRelativeTime("2026-01-10T11:59:40Z", now, ZoneOffset.UTC))
         assertEquals("5 min ago", formatRelativeTime("2026-01-10T11:55:00Z", now, ZoneOffset.UTC))
+        assertEquals("yesterday", formatRelativeTime("2026-01-09T11:55:00Z", now, ZoneOffset.UTC))
 
         val pin = "a".repeat(64)
         assertEquals(pin, extractDirectShareFingerprint("peer-$pin"))
@@ -166,5 +224,6 @@ class HomeViewStateTest {
         assertFalse(isSafeHexId("1234"))
         assertEquals(incomingNotificationId(pin), incomingNotificationId(pin))
         assertTrue(incomingNotificationId(pin) >= 3000)
+        assertTrue(receivedNotificationId("k-0") >= 10_000)
     }
 }
