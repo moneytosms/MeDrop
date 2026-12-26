@@ -80,6 +80,11 @@ func (a *App) GetSharedClipboard() (SharedClipboard, error) {
 }
 
 func (a *App) SetSharedClipboard(on bool) error {
+	if on {
+		if err := clipboardReady(); err != nil {
+			return err // say why, instead of a switch that does nothing
+		}
+	}
 	return a.request(context.Background(), http.MethodPost, "clipboard/shared", map[string]bool{"on": on}, nil)
 }
 

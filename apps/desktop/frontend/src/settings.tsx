@@ -557,7 +557,8 @@ export function SettingsPage({home, error, onBack, onNotificationsChange}: Setti
       flashSaved();
     } catch (e) {
       setClipboard(prev);
-      setClipboardError(friendlyError(e, 'Couldn’t change shared clipboard. Try again.'));
+      const why = errorText(e);
+      setClipboardError(why.includes('clipboard') ? why : friendlyError(e, 'Couldn’t change shared clipboard. Try again.'));
     } finally {
       setClipboardBusy(false);
     }

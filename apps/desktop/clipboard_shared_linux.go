@@ -17,15 +17,15 @@ import (
 
 func newSystemClipboard() (systemClipboard, error) {
 	t := &toolClipboard{run: runClipTool, isLocked: linuxLocked()}
-	need := []string{"xclip"}
+	need, pkg := []string{"xclip"}, "xclip"
 	if os.Getenv("WAYLAND_DISPLAY") != "" {
-		t.wayland, need = true, []string{"wl-paste", "wl-copy"}
+		t.wayland, need, pkg = true, []string{"wl-paste", "wl-copy"}, "wl-clipboard"
 	} else if os.Getenv("DISPLAY") == "" {
-		return nil, errors.New("no graphical session")
+		return nil, errors.New("The clipboard needs a desktop session")
 	}
 	for _, tool := range need {
 		if _, err := exec.LookPath(tool); err != nil {
-			return nil, errors.New("install wl-clipboard (Wayland) or xclip (X11) to share the clipboard")
+			return nil, errors.New("Install " + pkg + " to share the clipboard")
 		}
 	}
 	if t.wayland {
@@ -68,7 +68,7 @@ func watchWayland(changed func()) (func(), error) {
 	}
 	select {
 	case <-ended:
-		return nil, errors.New("this Wayland desktop does not let programs watch the clipboard")
+		return nil, errors.New("This desktop does not let apps share the clipboard")
 	case <-time.After(500 * time.Millisecond):
 	}
 	return func() { _ = cmd.Process.Kill(); <-ended }, nil
