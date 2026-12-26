@@ -5,95 +5,295 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>MeDrop: send files between your own devices</title>
-  <meta name="description" content="MeDrop sends files between your own devices and people you trust, directly. No account and no cloud.">
+  <meta name="description" content="Drop files straight onto your other devices. MeDrop works between Mac, Windows, Linux and Android, with no account and no cloud.">
   <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+  <script>
+    // Before the first paint: which system is this, and does the opening play?
+    (function (root) {
+      var ua = navigator.userAgent;
+      root.classList.add('js');
+      root.dataset.os = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? 'ios'
+        : /Android/.test(ua) ? 'android' : /Windows/.test(ua) ? 'windows' : /Macintosh/.test(ua) ? 'mac'
+        : /Linux/.test(ua) && !/CrOS/.test(ua) ? (/aarch64|arm64/.test(ua) ? 'linux-arm' : 'linux') : '';
+      var seen = false;
+      try { seen = sessionStorage.opened; sessionStorage.opened = 1; } catch (e) {}
+      if (!seen && !location.hash && !document.hidden && !matchMedia('(prefers-reduced-motion: reduce)').matches) root.classList.add('opening');
+    })(document.documentElement);
+  </script>
   <link rel="stylesheet" href="assets/site.css">
-  <script src="assets/downloads.js" defer></script>
+  <script src="assets/site.js" defer></script>
 </head>
 <body>
   <header class="top">
-    <a class="brand" href="#top"><img src="assets/mark.svg" width="28" height="28" alt="" aria-hidden="true"><span>MeDrop</span></a>
+    <a class="brand" href="#top"><img src="assets/mark.svg" width="36" height="36" alt=""><span>MeDrop</span></a>
     <nav aria-label="Site">
       <a href="https://github.com/moneytosms/MeDrop/blob/main/docs/USAGE.md">Guide</a>
       <a href="#downloads">Downloads</a>
-      <a href="https://github.com/moneytosms/MeDrop/blob/main/SECURITY.md">Security</a>
+      <a class="roomy" href="https://github.com/moneytosms/MeDrop/blob/main/SECURITY.md">Security</a>
       <a href="https://github.com/moneytosms/MeDrop">GitHub</a>
     </nav>
   </header>
 
   <main id="top">
     <section class="hero">
-      <h1>Send files between your own devices.</h1>
-      <p class="lede">MeDrop sends files directly to your devices and to people you trust, with no account and no cloud.</p>
+      <i class="dusk"></i><i class="ring"></i>
+      <div class="intro in">
+        <h1>Drop files straight onto your other devices</h1>
+        <div class="start">
+          <p>MeDrop works between Mac, Windows, Linux and Android. No account, no cloud.</p>
+          <div class="get">
+            <a class="go" data-for="" href="#downloads">Download</a>
+            <a class="go" data-for="mac" href="https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-mac-arm64.dmg">Download for Mac</a>
+            <a class="go" data-for="windows" href="https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-windows-x64-setup.exe">Download for Windows</a>
+            <a class="go" data-for="linux" href="https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-linux-x64.AppImage">Download for Linux</a>
+            <a class="go" data-for="linux-arm" href="https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-linux-arm64.AppImage">Download for Linux</a>
+            <a class="go" data-for="android" href="https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-android.apk">Download for Android</a>
+            <a class="go" data-for="ios" href="#no-app">Use it without an app</a>
+            <button type="button" class="soft" popovertarget="install">Install with one command</button>
+          </div>
+          <p class="fine">
+            <span data-for="mac">For Apple silicon. <a href="#downloads">Intel Mac and others</a></span>
+            <span data-for="windows">For 64-bit Windows. <a href="#downloads">All downloads</a></span>
+            <span data-for="linux">AppImage for x64. <a href="#downloads">All downloads</a></span>
+            <span data-for="linux-arm">AppImage for arm64. <a href="#downloads">All downloads</a></span>
+            <span data-for="android">Android 8.0 or newer. If asked, allow installs from this browser. <a href="#downloads">All downloads</a></span>
+            <span data-for="ios">An iPhone joins from its browser. <a href="#downloads">Downloads for your computer</a></span>
+            <span data-for="">For Mac, Windows, Linux and Android.</span>
+          </p>
+        </div>
+      </div>
 
-      <a class="button big" id="android-download" hidden href="https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-android.apk">Download MeDrop for Android</a>
-      <p class="hint" id="android-hint" hidden>Open the file. If Android asks, allow installs from this browser. Android 8.0 or newer.</p>
+      <div class="row" id="devices">
+        <div class="dev phone" style="--a:#5a9fd0;--b:#8fa8cc">
+          <i class="glow"><b></b></i><i class="spill"></i><i class="shade"></i>
+          <div class="slot"><div class="body"><div class="scr"><img src="assets/lake.webp" width="262" height="560" alt="" decoding="async"><i class="off"></i><i class="rip"></i></div></div></div>
+            <div class="cap"><b>Pixel</b><span class="state"><svg class="tick" viewBox="0 0 16 16" aria-hidden="true"><path pathLength="1" d="M3 8.6l3.2 3.2L13 4.8"/></svg><span>Ready</span></span><span class="line"><i></i></span></div>
+        </div>
+        <div class="dev laptop" style="--a:#c8667a;--b:#ee7c50">
+          <i class="glow"><b></b></i><i class="spill"></i><i class="shade"></i>
+          <div class="slot"><div class="body"><div class="scr"><img src="assets/peak.webp" width="700" height="437" alt="" decoding="async"><i class="off"></i><i class="rip"></i></div><i class="base"></i></div></div>
+            <div class="cap"><b>Studio PC</b><span class="state"><svg class="tick" viewBox="0 0 16 16" aria-hidden="true"><path pathLength="1" d="M3 8.6l3.2 3.2L13 4.8"/></svg><span>Ready</span></span><span class="line"><i></i></span></div>
+        </div>
+        <div class="dev tablet roomy" style="--a:#7fae82;--b:#9dbb86">
+          <i class="glow"><b></b></i><i class="spill"></i><i class="shade"></i>
+          <div class="slot"><div class="body"><div class="scr"><img src="assets/forest.webp" width="349" height="466" alt="" decoding="async"><i class="off"></i><i class="rip"></i></div></div></div>
+            <div class="cap"><b>Galaxy Tab</b><span class="state"><svg class="tick" viewBox="0 0 16 16" aria-hidden="true"><path pathLength="1" d="M3 8.6l3.2 3.2L13 4.8"/></svg><span>Ready</span></span><span class="line"><i></i></span></div>
+        </div>
+      </div>
 
-      <div class="install" aria-labelledby="install-title">
-        <div class="install-head">
-          <h2 id="install-title">Install</h2>
-          <div class="segments" role="group" aria-label="Your system">
-            <button type="button" aria-pressed="true" data-command="curl -fsSL https://moneytosms.github.io/MeDrop/install.sh | sh">Mac and Linux</button>
-            <button type="button" aria-pressed="false" data-command="irm https://moneytosms.github.io/MeDrop/install.ps1 | iex">Windows</button>
+      <div class="front in">
+        <ul class="things" aria-label="Things on the desk">
+          <li><button type="button" class="thing print" style="--tilt:-5deg" data-name="Sunset.jpg" aria-describedby="how"><i class="low"></i><i class="high"></i><span class="face"><img src="assets/print-sun.webp" width="116" height="116" alt="Photo of a sunset" draggable="false"></span><span class="tag">Sunset.jpg</span></button></li>
+          <li><button type="button" class="thing print" style="--tilt:4deg" data-name="Ridge.jpg" aria-describedby="how"><i class="low"></i><i class="high"></i><span class="face"><img src="assets/print-ridge.webp" width="116" height="116" alt="Photo of a mountain ridge" draggable="false"></span><span class="tag">Ridge.jpg</span></button></li>
+          <li><button type="button" class="thing sheet" style="--tilt:-2deg" data-name="Floor plan.pdf" aria-describedby="how"><i class="low"></i><i class="high"></i><span class="face"><svg viewBox="0 0 60 80" role="img" aria-label="Floor plan"><path d="M8 10h44v46H8zM8 32h18M34 32h18M30 10v14M30 40v16M26 32a8 8 0 0 0 8 0" fill="none" stroke="#3a3935" stroke-width="1.6"/><path d="M8 64h26M8 70h18" stroke="#b5b2a9" stroke-width="2"/></svg></span><span class="tag">Floor plan.pdf</span></button></li>
+          <li class="roomy"><button type="button" class="thing note" style="--tilt:3deg" data-name="Note" aria-describedby="how"><i class="low"></i><i class="high"></i><span class="face">Table for four, Friday 19:30</span><span class="tag">Text</span></button></li>
+        </ul>
+        <p class="hint" id="how">Pick one up and drop it on a device</p>
+        <button type="button" class="hold" id="hold" aria-pressed="false" aria-label="Pause the moving picture"><i></i></button>
+        <p class="unseen" id="say" role="status"></p>
+      </div>
+
+      <div class="slab" aria-hidden="true"><div class="tile"><svg viewBox="0 0 64 64"><g fill="#fff"><rect class="p1" x="11" y="15" width="10" height="34" rx="4"/><rect class="p2" x="43" y="15" width="10" height="34" rx="4"/><path class="d" d="M27.6 15h8.8a3.6 3.6 0 0 1 3.4 4.8l-4.4 13a3.6 3.6 0 0 1-6.8 0l-4.4-13a3.6 3.6 0 0 1 3.4-4.8z"/></g></svg></div></div>
+      <script>
+        // Point the opening mark at its place in the header, and let any key, click or scroll end it.
+        (function (root) {
+          if (!root.classList.contains('opening')) return;
+          var slab = document.querySelector('.slab'), from = slab.getBoundingClientRect(), to = document.querySelector('.brand img').getBoundingClientRect();
+          slab.style.setProperty('--x', to.left + to.width / 2 - from.left - from.width / 2 + 'px');
+          slab.style.setProperty('--y', to.top + to.height / 2 - from.top - from.height / 2 + 'px');
+          slab.style.setProperty('--k', to.width / from.width);
+          var width = innerWidth, events = ['keydown', 'pointerdown', 'wheel', 'touchstart', 'scroll', 'resize'], timer = setTimeout(end, 1500);
+          function end() {
+            root.classList.remove('opening');
+            events.forEach(function (name) { removeEventListener(name, hurry); });
+            dispatchEvent(new Event('opened'));
+          }
+          // Not a cut but a rush to the last frame, so the light never jumps.
+          // Phones report a scroll or a resize while loading when nothing has moved.
+          function hurry(event) {
+            if (event.type === 'resize' && innerWidth === width || event.type === 'scroll' && scrollY < 2) return;
+            clearTimeout(timer);
+            timer = setTimeout(end, 140);
+            document.getAnimations().forEach(function (animation) { animation.playbackRate = 12; });
+          }
+          events.forEach(function (name) { addEventListener(name, hurry, { passive: true }); });
+        })(document.documentElement);
+      </script>
+    </section>
+
+    <section class="shelf wide" id="appear" data-scene="appear">
+      <i class="band"></i>
+      <div class="in words">
+        <h2>Your devices appear by themselves</h2>
+        <p>Open MeDrop on both. On the same Wi-Fi, hotspot or Tailscale network they show up in a moment.</p>
+      </div>
+      <div class="row" role="img" aria-label="Drawing: a phone, a computer, a tablet and a second phone rise onto a desk and light up one after another">
+        <div class="dev phone roomy" style="--a:#c2a05c;--b:#a3a86c">
+          <i class="glow"><b></b></i><i class="spill"></i><i class="shade"></i>
+          <div class="slot"><div class="body"><div class="scr"><img src="assets/pond.webp" width="327" height="700" alt="" loading="lazy" decoding="async"><i class="off"></i><i class="rip"></i></div></div></div>
+            <div class="cap"><b>Pixel</b><span class="state"><span>Ready</span></span></div>
+        </div>
+        <div class="dev laptop" style="--a:#c8667a;--b:#ee7c50">
+          <i class="glow"><b></b></i><i class="spill"></i><i class="shade"></i>
+          <div class="slot"><div class="body"><div class="scr"><img src="assets/peak.webp" width="700" height="437" alt="" loading="lazy" decoding="async"><i class="off"></i><i class="rip"></i></div><i class="base"></i></div></div>
+            <div class="cap"><b>Studio PC</b><span class="state"><span>Ready</span></span></div>
+        </div>
+        <div class="dev monitor roomy" style="--a:#b4809d;--b:#e08c5a">
+          <i class="glow"><b></b></i><i class="spill"></i><i class="shade"></i>
+          <div class="slot"><div class="body"><div class="scr"><img src="assets/ridge.webp" width="640" height="400" alt="" loading="lazy" decoding="async"><i class="off"></i><i class="rip"></i></div><i class="base"></i></div></div>
+            <div class="cap"><b>Den</b><span class="state"><span>Ready</span></span></div>
+        </div>
+        <div class="dev tablet" style="--a:#7fae82;--b:#9dbb86">
+          <i class="glow"><b></b></i><i class="spill"></i><i class="shade"></i>
+          <div class="slot"><div class="body"><div class="scr"><img src="assets/forest.webp" width="349" height="466" alt="" loading="lazy" decoding="async"><i class="off"></i><i class="rip"></i></div></div></div>
+            <div class="cap"><b>Galaxy Tab</b><span class="state"><span>Ready</span></span></div>
+        </div>
+        <div class="dev phone new" style="--a:#8f8d86;--b:#8f8d86">
+          <i class="glow"><b></b></i><i class="spill"></i><i class="shade"></i>
+          <div class="slot"><div class="body"><div class="scr"><span class="plus"></span><i class="off"></i><i class="rip"></i></div></div></div>
+            <div class="cap"><b>Asha</b><span class="state"><span>Click to connect</span></span></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="shelf side" id="tap" data-scene="tap">
+      <div class="in">
+        <div class="words">
+          <h2>Hold two phones together</h2>
+          <p>Choose a photo, touch the backs of two Android phones, and it moves across.</p>
+        </div>
+        <div class="stage" role="img" aria-label="Drawing: two phones touch, a ring of light spreads from the edge where they meet, and a photo passes from one to the other">
+          <div class="dev phone left" style="--a:#5a9fd0;--b:#8fa8cc">
+            <i class="glow"><b></b></i><i class="spill"></i><i class="shade"></i>
+            <div class="slot"><div class="body"><div class="scr"><img src="assets/lake.webp" width="262" height="560" alt="" loading="lazy" decoding="async"><i class="off"></i><i class="rip"></i></div></div></div>
+          </div>
+          <div class="dev phone right" style="--a:#c2a05c;--b:#a3a86c">
+            <i class="glow"><b></b></i><i class="spill"></i><i class="shade"></i>
+            <div class="slot"><div class="body"><div class="scr"><img src="assets/pond.webp" width="327" height="700" alt="" loading="lazy" decoding="async"><i class="off"></i><i class="rip"></i></div></div></div>
+          </div>
+          <i class="touch"></i>
+          <div class="print moving"><i class="high"></i><span class="face"><img src="assets/print-sun.webp" width="116" height="116" alt="" loading="lazy"></span></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="shelf side flip" id="no-app" data-scene="scan">
+      <div class="in">
+        <div class="words">
+          <h2>Any phone joins with a QR code</h2>
+          <p>An iPhone, or a friend’s phone: scan the code and swap files in the browser, with no app to install.</p>
+          <p class="fine">The code in the picture is real. It opens this page.</p>
+        </div>
+        <div class="stage" role="img" aria-label="Drawing: a computer shows a QR code, a phone scans it and gets a page with a photo to save">
+          <div class="dev laptop qr" style="--a:#c8667a;--b:#ee7c50">
+            <i class="glow"><b></b></i><i class="spill"></i><i class="shade"></i>
+            <div class="slot"><div class="body"><div class="scr"><span class="paper"><svg viewBox="-3 -3 35 35" shape-rendering="crispEdges"><path d="M0 0h7v1h-7zM8 0h1v1h-1zM10 0h2v1h-2zM13 0h1v1h-1zM15 0h1v1h-1zM17 0h4v1h-4zM22 0h7v1h-7zM0 1h1v1h-1zM6 1h1v1h-1zM8 1h2v1h-2zM13 1h1v1h-1zM16 1h2v1h-2zM20 1h1v1h-1zM22 1h1v1h-1zM28 1h1v1h-1zM0 2h1v1h-1zM2 2h3v1h-3zM6 2h1v1h-1zM10 2h3v1h-3zM15 2h1v1h-1zM19 2h2v1h-2zM22 2h1v1h-1zM24 2h3v1h-3zM28 2h1v1h-1zM0 3h1v1h-1zM2 3h3v1h-3zM6 3h1v1h-1zM8 3h1v1h-1zM10 3h1v1h-1zM12 3h1v1h-1zM14 3h1v1h-1zM17 3h1v1h-1zM20 3h1v1h-1zM22 3h1v1h-1zM24 3h3v1h-3zM28 3h1v1h-1zM0 4h1v1h-1zM2 4h3v1h-3zM6 4h1v1h-1zM9 4h2v1h-2zM12 4h1v1h-1zM14 4h2v1h-2zM17 4h3v1h-3zM22 4h1v1h-1zM24 4h3v1h-3zM28 4h1v1h-1zM0 5h1v1h-1zM6 5h1v1h-1zM10 5h1v1h-1zM12 5h2v1h-2zM16 5h1v1h-1zM18 5h3v1h-3zM22 5h1v1h-1zM28 5h1v1h-1zM0 6h7v1h-7zM8 6h1v1h-1zM10 6h1v1h-1zM12 6h1v1h-1zM14 6h1v1h-1zM16 6h1v1h-1zM18 6h1v1h-1zM20 6h1v1h-1zM22 6h7v1h-7zM8 7h2v1h-2zM11 7h1v1h-1zM17 7h2v1h-2zM20 7h1v1h-1zM0 8h1v1h-1zM2 8h2v1h-2zM5 8h3v1h-3zM9 8h2v1h-2zM12 8h2v1h-2zM17 8h2v1h-2zM22 8h1v1h-1zM25 8h1v1h-1zM27 8h2v1h-2zM2 9h2v1h-2zM5 9h1v1h-1zM7 9h3v1h-3zM12 9h3v1h-3zM16 9h1v1h-1zM18 9h3v1h-3zM22 9h3v1h-3zM28 9h1v1h-1zM0 10h5v1h-5zM6 10h1v1h-1zM9 10h1v1h-1zM12 10h2v1h-2zM16 10h1v1h-1zM22 10h1v1h-1zM26 10h2v1h-2zM3 11h1v1h-1zM5 11h1v1h-1zM10 11h1v1h-1zM15 11h1v1h-1zM20 11h4v1h-4zM28 11h1v1h-1zM5 12h5v1h-5zM11 12h2v1h-2zM14 12h1v1h-1zM17 12h2v1h-2zM25 12h2v1h-2zM0 13h2v1h-2zM3 13h2v1h-2zM8 13h5v1h-5zM14 13h3v1h-3zM19 13h1v1h-1zM21 13h2v1h-2zM26 13h3v1h-3zM2 14h2v1h-2zM6 14h1v1h-1zM11 14h1v1h-1zM13 14h1v1h-1zM16 14h4v1h-4zM21 14h2v1h-2zM24 14h1v1h-1zM26 14h3v1h-3zM0 15h1v1h-1zM2 15h1v1h-1zM4 15h1v1h-1zM11 15h2v1h-2zM14 15h1v1h-1zM18 15h4v1h-4zM23 15h1v1h-1zM27 15h1v1h-1zM1 16h1v1h-1zM4 16h3v1h-3zM8 16h2v1h-2zM12 16h1v1h-1zM14 16h1v1h-1zM16 16h1v1h-1zM18 16h4v1h-4zM23 16h3v1h-3zM27 16h1v1h-1zM2 17h1v1h-1zM4 17h2v1h-2zM8 17h5v1h-5zM14 17h2v1h-2zM17 17h1v1h-1zM23 17h1v1h-1zM25 17h3v1h-3zM0 18h1v1h-1zM2 18h1v1h-1zM4 18h3v1h-3zM8 18h1v1h-1zM13 18h3v1h-3zM18 18h1v1h-1zM20 18h1v1h-1zM22 18h2v1h-2zM26 18h1v1h-1zM5 19h1v1h-1zM7 19h1v1h-1zM9 19h2v1h-2zM12 19h3v1h-3zM16 19h7v1h-7zM24 19h1v1h-1zM26 19h1v1h-1zM1 20h1v1h-1zM4 20h4v1h-4zM12 20h3v1h-3zM16 20h11v1h-11zM8 21h2v1h-2zM15 21h6v1h-6zM24 21h5v1h-5zM0 22h7v1h-7zM8 22h1v1h-1zM12 22h1v1h-1zM14 22h1v1h-1zM16 22h1v1h-1zM18 22h3v1h-3zM22 22h1v1h-1zM24 22h2v1h-2zM27 22h1v1h-1zM0 23h1v1h-1zM6 23h1v1h-1zM8 23h1v1h-1zM13 23h2v1h-2zM18 23h1v1h-1zM20 23h1v1h-1zM24 23h2v1h-2zM28 23h1v1h-1zM0 24h1v1h-1zM2 24h3v1h-3zM6 24h1v1h-1zM10 24h1v1h-1zM15 24h1v1h-1zM17 24h2v1h-2zM20 24h5v1h-5zM26 24h1v1h-1zM0 25h1v1h-1zM2 25h3v1h-3zM6 25h1v1h-1zM8 25h5v1h-5zM15 25h2v1h-2zM19 25h3v1h-3zM23 25h3v1h-3zM28 25h1v1h-1zM0 26h1v1h-1zM2 26h3v1h-3zM6 26h1v1h-1zM8 26h3v1h-3zM12 26h3v1h-3zM17 26h2v1h-2zM20 26h2v1h-2zM23 26h1v1h-1zM26 26h1v1h-1zM28 26h1v1h-1zM0 27h1v1h-1zM6 27h1v1h-1zM10 27h1v1h-1zM14 27h3v1h-3zM20 27h2v1h-2zM23 27h3v1h-3zM27 27h1v1h-1zM0 28h7v1h-7zM8 28h1v1h-1zM10 28h1v1h-1zM12 28h4v1h-4zM17 28h6v1h-6zM24 28h1v1h-1zM27 28h1v1h-1z"/></svg></span><i class="off"></i><i class="rip"></i></div><i class="base"></i></div></div>
+          </div>
+          <div class="dev phone guest" style="--a:#8f8d86;--b:#8f8d86">
+            <i class="glow"><b></b></i><i class="spill"></i><i class="shade"></i>
+            <div class="slot"><div class="body"><div class="scr"><span class="finder"><i></i></span><span class="page"><img class="logo" src="assets/mark.svg" width="36" height="36" alt=""><b>Studio PC</b><em>2 files</em><span class="file"><img src="assets/print-ridge.webp" width="116" height="116" alt="" loading="lazy">Ridge.jpg</span><span class="file"><img src="assets/print-sun.webp" width="116" height="116" alt="" loading="lazy">Sunset.jpg</span><u>Download all</u><u>Send files</u></span><i class="off"></i><i class="rip"></i></div></div></div>
           </div>
         </div>
-        <div class="command">
-          <code id="install-command">curl -fsSL https://moneytosms.github.io/MeDrop/install.sh | sh</code>
-          <button type="button" id="copy-install" class="copy">Copy</button>
-        </div>
-        <p class="hint"><span id="copy-status" role="status" aria-live="polite"></span> On a server with no desktop, add <code>-s -- --cli</code> after <code>sh</code>.</p>
       </div>
     </section>
 
-    <figure class="shot">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="assets/home-dark.webp">
-        <img src="assets/home.webp" width="1000" height="640" alt="The MeDrop home screen: your devices with their pictures, nearby devices, and received files">
-      </picture>
-    </figure>
-
-    <section class="steps" aria-labelledby="steps-title">
-      <h2 id="steps-title">Three steps</h2>
-      <ol>
-        <li><h3>Open MeDrop on both devices.</h3><p>Use the same Wi-Fi, or Tailscale.</p></li>
-        <li><h3>Click the other device.</h3><p>Check that both show the same code.</p></li>
-        <li><h3>Drop files on it.</h3><p>Your own devices save them by themselves. Other people are asked first.</p></li>
-      </ol>
+    <section class="shelf split" id="anywhere" data-scene="cross">
+      <div class="side-a"><div class="words">
+        <h2>Different networks work too</h2>
+        <p>Your own devices still connect directly, from home to a train. If there is no direct way, the file waits until there is.</p>
+      </div>
+      <div class="stage">
+        <div class="dev laptop" style="--a:#c8667a;--b:#ee7c50">
+          <i class="glow"><b></b></i><i class="spill"></i><i class="shade"></i>
+          <div class="slot"><div class="body"><div class="scr"><img src="assets/peak.webp" width="700" height="437" alt="" loading="lazy" decoding="async"><i class="off"></i><i class="rip"></i></div><i class="base"></i></div></div>
+            <div class="cap"><b>Studio PC</b><span class="state"><span>At home</span></span></div>
+        </div>
+      </div></div>
+      <div class="side-b"><div class="stage">
+        <div class="dev phone" style="--a:#5a9fd0;--b:#8fa8cc">
+          <i class="glow"><b></b></i><i class="spill"></i><i class="shade"></i>
+          <div class="slot"><div class="body"><div class="scr"><img src="assets/lake.webp" width="262" height="560" alt="" loading="lazy" decoding="async"><i class="off"></i><i class="rip"></i></div></div></div>
+            <div class="cap"><b>Pixel</b><span class="state"><span>Ready, over the internet</span></span></div>
+        </div>
+      </div></div>
+      <i class="post"></i>
+      <div class="print moving" aria-hidden="true"><i class="high"></i><span class="face"><img src="assets/print-ridge.webp" width="116" height="116" alt="" loading="lazy"></span></div>
     </section>
 
-    <section class="downloads" id="downloads" aria-labelledby="downloads-title">
-      <h2 id="downloads-title">Download</h2>
-      <div class="platforms">
-        <div class="platform">
-          <h3>Mac</h3>
-          <a class="button" href="https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-mac-arm64.dmg">Apple silicon</a>
-          <a class="button quiet" href="https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-mac-intel.dmg">Intel</a>
+    <section class="shelf side" id="clipboard" data-scene="paste">
+      <div class="in">
+        <div class="words">
+          <h2>Copy here, paste there</h2>
+          <p>Turn on the shared clipboard, and what you copy on one of your devices is ready on the others.</p>
         </div>
-        <div class="platform">
-          <h3>Windows</h3>
-          <a class="button" href="https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-windows-x64-setup.exe">Setup for 64-bit</a>
-        </div>
-        <div class="platform">
-          <h3>Linux</h3>
-          <a class="button" href="https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-linux-x64.AppImage">x64 AppImage</a>
-          <a class="button quiet" href="https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-linux-arm64.AppImage">arm64 AppImage</a>
-        </div>
-        <div class="platform">
-          <h3>Android</h3>
-          <a class="button" href="https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-android.apk">APK</a>
+        <div class="stage" role="img" aria-label="Drawing: a line of text is copied on a computer and pasted on a tablet">
+          <div class="dev laptop plain" style="--a:#b4809d;--b:#e08c5a">
+            <i class="glow"><b></b></i><i class="spill"></i><i class="shade"></i>
+            <div class="slot"><div class="body"><div class="scr"><span class="text"><i></i><i></i><mark>Gate B14, boarding 18:40</mark><i></i></span><span class="key">Copy</span><i class="off"></i><i class="rip"></i></div><i class="base"></i></div></div>
+          </div>
+          <div class="dev tablet plain" style="--a:#7fae82;--b:#9dbb86">
+            <i class="glow"><b></b></i><i class="spill"></i><i class="shade"></i>
+            <div class="slot"><div class="body"><div class="scr"><span class="text"><i></i><mark>Gate B14, boarding 18:40</mark><i></i></span><span class="key">Paste</span><i class="off"></i><i class="rip"></i></div></div></div>
+          </div>
+          <div class="note moving"><i class="high"></i><span class="face">Gate B14, boarding 18:40</span></div>
         </div>
       </div>
-      <p class="hint">Check your download against <code>SHA256SUMS</code> on <a href="https://github.com/moneytosms/MeDrop/releases/latest">the release page</a>. <a href="https://github.com/moneytosms/MeDrop/blob/main/docs/DOWNLOADS.md">Install notes</a></p>
     </section>
 
-    <section class="privacy" aria-labelledby="privacy-title">
-      <h2 id="privacy-title">Private by design</h2>
-      <p>Files go straight from one of your devices to another, encrypted. Nothing goes through a server, and there is no account and no telemetry. Two devices trust each other only after you check that both show the same code.</p>
+    <section class="shelf side flip" id="private" data-scene="same">
+      <div class="in">
+        <div class="words">
+          <h2>Private, in plain words</h2>
+          <ul class="facts">
+            <li>Files go directly from one device to the other, encrypted.</li>
+            <li>Devices trust each other only after you compare a code, scan one, or touch two phones.</li>
+            <li>Files from anyone else wait until you accept.</li>
+            <li>On different networks, public servers help your devices find each other. They see an internet address and nothing they can read.</li>
+            <li>No account, no tracking.</li>
+          </ul>
+          <p class="fine">MeDrop has not had an independent security audit yet. <a href="https://github.com/moneytosms/MeDrop/blob/main/SECURITY.md">Read how it works</a></p>
+        </div>
+        <div class="stage" role="img" aria-label="Drawing: a computer and a phone show the same code, 482 913">
+          <div class="dev laptop dimmed" style="--a:#c8667a;--b:#ee7c50">
+            <i class="glow"><b></b></i><i class="spill"></i><i class="shade"></i>
+            <div class="slot"><div class="body"><div class="scr"><img src="assets/peak.webp" width="700" height="437" alt="" loading="lazy" decoding="async"><span class="code"><em>Same code on both?</em><span class="digits"><span class="digit" style="--d:4"><i>0 1 2 3 4 5 6 7 8 9</i></span><span class="digit" style="--d:8"><i>0 1 2 3 4 5 6 7 8 9</i></span><span class="digit" style="--d:2"><i>0 1 2 3 4 5 6 7 8 9</i></span><s></s><span class="digit" style="--d:9"><i>0 1 2 3 4 5 6 7 8 9</i></span><span class="digit" style="--d:1"><i>0 1 2 3 4 5 6 7 8 9</i></span><span class="digit" style="--d:3"><i>0 1 2 3 4 5 6 7 8 9</i></span></span></span><i class="off"></i><i class="rip"></i></div><i class="base"></i></div></div>
+          </div>
+          <div class="dev phone dimmed" style="--a:#5a9fd0;--b:#8fa8cc">
+            <i class="glow"><b></b></i><i class="spill"></i><i class="shade"></i>
+            <div class="slot"><div class="body"><div class="scr"><img src="assets/lake.webp" width="262" height="560" alt="" loading="lazy" decoding="async"><span class="code"><em>Same code on both?</em><span class="digits"><span class="digit" style="--d:4"><i>0 1 2 3 4 5 6 7 8 9</i></span><span class="digit" style="--d:8"><i>0 1 2 3 4 5 6 7 8 9</i></span><span class="digit" style="--d:2"><i>0 1 2 3 4 5 6 7 8 9</i></span><s></s><span class="digit" style="--d:9"><i>0 1 2 3 4 5 6 7 8 9</i></span><span class="digit" style="--d:1"><i>0 1 2 3 4 5 6 7 8 9</i></span><span class="digit" style="--d:3"><i>0 1 2 3 4 5 6 7 8 9</i></span></span></span><i class="off"></i><i class="rip"></i></div></div></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="downloads" id="downloads">
+      <div class="in">
+        <div class="about">
+          <h2>Get MeDrop</h2>
+          <p class="fine">Compare your download with <code>SHA256SUMS</code> on <a href="https://github.com/moneytosms/MeDrop/releases/latest">the release page</a>, or read the <a href="https://github.com/moneytosms/MeDrop/blob/main/docs/DOWNLOADS.md">install notes</a>.</p>
+        </div>
+        <div class="platforms">
+          <div class="platform" data-for="mac"><h3>Mac</h3>
+            <a class="get-file" href="https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-mac-arm64.dmg">Apple silicon</a>
+            <a class="get-file" href="https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-mac-intel.dmg">Intel</a></div>
+          <div class="platform" data-for="windows"><h3>Windows</h3>
+            <a class="get-file" href="https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-windows-x64-setup.exe">64-bit</a></div>
+          <div class="platform" data-for="linux"><h3>Linux</h3>
+            <a class="get-file" href="https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-linux-x64.AppImage">x64</a>
+            <a class="get-file" href="https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-linux-arm64.AppImage">arm64</a></div>
+          <div class="platform" data-for="android"><h3>Android</h3>
+            <a class="get-file" href="https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-android.apk">Phone and tablet</a></div>
+          <div class="platform" data-for="ios"><h3>iPhone</h3>
+            <a class="plain-link" href="#no-app">No app needed</a></div>
+          <div class="platform"><h3>Terminal</h3>
+            <button type="button" class="plain-link" popovertarget="install">Install with one command</button></div>
+        </div>
+      </div>
     </section>
   </main>
 
-  <footer>
-    <p>MeDrop is free software under the MIT licence.</p>
+  <footer class="in">
+    <p>Free software under the MIT licence. The devices on this page are drawings.</p>
     <nav aria-label="Footer">
       <a href="https://github.com/moneytosms/MeDrop/blob/main/docs/USAGE.md">Guide</a>
       <a href="https://github.com/moneytosms/MeDrop/blob/main/docs/CLI-REFERENCE.md">Terminal</a>
@@ -101,5 +301,19 @@
       <a href="https://github.com/moneytosms/MeDrop">Source</a>
     </nav>
   </footer>
+
+  <div id="install" popover role="dialog" aria-labelledby="install-title">
+    <h2 id="install-title">Install with one command</h2>
+    <div class="segments" role="group" aria-label="Your system"><i></i>
+      <button type="button" aria-pressed="true" data-command="curl -fsSL https://moneytosms.github.io/MeDrop/install.sh | sh">Mac and Linux</button>
+      <button type="button" aria-pressed="false" data-command="irm https://moneytosms.github.io/MeDrop/install.ps1 | iex">Windows</button>
+    </div>
+    <div class="command">
+      <code id="install-command" tabindex="0">curl -fsSL https://moneytosms.github.io/MeDrop/install.sh | sh</code>
+      <button type="button" id="copy-install" class="copy"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="2"/><path d="M10.5 3.2A1.7 1.7 0 0 0 9 2.5H4.2a1.7 1.7 0 0 0-1.7 1.7V9c0 .6.3 1.2.7 1.5"/></svg><svg class="tick" viewBox="0 0 16 16" aria-hidden="true"><path pathLength="1" d="M3 8.6l3.2 3.2L13 4.8"/></svg><span>Copy</span></button>
+    </div>
+    <p class="fine" id="copy-status" role="status"></p>
+    <p class="fine" id="server-note">On a server with no desktop, add <code>-s -- --cli</code> after <code>sh</code>.</p>
+  </div>
 </body>
 </html>
