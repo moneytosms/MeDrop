@@ -12,8 +12,8 @@ import (
 )
 
 func sendGroup(ctx context.Context, state string, args []string, out io.Writer) error {
-	if len(args) < 3 || args[0] != "--yes" || len(args) > 130 {
-		return errors.New("usage: send-group --yes GROUP FILE [FILE...] (paths only, 128 maximum)")
+	if len(args) < 3 || args[0] != "--yes" || len(args) > 10002 {
+		return errors.New("usage: send-group --yes GROUP FILE [FILE...] (paths only, 10000 maximum)")
 	}
 	paths := args[2:]
 	for i, path := range paths {

@@ -21,6 +21,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1366,4 +1367,22 @@ func TestDiscoveryParsingAndPassiveLook(t *testing.T) {
 		time.Sleep(25 * time.Millisecond)
 	}
 	t.Fatalf("passive Look did not discover peer: %+v", svc.Nearby())
+}
+
+func TestSendTakesManyPickedFiles(t *testing.T) {
+	dir := t.TempDir()
+	paths := make([]string, 300)
+	for i := range paths {
+		paths[i] = filepath.Join(dir, strconv.Itoa(i))
+		if err := os.WriteFile(paths[i], []byte("x"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, _, _, err := (&Client{}).collectSendFiles(SendRequest{Paths: paths})
+	if err != nil || len(files) != len(paths) {
+		t.Fatalf("%d files, %v", len(files), err)
+	}
+	if _, _, _, err := (&Client{}).collectSendFiles(SendRequest{Paths: make([]string, MaxFilesPerSession+1)}); err == nil {
+		t.Fatal("no upper limit")
+	}
 }

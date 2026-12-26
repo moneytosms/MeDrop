@@ -787,7 +787,7 @@ func (c *Client) collectSendFiles(req SendRequest) ([]preparedSendFile, int, str
 			preview:  preview,
 		}}, 0, "text", nil
 	}
-	if len(req.Paths) == 0 || len(req.Paths) > 128 {
+	if len(req.Paths) == 0 || len(req.Paths) > MaxFilesPerSession {
 		return nil, 0, "file", errors.New("choose files to send")
 	}
 	var out []preparedSendFile
