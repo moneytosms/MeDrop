@@ -140,6 +140,24 @@ func (a *autoListener) follow(ctx context.Context, d *daemon) {
 	}
 }
 
+func (a *autoListener) setLabel(ctx context.Context, label string) {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.label == label {
+		return
+	}
+	a.label = label
+	for _, l := range a.open {
+		if l.network.Kind == "lan" && l.discovery != nil {
+			l.discovery.Stop()
+			l.discovery, _ = discovery.StartScopedDiscovery(ctx, a.label, l.address, l.network.Interface)
+		}
+	}
+}
+
 func (a *autoListener) reconcile(ctx context.Context, want []localNetwork) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
