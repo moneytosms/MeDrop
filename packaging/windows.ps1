@@ -102,7 +102,33 @@ try {
         $fallback = 'C:\Program Files (x86)\NSIS\makensis.exe'
         if (Test-Path -LiteralPath $fallback) { $Makensis = $fallback }
     }
-    if (-not $Makensis) { throw 'NSIS (makensis.exe) is required' }
+    if (-not $Makensis) {
+        $NsisVersion = '3.11'
+        $NsisSha256 = 'c7d27f780ddb6cffb4730138cd1591e841f4b7edb155856901cdf5f214394fa1'
+        $NsisZip = Join-Path $Tmp "nsis-$NsisVersion.zip"
+        $NsisUrl = "https://downloads.sourceforge.net/project/nsis/NSIS%203/$NsisVersion/nsis-$NsisVersion.zip"
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $downloaded = $false
+        for ($attempt = 1; $attempt -le 3; $attempt++) {
+            try {
+                Invoke-WebRequest -UseBasicParsing -Uri $NsisUrl -OutFile $NsisZip
+                $downloaded = $true
+                break
+            } catch {
+                if ($attempt -eq 3) { throw }
+                Start-Sleep -Seconds 2
+            }
+        }
+        if (-not $downloaded) { throw 'Failed to download NSIS' }
+        $ActualSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $NsisZip).Hash.ToLowerInvariant()
+        if ($ActualSha -ne $NsisSha256) {
+            throw "NSIS SHA-256 mismatch: got $ActualSha, want $NsisSha256"
+        }
+        $NsisDir = Join-Path $Tmp 'nsis'
+        Expand-Archive -LiteralPath $NsisZip -DestinationPath $NsisDir -Force
+        $Makensis = Join-Path $NsisDir "nsis-$NsisVersion\makensis.exe"
+    }
+    if (-not (Test-Path -LiteralPath $Makensis)) { throw 'NSIS (makensis.exe) is required' }
 
     $SetupOut = Join-Path $OutputDir 'MeDrop-windows-x64-setup.exe'
     $Nsi = Join-Path $PSScriptRoot 'windows\installer.nsi'

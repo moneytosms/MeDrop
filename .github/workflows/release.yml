@@ -9,7 +9,7 @@ on:
         description: 'Build version (X.Y.Z; manual runs never publish)'
         type: string
         required: false
-        default: '0.0.0'
+        default: '0.0.1'
   pull_request:
     paths:
       - 'packaging/**'
@@ -75,13 +75,13 @@ jobs:
               publish=true
             fi
           elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            version="${INPUT_VERSION:-0.0.0}"
+            version="${INPUT_VERSION:-0.0.1}"
             if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
               echo "Invalid version input: $version" >&2
               exit 1
             fi
           else
-            version="0.0.0"
+            version="0.0.1"
           fi
           printf 'version=%s\ntag=%s\npublish=%s\n' "$version" "$tag" "$publish" >> "$GITHUB_OUTPUT"
 
@@ -307,7 +307,10 @@ jobs:
 
           $installDir = Join-Path $env:RUNNER_TEMP 'medrop-install-test'
           $p = Start-Process -FilePath $setup -ArgumentList @('/S', "/D=$installDir") -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "Silent install exited with $($p.ExitCode)" }
+          if ($p.ExitCode -ne 0) { throw "First silent install exited with $($p.ExitCode)" }
+          # Second silent install verifies an in-place update succeeds cleanly.
+          $p2 = Start-Process -FilePath $setup -ArgumentList @('/S', "/D=$installDir") -Wait -PassThru
+          if ($p2.ExitCode -ne 0) { throw "Second silent install (update) exited with $($p2.ExitCode)" }
 
           foreach ($rel in @('MeDrop.exe', 'bin\share.exe', 'bin\shared.exe', 'bin\share-lan.exe', 'bin\share-pair.exe', 'uninstall.exe', 'LICENSE', 'SECURITY.md', 'DESKTOP-README.md')) {
               if (-not (Test-Path -LiteralPath (Join-Path $installDir $rel))) {
@@ -547,7 +550,9 @@ jobs:
           release_sha=$(sha256sum "$release_apk" | cut -d' ' -f1)
           bash mobile/android/ci-native-launch.sh "$release_apk" "$release_sha"
 
-          ORG_GRADLE_PROJECT_deviceShareVersionCode=100 \
+          IFS=. read -r v_maj v_min v_pat <<<"$VERSION"
+          v_code=$(( (10#$v_maj) * 10000 + (10#$v_min) * 100 + (10#$v_pat) ))
+          ORG_GRADLE_PROJECT_deviceShareVersionCode="$v_code" \
           ORG_GRADLE_PROJECT_deviceShareVersionName="$VERSION" \
             ./mobile/build-android.sh
           debug_apk=mobile/android/app/build/outputs/apk/debug/app-debug.apk

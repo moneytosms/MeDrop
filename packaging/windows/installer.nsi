@@ -18,6 +18,9 @@ InstallDirRegKey HKCU "Software\MeDrop" "InstallDir"
 
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_RUN "$INSTDIR\MeDrop.exe"
+!define MUI_FINISHPAGE_RUN_TEXT "Open MeDrop"
+!insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
@@ -28,6 +31,42 @@ VIAddVersionKey "FileDescription" "MeDrop installer"
 VIAddVersionKey "CompanyName" "MeDrop contributors"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
+
+!macro DefineCheckFileWritable UN
+Function ${UN}CheckFileWritable
+  Exch $R0
+  Push $R1
+${UN}retry_writable:
+  IfFileExists "$R0" 0 ${UN}done_writable
+  ClearErrors
+  FileOpen $R1 "$R0" a
+  IfErrors ${UN}locked_writable
+  FileClose $R1
+  Goto ${UN}done_writable
+${UN}locked_writable:
+  IfSilent 0 ${UN}prompt_writable
+  DetailPrint "File is in use: $R0. Quit MeDrop and try again."
+  SetErrorLevel 1
+  Abort
+${UN}prompt_writable:
+  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Quit MeDrop, then choose Retry" /SD IDCANCEL IDRETRY ${UN}retry_writable
+  SetErrorLevel 1
+  Abort
+${UN}done_writable:
+  Pop $R1
+  Pop $R0
+FunctionEnd
+
+Function ${UN}CheckNotRunning
+  Push "$INSTDIR\MeDrop.exe"
+  Call ${UN}CheckFileWritable
+  Push "$INSTDIR\bin\shared.exe"
+  Call ${UN}CheckFileWritable
+FunctionEnd
+!macroend
+
+!insertmacro DefineCheckFileWritable ""
+!insertmacro DefineCheckFileWritable "un."
 
 Function EnsureWebView2
   SetRegView 32
@@ -63,6 +102,7 @@ Function EnsureWebView2
 FunctionEnd
 
 Section "MeDrop" SecMain
+  Call CheckNotRunning
   Call EnsureWebView2
   SetOutPath "$INSTDIR"
   File "${STAGE_DIR}\MeDrop.exe"
@@ -92,6 +132,12 @@ Section "MeDrop" SecMain
 SectionEnd
 
 Section "Uninstall"
+  Call un.CheckNotRunning
+  ; Remove only per-user login and SendTo shortcuts created by MeDrop itself.
+  System::Call 'Kernel32::SetEnvironmentVariable(t "MEDROP_UNINSTALL_TARGET", t "$INSTDIR\MeDrop.exe")'
+  nsExec::ExecToStack 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$$ErrorActionPreference=''SilentlyContinue''; $$target=$$env:MEDROP_UNINSTALL_TARGET; $$sh=New-Object -ComObject WScript.Shell; $$startup=Join-Path $$env:APPDATA ''Microsoft\Windows\Start Menu\Programs\Startup''; foreach ($$n in @(''MeDrop.lnk'',''Device Share.lnk'')) { $$p=Join-Path $$startup $$n; if (Test-Path -LiteralPath $$p) { $$sc=$$sh.CreateShortcut($$p); $$leaf=Split-Path -Leaf $$sc.TargetPath; if ($$sc.TargetPath -ieq $$target -or $$leaf -ieq ''device-share-desktop.exe'') { Remove-Item -LiteralPath $$p -Force } } }; $$sendto=Join-Path $$env:APPDATA ''Microsoft\Windows\SendTo\MeDrop.lnk''; if (Test-Path -LiteralPath $$sendto) { $$sc=$$sh.CreateShortcut($$sendto); $$leaf=Split-Path -Leaf $$sc.TargetPath; if (($$sc.TargetPath -ieq $$target -or $$leaf -ieq ''device-share-desktop.exe'') -and $$sc.Arguments -eq ''--share-selection --'' -and $$sc.Description -eq ''MeDrop user share menu v1'') { Remove-Item -LiteralPath $$sendto -Force } }"'
+  Pop $0
+  Pop $1
   Delete "$SMPROGRAMS\MeDrop.lnk"
   Delete "$INSTDIR\bin\share.exe"
   Delete "$INSTDIR\bin\shared.exe"

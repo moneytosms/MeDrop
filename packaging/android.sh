@@ -15,8 +15,20 @@ fi
 
 version=$1
 out=$2
-if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
-  echo "invalid version: $version" >&2
+if [[ ! "$version" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+  echo "invalid version: $version (expected MAJOR.MINOR.PATCH)" >&2
+  exit 2
+fi
+major=$((10#${BASH_REMATCH[1]}))
+minor=$((10#${BASH_REMATCH[2]}))
+patch=$((10#${BASH_REMATCH[3]}))
+if (( minor > 99 || patch > 99 )); then
+  echo "Android versionCode requires minor and patch <= 99 (got $version)" >&2
+  exit 2
+fi
+version_code=$(( major * 10000 + minor * 100 + patch ))
+if (( version_code < 1 )); then
+  echo "Android versionCode must be >= 1 (got $version_code for $version)" >&2
   exit 2
 fi
 
@@ -46,7 +58,7 @@ else
   test -f "$ANDROID_KEYSTORE_FILE"
 fi
 
-ORG_GRADLE_PROJECT_deviceShareVersionCode=100 \
+ORG_GRADLE_PROJECT_deviceShareVersionCode="$version_code" \
 ORG_GRADLE_PROJECT_deviceShareVersionName="$version" \
   "$root/mobile/build-android.sh" --release
 
