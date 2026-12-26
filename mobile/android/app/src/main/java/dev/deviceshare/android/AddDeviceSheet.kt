@@ -378,7 +378,7 @@ internal fun AddDeviceSheet(
                                 onClick = onCloseGuest,
                                 shape = CircleShape,
                                 border = BorderStroke(1.dp, palette.hairline),
-                                modifier = Modifier.fillMaxWidth().height(44.dp),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                             ) { Text("Close page", color = palette.ink, fontWeight = FontWeight.Medium) }
                         }
                     } else {
@@ -398,19 +398,19 @@ internal fun AddDeviceSheet(
                                     containerColor = palette.ink,
                                     contentColor = if (palette.dark) Color(0xFF141413) else Color.White,
                                 ),
-                                modifier = Modifier.fillMaxWidth().height(44.dp),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                             ) { Text("Choose files to share", fontWeight = FontWeight.Medium) }
                             OutlinedButton(
                                 onClick = { onStartGuest(false) },
                                 shape = CircleShape,
                                 border = BorderStroke(1.dp, palette.hairline),
-                                modifier = Modifier.fillMaxWidth().height(44.dp),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                             ) { Text("Receive from them", color = palette.ink) }
                         }
                     }
                     TextButton(
                         onClick = { mode = AddSheetMode.Main },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     ) { Text("Back to Add a device", color = palette.muted) }
                 }
             }

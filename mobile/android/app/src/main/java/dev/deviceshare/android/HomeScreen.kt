@@ -816,7 +816,7 @@ private fun HeldShareDeskFront(
                     color = palette.muted,
                 )
             }
-            TextButton(onClick = onClear) {
+            TextButton(onClick = onClear, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text("Don’t send", color = palette.muted)
             }
         }
