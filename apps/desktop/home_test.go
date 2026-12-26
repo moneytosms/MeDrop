@@ -87,3 +87,24 @@ func TestShowReceivedOnlyRevealsListedFiles(t *testing.T) {
 		t.Fatalf("shown %v", shown)
 	}
 }
+
+// The page starts the engine itself when it finds it gone. That may be sooner
+// than RestartEngine looks, and is no failure.
+func TestRestartAcceptsAnEngineStartedMeanwhile(t *testing.T) {
+	var a *App
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/stop" {
+			t.Errorf("unexpected %s", r.URL.Path)
+		}
+		if err := os.WriteFile(filepath.Join(a.state, "control.token"), []byte("the-new-engine"), 0600); err != nil {
+			t.Error(err)
+		}
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer server.Close()
+	a = daemonFixture(t, strings.TrimPrefix(server.URL, "http://"))
+	a.daemon = "/not/started/again"
+	if err := a.RestartEngine(); err != nil {
+		t.Fatal(err)
+	}
+}

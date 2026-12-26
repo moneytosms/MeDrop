@@ -532,13 +532,13 @@ func (d *daemon) storeLocalSendFile(ctx context.Context, session localsend.Incom
 	defer dst.close()
 
 	d.mu.Lock()
-	full := len(d.data.Inbox) >= 10000
+	full := d.inboxFullLocked(1, session.SessionID+"-0")
 	d.mu.Unlock()
 	if full {
 		return localsend.StoredFileResult{}, localsend.ErrInsufficientSpace
 	}
 
-	tempRel := filepath.Join(".partial", "localsend-"+random())
+	tempRel := filepath.Join(".partial", "localsend-"+session.SessionID+"-"+random())
 	f, err := d.root.OpenFile(tempRel, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
 	if err != nil {
 		return localsend.StoredFileResult{}, err
@@ -632,7 +632,7 @@ func (d *daemon) storeLocalSendFile(ctx context.Context, session localsend.Incom
 	if ctx.Err() != nil {
 		return localsend.StoredFileResult{}, ctx.Err()
 	}
-	if len(d.data.Inbox) >= 10000 {
+	if d.inboxFullLocked(1, session.SessionID+"-0") {
 		return localsend.StoredFileResult{}, localsend.ErrInsufficientSpace
 	}
 	if !dst.external {

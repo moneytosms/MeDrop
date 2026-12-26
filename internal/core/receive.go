@@ -618,7 +618,7 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if len(d.data.Inbox) >= 10000 {
+	if d.inboxFullLocked(1, transferKey) {
 		d.mu.Unlock()
 		http.Error(w, "inbox full", 507)
 		return
@@ -873,7 +873,7 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if len(d.data.Inbox) >= 10000 {
+	if d.inboxFullLocked(1, transferKey) {
 		cleanupExternal()
 		http.Error(w, "inbox full", 507)
 		return
