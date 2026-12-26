@@ -80,9 +80,9 @@ func (d *daemon) sendRoutes(ctx context.Context, p Peer) []string {
 // answered over the internet but not nearby.
 func (d *daemon) watchedAway(pin string) bool {
 	d.live.mu.Lock()
-	defer d.live.mu.Unlock()
 	seen := d.live.presence[pin]
-	return seen.ready && seen.route == remoteRoute(pin) && time.Since(d.live.refreshed) < 2*homeRefresh
+	d.live.mu.Unlock()
+	return seen.ready && seen.route == remoteRoute(pin) && d.isHomeWindowOpen()
 }
 
 // dialRoute connects to exactly the address it is given.
@@ -188,7 +188,7 @@ func (d *daemon) remoteLink(pin string, up bool) {
 	}
 	away := remoteRoute(pin)
 	d.live.mu.Lock()
-	seen, stale := d.live.presence[pin], time.Since(d.live.refreshed) > 2*homeRefresh
+	seen := d.live.presence[pin]
 	d.live.mu.Unlock()
 	if !up {
 		d.remote.mu.Lock()
@@ -199,12 +199,14 @@ func (d *daemon) remoteLink(pin string, up bool) {
 		}
 		return
 	}
-	if seen.ready && seen.route != away && !stale {
+	if seen.ready && seen.route != away && d.isHomeWindowOpen() {
 		return
 	}
 	if d.probeRemote(d.runCtx, pin) {
 		if _, paired := d.peerByFingerprint(pin); paired {
-			d.setPresence(pin, presence{known: true}) // so that waiting sends go now
+			if seen.ready && seen.route != away {
+				d.setPresence(pin, presence{known: true}) // it had left; waiting sends go now
+			}
 			d.setPresence(pin, presence{ready: true, known: true, route: away})
 		}
 	}

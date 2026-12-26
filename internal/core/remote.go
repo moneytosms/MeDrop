@@ -156,6 +156,7 @@ func (d *daemon) remoteLoop(ctx context.Context, newServer func() *http.Server) 
 	var server *http.Server
 	var network string
 	var looked time.Time
+	var shown remoteView
 	tick := time.NewTicker(remoteTick)
 	defer tick.Stop()
 	for {
@@ -180,6 +181,10 @@ func (d *daemon) remoteLoop(ctx context.Context, newServer func() *http.Server) 
 				network = key
 				running.NetworkChanged()
 			}
+		}
+		if v := d.remoteView(); v != shown {
+			shown = v
+			d.wakeHome()
 		}
 		if ctx.Err() != nil {
 			return // followRemote has stopped the node, and it was closed above

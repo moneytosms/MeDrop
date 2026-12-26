@@ -422,7 +422,7 @@ func (d *daemon) probePeerNow(pin, hintAddr string) {
 		if !ok {
 			return
 		}
-		routes := d.peerRoutes(p)
+		routes := d.localRoutes(p)
 		if hintAddr != "" && !slices.Contains(routes, hintAddr) {
 			routes = append([]string{hintAddr}, routes...)
 		}
@@ -442,6 +442,9 @@ func (d *daemon) probePeerNow(pin, hintAddr string) {
 		}
 		result := d.probePeer(ctx, routes, p.Fingerprint, run)
 		wg.Wait()
+		if !result.ready {
+			result = d.remotePresence(ctx, p.Fingerprint, result)
+		}
 		if ctx.Err() != nil && !result.ready {
 			return
 		}
