@@ -76,6 +76,7 @@ func main() {
 	}
 	app := &App{state: *state, quick: *quick || *selection, daemon: daemonPath, startupPaths: paths, openInbox: *openInbox}
 	app.background = newRequestWatcher(app)
+	app.startSharedClipboard()
 	width, height := 980, 700
 	if app.quick {
 		width, height = 650, 560

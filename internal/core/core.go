@@ -145,6 +145,7 @@ type daemon struct {
 	tailscaleShareGrants    map[string]tailscaleShareGrant
 	pairingOffers           pairingOffers
 	remotePairing           remotePairingControl
+	shared                  sharedClipboard
 	clipboardOffer          *clipboardOffer
 	clipboardFileRequest    *clipboardFileRequest
 	clipboardAutoGeneration uint64
@@ -407,6 +408,10 @@ func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInter
 			d.receiveReachability(w, r)
 			return
 		}
+		if r.URL.Path == peerSharedClipboardPath {
+			d.receiveSharedClipboard(w, r, pin)
+			return
+		}
 		if r.URL.Path == peerClipboardFileRequestPath {
 			d.receiveClipboardFileRequest(w, r)
 			return
@@ -504,6 +509,7 @@ func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInter
 	createResultsDone := make(chan struct{})
 	go func() { defer close(createResultsDone); store.sweepSyncCreateResults(ctx) }()
 	go func() { defer close(watchDone); d.watchLoop(ctx) }()
+	d.background.Go(func() { d.runLocalSend(ctx) })
 	go func() { defer close(jobs); d.work(ctx) }()
 	select {
 	case <-ctx.Done():
@@ -618,12 +624,16 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		return
 	case "/v1/listening":
 		d.controlListening(w, r)
+		return
 	case "/v1/visibility":
 		d.controlVisibility(w, r)
+		return
 	case "/v1/remote":
 		d.controlRemote(w, r)
+		return
 	case "/v1/guest":
 		d.controlGuest(w, r)
+		return
 	case "/v1/localsend/send":
 		d.controlLocalSend(w, r)
 		return
@@ -665,6 +675,10 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 	}
 	if r.URL.Path == localClipboardPendingPath || r.URL.Path == localClipboardDeclinePendingPath {
 		d.controlClipboardPending(w, r)
+		return
+	}
+	if r.URL.Path == sharedClipboardPath || strings.HasPrefix(r.URL.Path, sharedClipboardPath+"/") {
+		d.controlSharedClipboard(w, r)
 		return
 	}
 	if r.URL.Path == clipboardSourceReceivePath {
@@ -1008,6 +1022,9 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 			}
 		}
 		if index < 0 {
+			if d.queueLocalSend(w, req.ID, req.Action) {
+				return
+			}
 			http.NotFound(w, r)
 			return
 		}

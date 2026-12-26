@@ -41,7 +41,10 @@ func validIncomingID(id string) bool {
 	return err == nil
 }
 func validIncomingNotice(n IncomingNotice) bool {
-	if !validIncomingID(n.ID) || !validIncomingID(n.Fingerprint) || !validIncomingID(n.Digest) || !strings.HasPrefix(n.TransferKey, n.Fingerprint+"-") || len(n.TransferKey) > 135 || n.Size < 0 || n.Expires.IsZero() ||
+	// A LocalSend sender has no verified identity, and may not announce a digest.
+	known := validIncomingID(n.Fingerprint) && validIncomingID(n.Digest) && strings.HasPrefix(n.TransferKey, n.Fingerprint+"-")
+	localSend := n.Fingerprint == "" && (n.Digest == "" || validIncomingID(n.Digest)) && strings.HasPrefix(n.TransferKey, "localsend-")
+	if !validIncomingID(n.ID) || !known && !localSend || len(n.TransferKey) > 135 || n.Size < 0 || n.Expires.IsZero() ||
 		n.Peer == "" || len(n.Peer) > 100 || n.Name == "" || len(n.Name) > 240 || len(n.Relative) > 1024 || len(n.ReceivingDirectory) > 4096 || len(n.Mtime) > 32 || len(n.Mode) > 8 {
 		return false
 	}

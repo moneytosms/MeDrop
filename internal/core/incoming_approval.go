@@ -228,6 +228,7 @@ func (d *daemon) controlIncoming(w http.ResponseWriter, r *http.Request) {
 			rows = append(rows, v)
 		}
 		d.mu.Unlock()
+		rows = append(rows, d.localSendIncoming()...)
 		sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
 		emit(w, rows)
 	case "POST /v1/incoming/decision":
@@ -240,6 +241,9 @@ func (d *daemon) controlIncoming(w http.ResponseWriter, r *http.Request) {
 		}
 		if !validReceivingFingerprint(request.ID) || (request.Action != "approve" && request.Action != "decline") {
 			http.Error(w, "invalid incoming decision", 400)
+			return
+		}
+		if d.decideLocalSendIncoming(w, request.ID, request.Action) {
 			return
 		}
 		d.mu.Lock()
