@@ -161,6 +161,7 @@ type daemon struct {
 	watchID                 string
 	watchCancel             context.CancelFunc
 	syncMu                  sync.Mutex
+	syncAsks                syncAskState
 	mu                      sync.Mutex
 	storeMu                 sync.Mutex
 	store                   *sqliteStore
@@ -443,6 +444,10 @@ func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInter
 			d.receiveSyncCreateReview(w, r)
 			return
 		}
+		if r.URL.Path == peerSyncAskPath {
+			d.receiveSyncAsk(w, r, pin)
+			return
+		}
 		if r.URL.Path == "/peer/v1/sync" {
 			d.receiveSync(w, r)
 			return
@@ -703,6 +708,14 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		d.controlSyncCreateReview(w, r)
 		return
 	}
+	if r.URL.Path == localSyncAskPath {
+		d.controlSyncAsk(w, r)
+		return
+	}
+	if r.URL.Path == localSyncAnswerPath {
+		d.controlSyncAnswer(w, r)
+		return
+	}
 	if r.URL.Path == "/v1/sync/watches" || r.URL.Path == "/v1/sync" || r.URL.Path == "/v1/sync/grants" || strings.HasPrefix(r.URL.Path, "/v1/sync/grants/") {
 		d.controlSync(w, r)
 		return
@@ -938,6 +951,7 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		d.clipboardFileRequestLocked(time.Now()) // Never revive a ticket after revocation or permission loss.
 		if revoking && exists {
 			d.removePeerPictureFiles(old.Fingerprint)
+			d.syncAsks.forgetPeer(old.Fingerprint)
 			d.live.mu.Lock()
 			delete(d.live.profileAt, old.Fingerprint)
 			delete(d.live.profileMissing, old.Fingerprint)

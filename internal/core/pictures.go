@@ -3,6 +3,7 @@ package core
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"image"
@@ -110,6 +111,11 @@ func processPicture(raw []byte) ([]byte, string, error) {
 	}
 
 	scaled := scaleDownLongSide(img, pictureLongSide)
+	if format == "jpeg" {
+		if orient := jpegOrientation(raw); orient != 1 {
+			scaled = applyOrientation(scaled, orient)
+		}
+	}
 	encoded, err := encodeJPEGUnderLimit(scaled, pictureMaxStoredBytes)
 	if err != nil {
 		return nil, "", err
@@ -132,7 +138,7 @@ func fitLongSide(w, h, maxSide int) (int, int) {
 
 // scaleDownLongSide scales src down to fit within maxSide using a small box
 // filter (up to 4x4 samples per destination pixel) and composites onto black.
-func scaleDownLongSide(src image.Image, maxSide int) image.Image {
+func scaleDownLongSide(src image.Image, maxSide int) *image.RGBA {
 	b := src.Bounds()
 	sw, sh := b.Dx(), b.Dy()
 	dw, dh := fitLongSide(sw, sh, maxSide)
@@ -174,6 +180,125 @@ func scaleDownLongSide(src image.Image, maxSide int) image.Image {
 func opaqueRGBA(c color.Color) color.RGBA {
 	r, g, b, _ := c.RGBA()
 	return color.RGBA{R: uint8(r >> 8), G: uint8(g >> 8), B: uint8(b >> 8), A: 255}
+}
+
+// jpegOrientation reads the EXIF orientation tag (1-8) from a JPEG's APP1
+// segment. Any missing, malformed, or out-of-range value returns 1.
+func jpegOrientation(raw []byte) int {
+	if len(raw) < 4 || raw[0] != 0xFF || raw[1] != 0xD8 {
+		return 1
+	}
+	pos := 2
+	for pos < len(raw) {
+		if raw[pos] != 0xFF {
+			return 1
+		}
+		for pos < len(raw) && raw[pos] == 0xFF {
+			pos++
+		}
+		if pos >= len(raw) {
+			return 1
+		}
+		marker := raw[pos]
+		pos++
+		if marker == 0xD9 || marker == 0xDA { // EOI or SOS
+			return 1
+		}
+		if marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7) { // TEM / RSTn
+			continue
+		}
+		if pos+2 > len(raw) {
+			return 1
+		}
+		segLen := int(binary.BigEndian.Uint16(raw[pos : pos+2]))
+		if segLen < 2 || pos+segLen > len(raw) {
+			return 1
+		}
+		seg := raw[pos+2 : pos+segLen]
+		pos += segLen
+		if marker == 0xE1 && bytes.HasPrefix(seg, []byte("Exif\x00\x00")) {
+			return parseTIFFOrientation(seg[6:])
+		}
+	}
+	return 1
+}
+
+func parseTIFFOrientation(tiff []byte) int {
+	if len(tiff) < 8 {
+		return 1
+	}
+	var bo binary.ByteOrder
+	switch {
+	case tiff[0] == 'I' && tiff[1] == 'I':
+		bo = binary.LittleEndian
+	case tiff[0] == 'M' && tiff[1] == 'M':
+		bo = binary.BigEndian
+	default:
+		return 1
+	}
+	if bo.Uint16(tiff[2:4]) != 42 {
+		return 1
+	}
+	ifd := uint64(bo.Uint32(tiff[4:8]))
+	if ifd < 8 || ifd+2 > uint64(len(tiff)) {
+		return 1
+	}
+	count := uint64(bo.Uint16(tiff[ifd : ifd+2]))
+	for i := uint64(0); i < count; i++ {
+		off := ifd + 2 + i*12
+		if off+12 > uint64(len(tiff)) {
+			return 1
+		}
+		if bo.Uint16(tiff[off:off+2]) != 0x0112 {
+			continue
+		}
+		if bo.Uint16(tiff[off+2:off+4]) != 3 || bo.Uint32(tiff[off+4:off+8]) != 1 {
+			return 1
+		}
+		v := int(bo.Uint16(tiff[off+8 : off+10]))
+		if v >= 1 && v <= 8 {
+			return v
+		}
+		return 1
+	}
+	return 1
+}
+
+func applyOrientation(src *image.RGBA, orientation int) *image.RGBA {
+	if orientation <= 1 || orientation > 8 {
+		return src
+	}
+	b := src.Bounds()
+	w, h := b.Dx(), b.Dy()
+	var dst *image.RGBA
+	if orientation >= 5 {
+		dst = image.NewRGBA(image.Rect(0, 0, h, w))
+	} else {
+		dst = image.NewRGBA(image.Rect(0, 0, w, h))
+	}
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			var dx, dy int
+			switch orientation {
+			case 2:
+				dx, dy = w-1-x, y
+			case 3:
+				dx, dy = w-1-x, h-1-y
+			case 4:
+				dx, dy = x, h-1-y
+			case 5:
+				dx, dy = y, x
+			case 6:
+				dx, dy = h-1-y, x
+			case 7:
+				dx, dy = h-1-y, w-1-x
+			case 8:
+				dx, dy = y, w-1-x
+			}
+			dst.SetRGBA(dx, dy, src.RGBAAt(b.Min.X+x, b.Min.Y+y))
+		}
+	}
+	return dst
 }
 
 func encodeJPEGUnderLimit(img image.Image, limit int) ([]byte, error) {

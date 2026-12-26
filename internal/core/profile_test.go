@@ -324,13 +324,25 @@ func TestProfileExchangePictureSharingAndLabels(t *testing.T) {
 	}
 
 	// Set a custom picture for A on B; it wins over remote, and DELETE falls back.
+	if controlJSON[homeView](t, a, "/v1/home").Self.PictureChosen != true {
+		t.Fatal("self.picture_chosen should be true with chosen picture")
+	}
+	if controlJSON[homeView](t, b, "/v1/home").People[0].PictureChosen {
+		t.Fatal("people[].picture_chosen should be false for remote picture")
+	}
 	customBytes := makeTestPNG(t, 120, 120, false)
 	if code, _, _ := callControlRaw(b, "PUT", "/v1/peers/picture?fingerprint="+a.status.Fingerprint, customBytes, "image/png"); code != 200 {
 		t.Fatalf("PUT custom peer picture %d", code)
 	}
+	if !controlJSON[homeView](t, b, "/v1/home").People[0].PictureChosen {
+		t.Fatal("people[].picture_chosen should be true for custom picture")
+	}
 	customVer := controlJSON[homeView](t, b, "/v1/home").People[0].Picture
 	if code, _, _ := callControlRaw(b, "DELETE", "/v1/peers/picture?fingerprint="+a.status.Fingerprint, nil, ""); code != 200 {
 		t.Fatalf("DELETE custom peer picture %d", code)
+	}
+	if controlJSON[homeView](t, b, "/v1/home").People[0].PictureChosen {
+		t.Fatal("people[].picture_chosen should be false after deleting custom picture")
 	}
 	afterDelVer := controlJSON[homeView](t, b, "/v1/home").People[0].Picture
 	if afterDelVer == "" || afterDelVer == customVer {
@@ -397,11 +409,12 @@ func TestProfileExchangePictureSharingAndLabels(t *testing.T) {
 	if code, _, _ := callControlRaw(a, "DELETE", "/v1/self/picture", nil, ""); code != 200 {
 		t.Fatalf("DELETE self picture %d", code)
 	}
-	if got := controlJSON[homeView](t, a, "/v1/home").Self.Picture; got != wallVer {
-		t.Fatalf("expected wallpaper fallback %q, got %q", wallVer, got)
+	selfAfterDel := controlJSON[homeView](t, a, "/v1/home").Self
+	if selfAfterDel.Picture != wallVer || selfAfterDel.PictureChosen {
+		t.Fatalf("expected wallpaper fallback %q with chosen=false, got %+v", wallVer, selfAfterDel)
 	}
 
-	// Dropping A from "mine" on B drops B's received picture for A.
+	// Dropping A from "mine" on B drops B's received picture and hides RemoteName.
 	polB := controlJSON[incomingPolicyView](t, b, "/v1/incoming/policy")
 	post(t, b, "/v1/incoming/policy", map[string]string{
 		"peer":          "A",
@@ -410,8 +423,12 @@ func TestProfileExchangePictureSharingAndLabels(t *testing.T) {
 		"expected_mode": "inherit",
 		"mode":          "manual",
 	}, http.StatusOK)
-	if got := controlJSON[homeView](t, b, "/v1/home").People[0].Picture; got != "" {
-		t.Fatalf("received picture not dropped after A stopped being mine: %q", got)
+	afterNotMine := controlJSON[homeView](t, b, "/v1/home").People[0]
+	if afterNotMine.Picture != "" {
+		t.Fatalf("received picture not dropped after A stopped being mine: %q", afterNotMine.Picture)
+	}
+	if afterNotMine.Label != "A" {
+		t.Fatalf("RemoteName leaked after A stopped being mine: label=%q", afterNotMine.Label)
 	}
 	if _, err := os.Stat(filepath.Join(b.dir, "pictures", a.status.Fingerprint+"-remote.jpg")); !os.IsNotExist(err) {
 		t.Fatalf("remote picture file still exists: %v", err)
@@ -616,7 +633,9 @@ func TestHomeTailnetFiltersSortsAndCaps(t *testing.T) {
 		{Name: "Paired", OS: "linux", Online: true, Address: "100.64.0.2:49821", All: []string{"100.64.0.2:49821"}},
 		{Name: "Blocked", OS: "windows", Online: true, Address: "100.64.0.3:49821", All: []string{"100.64.0.3:49821"}},
 		{Name: "Nearby", OS: "macos", Online: true, Address: "100.64.0.4:49821", All: []string{"100.64.0.4:49821"}},
-		{Name: "Zeta", OS: "ios", Online: false, Address: "100.64.1.1:49821", All: []string{"100.64.1.1:49821"}},
+		{Name: "iPhone", OS: "ios", Online: true, Address: "100.64.1.1:49821", All: []string{"100.64.1.1:49821"}},
+		{Name: "AppleTV", OS: "tvos", Online: true, Address: "100.64.1.3:49821", All: []string{"100.64.1.3:49821"}},
+		{Name: "Watch", OS: "watchos", Online: false, Address: "100.64.1.4:49821", All: []string{"100.64.1.4:49821"}},
 		{Name: "Alpha", OS: "android", Online: true, Address: "100.64.1.2:49821", All: []string{"100.64.1.2:49821"}},
 		{Name: "Alpha", OS: "android", Online: true, Address: "100.64.1.2:49821", All: []string{"100.64.1.2:49821"}}, // duplicate
 	}
@@ -636,7 +655,7 @@ func TestHomeTailnetFiltersSortsAndCaps(t *testing.T) {
 	// Verify online rows come before offline rows and none of the excluded rows appear.
 	seenOffline := false
 	for _, row := range view.Tailnet {
-		if row.Name == "Self" || row.Name == "Paired" || row.Name == "Blocked" || row.Name == "Nearby" {
+		if row.Name == "Self" || row.Name == "Paired" || row.Name == "Blocked" || row.Name == "Nearby" || row.Name == "iPhone" || row.Name == "AppleTV" || row.Name == "Watch" {
 			t.Fatalf("excluded device leaked into tailnet: %+v", row)
 		}
 		if !row.Online {
@@ -654,4 +673,191 @@ func mustTestCert(t *testing.T) tls.Certificate {
 		t.Fatal(err)
 	}
 	return c
+}
+
+func TestNonMinePeerCannotImpersonateViaRemoteName(t *testing.T) {
+	a, b := startDaemonPair(t)
+	post(t, a, "/v1/self/name", map[string]string{"name": "Mum"}, http.StatusOK)
+	// Mark A as NOT mine (manual) on B BEFORE B fetches A's profile.
+	polB := controlJSON[incomingPolicyView](t, b, "/v1/incoming/policy")
+	post(t, b, "/v1/incoming/policy", map[string]string{
+		"peer":          "A",
+		"fingerprint":   a.status.Fingerprint,
+		"revision":      polB.Revision,
+		"expected_mode": "inherit",
+		"mode":          "manual",
+	}, http.StatusOK)
+
+	waitFor(t, "B fetches A's OS while hiding RemoteName", func() bool {
+		h := controlJSON[homeView](t, b, "/v1/home")
+		return len(h.People) == 1 && h.People[0].OS == runtime.GOOS
+	})
+	p := controlJSON[homeView](t, b, "/v1/home").People[0]
+	if p.Label != "A" {
+		t.Fatalf("non-mine peer impersonated label: got %q, want %q", p.Label, "A")
+	}
+	if p.Picture != "" {
+		t.Fatalf("non-mine peer leaked picture: %q", p.Picture)
+	}
+	// Local nickname still works for non-mine peers.
+	post(t, b, "/v1/peers/label", map[string]string{"peer": "A", "fingerprint": a.status.Fingerprint, "label": "Bob"}, http.StatusOK)
+	if got := controlJSON[homeView](t, b, "/v1/home").People[0].Label; got != "Bob" {
+		t.Fatalf("local nickname = %q, want Bob", got)
+	}
+	post(t, b, "/v1/peers/label", map[string]string{"peer": "A", "fingerprint": a.status.Fingerprint, "label": ""}, http.StatusOK)
+	if got := controlJSON[homeView](t, b, "/v1/home").People[0].Label; got != "A" {
+		t.Fatalf("cleared nickname for non-mine peer = %q, want A", got)
+	}
+}
+
+func injectEXIFOrientation(t *testing.T, baseJPEG []byte, orient uint16, bo binary.ByteOrder) []byte {
+	t.Helper()
+	if len(baseJPEG) < 2 || baseJPEG[0] != 0xFF || baseJPEG[1] != 0xD8 {
+		t.Fatal("not a JPEG")
+	}
+	var tiff bytes.Buffer
+	if bo == binary.LittleEndian {
+		tiff.WriteString("II")
+	} else {
+		tiff.WriteString("MM")
+	}
+	_ = binary.Write(&tiff, bo, uint16(42))
+	_ = binary.Write(&tiff, bo, uint32(8))
+	_ = binary.Write(&tiff, bo, uint16(1)) // 1 IFD entry
+	_ = binary.Write(&tiff, bo, uint16(0x0112))
+	_ = binary.Write(&tiff, bo, uint16(3)) // SHORT
+	_ = binary.Write(&tiff, bo, uint32(1)) // count 1
+	_ = binary.Write(&tiff, bo, orient)
+	_ = binary.Write(&tiff, bo, uint16(0)) // padding
+
+	var seg bytes.Buffer
+	seg.WriteString("Exif\x00\x00")
+	seg.Write(tiff.Bytes())
+
+	var out bytes.Buffer
+	out.Write([]byte{0xFF, 0xD8, 0xFF, 0xE1})
+	_ = binary.Write(&out, binary.BigEndian, uint16(seg.Len()+2))
+	out.Write(seg.Bytes())
+	out.Write(baseJPEG[2:])
+	return out.Bytes()
+}
+
+func TestPictureEXIFOrientationAll8AndBroken(t *testing.T) {
+	// Make an asymmetric 120x80 image: bright red top-left corner, blue bottom-right.
+	src := image.NewRGBA(image.Rect(0, 0, 120, 80))
+	for y := 0; y < 80; y++ {
+		for x := 0; x < 120; x++ {
+			c := color.RGBA{R: 20, G: 20, B: 20, A: 255}
+			if x < 30 && y < 30 {
+				c = color.RGBA{R: 255, G: 0, B: 0, A: 255}
+			} else if x >= 90 && y >= 50 {
+				c = color.RGBA{R: 0, G: 0, B: 255, A: 255}
+			}
+			src.SetRGBA(x, y, c)
+		}
+	}
+	var baseBuf bytes.Buffer
+	if err := jpeg.Encode(&baseBuf, src, &jpeg.Options{Quality: 95}); err != nil {
+		t.Fatal(err)
+	}
+	base := baseBuf.Bytes()
+
+	// Expected red-corner quadrant and output size for each EXIF orientation 1-8.
+	cases := []struct {
+		orient     uint16
+		w, h       int
+		redX, redY int // center of where red corner lands
+	}{
+		{1, 120, 80, 10, 10},
+		{2, 120, 80, 110, 10},
+		{3, 120, 80, 110, 70},
+		{4, 120, 80, 10, 70},
+		{5, 80, 120, 10, 10},
+		{6, 80, 120, 70, 10},
+		{7, 80, 120, 70, 110},
+		{8, 80, 120, 10, 110},
+	}
+	for _, bo := range []binary.ByteOrder{binary.LittleEndian, binary.BigEndian} {
+		for _, tc := range cases {
+			withExif := injectEXIFOrientation(t, base, tc.orient, bo)
+			if got := jpegOrientation(withExif); got != int(tc.orient) {
+				t.Fatalf("bo=%v orient=%d parsed as %d", bo, tc.orient, got)
+			}
+			out, _, err := processPicture(withExif)
+			if err != nil {
+				t.Fatalf("bo=%v orient=%d: %v", bo, tc.orient, err)
+			}
+			img, _, err := image.Decode(bytes.NewReader(out))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if img.Bounds().Dx() != tc.w || img.Bounds().Dy() != tc.h {
+				t.Fatalf("bo=%v orient=%d dims=%dx%d want %dx%d", bo, tc.orient, img.Bounds().Dx(), img.Bounds().Dy(), tc.w, tc.h)
+			}
+			r, g, b, _ := img.At(tc.redX, tc.redY).RGBA()
+			if r>>8 < 180 || g>>8 > 60 || b>>8 > 60 {
+				t.Fatalf("bo=%v orient=%d red corner missing at (%d,%d): rgb=(%d,%d,%d)", bo, tc.orient, tc.redX, tc.redY, r>>8, g>>8, b>>8)
+			}
+		}
+	}
+
+	// Broken / out-of-range EXIF values always fall back to 1.
+	badInputs := [][]byte{
+		nil,
+		{0xFF},
+		{0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x01}, // segment length < 2
+		{0xFF, 0xD8, 0xFF, 0xE1, 0xFF, 0xFF}, // segment extends past EOF
+		{0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x0C, 'E', 'x', 'i', 'f', 0, 0, 'X', 'X', 0, 0},
+		injectEXIFOrientation(t, base, 0, binary.LittleEndian),
+		injectEXIFOrientation(t, base, 9, binary.LittleEndian),
+		injectEXIFOrientation(t, base, 999, binary.BigEndian),
+	}
+	for i, bad := range badInputs {
+		if got := jpegOrientation(bad); got != 1 {
+			t.Fatalf("bad EXIF[%d] returned %d, want 1", i, got)
+		}
+	}
+	// Truncated TIFF with huge IFD offset.
+	truncTIFF := []byte("II*\x00\xff\xff\xff\xff")
+	if got := parseTIFFOrientation(truncTIFF); got != 1 {
+		t.Fatalf("truncated TIFF returned %d, want 1", got)
+	}
+	// Wrong type (LONG instead of SHORT).
+	wrongType := injectEXIFOrientation(t, base, 6, binary.LittleEndian)
+	wrongType[24] = 4 // type byte in IFD entry (offset 2+2+2+6+8+2+2 = 24)
+	if got := jpegOrientation(wrongType); got != 1 {
+		t.Fatalf("wrong-type EXIF returned %d, want 1", got)
+	}
+}
+
+func TestHomeReceivedDeletedRowsStatBudget(t *testing.T) {
+	dir := t.TempDir()
+	inbox := make([]Item, 5000)
+	for i := range inbox {
+		inbox[i] = Item{
+			TransferKey: fmt.Sprintf("k-%d", i),
+			Digest:      strings.Repeat("a", 64),
+			Kind:        "file",
+			Name:        fmt.Sprintf("gone-%d.txt", i),
+			Path:        filepath.Join(dir, fmt.Sprintf("gone-%d.txt", i)),
+		}
+	}
+	d := &daemon{
+		dir:  dir,
+		cert: mustTestCert(t),
+		data: db{Inbox: inbox},
+	}
+	start := time.Now()
+	v := d.homeViewWithAnnounced("Me", nil)
+	elapsed := time.Since(start)
+	if len(v.Received) != 0 {
+		t.Fatalf("deleted files shown as present: %d", len(v.Received))
+	}
+	d.live.mu.Lock()
+	cached := len(d.live.fileStats)
+	d.live.mu.Unlock()
+	if cached != receivedStatLimit {
+		t.Fatalf("expected %d stats per call, got %d", receivedStatLimit, cached)
+	}
+	t.Logf("5000 deleted rows homeView took %v with %d stats", elapsed, cached)
 }
