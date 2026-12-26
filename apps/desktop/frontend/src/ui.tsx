@@ -2,7 +2,7 @@
 import {useEffect, useRef, type CSSProperties, type ReactNode} from 'react';
 import type {NativePairingCameraAPI} from './native-pair-camera';
 
-export type Person = {name: string, device?: string, fingerprint: string, mine: boolean, presence: 'ready' | 'away' | 'unknown', label?: string, os?: string, picture?: string};
+export type Person = {name: string, device?: string, fingerprint: string, mine: boolean, presence: 'ready' | 'away' | 'unknown', label?: string, os?: string, picture?: string, picture_chosen?: boolean};
 export type Nearby = {name: string, address: string, device?: string, os?: string};
 export type Tailnet = {name: string, device?: string, os?: string, online: boolean}; // on the tailnet, but MeDrop does not answer there
 export type Pairing = {id: string, name: string, device?: string, code?: string, state: 'connecting' | 'compare' | 'waiting' | 'done' | 'declined' | 'failed', reason?: string, incoming: boolean};
@@ -10,7 +10,7 @@ export type Ask = {id: string, peer: string, fingerprint: string, name: string, 
 export type Sending = {id: string, peer: string, fingerprint: string, kind: string, name: string, files: number, bytes: number, sent: number, state: string, error?: string, skipped?: number};
 export type Received = {transfer_key: string, digest: string, name: string, path: string, kind: string, size: number, sender: string, received: string};
 export type HomeView = {
-  revision: string, self: {name: string, fingerprint: string, picture?: string, picture_shared?: boolean}, listening: {asked: boolean, on: boolean, reachable: boolean, fixed?: boolean},
+  revision: string, self: {name: string, fingerprint: string, picture?: string, picture_shared?: boolean, picture_chosen?: boolean}, listening: {asked: boolean, on: boolean, reachable: boolean, fixed?: boolean},
   people: Person[], nearby: Nearby[], pairing?: Pairing, incoming: Ask[], sending: Sending[], received: Received[], folder: string, tailnet?: Tailnet[],
 };
 export type API = NativePairingCameraAPI & {
@@ -19,6 +19,7 @@ export type API = NativePairingCameraAPI & {
   PairWith(name: string, address: string, card: string): Promise<void>; ConfirmPairing(id: string, mine: boolean): Promise<void>;
   CancelPairing(id: string): Promise<void>; PairingCode(): Promise<{card: string, qr_png: string}>;
   AnswerIncoming(id: string, accept: boolean): Promise<void>; SetMine(peer: string, pin: string, mine: boolean): Promise<void>;
+  PasteClipboard?(): Promise<string>;
   ShowReceived(path: string): Promise<void>; InboxText(path: string): Promise<string>; CopyText(text: string): Promise<void>;
   Send(peer: string, pin: string, paths: string[], text: string): Promise<void>; ChooseFiles(): Promise<string[] | null>; ChooseFolder(): Promise<string>;
   QueueAction(id: string, action: string): Promise<void>; Revoke(name: string, pin: string): Promise<void>;
@@ -28,6 +29,7 @@ export type API = NativePairingCameraAPI & {
   SetLabel(peer: string, pin: string, label: string): Promise<void>; ChoosePicture(peer: string, pin: string): Promise<void>; ResetPicture(peer: string, pin: string): Promise<void>;
   Picture(pin: string, version: string): Promise<string>; Thumbnail(path: string): Promise<string>;
   DismissReceived(keys: {transfer_key: string, digest: string}[]): Promise<void>; ClearReceived(): Promise<void>;
+  RestoreReceived?(keys: {transfer_key: string, digest: string}[]): Promise<void>;
   GetShareMenu?(): Promise<{supported: boolean, installed: boolean}>; SetShareMenu?(on: boolean): Promise<void>;
 };
 export type Runtime = {OnFileDrop?(fn: (x: number, y: number, paths: string[]) => void, targetOnly: boolean): void, OnFileDropOff?(): void, EventsOn?(name: string, fn: (files: string[]) => void): () => void};
@@ -154,9 +156,12 @@ export const paths: Record<string, ReactNode> = {
   phone: <><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/></>,
   file: <><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/></>,
   folder: <path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2.5h8.5A1.5 1.5 0 0 1 21 10v7.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/>,
-  text: <path d="M5 6h14M5 12h14M5 18h8"/>,
+  text: <path d="M5 6h14M12 6v13M9 19h6"/>,
+  clipboard: <><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4.5a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 15 4.5v1H9z"/></>,
   link: <path d="M10 14a4 4 0 0 0 6 .5l3-3a4 4 0 0 0-5.7-5.7L12 7M14 10a4 4 0 0 0-6-.5l-3 3a4 4 0 0 0 5.7 5.7L12 17"/>,
   settings: <><path d="M4 8h9M17 8h3M4 16h3M11 16h9"/><circle cx="15" cy="8" r="2"/><circle cx="9" cy="16" r="2"/></>,
+  pencil: <><path d="M16.5 4.5a2.1 2.1 0 0 1 3 3L8 19l-4 1 1-4Z"/></>,
+  back: <path d="M15 6l-6 6 6 6"/>,
   plus: <path d="M12 5v14M5 12h14"/>,
   close: <path d="m7 7 10 10M17 7 7 17"/>,
   check: <path d="m6 12.5 4 4 8-9"/>,
@@ -179,6 +184,7 @@ export function Avatar({icon, badge, name, progress, size = 48}: {icon?: string,
     </svg>}
   </span>;
 }
+export const personLabel = (p: {name: string, label?: string}) => clean(p.label?.trim() || p.name);
 export const personIcon = (p: {mine?: boolean, device?: string}) => p.mine ? p.device === 'phone' ? 'phone' : 'computer' : undefined;
 
 export function Sheet({title, onClose, error, pin, children}: {title: string, onClose?: () => void, error?: string, pin?: string, children: ReactNode}) {
