@@ -380,6 +380,13 @@ func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInter
 			return
 		}
 		pin := fingerprint(r.TLS.PeerCertificates[0].Raw)
+		d.mu.Lock()
+		_, blocked := d.data.BlockedPeers[pin]
+		d.mu.Unlock()
+		if blocked {
+			http.Error(w, "not paired", http.StatusForbidden)
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, pairPathPrefix) {
 			d.receivePairing(w, r, pin)
 			return
