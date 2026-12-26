@@ -311,6 +311,26 @@ func (n *Node) Up(pin string) bool {
 	return p != nil && p.link != nil && p.link.alive()
 }
 
+// Near tells whether the connection to a device stays within a network this
+// device is on, as when only a firewall keeps the two apart.
+func (n *Node) Near(pin string) bool {
+	n.mu.Lock()
+	var l *link
+	if p := n.pairs[pin]; p != nil {
+		l = p.link
+	}
+	n.mu.Unlock()
+	if l == nil {
+		return false
+	}
+	pair, err := l.agent.GetSelectedCandidatePair()
+	if err != nil || pair == nil {
+		return false
+	}
+	ip, err := netip.ParseAddr(pair.Remote.Address())
+	return err == nil && slices.ContainsFunc(n.opt.Hosts(), func(own netip.Prefix) bool { return own.Contains(ip.Unmap()) })
+}
+
 // Want starts connecting to a device in the background, unless that was tried
 // a moment ago.
 func (n *Node) Want(pin string) {

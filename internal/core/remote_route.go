@@ -34,14 +34,22 @@ func remoteRoute(pin string) string {
 }
 
 // routeVia names the way a ready device was reached.
-func routeVia(pin, route string) string {
-	if route == remoteRoute(pin) {
+func routeVia(pin string, seen presence) string {
+	if seen.route == remoteRoute(pin) && !seen.near {
 		return "internet"
 	}
-	if ap, err := netip.ParseAddrPort(route); err == nil && pairingMeshRange.Contains(ap.Addr().Unmap()) {
+	if ap, err := netip.ParseAddrPort(seen.route); err == nil && pairingMeshRange.Contains(ap.Addr().Unmap()) {
 		return "mesh"
 	}
 	return "lan"
+}
+
+// remoteNear tells whether a direct connection stays on this network.
+func (d *daemon) remoteNear(pin string) bool {
+	d.remote.mu.Lock()
+	node := d.remote.node
+	d.remote.mu.Unlock()
+	return node != nil && node.Near(pin)
 }
 
 // localRoutes are a device's addresses on this Wi-Fi or tailnet.

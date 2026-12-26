@@ -115,6 +115,7 @@ type presence struct {
 	ready bool
 	known bool
 	route string // the address that answered
+	near  bool   // over a direct connection, but within the same network
 }
 type peekedPin struct {
 	pin   string
@@ -678,6 +679,7 @@ func (d *daemon) peekNearby(ctx context.Context, nearby []discovery.Candidate) {
 // setPresence must be called without d.mu held. A device that becomes ready
 // makes its queued retries due now, so a send waiting for it goes out at once.
 func (d *daemon) setPresence(pin string, v presence) {
+	v.near = v.route == remoteRoute(pin) && d.remoteNear(pin)
 	d.live.mu.Lock()
 	if d.live.presence == nil {
 		d.live.presence = map[string]presence{}
@@ -913,7 +915,7 @@ func (d *daemon) homeViewWithAnnounced(name string, announced []discovery.Candid
 		mine := !d.requiresIncomingApprovalLocked(p.Name, p.Fingerprint)
 		row := homePeer{Name: p.Name, Label: peerDisplayLabel(p, mine), Device: p.Device, OS: p.OS, Picture: peerDisplayPicture(p), PictureChosen: p.CustomPicture != "", Fingerprint: p.Fingerprint, Mine: mine, Presence: "unknown"}
 		if seen := d.live.presence[p.Fingerprint]; seen.ready {
-			row.Presence, row.Via = "ready", routeVia(p.Fingerprint, seen.route)
+			row.Presence, row.Via = "ready", routeVia(p.Fingerprint, seen)
 		} else if seen.known {
 			row.Presence = "away"
 		}
