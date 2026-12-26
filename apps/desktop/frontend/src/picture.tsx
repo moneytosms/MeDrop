@@ -4,9 +4,9 @@ import {api, clean} from './ui';
 const pictureCache = new Map<string, string>();
 const thumbCache = new Map<string, string>();
 
-export function deviceForm(device?: string, os?: string): 'phone' | 'laptop' {
+export function deviceForm(device?: string, os?: string): 'phone' | 'tablet' | 'laptop' {
   const d = (device || '').toLowerCase();
-  if (d === 'phone' || d === 'tablet' || d === 'mobile') return 'phone';
+  if (d === 'phone' || d === 'tablet') return d;
   if (d === 'computer' || d === 'laptop' || d === 'desktop') return 'laptop';
   const o = (os || '').toLowerCase();
   if (o === 'android' || o === 'ios' || o === 'iphone' || o === 'ipad') return 'phone';

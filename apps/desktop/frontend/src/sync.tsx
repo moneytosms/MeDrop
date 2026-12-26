@@ -1,5 +1,5 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
-import {Icon, Sheet, api, baseName, clean, errorText, size, when, type Person, type SyncAsk} from './ui';
+import {Icon, Sheet, api, baseName, clean, deviceIcon, errorText, size, when, type Person, type SyncAsk} from './ui';
 
 export type SyncGrant = {name: string, peer: string, root: string, fingerprint?: string, revision?: string};
 export type SyncWatch = {
@@ -357,7 +357,7 @@ export function SyncFlowSheet({people, initialPerson, grants, onDone, onClose}: 
     {step === 'device' && <div className="stack">
       {people.length === 0 ? <p className="hint">Add a device first</p>
         : people.map(p => <button key={p.fingerprint} type="button" className="sync-pick" onClick={() => { setSelected(p); setError(''); setStep('folder'); }}>
-          <Icon name={p.device === 'phone' ? 'phone' : 'computer'}/>
+          <Icon name={deviceIcon(p.device)}/>
           <span className="cut"><bdi>{personDisplay(p)}</bdi></span>
           <span className="hint">{p.mine ? 'Mine' : 'Someone else’s'}</span>
         </button>)}

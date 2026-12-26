@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"deviceshare/internal/discovery"
 )
@@ -404,9 +405,17 @@ func (d *daemon) homeView(name string) homeView {
 	return d.homeViewWithAnnounced(name, d.discoveryStatus().Candidates)
 }
 
-func deviceKindFromOS(osName string) string {
+// tailnetDeviceKind guesses from what Tailscale lists. It has no field for the
+// kind of device, but tablets usually carry it in their name.
+func tailnetDeviceKind(name, osName string) string {
 	switch strings.ToLower(osName) {
 	case "ios", "android":
+		words := strings.FieldsFunc(strings.ToLower(name), func(r rune) bool { return !unicode.IsLetter(r) })
+		for _, w := range words {
+			if w == "tab" || w == "pad" || w == "tablet" || w == "ipad" {
+				return "tablet"
+			}
+		}
 		return "phone"
 	default:
 		return "computer"
@@ -534,7 +543,7 @@ func (d *daemon) homeViewWithAnnounced(name string, announced []discovery.Candid
 		seenTailnet[key] = true
 		v.Tailnet = append(v.Tailnet, homeTailnet{
 			Name:   dev.Name,
-			Device: deviceKindFromOS(dev.OS),
+			Device: tailnetDeviceKind(dev.Name, dev.OS),
 			OS:     dev.OS,
 			Online: dev.Online,
 		})

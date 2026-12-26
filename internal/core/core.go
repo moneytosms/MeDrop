@@ -58,7 +58,7 @@ type Peer struct {
 	Fingerprint   string       `json:"fingerprint"`
 	Endpoints     []string     `json:"endpoints,omitempty"`
 	Permissions   *Permissions `json:"permissions,omitempty"`
-	Device        string       `json:"device,omitempty"` // phone or computer, for its picture only
+	Device        string       `json:"device,omitempty"` // phone, tablet or computer, for its picture only
 	Label         string       `json:"label,omitempty"`
 	RemoteName    string       `json:"remote_name,omitempty"`
 	OS            string       `json:"os,omitempty"`

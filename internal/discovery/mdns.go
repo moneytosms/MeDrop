@@ -25,12 +25,17 @@ type Candidate struct {
 	Address string `json:"address"`
 }
 
+// labelRune allows what people use in device names: Asha's Tab S9+ (2).
+func labelRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsMark(r) || unicode.IsNumber(r) || strings.ContainsRune(" -_'’()+&", r)
+}
+
 func cleanLabel(s string) bool {
 	if len(s) < 1 || len(s) > 48 || !utf8.ValidString(s) {
 		return false
 	}
 	for _, r := range s {
-		if !(unicode.IsLetter(r) || unicode.IsNumber(r) || r == ' ' || r == '-' || r == '_') {
+		if !labelRune(r) {
 			return false
 		}
 	}
@@ -42,9 +47,9 @@ func DisplayLabel(name string) string {
 	name = strings.TrimSuffix(name, ".local")
 	out := strings.Map(func(r rune) rune {
 		switch {
-		case unicode.IsLetter(r), unicode.IsNumber(r), r == ' ', r == '-', r == '_':
+		case labelRune(r):
 			return r
-		case r == '\'', r == '’', !unicode.IsPrint(r):
+		case !unicode.IsPrint(r):
 			return -1
 		}
 		return ' '
@@ -104,7 +109,7 @@ func BrowseOn(ctx context.Context, iface string) ([]Candidate, error) {
 		label := ""
 		for _, txt := range e.InfoFields {
 			if strings.HasPrefix(txt, "label=") {
-				label = strings.TrimPrefix(txt, "label=")
+				label = unescapeTXT(strings.TrimPrefix(txt, "label="))
 				break
 			}
 		}
@@ -128,6 +133,26 @@ func BrowseOn(ctx context.Context, iface string) ([]Candidate, error) {
 		return found[i].Address < found[j].Address
 	})
 	return found, nil
+}
+
+// unescapeTXT undoes how the DNS library shows a record: every byte outside
+// plain ASCII arrives as \DDD, and quotes and backslashes with a backslash.
+func unescapeTXT(s string) string {
+	out := make([]byte, 0, len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+3 < len(s) {
+			if n, err := strconv.ParseUint(s[i+1:i+4], 10, 8); err == nil {
+				out = append(out, byte(n))
+				i += 3
+				continue
+			}
+		}
+		if s[i] == '\\' && i+1 < len(s) {
+			i++
+		}
+		out = append(out, s[i])
+	}
+	return string(out)
 }
 
 func candidate(label string, a netip.Addr, port int) (Candidate, bool) {

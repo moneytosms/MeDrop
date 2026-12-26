@@ -118,14 +118,15 @@ device already trusts.
 
 ## Build from source
 
-You need Go 1.25 or newer.
+You need Go 1.25 or newer for the terminal tools.
 
 ```sh
 go build -o share ./cmd/share
 go build -o shared ./cmd/shared
 ```
 
-The desktop app needs Node.js and the Wails v2 command. See `apps/desktop`.
+The desktop app needs Go 1.26, Node.js 24 and Wails. See
+[apps/desktop/README.md](../apps/desktop/README.md).
 
 ## Files on disk
 

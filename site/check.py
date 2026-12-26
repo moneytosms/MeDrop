@@ -91,6 +91,9 @@ class Page(HTMLParser):
         if tag == "img":
             check("alt" in attrs, f"image without alt: {attrs.get('src')}")
             check("width" in attrs and "height" in attrs, f"image without size: {attrs.get('src')}")
+            if attrs.get("src") in ("assets/home.webp", "assets/home-dark.webp"):
+                check(attrs.get("width") == "1000" and attrs.get("height") == "640",
+                      f"screenshot size is {attrs.get('width')}x{attrs.get('height')}, want 1000x640")
             self.images.append(attrs.get("src", ""))
             self.assets.append(attrs.get("src", ""))
         if tag == "script":
@@ -163,11 +166,7 @@ def check_workflow():
         check(f"cp {path} public/" in workflow, f"pages.yml does not publish {path}")
     check("cp site/index.html public/" in workflow and "cp -R site/assets public/assets" in workflow,
           "pages.yml publishes files other than the site")
-    if (REPO_ROOT / "packaging/install.ps1").is_file():
-        print("workflow: install.sh and install.ps1 copied from packaging/")
-    else:
-        print("workflow: install.sh and install.ps1 copied from packaging/; "
-              "SKIP packaging/install.ps1 not in this branch yet, the deploy copy will fail until it lands")
+    print("workflow: install.sh and install.ps1 copied from packaging/")
     check((REPO_ROOT / "packaging/install.sh").is_file(), "packaging/install.sh missing")
 
 
@@ -187,15 +186,18 @@ def check_docs():
     docs = [REPO_ROOT / name for name in (
         "README.md", "SECURITY.md", "docs/CLI-REFERENCE.md",
         "docs/USAGE.md", "docs/DOWNLOADS.md", "docs/releases/v1.0.0.md",
+        "apps/desktop/README.md", "mobile/README.md",
     )]
     link = re.compile(r"\]\(([^)\s]+)\)|href=\"([^\"]+)\"")
     for doc in docs:
         text = doc.read_text()
-        if doc.name != "CLI-REFERENCE.md":  # the terminal reference lists real command names
+        # The terminal reference lists real command names; the build guides are for developers.
+        if doc.name != "CLI-REFERENCE.md" and doc.parent.name not in ("desktop", "mobile"):
             # The release notes name the section "Coming from a preview" by design.
             allow = ("preview",) if doc.name == "v1.0.0.md" else ()
             check_words(doc.relative_to(REPO_ROOT).as_posix(), text, allow)
-        limit = {"README.md": 120, "v1.0.0.md": 40}.get(doc.name)
+        limit = {"README.md": 120, "docs/releases/v1.0.0.md": 40, "apps/desktop/README.md": 60,
+                 "mobile/README.md": 90}.get(doc.relative_to(REPO_ROOT).as_posix())
         if limit:
             check(len(text.splitlines()) <= limit, f"{doc.name}: over {limit} lines")
         for match in link.finditer(text):
@@ -216,7 +218,10 @@ def check_docs():
             if fragment and resolved.is_file() and resolved.suffix == ".md":
                 check(fragment in anchors_of(resolved), f"{doc.name}: missing anchor {target}")
     for name in ("docs/RC-STATUS.md", "docs/RELEASE-PREVIEW.md", "docs/TESTING.md",
-                 "docs/NEXT-CHECKS.md", "docs/V1-IMPLEMENTATION-MAP.md"):
+                 "docs/NEXT-CHECKS.md", "docs/V1-IMPLEMENTATION-MAP.md", "START-HERE.md",
+                 "docs/REQUIREMENTS.md", "docs/SCOPE.md", "docs/V1-HARDWARE.md", "docs/plans/README.md",
+                 "docs/plans/wave2-browser.md", "docs/plans/wave2-clipboard.md",
+                 "docs/plans/wave2-pairing.md", "docs/plans/wave3-cli-tui.md"):
         check(not (REPO_ROOT / name).exists(), f"{name} should be deleted")
     print(f"docs: {len(docs)} files, links and anchors checked")
 

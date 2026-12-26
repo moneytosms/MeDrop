@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	syncatomic "sync/atomic"
 	"time"
 
 	"deviceshare/internal/discovery"
@@ -131,13 +132,22 @@ func parseNonce(s string) (out [32]byte, ok bool) {
 
 // deviceKind keeps only what the interface can draw.
 func deviceKind(s string) string {
-	if s == "phone" || s == "computer" {
+	if s == "phone" || s == "tablet" || s == "computer" {
 		return s
 	}
 	return ""
 }
 
+// ownTablet is set by the Android app, the only one that knows its screen.
+var ownTablet syncatomic.Bool
+
+// SetTablet says whether this device is a tablet. Call it before Run.
+func SetTablet(on bool) { ownTablet.Store(on) }
+
 func ownDevice() string {
+	if ownTablet.Load() {
+		return "tablet"
+	}
 	if runtime.GOOS == "android" || runtime.GOOS == "ios" {
 		return "phone"
 	}

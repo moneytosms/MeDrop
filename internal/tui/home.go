@@ -35,8 +35,10 @@ type homeView struct {
 	Listening homeListening  `json:"listening"`
 	People    []homePeer     `json:"people"`
 	Nearby    []homeNearby   `json:"nearby"`
+	Tailnet   []homeTailnet  `json:"tailnet"`
 	Pairing   *homePairing   `json:"pairing,omitempty"`
 	Incoming  []homeIncoming `json:"incoming"`
+	SyncAsks  []homeSyncAsk  `json:"sync_asks"`
 	Sending   []homeSend     `json:"sending"`
 	Received  []homeReceived `json:"received"`
 	Folder    string         `json:"folder"`
@@ -57,6 +59,7 @@ type homeListening struct {
 
 type homePeer struct {
 	Name        string `json:"name"`
+	Label       string `json:"label"`
 	Device      string `json:"device,omitempty"`
 	Fingerprint string `json:"fingerprint"`
 	Mine        bool   `json:"mine"`
@@ -78,6 +81,21 @@ type homePairing struct {
 	Reason   string `json:"reason,omitempty"`
 	Incoming bool   `json:"incoming"`
 	Known    bool   `json:"known,omitempty"`
+}
+
+type homeTailnet struct {
+	Name   string `json:"name"`
+	Device string `json:"device"`
+	OS     string `json:"os,omitempty"`
+	Online bool   `json:"online"`
+}
+
+type homeSyncAsk struct {
+	ID          string `json:"id"`
+	Peer        string `json:"peer"`
+	Label       string `json:"label"`
+	Fingerprint string `json:"fingerprint"`
+	Name        string `json:"name"`
 }
 
 type homeIncoming struct {
@@ -107,6 +125,7 @@ type homeSend struct {
 
 type homeReceived struct {
 	TransferKey string `json:"transfer_key"`
+	Digest      string `json:"digest"`
 	Name        string `json:"name"`
 	Path        string `json:"path"`
 	Kind        string `json:"kind"`
@@ -122,6 +141,7 @@ const (
 	rowPerson
 	rowNearby
 	rowReceived
+	rowTailnet
 )
 
 type homeRow struct {
@@ -130,7 +150,9 @@ type homeRow struct {
 	key         string
 	peer        homePeer
 	nearby      homeNearby
+	tailnet     homeTailnet
 	received    homeReceived
+	items       []homeReceived
 	extraFiles  int
 	totalSize   int64
 	displayName string
@@ -144,6 +166,9 @@ const (
 	promptFiles
 	promptText
 	promptReceived
+	promptRename
+	promptFolder
+	promptInstall
 )
 
 type homeStatus struct {
@@ -216,6 +241,16 @@ type homeModel struct {
 	sendBusy        bool
 	sentUntil       map[string]time.Time
 	sentHidden      map[string]bool
+	renameSelf      bool
+	renameFrom      string
+	labelBusy       bool
+	targetAsk       homeSyncAsk
+	targetTailnet   homeTailnet
+	syncAskID       string
+	syncAskReadyAt  time.Time
+	syncAskBusyID   string
+	undo            []homeUndo
+	undoSeq         int
 	advanced        *screen
 }
 
@@ -332,6 +367,10 @@ func (m homeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m.startPoll("")
 
+	case homeUndoMsg:
+		m.undo = slices.DeleteFunc(m.undo, func(u homeUndo) bool { return u.seq == x.seq })
+		return m, nil
+
 	case homeClearSentMsg:
 		if m.sentHidden == nil {
 			m.sentHidden = make(map[string]bool)
@@ -443,6 +482,41 @@ func (m homeModel) onAction(x homeActionMsg) (homeModel, tea.Cmd) {
 			m.actionErr = ""
 			m.closePrompt()
 		}
+
+	case "label", "self-name":
+		m.labelBusy = false
+		if x.err != nil {
+			m.actionErr = homeErrorText(x.err)
+		} else {
+			m.actionErr = ""
+			if m.prompt == promptRename {
+				m.closePrompt()
+			}
+		}
+
+	case "sync-answer":
+		if m.syncAskBusyID == x.id {
+			m.syncAskBusyID = ""
+		}
+		if x.err != nil {
+			m.actionErr = homeErrorText(x.err)
+		} else {
+			m.actionErr = ""
+			m.view.SyncAsks = slices.DeleteFunc(m.view.SyncAsks, func(a homeSyncAsk) bool {
+				return a.ID == x.id
+			})
+			m.syncAskGuard()
+			if m.prompt == promptFolder {
+				m.closePrompt()
+			}
+		}
+
+	case "dismiss", "clear", "restore":
+		if x.err != nil {
+			m.actionErr = homeErrorText(x.err)
+		} else {
+			m.actionErr = ""
+		}
 	}
 	m.keepCursorVisible()
 	return m, nil
@@ -478,6 +552,7 @@ func (m *homeModel) applyView(v homeView) tea.Cmd {
 		cmds = append(cmds, cmd)
 	}
 	m.syncIncomingGuard()
+	m.syncAskGuard()
 	m.rebuildRows()
 	return tea.Batch(cmds...)
 }
@@ -540,17 +615,17 @@ func (m homeModel) showingIncoming() bool {
 
 // typing holds questions back, or the next letter of a message could answer one.
 func (m homeModel) typing() bool {
-	return m.prompt == promptText || m.prompt == promptFiles
+	return m.prompt == promptText || m.prompt == promptFiles || m.prompt == promptRename || m.prompt == promptFolder
 }
 
 func (m homeModel) asked() bool {
-	return m.hasView && (m.activePairing() != nil || len(m.view.Incoming) > 0)
+	return m.hasView && (m.activePairing() != nil || len(m.view.Incoming) > 0 || m.waitingSyncAsks() > 0)
 }
 
 // guardKeys starts the wait again when a held back question comes into view.
 func (m *homeModel) guardKeys() {
 	ready := m.clock().Add(homeConfirmGuard)
-	m.pairReadyAt, m.incomingReadyAt = ready, ready
+	m.pairReadyAt, m.incomingReadyAt, m.syncAskReadyAt = ready, ready, ready
 }
 
 var receivedSuffixRe = regexp.MustCompile(`-\d+$`)
@@ -588,13 +663,26 @@ func (m *homeModel) rebuildRows() {
 			})
 		}
 	}
-	if len(m.view.Nearby) > 0 {
+	var tailnet []homeTailnet
+	for _, t := range m.view.Tailnet {
+		if t.Online {
+			tailnet = append(tailnet, t)
+		}
+	}
+	if len(m.view.Nearby) > 0 || len(tailnet) > 0 {
 		rows = append(rows, homeRow{kind: rowHeading, heading: "Nearby"})
 		for _, n := range m.view.Nearby {
 			rows = append(rows, homeRow{
 				kind:   rowNearby,
 				key:    "nearby:" + n.Address,
 				nearby: n,
+			})
+		}
+		for _, t := range tailnet {
+			rows = append(rows, homeRow{
+				kind:    rowTailnet,
+				key:     "tailnet:" + t.Name,
+				tailnet: t,
 			})
 		}
 	}
@@ -665,6 +753,7 @@ func groupReceived(items []homeReceived) []homeRow {
 			kind:        rowReceived,
 			key:         "received:" + key,
 			received:    first,
+			items:       list,
 			extraFiles:  len(list) - 1,
 			totalSize:   totalSize,
 			displayName: name,
@@ -743,6 +832,10 @@ func (m *homeModel) closePrompt() {
 	m.prompt = promptNone
 	m.targetPeer = homePeer{}
 	m.targetReceived = homeReceived{}
+	m.targetAsk = homeSyncAsk{}
+	m.targetTailnet = homeTailnet{}
+	m.renameSelf = false
+	m.renameFrom = ""
 	m.receivedCount = 0
 	m.receivedSize = 0
 	m.input = ""
@@ -764,6 +857,9 @@ func (m homeModel) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.showingIncoming() {
 		return m.handleIncomingKey(k)
 	}
+	if m.showingSyncAsk() {
+		return m.handleSyncAskKey(k)
+	}
 	switch m.prompt {
 	case promptSendMenu:
 		return m.handleSendMenuKey(k)
@@ -773,6 +869,10 @@ func (m homeModel) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.handleTextKey(k)
 	case promptReceived:
 		return m.handleReceivedKey(k)
+	case promptRename:
+		return m.handleRenameKey(k)
+	case promptFolder:
+		return m.handleFolderKey(k)
 	}
 
 	if k.Paste || k.Alt {
@@ -795,6 +895,25 @@ func (m homeModel) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, m.postAction("toggle-receiving", "", "listening", map[string]bool{"on": nextOn}, nextOn)
 		}
 		return m, nil
+	case "e":
+		if row, ok := m.selectedRow(); ok && row.kind == rowPerson {
+			return m.openRename(false, row.peer, personLabel(row.peer)), nil
+		}
+		return m, nil
+	case "E":
+		if m.hasView {
+			return m.openRename(true, homePeer{}, cleanText(m.view.Self.Name)), nil
+		}
+		return m, nil
+	case "d":
+		if row, ok := m.selectedRow(); ok && row.kind == rowReceived {
+			return m.hideReceived(row.items)
+		}
+		return m, nil
+	case "D":
+		return m.clearReceived()
+	case "u":
+		return m.restoreHidden()
 	case "A":
 		adv := screen{
 			ctx:    m.ctx,
@@ -943,6 +1062,11 @@ func (m homeModel) activateSelected() (tea.Model, tea.Cmd) {
 		m.targetReceived = row.received
 		m.receivedCount = row.extraFiles + 1
 		m.receivedSize = row.totalSize
+		return m, nil
+	case rowTailnet:
+		m.actionErr = ""
+		m.prompt = promptInstall
+		m.targetTailnet = row.tailnet
 		return m, nil
 	}
 	return m, nil
@@ -1128,6 +1252,9 @@ func (m homeModel) View() string {
 	case m.showingIncoming():
 		body = m.renderIncomingBody(width)
 		footer = "a Accept  d Decline"
+	case m.showingSyncAsk():
+		body = m.renderSyncAskBody(width)
+		footer = "y Allow  n Not now"
 	case m.prompt == promptSendMenu:
 		body = m.renderSendMenuBody(width)
 		footer = "f Files  t Text  esc Cancel"
@@ -1139,6 +1266,15 @@ func (m homeModel) View() string {
 		footer = "enter Send  esc Cancel"
 	case m.prompt == promptReceived:
 		body = m.renderReceivedBody(width)
+		footer = "esc Back"
+	case m.prompt == promptRename:
+		body = m.renderRenameBody(width)
+		footer = "enter Save  esc Cancel"
+	case m.prompt == promptFolder:
+		body = m.renderFolderBody(width)
+		footer = "enter Allow  esc Back"
+	case m.prompt == promptInstall:
+		body = m.renderInstallBody(width)
 		footer = "esc Back"
 	default:
 		body = m.renderListBody(width, height)
@@ -1203,16 +1339,26 @@ func (m homeModel) noticeLines() []string {
 }
 
 func (m homeModel) listFooter(width int) string {
-	if m.hasView && m.view.Listening.Fixed {
-		if width >= 54 {
-			return "j/k Move  enter Select  A Advanced  q Quit"
+	items := []string{"j/k Move", "enter Select"}
+	if row, ok := m.selectedRow(); ok {
+		switch row.kind {
+		case rowPerson:
+			items = append(items, "e Rename")
+		case rowReceived:
+			items = append(items, "d Hide")
 		}
-		return "j/k Move  enter Open  A Adv  q Quit"
 	}
-	if width >= 62 {
-		return "j/k Move  enter Select  r Receiving  A Advanced  q Quit"
+	if len(m.view.Received) > 0 {
+		items = append(items, "D Clear list")
 	}
-	return "j/k Move  enter  r Recv  A Adv  q Quit"
+	if m.canUndo() {
+		items = append(items, "u Undo")
+	}
+	if !m.view.Listening.Fixed {
+		items = append(items, "r Receiving")
+	}
+	items = append(items, "E Rename this device", "A Advanced")
+	return fitFooter(items, "q Quit", width)
 }
 
 func (m homeModel) renderDownBody(width int) []string {
@@ -1380,7 +1526,7 @@ func incomingDescription(ask homeIncoming) string {
 func (m homeModel) renderSendMenuBody(width int) []string {
 	var lines []string
 	lines = append(lines, "")
-	lines = append(lines, m.accent(truncateWidth(cleanText(m.targetPeer.Name), width)))
+	lines = append(lines, m.accent(truncateWidth(personLabel(m.targetPeer), width)))
 	if m.targetPeer.Presence == "away" {
 		lines = append(lines, truncateWidth("Away, sends later", width))
 	}
@@ -1392,7 +1538,7 @@ func (m homeModel) renderSendMenuBody(width int) []string {
 
 func (m homeModel) renderFilesBody(width, height int) []string {
 	var lines []string
-	lines = append(lines, m.accent(truncateWidth("Send files to "+cleanText(m.targetPeer.Name), width)))
+	lines = append(lines, m.accent(truncateWidth("Send files to "+personLabel(m.targetPeer), width)))
 	if height > 8+len(m.noticeLines()) {
 		lines = append(lines, truncateWidth("Enter a file or folder path", width))
 		lines = append(lines, "")
@@ -1413,7 +1559,7 @@ func (m homeModel) renderFilesBody(width, height int) []string {
 
 func (m homeModel) renderTextBody(width, height int) []string {
 	var lines []string
-	lines = append(lines, m.accent(truncateWidth("Send text to "+cleanText(m.targetPeer.Name), width)))
+	lines = append(lines, m.accent(truncateWidth("Send text to "+personLabel(m.targetPeer), width)))
 	if height > 6+len(m.noticeLines()) {
 		lines = append(lines, "")
 	}
@@ -1470,6 +1616,8 @@ func (m homeModel) renderListBody(width, height int) []string {
 			lines = append(lines, line)
 		case rowReceived:
 			lines = append(lines, m.renderReceivedRow(row, selected, width))
+		case rowTailnet:
+			lines = append(lines, m.renderTailnetRow(row.tailnet, selected, width))
 		}
 	}
 	return lines
@@ -1480,7 +1628,7 @@ func (m homeModel) renderPersonRow(p homePeer, selected bool, width int) string 
 	if selected {
 		prefix = "> "
 	}
-	name := cleanText(p.Name)
+	name := personLabel(p)
 	st := peerStatus(p, m.view.Sending, m.sentHidden)
 	suffix := ""
 	if st.hasProgress {

@@ -167,7 +167,7 @@ addEventListener('load', async () => {
       pairing: {...view.pairing, state: 'done'},
       nearby: [
         {name: 'studio-pc', address: '192.168.1.9:49821', device: 'computer', os: 'linux'},
-        {name: 'Galaxy Tab', address: '192.168.1.10:49821', device: 'phone', os: 'android'},
+        {name: 'Galaxy Tab', address: '192.168.1.10:49821', device: 'tablet', os: 'android'},
         {name: 'desk-mini', address: '192.168.1.11:49821', device: 'computer', os: 'darwin'},
         {name: 'nas-box', address: '192.168.1.12:49821', device: 'computer', os: 'linux'},
       ],

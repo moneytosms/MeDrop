@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"deviceshare/internal/devicename"
 	"deviceshare/internal/routepolicy"
 	"encoding/json"
 	"errors"
@@ -118,11 +119,7 @@ func startDaemonCommand(ctx context.Context, state string, machine bool, args []
 	f.SetOutput(out)
 	f.Usage = func() { fmt.Fprintln(out, daemonUsage) }
 	listen := f.String("listen", "auto", "peer listen address, or auto for approved networks")
-	name, _ := os.Hostname()
-	if name == "" {
-		name = "Device"
-	}
-	label := f.String("name", name, "local device name")
+	label := f.String("name", devicename.Name(), "local device name")
 	dir := f.String("state", state, "private state directory")
 	fg := f.Bool("foreground", false, "keep the daemon in the current session")
 	discoveryInterface := f.String("discovery-interface", "", "opt in to strict Linux or macOS IPv4 discovery on this exact private interface")

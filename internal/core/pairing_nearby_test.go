@@ -67,7 +67,7 @@ func startPair(t *testing.T, a, b *testDaemon) (pairView, pairView) {
 func TestMatchingCodePairsBothWays(t *testing.T) {
 	a, b := startAlone(t, "A", "127.0.0.1:0"), startAlone(t, "B's Mac.local", "127.0.0.1:0")
 	va, vb := startPair(t, a, b)
-	if va.Code != vb.Code || len(va.Code) != 6 || va.Incoming || !vb.Incoming || va.Name != "Bs Mac" || vb.Name != "A" {
+	if va.Code != vb.Code || len(va.Code) != 6 || va.Incoming || !vb.Incoming || va.Name != "B's Mac" || vb.Name != "A" {
 		t.Fatalf("screens disagree: %+v %+v", va, vb)
 	}
 	// One side alone is not enough.
@@ -85,7 +85,7 @@ func TestMatchingCodePairsBothWays(t *testing.T) {
 		t.Fatalf("wrong device or kind: %+v %+v", pa, pb)
 	}
 	// The saved addresses work in both directions.
-	post(t, a, "/v1/send", map[string]any{"peer": "Bs Mac", "kind": "text", "text": "hi"}, 202)
+	post(t, a, "/v1/send", map[string]any{"peer": "B's Mac", "kind": "text", "text": "hi"}, 202)
 	waitFor(t, "a request on B", func() bool { return len(controlJSON[homeView](t, b, "/v1/home").Incoming) == 1 })
 	post(t, b, "/v1/send", map[string]any{"peer": "A", "kind": "text", "text": "hello"}, 202)
 	waitFor(t, "delivery to A", func() bool { return len(controlJSON[homeView](t, a, "/v1/home").Received) == 1 })

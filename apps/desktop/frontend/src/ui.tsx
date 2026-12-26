@@ -155,6 +155,7 @@ export function problem(e: unknown) {
 export const paths: Record<string, ReactNode> = {
   computer: <><rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/></>,
   phone: <><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/></>,
+  tablet: <><rect x="4.5" y="3" width="15" height="18" rx="2"/><path d="M11 18h2"/></>,
   file: <><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/></>,
   folder: <path d="M3 7.5A1.5 1.5 0 0 1 4.5 6H9l2 2.5h8.5A1.5 1.5 0 0 1 21 10v7.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/>,
   text: <path d="M5 6h14M12 6v13M9 19h6"/>,
@@ -186,7 +187,8 @@ export function Avatar({icon, badge, name, progress, size = 48}: {icon?: string,
   </span>;
 }
 export const personLabel = (p: {name: string, label?: string}) => clean(p.label?.trim() || p.name);
-export const personIcon = (p: {mine?: boolean, device?: string}) => p.mine ? p.device === 'phone' ? 'phone' : 'computer' : undefined;
+export const deviceIcon = (device?: string) => device === 'phone' || device === 'tablet' ? device : 'computer';
+export const personIcon = (p: {mine?: boolean, device?: string}) => p.mine ? deviceIcon(p.device) : undefined;
 
 export function Sheet({title, onClose, error, pin, children}: {title: string, onClose?: () => void, error?: string, pin?: string, children: ReactNode}) {
   const ref = useRef<HTMLDialogElement>(null);
