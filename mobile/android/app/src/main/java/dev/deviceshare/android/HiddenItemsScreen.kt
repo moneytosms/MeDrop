@@ -1,8 +1,8 @@
 package dev.deviceshare.android
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,6 +32,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import bindings.Session
+import dev.deviceshare.android.desk.DeskRoomBackground
+import dev.deviceshare.android.desk.LocalDeskPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -52,7 +54,7 @@ internal fun HiddenItemsScreen(
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
-    val scheme = MaterialTheme.colorScheme
+    val palette = LocalDeskPalette.current
     val scope = rememberCoroutineScope()
 
     var localHidden by remember { mutableStateOf(ReceivedFilesStore.hiddenRecords(context)) }
@@ -80,113 +82,116 @@ internal fun HiddenItemsScreen(
         archived = loaded
     }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(scheme.background)
-            .safeDrawingPadding(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Column(Modifier.widthIn(max = 680.dp).fillMaxSize()) {
-        SubpageTopBar(title = "Hidden items", onBack = onBack)
+    Box(Modifier.fillMaxSize()) {
+        DeskRoomBackground(deskEdgeFraction = 0.28f)
 
         Column(
             Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .fillMaxSize()
+                .safeDrawingPadding(),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (localHidden.isEmpty() && archived.isEmpty()) {
-                Text(
-                    "No hidden items",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = scheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 24.dp),
-                )
-            } else {
-                if (localHidden.isNotEmpty()) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text("Hidden rows", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
-                        TextButton(onClick = {
-                            ReceivedFilesStore.restoreAllHidden(context)
-                            localHidden = emptyList()
-                            message = "Restored"
-                        }) { Text("Show all", color = scheme.primary) }
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = scheme.surface,
-                        border = BorderStroke(1.dp, scheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column {
-                            localHidden.forEachIndexed { index, item ->
-                                Row(
-                                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(receivedTitle(item), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text("${cleanUntrustedText(item.sender)} · ${formatByteSize(item.size)}", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
-                                    }
-                                    TextButton(onClick = {
-                                        ReceivedFilesStore.unhideItems(context, listOf(item.rowKey))
-                                        localHidden = ReceivedFilesStore.hiddenRecords(context)
-                                    }) { Text("Show", color = scheme.primary) }
-                                }
-                                if (index < localHidden.lastIndex) HorizontalDivider(color = scheme.outlineVariant, modifier = Modifier.padding(horizontal = 16.dp))
+            Column(Modifier.widthIn(max = 680.dp).fillMaxSize()) {
+                SubpageTopBar(title = "Hidden items", onBack = onBack)
+
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    if (localHidden.isEmpty() && archived.isEmpty()) {
+                        Text(
+                            "No hidden items",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.muted,
+                            modifier = Modifier.padding(vertical = 24.dp),
+                        )
+                    } else {
+                        if (localHidden.isNotEmpty()) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text("Hidden rows", style = MaterialTheme.typography.labelMedium, color = palette.muted)
+                                TextButton(onClick = {
+                                    ReceivedFilesStore.restoreAllHidden(context)
+                                    localHidden = emptyList()
+                                    message = "Restored"
+                                }) { Text("Show all", color = palette.ink) }
                             }
-                        }
-                    }
-                }
-                if (archived.isNotEmpty() && session != null) {
-                    Text("Earlier items", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = scheme.surface,
-                        border = BorderStroke(1.dp, scheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column {
-                            archived.forEachIndexed { index, row ->
-                                Row(
-                                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(row.name.ifBlank { "Item" }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text("${row.sender} · ${formatByteSize(row.size)}", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
-                                    }
-                                    TextButton(onClick = {
-                                        scope.launch {
-                                            val ok = withContext(Dispatchers.IO) {
-                                                runCatching { session.restoreArchivedInbox(row.key, row.digest) }.getOrDefault(false)
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = palette.cardSurface,
+                                border = BorderStroke(1.dp, palette.hairline),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column {
+                                    localHidden.forEachIndexed { index, item ->
+                                        Row(
+                                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text(receivedTitle(item), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = palette.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text("${cleanUntrustedText(item.sender)} · ${formatByteSize(item.size)}", style = MaterialTheme.typography.labelSmall, color = palette.muted)
                                             }
-                                            if (ok) {
-                                                archived = archived.filterNot { it.key == row.key && it.digest == row.digest }
-                                                message = "Restored"
-                                            } else {
-                                                message = "Couldn’t restore"
-                                            }
+                                            TextButton(onClick = {
+                                                ReceivedFilesStore.unhideItems(context, listOf(item.rowKey))
+                                                localHidden = ReceivedFilesStore.hiddenRecords(context)
+                                            }) { Text("Show", color = palette.ink) }
                                         }
-                                    }) { Text("Restore", color = scheme.primary) }
+                                        if (index < localHidden.lastIndex) HorizontalDivider(color = palette.hairline, modifier = Modifier.padding(horizontal = 16.dp))
+                                    }
                                 }
-                                if (index < archived.lastIndex) HorizontalDivider(color = scheme.outlineVariant, modifier = Modifier.padding(horizontal = 16.dp))
+                            }
+                        }
+                        if (archived.isNotEmpty() && session != null) {
+                            Text("Earlier items", style = MaterialTheme.typography.labelMedium, color = palette.muted)
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = palette.cardSurface,
+                                border = BorderStroke(1.dp, palette.hairline),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column {
+                                    archived.forEachIndexed { index, row ->
+                                        Row(
+                                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text(row.name.ifBlank { "Item" }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = palette.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text("${row.sender} · ${formatByteSize(row.size)}", style = MaterialTheme.typography.labelSmall, color = palette.muted)
+                                            }
+                                            TextButton(onClick = {
+                                                scope.launch {
+                                                    val ok = withContext(Dispatchers.IO) {
+                                                        runCatching { session.restoreArchivedInbox(row.key, row.digest) }.getOrDefault(false)
+                                                    }
+                                                    if (ok) {
+                                                        archived = archived.filterNot { it.key == row.key && it.digest == row.digest }
+                                                        message = "Restored"
+                                                    } else {
+                                                        message = "Couldn’t restore"
+                                                    }
+                                                }
+                                            }) { Text("Restore", color = palette.ink) }
+                                        }
+                                        if (index < archived.lastIndex) HorizontalDivider(color = palette.hairline, modifier = Modifier.padding(horizontal = 16.dp))
+                                    }
+                                }
                             }
                         }
                     }
+                    if (message.isNotBlank()) {
+                        Text(message, style = MaterialTheme.typography.bodySmall, color = palette.muted)
+                    }
                 }
             }
-            if (message.isNotBlank()) {
-                Text(message, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
-            }
-        }
         }
     }
 }

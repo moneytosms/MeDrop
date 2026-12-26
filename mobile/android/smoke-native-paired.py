@@ -373,13 +373,13 @@ def private_card_claim_port(raw, expected_endpoint, expected_pin):
 
 def verify_home_receiving_toggle(adb, ui, pid):
     """Turning Receiving on from Home opens only assigned private addresses, never mobile data; off closes them."""
-    ui.find("Receiving is off")
+    ui.find("Receiving is off. Nothing can arrive.")
     ips = native.private_ipv4s(adb)
     require(bool(ips), "no assigned private IPv4 address on emulator")
     for ip in ips:
         require(native.tcp_probe(adb, ip) == b"closed", "private port open while Receiving is off")
     require(native.tcp_probe(adb, "127.0.0.1") == b"closed", "loopback port open in auto mode")
-    ui.tap("Receiving is off")
+    ui.tap("Turn on")
 
     def only_local_open():
         local = native.private_ipv4s(adb, native.cellular_ifaces(adb))
@@ -389,11 +389,11 @@ def verify_home_receiving_toggle(adb, ui, pid):
         ) and native.tcp_probe(adb, "127.0.0.1") == b"closed"
 
     host.eventually(only_local_open, "Home Receiving on did not open only assigned private addresses", timeout=20)
-    host.eventually(lambda: native.find_control(ui.tree(), "Receiving is off") is None,
+    host.eventually(lambda: native.find_control(ui.tree(), "Receiving is off. Nothing can arrive.") is None,
                     "Home UI did not reflect Receiving is on", timeout=10)
     native.capture_ui(adb, "06-home-receiving-on")
     ui.tap("Settings")
-    ui.tap("Receiving")
+    ui.tap("Off", "down")
     host.eventually(
         lambda: all(native.tcp_probe(adb, ip) == b"closed" for ip in ips)
         and native.tcp_probe(adb, "127.0.0.1") == b"closed",
@@ -484,9 +484,9 @@ def exercise(adb, args):
     args.proof["home_receiving_private_only"] = True
     capture_dark_ui(adb, ui, pid)
 
-    # Switch to loopback-only ("This phone only") in Settings > Connection.
-    ui.tap("Settings")
-    ui.tap("Connection", "down")
+    # Switch to loopback-only ("This phone only") in Add > "It isn't showing up?".
+    ui.tap("Add")
+    ui.tap("It isn\u2019t showing up?", "down")
     ui.tap("This phone only", "up")
     code_node, _ = ui.find(
         "local security code",
@@ -549,7 +549,6 @@ def exercise(adb, args):
                 ui.tap("I checked this code on the other device", "down")
                 ui.tap("Add device", "down")
                 ui.find("Added", "down")
-                ui.tap("Back")
                 ui.tap("Back")
                 ui.find(host.HOST_PEER, "down")
                 native.capture_ui(adb, "08-paired-home")
@@ -659,8 +658,8 @@ def exercise(adb, args):
                         set_host_name(state2, "Studio")
                         put_host_picture(state2, make_gradient_png(320, 220, (44, 56, 78), (192, 126, 72), (76, 82, 92)))
                         cli2("pair", "Android", f"127.0.0.1:{forwarded}", guest_pin)
-                        ui.tap("Settings")
-                        ui.tap("Connection", "down")
+                        ui.tap("Add")
+                        ui.tap("It isn\u2019t showing up?", "down")
                         ui.tap("Open", "down")
                         ui.enter("Device name", "Studio")
                         ui.enter("Address and port", ep2)
@@ -668,7 +667,6 @@ def exercise(adb, args):
                         ui.tap("I checked this code on the other device", "down")
                         ui.tap("Add device", "down")
                         ui.find("Added", "down")
-                        ui.tap("Back")
                         ui.tap("Back")
                         ui.find("Studio", "up")
                         expected_peers = 2
@@ -728,7 +726,7 @@ def exercise(adb, args):
                             native.capture_ui(adb, "12-device-page-dark")
                             ui.tap("Back")
                             ui.tap("Settings")
-                            ui.find("Receiving")
+                            ui.find("Who can send to me")
                             native.capture_ui(adb, "13-settings-dark")
                             ui.tap("Back")
                         finally:
@@ -751,7 +749,7 @@ def exercise(adb, args):
                             native.capture_ui(adb, f"16-{tag}-device")
                             ui.tap("Back")
                             ui.tap("Settings")
-                            ui.find("Receiving")
+                            ui.find("Who can send to me")
                             native.capture_ui(adb, f"17-{tag}-settings")
                             ui.tap("Back")
                     finally:
@@ -789,11 +787,11 @@ def exercise(adb, args):
                     finally:
                         adb("shell", "rm", "-f", "--", remote)
 
-                # Stop via Connection > Stop and inspect stopped SQLite snapshot.
+                # Stop via Add > "It isn't showing up?" > Stop and inspect stopped SQLite snapshot.
                 if native.find_control(ui.tree(), "Back") is not None:
                     ui.tap("Back")
-                ui.tap("Settings")
-                ui.tap("Connection", "down")
+                ui.tap("Add")
+                ui.tap("It isn\u2019t showing up?", "down")
                 ui.tap("Stop", "up")
                 host.eventually(lambda: native.tcp_probe(adb, "127.0.0.1") == b"closed",
                                 "guest listener did not stop", timeout=20)

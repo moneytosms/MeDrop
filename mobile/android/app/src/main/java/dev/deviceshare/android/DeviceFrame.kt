@@ -1,6 +1,7 @@
 package dev.deviceshare.android
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,22 +19,33 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val BezelColor = Color(0xFF0E0E0D)
-private val LaptopBaseLight = Color(0xFFC8C8C4)
-private val LaptopBaseDark = Color(0xFF565652)
+private val BezelBrush = Brush.linearGradient(
+    colors = listOf(Color(0xFF4B4B49), Color(0xFF141413), Color(0xFF0A0A09), Color(0xFF3A3A38)),
+)
+private val BezelEdge = Color(0x36FFFFFF)
+private val LaptopBaseBrush = Brush.verticalGradient(
+    colors = listOf(Color(0xFFDCDAD6), Color(0xFF8F8E8A)),
+)
+private val ScreenOffColor = Color(0xFF111110)
 
 /**
- * Draws a phone, portrait tablet (3:4, thin even bezel, slightly shorter than a phone),
- * or laptop frame whose screen displays the device picture (or a neutral screen with the
- * first letter when no picture is available).
+ * Draws a crafted phone, portrait tablet (3:4), or laptop frame with metal
+ * bevel highlight, diagonal glass sheen, optional screen-wake opacity, and
+ * optional drop ripple ring matching the Desk direction in DESIGN.md.
  */
 @Composable
 internal fun DeviceFrame(
@@ -43,6 +55,8 @@ internal fun DeviceFrame(
     modifier: Modifier = Modifier,
     height: Dp = 96.dp,
     large: Boolean = false,
+    screenLit: Float = 1f,
+    rippleProgress: Float = 0f,
 ) {
     val scheme = MaterialTheme.colorScheme
     val well = LocalWellColor.current
@@ -50,46 +64,52 @@ internal fun DeviceFrame(
 
     when (form) {
         DeviceForm.Phone -> {
-            val bezelWidth = if (large) 5.dp else 2.5.dp
-            val screenCorner = if (large) 20.dp else 9.dp
+            val bezelWidth = if (large) 5.dp else 3.dp
+            val screenCorner = if (large) 20.dp else 10.dp
             val outerCorner = screenCorner + bezelWidth
             Box(
                 modifier = modifier
                     .height(height)
-                    .aspectRatio(0.49f)
+                    .aspectRatio(0.495f)
                     .clip(RoundedCornerShape(outerCorner))
-                    .background(BezelColor)
+                    .background(BezelBrush)
+                    .border(0.75.dp, BezelEdge, RoundedCornerShape(outerCorner))
                     .padding(bezelWidth),
                 contentAlignment = Alignment.Center,
             ) {
-                DeviceScreenContent(name, picture, well, scheme.onSurfaceVariant, screenCorner, letterSize)
+                DeviceScreenContent(name, picture, well, scheme.onSurfaceVariant, screenCorner, letterSize, screenLit, rippleProgress)
             }
         }
         DeviceForm.Tablet -> {
-            val bezelWidth = if (large) 4.dp else 2.5.dp
-            val screenCorner = if (large) 14.dp else 8.dp
+            val bezelWidth = if (large) 4.5.dp else 3.dp
+            val screenCorner = if (large) 14.dp else 9.dp
             val outerCorner = screenCorner + bezelWidth
             Box(
                 modifier = modifier
-                    .height(height * 0.90f)
-                    .aspectRatio(0.75f)
+                    .height(height * 0.92f)
+                    .aspectRatio(0.76f)
                     .clip(RoundedCornerShape(outerCorner))
-                    .background(BezelColor)
+                    .background(BezelBrush)
+                    .border(0.75.dp, BezelEdge, RoundedCornerShape(outerCorner))
                     .padding(bezelWidth),
                 contentAlignment = Alignment.Center,
             ) {
-                DeviceScreenContent(name, picture, well, scheme.onSurfaceVariant, screenCorner, letterSize)
+                DeviceScreenContent(name, picture, well, scheme.onSurfaceVariant, screenCorner, letterSize, screenLit, rippleProgress)
             }
         }
         DeviceForm.Computer -> {
             val bezelWidth = if (large) 5.dp else 3.dp
-            val screenCorner = if (large) 12.dp else 6.dp
-            val outerCorner = screenCorner + bezelWidth
-            val baseColor = if (scheme.background.red < 0.5f) LaptopBaseDark else LaptopBaseLight
-            val screenHeight = height * 0.90f
-            val lidWidth = screenHeight * 1.48f
-            val baseWidth = lidWidth * 1.12f
-            val baseHeight = if (large) 6.dp else 4.dp
+            val screenCorner = if (large) 10.dp else 6.dp
+            val outerCorner = RoundedCornerShape(
+                topStart = screenCorner + bezelWidth,
+                topEnd = screenCorner + bezelWidth,
+                bottomStart = 4.dp,
+                bottomEnd = 4.dp,
+            )
+            val screenHeight = height * 0.84f
+            val lidWidth = screenHeight * 1.54f
+            val baseWidth = lidWidth * 1.16f
+            val baseHeight = if (large) 8.dp else 6.dp
             Column(
                 modifier = modifier,
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -98,21 +118,27 @@ internal fun DeviceFrame(
                     Modifier
                         .width(lidWidth)
                         .height(screenHeight)
-                        .clip(RoundedCornerShape(outerCorner))
-                        .background(BezelColor)
-                        .border(0.5.dp, Color(0x28FFFFFF), RoundedCornerShape(outerCorner))
+                        .clip(outerCorner)
+                        .background(BezelBrush)
+                        .border(0.75.dp, BezelEdge, outerCorner)
                         .padding(bezelWidth),
                     contentAlignment = Alignment.Center,
                 ) {
-                    DeviceScreenContent(name, picture, well, scheme.onSurfaceVariant, screenCorner, letterSize)
+                    DeviceScreenContent(name, picture, well, scheme.onSurfaceVariant, screenCorner, letterSize, screenLit, rippleProgress)
                 }
                 Box(
                     Modifier
-                        .padding(top = 2.dp)
                         .width(baseWidth)
                         .height(baseHeight)
-                        .clip(RoundedCornerShape(bottomStart = baseHeight, bottomEnd = baseHeight))
-                        .background(baseColor),
+                        .clip(
+                            RoundedCornerShape(
+                                topStart = 2.dp,
+                                topEnd = 2.dp,
+                                bottomStart = baseHeight,
+                                bottomEnd = baseHeight,
+                            ),
+                        )
+                        .background(LaptopBaseBrush),
                 )
             }
         }
@@ -126,29 +152,77 @@ private fun DeviceScreenContent(
     well: Color,
     muted: Color,
     screenCorner: Dp,
-    letterSize: androidx.compose.ui.unit.TextUnit,
+    letterSize: TextUnit,
+    screenLit: Float,
+    rippleProgress: Float,
 ) {
+    val lit = screenLit.coerceIn(0f, 1f)
     Box(
         Modifier
             .fillMaxSize()
             .clip(RoundedCornerShape(screenCorner))
-            .background(well),
+            .background(ScreenOffColor),
         contentAlignment = Alignment.Center,
     ) {
-        if (picture != null) {
-            Image(
-                bitmap = picture.asImageBitmap(),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = lit }
+                .background(well),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (picture != null) {
+                Image(
+                    bitmap = picture.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Text(
+                    text = firstInitial(name),
+                    fontSize = letterSize,
+                    fontWeight = FontWeight.Medium,
+                    color = muted,
+                )
+            }
+        }
+
+        // Diagonal soft glass sheen across the screen.
+        Canvas(Modifier.fillMaxSize().clearAndSetSemantics {}) {
+            val w = size.width
+            val h = size.height
+            val sheen = Path().apply {
+                moveTo(0f, 0f)
+                lineTo(w * 0.62f, 0f)
+                lineTo(w * 0.14f, h)
+                lineTo(0f, h)
+                close()
+            }
+            drawPath(
+                path = sheen,
+                brush = Brush.linearGradient(
+                    colors = listOf(Color(0x38FFFFFF), Color(0x0DFFFFFF), Color.Transparent),
+                    start = Offset.Zero,
+                    end = Offset(w * 0.56f, h * 0.72f),
+                ),
             )
-        } else {
-            Text(
-                text = firstInitial(name),
-                fontSize = letterSize,
-                fontWeight = FontWeight.Medium,
-                color = muted,
-            )
+            if (rippleProgress > 0f && rippleProgress < 1f) {
+                val radius = size.maxDimension * (0.12f + rippleProgress * 1.15f)
+                val alpha = (1f - rippleProgress) * 0.8f
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = alpha),
+                            Color.Transparent,
+                        ),
+                        center = Offset(w * 0.5f, h * 0.5f),
+                        radius = radius,
+                    ),
+                    radius = radius,
+                    center = Offset(w * 0.5f, h * 0.5f),
+                )
+            }
         }
     }
 }

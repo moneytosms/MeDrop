@@ -1,12 +1,15 @@
 package dev.deviceshare.android
 
+import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -45,20 +48,41 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import bindings.Session
+import dev.deviceshare.android.desk.DeskRoomBackground
+import dev.deviceshare.android.desk.LocalDeskPalette
+import dev.deviceshare.android.desk.VisibilityDrawing
 
 /**
- * One clean Settings screen with short groups, no fold-outs, and no Advanced.
- * Matches look/m-settings.png in a phone layout.
+ * Single scrolling Settings screen matching SETTINGS.md order and plain words:
+ * 1. This device
+ * 2. Who can send to me
+ * 3. When something arrives
+ * 4. My devices, together
+ * 5. (Folders kept the same is desktop-only)
+ * 6. This app
+ * 7. Hidden and blocked (shown only when non-empty)
+ * 8. About
+ *
+ * No side tabs, no fold-outs, no Advanced page, no address or code entry.
  */
 @Composable
 internal fun SettingsScreen(
     self: HomeSelf,
     session: Session?,
     listening: HomeListening,
+    visibility: String,
+    localNetworkDenied: Boolean,
+    conflictPolicy: String,
+    remote: HomeRemote,
+    sharedClipboard: HomeSharedClipboard,
+    hasHiddenItems: Boolean,
+    blockedDevices: List<BlockedDevice>,
     saveToLabel: String,
     customSaveFolder: Boolean,
     notificationsEnabled: Boolean,
@@ -66,11 +90,15 @@ internal fun SettingsScreen(
     bootError: String,
     appearance: String,
     error: String,
+    statusNotice: String,
     onBack: () -> Unit,
     onRenameSelf: (String) -> Unit,
     onChooseMyPicture: () -> Unit,
     onResetMyPicture: () -> Unit,
-    onSetReceiving: (Boolean) -> Unit,
+    onSetVisibility: (String) -> Unit,
+    onSetConflictPolicy: (String) -> Unit,
+    onSetRemote: (Boolean) -> Unit,
+    onSetSharedClipboard: (Boolean) -> Unit,
     onPickSaveFolder: () -> Unit,
     onResetSaveFolder: () -> Unit,
     onSetPictureSharing: (Boolean) -> Unit,
@@ -78,16 +106,30 @@ internal fun SettingsScreen(
     onToggleBootStart: (Boolean) -> Unit,
     onSetAppearance: (String) -> Unit,
     onOpenHidden: () -> Unit,
-    onOpenConnection: () -> Unit,
-    onOpenAbout: () -> Unit,
+    onUnblockDevice: (BlockedDevice) -> Unit,
+    onOpenAppSettings: () -> Unit,
 ) {
-    val scheme = MaterialTheme.colorScheme
+    val palette = LocalDeskPalette.current
     val context = LocalContext.current
     val formWord = if (detectIsTablet(context)) "tablet" else "phone"
+    val version = remember {
+        runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        }.getOrNull().orEmpty().ifBlank { "1.1.0" }
+    }
+    val licences = remember {
+        runCatching {
+            context.assets.list("licenses")?.sorted().orEmpty().map { file ->
+                file.removeSuffix(".md") to context.assets.open("licenses/$file").bufferedReader().use { it.readText() }
+            }
+        }.getOrDefault(emptyList())
+    }
 
     var renameOpen by remember { mutableStateOf(false) }
     var bootConfirm by remember { mutableStateOf(false) }
     var saveDialog by remember { mutableStateOf(false) }
+    var blockedDialog by remember { mutableStateOf(false) }
+    var openLicence by remember { mutableStateOf<Pair<String, String>?>(null) }
     var selfPic by remember(self.picture) {
         mutableStateOf<Bitmap?>(DevicePictureStore.getCached("", self.picture))
     }
@@ -98,214 +140,345 @@ internal fun SettingsScreen(
     }
 
     val switchColors = SwitchDefaults.colors(
-        checkedThumbColor = scheme.onPrimary,
-        checkedTrackColor = scheme.primary,
-        uncheckedThumbColor = scheme.surface,
-        uncheckedTrackColor = LocalWellColor.current,
-        uncheckedBorderColor = scheme.outlineVariant,
+        checkedThumbColor = if (palette.dark) Color(0xFF141413) else Color.White,
+        checkedTrackColor = palette.ink,
+        uncheckedThumbColor = palette.cardSurface,
+        uncheckedTrackColor = palette.well,
+        uncheckedBorderColor = palette.hairline,
         checkedBorderColor = Color.Transparent,
     )
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(scheme.background)
-            .safeDrawingPadding(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Column(Modifier.widthIn(max = 680.dp).fillMaxSize()) {
-        SubpageTopBar(title = "Settings", onBack = onBack)
+    Box(Modifier.fillMaxSize()) {
+        DeskRoomBackground(deskEdgeFraction = 0.28f)
 
         Column(
             Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+                .fillMaxSize()
+                .safeDrawingPadding(),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // Identity card: picture + name
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = scheme.surface,
-                border = BorderStroke(1.dp, scheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    Modifier.fillMaxWidth().padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+            Column(Modifier.widthIn(max = 700.dp).fillMaxSize()) {
+                SubpageTopBar(title = "Settings", onBack = onBack)
+
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
-                    Box(
-                        Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable(role = Role.Button, onClick = onChooseMyPicture),
-                    ) {
-                        val myForm = remember(context) { ownDeviceForm(context) }
-                        DeviceFrame(
-                            name = self.name.ifBlank { brandAppName() },
-                            form = myForm,
-                            picture = selfPic,
-                            height = 84.dp,
+                    if (statusNotice.isNotBlank()) {
+                        Text(
+                            statusNotice,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = palette.live,
                         )
                     }
-                    Column(
-                        Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
+
+                    // 1. This device
+                    SettingsSectionTitle("This device")
+                    SettingsCard {
                         Row(
+                            Modifier.fillMaxWidth().padding(16.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable(role = Role.Button) { renameOpen = true }
-                                .padding(vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
-                            Text(
-                                cleanUntrustedText(self.name).ifBlank { brandAppName() },
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
-                            HomeIcon(HomeIconKind.Edit, size = 14.dp, tint = scheme.onSurfaceVariant)
-                        }
-                        Text(
-                            "How others see this $formWord",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = scheme.onSurfaceVariant,
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = onChooseMyPicture,
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, scheme.outlineVariant),
-                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier.height(32.dp),
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable(role = Role.Button, onClick = onChooseMyPicture),
                             ) {
-                                Text("Choose a photo", style = MaterialTheme.typography.labelSmall, color = scheme.onSurface)
+                                val myForm = remember(context) { ownDeviceForm(context) }
+                                DeviceFrame(
+                                    name = self.name.ifBlank { brandAppName() },
+                                    form = myForm,
+                                    picture = selfPic,
+                                    height = 84.dp,
+                                )
                             }
-                            if (self.picture.isNotEmpty()) {
-                                TextButton(
-                                    onClick = onResetMyPicture,
-                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 4.dp),
-                                    modifier = Modifier.height(32.dp),
+                            Column(
+                                Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable(role = Role.Button) { renameOpen = true }
+                                        .padding(vertical = 2.dp),
                                 ) {
-                                    Text("Wallpaper", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                                    Text(
+                                        cleanUntrustedText(self.name).ifBlank { brandAppName() },
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = palette.ink,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    HomeIcon(HomeIconKind.Edit, size = 14.dp, tint = palette.muted)
+                                }
+                                Text(
+                                    "How others see this $formWord",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.muted,
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        onClick = onChooseMyPicture,
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, palette.hairline),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        modifier = Modifier.height(34.dp),
+                                    ) {
+                                        Text("Change picture", style = MaterialTheme.typography.labelSmall, color = palette.ink)
+                                    }
+                                    if (self.picture.isNotEmpty()) {
+                                        TextButton(
+                                            onClick = onResetMyPicture,
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                                            modifier = Modifier.height(34.dp),
+                                        ) {
+                                            Text("Wallpaper", style = MaterialTheme.typography.labelSmall, color = palette.muted)
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
-                }
-            }
 
-            // Main settings group
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = scheme.surface,
-                border = BorderStroke(1.dp, scheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column {
-                    SettingsSwitchRow(
-                        label = "Receiving",
-                        checked = listening.on || listening.fixed,
-                        enabled = !listening.fixed,
-                        colors = switchColors,
-                        onCheckedChange = onSetReceiving,
-                    )
-                    GroupDivider()
-                    ValueRow("Save to", saveToLabel) { saveDialog = true }
-                    GroupDivider()
-                    SettingsSwitchRow(
-                        label = "Show my picture to my devices",
-                        checked = self.pictureShared,
-                        enabled = true,
-                        colors = switchColors,
-                        onCheckedChange = onSetPictureSharing,
-                    )
-                    GroupDivider()
-                    SettingsSwitchRow(
-                        label = "Notifications",
-                        checked = notificationsEnabled,
-                        enabled = true,
-                        colors = switchColors,
-                        onCheckedChange = onToggleNotifications,
-                    )
-                    GroupDivider()
-                    SettingsSwitchRow(
-                        label = "Start when the $formWord starts",
-                        checked = bootStartEnabled,
-                        enabled = true,
-                        colors = switchColors,
-                        onCheckedChange = { want ->
-                            if (want) bootConfirm = true else onToggleBootStart(false)
-                        },
-                    )
-                    if (bootError.isNotBlank()) {
-                        Text(
-                            bootError,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = scheme.error,
-                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
-                        )
+                    // 2. Who can send to me
+                    SettingsSectionTitle("Who can send to me")
+                    val visibilityDisabledReason = when {
+                        listening.fixed -> "Set to a fixed address right now. Change it under Add device if you need to."
+                        localNetworkDenied -> "Allow nearby devices in Android Settings first."
+                        else -> ""
                     }
-                    GroupDivider()
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 52.dp)
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Text(
-                            "Appearance",
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.weight(1f),
-                        )
+                    if (visibilityDisabledReason.isNotEmpty()) {
                         Row(
-                            Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(scheme.background)
-                                .padding(3.dp),
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            for ((key, label) in listOf("system" to "System", "light" to "Light", "dark" to "Dark")) {
-                                SettingsSegment(
-                                    label = label,
-                                    selected = appearance == key,
-                                    onClick = { onSetAppearance(key) },
-                                    modifier = Modifier.widthIn(min = 48.dp),
-                                )
+                            Text(
+                                visibilityDisabledReason,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.muted,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (localNetworkDenied) {
+                                TextButton(onClick = onOpenAppSettings) {
+                                    Text("Open", color = palette.ink)
+                                }
                             }
                         }
                     }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val options = listOf("everyone", "mine", "off")
+                        for (mode in options) {
+                            VisibilityChoiceCard(
+                                mode = mode,
+                                selected = visibility == mode,
+                                enabled = !listening.fixed,
+                                onClick = { onSetVisibility(mode) },
+                            )
+                        }
+                    }
+
+                    // 3. When something arrives
+                    SettingsSectionTitle("When something arrives")
+                    SettingsCard {
+                        Column {
+                            ValueRow("Save to", "$saveToLabel · Change") { saveDialog = true }
+                            GroupDivider()
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    "If a file with that name exists",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = palette.ink,
+                                )
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(palette.well)
+                                        .padding(3.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    for ((key, label) in listOf(
+                                        "rename" to "Keep both",
+                                        "overwrite" to "Replace",
+                                        "reject" to "Skip",
+                                    )) {
+                                        SettingsSegment(
+                                            label = label,
+                                            selected = conflictPolicy == key,
+                                            onClick = { onSetConflictPolicy(key) },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                }
+                            }
+                            GroupDivider()
+                            SettingsSwitchRow(
+                                label = "Notify me",
+                                subtitle = "Show a notice when something arrives",
+                                checked = notificationsEnabled,
+                                enabled = true,
+                                colors = switchColors,
+                                onCheckedChange = onToggleNotifications,
+                            )
+                        }
+                    }
+
+                    // 4. My devices, together
+                    SettingsSectionTitle("My devices, together")
+                    SettingsCard {
+                        Column {
+                            val remoteStatus = remoteStateLabel(remote)
+                            SettingsSwitchRow(
+                                label = "Send over the internet",
+                                subtitle = buildString {
+                                    append("Reach your devices on other networks. Files go directly and stay private.")
+                                    if (remoteStatus.isNotEmpty()) append(" $remoteStatus")
+                                },
+                                checked = remote.on,
+                                enabled = true,
+                                colors = switchColors,
+                                onCheckedChange = onSetRemote,
+                            )
+                            GroupDivider()
+                            val clipSubtitle = if (sharedClipboard.on && sharedClipboard.lastFrom.isNotEmpty()) {
+                                "Copy on one device, paste on another. Last from ${sharedClipboard.lastFrom}"
+                            } else {
+                                "Copy on one device, paste on another"
+                            }
+                            SettingsSwitchRow(
+                                label = "Shared clipboard",
+                                subtitle = clipSubtitle,
+                                checked = sharedClipboard.on,
+                                enabled = true,
+                                colors = switchColors,
+                                onCheckedChange = onSetSharedClipboard,
+                            )
+                            GroupDivider()
+                            SettingsSwitchRow(
+                                label = "Show my wallpaper on my other devices",
+                                subtitle = "Lights up this $formWord behind its screen",
+                                checked = self.pictureShared,
+                                enabled = true,
+                                colors = switchColors,
+                                onCheckedChange = onSetPictureSharing,
+                            )
+                        }
+                    }
+
+                    // 5. Folders kept the same is desktop-only.
+
+                    // 6. This app
+                    SettingsSectionTitle("This app")
+                    SettingsCard {
+                        Column {
+                            SettingsSwitchRow(
+                                label = "Start with the $formWord",
+                                subtitle = bootError.ifBlank { "Stay ready after a restart" },
+                                checked = bootStartEnabled,
+                                enabled = true,
+                                isErrorSubtitle = bootError.isNotBlank(),
+                                colors = switchColors,
+                                onCheckedChange = { want ->
+                                    if (want) bootConfirm = true else onToggleBootStart(false)
+                                },
+                            )
+                            GroupDivider()
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text("Appearance", style = MaterialTheme.typography.bodyMedium, color = palette.ink)
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(palette.well)
+                                        .padding(3.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    for ((key, label) in listOf(
+                                        "system" to "System",
+                                        "light" to "Light",
+                                        "dark" to "Dark",
+                                    )) {
+                                        SettingsSegment(
+                                            label = label,
+                                            selected = appearance == key,
+                                            onClick = { onSetAppearance(key) },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 7. Hidden and blocked (only shown when there are any)
+                    if (hasHiddenItems || blockedDevices.isNotEmpty()) {
+                        SettingsSectionTitle("Hidden and blocked")
+                        SettingsCard {
+                            Column {
+                                if (hasHiddenItems) {
+                                    ValueRow("Hidden items", "Show") { onOpenHidden() }
+                                }
+                                if (hasHiddenItems && blockedDevices.isNotEmpty()) {
+                                    GroupDivider()
+                                }
+                                if (blockedDevices.isNotEmpty()) {
+                                    ValueRow(
+                                        "Blocked devices",
+                                        countLabel(blockedDevices.size, "device"),
+                                    ) { blockedDialog = true }
+                                }
+                            }
+                        }
+                    }
+
+                    // 8. About (version, website, licence — nothing else)
+                    SettingsSectionTitle("About")
+                    SettingsCard {
+                        Column {
+                            ValueRow("Version", version) {}
+                            GroupDivider()
+                            ValueRow("Website", "moneytosms.github.io/MeDrop") {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse("https://moneytosms.github.io/MeDrop")),
+                                    )
+                                }
+                            }
+                            if (licences.isNotEmpty()) {
+                                GroupDivider()
+                                licences.forEachIndexed { idx, (name, text) ->
+                                    ValueRow(name, "Licence") { openLicence = name to text }
+                                    if (idx < licences.lastIndex) GroupDivider()
+                                }
+                            }
+                        }
+                    }
+
+                    if (error.isNotBlank()) {
+                        Text(error, color = palette.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Spacer(Modifier.height(16.dp))
                 }
             }
-
-            // Subpage navigation group
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = scheme.surface,
-                border = BorderStroke(1.dp, scheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column {
-                    NavRow("Hidden items", onOpenHidden)
-                    GroupDivider()
-                    NavRow("Connection", onOpenConnection)
-                    GroupDivider()
-                    NavRow("About", onOpenAbout)
-                }
-            }
-
-            if (error.isNotBlank()) {
-                Text(error, color = scheme.error, style = MaterialTheme.typography.bodySmall)
-            }
-            Spacer(Modifier.height(16.dp))
-        }
         }
     }
 
@@ -323,7 +496,7 @@ internal fun SettingsScreen(
     if (bootConfirm) {
         AlertDialog(
             onDismissRequest = { bootConfirm = false },
-            title = { Text("Start when the $formWord starts?") },
+            title = { Text("Start with the $formWord?") },
             text = { Text("Android may pause background sharing after a time limit.") },
             confirmButton = {
                 TextButton(onClick = { bootConfirm = false; onToggleBootStart(true) }) { Text("Turn on") }
@@ -339,7 +512,7 @@ internal fun SettingsScreen(
             title = { Text("Save to") },
             text = { Text("Received files go to $saveToLabel.") },
             confirmButton = {
-                TextButton(onClick = { saveDialog = false; onPickSaveFolder() }) { Text("Choose folder") }
+                TextButton(onClick = { saveDialog = false; onPickSaveFolder() }) { Text("Change") }
             },
             dismissButton = {
                 if (customSaveFolder) {
@@ -350,11 +523,134 @@ internal fun SettingsScreen(
             },
         )
     }
+    if (blockedDialog) {
+        AlertDialog(
+            onDismissRequest = { blockedDialog = false },
+            title = { Text("Blocked devices") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (blockedDevices.isEmpty()) {
+                        Text("No blocked devices", color = palette.muted)
+                    } else {
+                        for (device in blockedDevices) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    cleanUntrustedText(device.name).ifBlank { "Device" },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(onClick = { onUnblockDevice(device) }) {
+                                    Text("Unblock")
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { blockedDialog = false }) { Text("Done") }
+            },
+        )
+    }
+    openLicence?.let { (name, text) ->
+        AlertDialog(
+            onDismissRequest = { openLicence = null },
+            title = { Text(name) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(text, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.labelSmall)
+                }
+            },
+            confirmButton = { TextButton(onClick = { openLicence = null }) { Text("Close") } },
+        )
+    }
+}
+
+@Composable
+private fun SettingsSectionTitle(text: String) {
+    val palette = LocalDeskPalette.current
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.Medium,
+        color = palette.muted,
+        modifier = Modifier.padding(start = 4.dp),
+    )
+}
+
+@Composable
+private fun SettingsCard(content: @Composable () -> Unit) {
+    val palette = LocalDeskPalette.current
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = palette.cardSurface,
+        border = BorderStroke(1.dp, palette.hairline),
+        modifier = Modifier.fillMaxWidth(),
+        content = content,
+    )
+}
+
+@Composable
+private fun VisibilityChoiceCard(
+    mode: String,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val palette = LocalDeskPalette.current
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (selected) palette.cardSurface else palette.pillBg,
+        border = BorderStroke(
+            width = if (selected) 2.dp else 1.dp,
+            color = if (selected) palette.ink else palette.hairline,
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(enabled = enabled, role = Role.RadioButton, onClick = onClick),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            VisibilityDrawing(
+                mode = mode,
+                tint = if (enabled) palette.ink else palette.muted,
+                accent = when {
+                    mode == "off" -> palette.muted
+                    selected -> palette.live
+                    else -> palette.muted
+                },
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    visibilityLabel(mode),
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (enabled) palette.ink else palette.muted,
+                )
+                Text(
+                    visibilityDescription(mode),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.muted,
+                )
+            }
+            if (selected) {
+                HomeIcon(HomeIconKind.Check, size = 18.dp, tint = palette.ink)
+            }
+        }
+    }
 }
 
 @Composable
 internal fun SubpageTopBar(title: String, onBack: () -> Unit) {
-    val scheme = MaterialTheme.colorScheme
+    val palette = LocalDeskPalette.current
     Row(
         Modifier
             .fillMaxWidth()
@@ -366,17 +662,22 @@ internal fun SubpageTopBar(title: String, onBack: () -> Unit) {
             onClick = onBack,
             modifier = Modifier.semantics { contentDescription = "Back" },
         ) {
-            HomeIcon(HomeIconKind.Back, size = 20.dp, tint = scheme.onSurface)
+            HomeIcon(HomeIconKind.Back, size = 20.dp, tint = palette.ink)
         }
         Spacer(Modifier.width(4.dp))
-        Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium)
+        Text(
+            title,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Medium,
+            color = palette.ink,
+        )
     }
 }
 
 @Composable
 private fun GroupDivider() {
     HorizontalDivider(
-        color = MaterialTheme.colorScheme.outlineVariant,
+        color = LocalDeskPalette.current.hairline,
         modifier = Modifier.padding(horizontal = 16.dp),
     )
 }
@@ -384,46 +685,39 @@ private fun GroupDivider() {
 @Composable
 private fun SettingsSwitchRow(
     label: String,
+    subtitle: String = "",
     checked: Boolean,
     enabled: Boolean,
+    isErrorSubtitle: Boolean = false,
     colors: androidx.compose.material3.SwitchColors,
     onCheckedChange: (Boolean) -> Unit,
 ) {
+    val palette = LocalDeskPalette.current
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 52.dp)
+            .heightIn(min = 56.dp)
             .toggleable(
                 value = checked,
                 enabled = enabled,
                 role = Role.Switch,
                 onValueChange = onCheckedChange,
             )
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.weight(1f).padding(end = 12.dp),
-        )
+        Column(Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(label, style = MaterialTheme.typography.bodyMedium, color = palette.ink)
+            if (subtitle.isNotEmpty()) {
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (isErrorSubtitle) palette.error else palette.muted,
+                )
+            }
+        }
         Switch(checked = checked, enabled = enabled, onCheckedChange = null, colors = colors)
-    }
-}
-
-@Composable
-private fun NavRow(label: String, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 52.dp)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
     }
 }
 
@@ -434,23 +728,25 @@ private fun SettingsSegment(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val scheme = MaterialTheme.colorScheme
+    val palette = LocalDeskPalette.current
     Surface(
         modifier = modifier
-            .height(32.dp)
+            .heightIn(min = 34.dp)
             .clip(RoundedCornerShape(8.dp))
             .clickable(role = Role.RadioButton, onClick = onClick),
         shape = RoundedCornerShape(8.dp),
-        color = if (selected) scheme.surface else Color.Transparent,
-        border = if (selected) BorderStroke(1.dp, scheme.outlineVariant) else null,
+        color = if (selected) palette.cardSurface else Color.Transparent,
+        border = if (selected) BorderStroke(1.dp, palette.hairline) else null,
     ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)) {
             Text(
                 label,
                 style = MaterialTheme.typography.labelSmall,
-                color = if (selected) scheme.onSurface else scheme.onSurfaceVariant,
+                color = if (selected) palette.ink else palette.muted,
                 fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
             )
         }
     }
