@@ -736,6 +736,7 @@ addEventListener('load', async () => {
     await click('Finish updating');
     await dev('Pixel');
     set({remote: undefined}); // 1.0 answers, but knows less
+    await noDev('Pixel');
     await text('MeDrop was updated');
     set({remote: {on: true, state: 'ready'}});
     await dev('Pixel');
