@@ -118,6 +118,12 @@ func TestVisibilityPersistenceAndListeningCompatibility(t *testing.T) {
 		t.Fatalf("stranger start in mine mode = %d, want 403", code)
 	}
 
+	// A card drawn ahead for a tap is shown to nobody yet.
+	post(t, a, "/v1/pair/nearby/card", map[string]bool{"prepare": true}, 200)
+	if code := callPeer("start", startBody); code != http.StatusForbidden {
+		t.Fatalf("stranger start after a prepared card = %d, want 403", code)
+	}
+
 	// Opening QR card in mine mode allows scanning stranger to start pairing.
 	cardRaw := post(t, a, "/v1/pair/nearby/card", map[string]string{}, 200)
 	var cardResp struct {

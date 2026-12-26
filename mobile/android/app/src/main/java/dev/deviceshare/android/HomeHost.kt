@@ -507,7 +507,7 @@ internal fun HomeHost(
         }
         cachedPairCard = withContext(Dispatchers.IO) {
             runCatching {
-                val raw = active.pairNearbyCard()
+                val raw = active.prepareNearbyCard()
                 JSONObject(raw).optString("card")
             }.getOrDefault("")
         }
@@ -759,6 +759,9 @@ internal fun HomeHost(
                 val card = currentCachedCard
                 if (card.isEmpty()) null
                 else runCatching {
+                    // Only a phone that touches this one may now ask to pair.
+                    val active = TransferService.sessions.value
+                    scope.launch(Dispatchers.IO) { runCatching { active?.pairNearbyCard() } }
                     NfcTapProtocol.encodePayload(
                         cardRaw = card,
                         candidates = currentCachedAddrs,
