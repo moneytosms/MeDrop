@@ -85,6 +85,7 @@ type Options struct {
 	Preview  func(path string) []byte // a small JPEG, or nil
 	Online   func() bool              // false once the network is gone
 	Idle     time.Duration            // IdleTimeout when zero
+	Changed  func()                   // somebody opened the page
 }
 
 type offered struct {
@@ -405,6 +406,9 @@ func (s *Server) handle(q Request, body []byte, agent string) (Reply, []byte) {
 	}
 	owner := s.client
 	s.mu.Unlock()
+	if first && owner != "" && s.options.Changed != nil {
+		s.options.Changed()
+	}
 	if owner != q.Client {
 		return Reply{Error: "inuse"}, nil
 	}

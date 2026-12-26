@@ -247,7 +247,9 @@ func TestPageInABrowser(t *testing.T) {
 	release := make(chan struct{})
 	var gets atomic.Int32
 	s.tamper = func(op string, _ []byte) {
-		if op == "get" && gets.Add(1) == 4 {
+		// Pieces are asked for three at a time. The fifth request is always
+		// the video's fourth piece, sent only once its first one arrived.
+		if op == "get" && gets.Add(1) == 5 {
 			<-release
 		}
 	}

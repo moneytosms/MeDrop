@@ -65,16 +65,21 @@ var (
 
 // guestAddress picks the private Wi-Fi, hotspot or cable address a phone in
 // the same room can reach. Tailscale, public and virtual addresses never are.
+// A hotspot this computer runs comes first: that is where the phone is.
 func guestAddress(networks []localNetwork, route string) (localNetwork, bool) {
 	rank := func(n localNetwork) int {
 		name := strings.ToLower(n.Interface)
 		switch {
-		case n.Address == route:
+		case name == "bridge100" && strings.HasPrefix(n.Address, "192.168.64."):
+			return 4 // usually a virtual machine's network
+		case name == "bridge100" || n.Address == "192.168.137.1": // macOS and Windows sharing
 			return 0
-		case strings.HasPrefix(name, "wl"), strings.HasPrefix(name, "wi-fi"), strings.HasPrefix(name, "en"), strings.HasPrefix(name, "eth"):
+		case n.Address == route:
 			return 1
+		case strings.HasPrefix(name, "wl"), strings.HasPrefix(name, "wi-fi"), strings.HasPrefix(name, "en"), strings.HasPrefix(name, "eth"):
+			return 2
 		}
-		return 2
+		return 3
 	}
 	var lan []localNetwork
 	for _, n := range networks {
@@ -145,6 +150,7 @@ func (d *daemon) closeGuest() {
 	if d.guest.server != nil {
 		d.guest.server.Close()
 		d.guest.server = nil
+		d.wakeHome()
 	}
 }
 
@@ -170,7 +176,7 @@ func (d *daemon) openGuest(paths []string) (int, error) {
 	}
 	s, err := guest.Open(guest.Options{
 		IP: network.Address, Computer: d.selfLabel(), Files: paths,
-		Receive: guestReceiver{d}, Preview: guestPreview, Idle: guestIdle,
+		Receive: guestReceiver{d}, Preview: guestPreview, Idle: guestIdle, Changed: d.wakeHome,
 		Online: func() bool {
 			now, err := localNetworks()
 			return err != nil || slices.Contains(now, network)
@@ -183,6 +189,7 @@ func (d *daemon) openGuest(paths []string) (int, error) {
 		d.guest.server.Close()
 	}
 	d.guest.server = s
+	d.wakeHome()
 	d.background.Add(1)
 	go func() {
 		defer d.background.Done()
@@ -192,6 +199,7 @@ func (d *daemon) openGuest(paths []string) (int, error) {
 		case <-s.Done():
 		}
 		s.Wait()
+		d.wakeHome()
 	}()
 	return 0, nil
 }
@@ -306,6 +314,7 @@ func (g guestReceiver) Offer(phone string, files []guest.File) (guest.Batch, err
 		ReceivingDirectory: d.data.Config.Receiving.DefaultDir, Files: len(files), Bytes: total,
 		State: "pending", Expires: time.Now().Add(incomingNoticeTTL),
 	}
+	d.wakeHome()
 	return b, nil
 }
 
@@ -336,6 +345,7 @@ func (b *guestBatch) Close() {
 		delete(b.d.incomingApprovals, b.key)
 	}
 	delete(b.d.guest.asks, b.key)
+	b.d.wakeHome()
 }
 
 // guestOwnsNoticeLocked keeps a question from the page until it expires. Its
@@ -363,6 +373,7 @@ func (d *daemon) guestDecideLocked(w http.ResponseWriter, id, action string) boo
 			n.State = "declined"
 			delete(d.incomingApprovals, key)
 		}
+		d.wakeHome()
 		emit(w, struct {
 			ID    string `json:"id"`
 			State string `json:"state"`
@@ -497,5 +508,6 @@ func (s *guestSink) Commit() error {
 		_ = dst.root.Remove(outcome.storedRel)
 		return err
 	}
+	d.wakeHome()
 	return nil
 }

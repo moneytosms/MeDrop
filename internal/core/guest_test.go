@@ -288,6 +288,39 @@ func TestGuestDeclineCancelAndDamage(t *testing.T) {
 	noGuestPartials(t, d)
 }
 
+// A window waiting on home hears about the page at once.
+func TestGuestWakesHome(t *testing.T) {
+	guestNetwork(t)
+	d := startAlone(t, "Desk", "127.0.0.1:0")
+	woken := func(change func()) {
+		t.Helper()
+		revision := controlJSON[homeView](t, d, "/v1/home").Revision
+		done := make(chan time.Duration, 1)
+		start := time.Now()
+		go func() {
+			callControl(d, "GET", "/v1/home?background=1&since="+revision, nil)
+			done <- time.Since(start)
+		}()
+		time.Sleep(200 * time.Millisecond)
+		change()
+		select {
+		case took := <-done:
+			if took > time.Second {
+				t.Fatalf("home answered after %s", took)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("home was not woken")
+		}
+	}
+	var v *guestView
+	woken(func() { v = openGuestPage(t, d) })
+	var p *testPhone
+	woken(func() { p = newTestPhone(t, v.URL) })
+	woken(func() { p.offer(guest.File{Name: "a", Size: 1}) })
+	woken(func() { answerGuest(t, d, "decline") })
+	woken(func() { callControl(d, "DELETE", "/v1/guest", nil) })
+}
+
 func TestGuestDoesNotBorrowAPairedName(t *testing.T) {
 	guestNetwork(t)
 	d := startAlone(t, "Desk", "127.0.0.1:0")
@@ -388,7 +421,9 @@ func TestGuestAddress(t *testing.T) {
 		{[]localNetwork{mesh, lan("en0", "192.168.1.4")}, "100.64.0.9", "192.168.1.4"},
 		{[]localNetwork{lan("zz9", "10.0.0.1"), lan("wlan0", "192.168.1.4")}, "", "192.168.1.4"},
 		{[]localNetwork{lan("en0", "192.168.1.4"), lan("en7", "10.0.0.5")}, "10.0.0.5", "10.0.0.5"},
-		{[]localNetwork{lan("Local Area Connection* 2", "192.168.137.1")}, "", "192.168.137.1"},
+		{[]localNetwork{lan("en0", "10.0.0.5"), lan("bridge100", "192.168.2.1")}, "10.0.0.5", "192.168.2.1"},
+		{[]localNetwork{lan("en0", "10.0.0.5"), lan("bridge100", "192.168.64.1")}, "", "10.0.0.5"},
+		{[]localNetwork{lan("Ethernet", "10.0.0.5"), lan("Local Area Connection* 2", "192.168.137.1")}, "10.0.0.5", "192.168.137.1"},
 	} {
 		got, ok := guestAddress(c.networks, c.route)
 		if got.Address != c.want || ok != (c.want != "") {
