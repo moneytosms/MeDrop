@@ -54,7 +54,10 @@ type homeView struct {
 	SyncAsks  []homeSyncAsk    `json:"sync_asks"`
 	Sending   []homeSend       `json:"sending"`
 	Received  []Item           `json:"received"`
-	Folder    string           `json:"folder"` // empty means the private inbox
+	Folder    string           `json:"folder"`     // empty means the private inbox
+	Visible   string           `json:"visibility"` // everyone, mine or off
+	Remote    remoteView       `json:"remote"`
+	Guest     *guestView       `json:"guest,omitempty"`
 }
 type homeSelf struct {
 	Name          string `json:"name"`
@@ -72,14 +75,17 @@ type homePeer struct {
 	Picture       string `json:"picture,omitempty"`
 	PictureChosen bool   `json:"picture_chosen"`
 	Fingerprint   string `json:"fingerprint"`
-	Mine          bool   `json:"mine"`     // saves without asking
-	Presence      string `json:"presence"` // ready, away or unknown
+	Mine          bool   `json:"mine"`          // saves without asking
+	Presence      string `json:"presence"`      // ready, away or unknown
+	Via           string `json:"via,omitempty"` // lan, mesh or internet when ready
 }
 type homeNearby struct {
 	Name    string `json:"name"`
 	Address string `json:"address"`
 	Device  string `json:"device,omitempty"`
 	OS      string `json:"os,omitempty"`
+	App     string `json:"app,omitempty"` // localsend, or empty for MeDrop
+	ID      string `json:"id,omitempty"`  // what /v1/localsend/send takes
 }
 type homeTailnet struct {
 	Name   string `json:"name"`
@@ -630,6 +636,10 @@ func (d *daemon) homeViewWithAnnounced(name string, announced []discovery.Candid
 	d.live.mu.Unlock()
 	d.mu.Unlock()
 
+	v.Visible = d.visibility()
+	v.Remote = d.remoteView()
+	v.Guest = d.guestView()
+	v.Nearby = append(v.Nearby, d.localSendNearby()...)
 	v.Received = d.filterPresentReceived(candidates)
 	return v
 }

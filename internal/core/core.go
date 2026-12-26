@@ -134,6 +134,9 @@ type daemon struct {
 	runCtx                  context.Context
 	background              sync.WaitGroup
 	routePolicy             routepolicy.Policy
+	remote                  remoteState
+	guest                   guestState
+	localSend               localSendState
 	reachabilityMu          sync.Mutex
 	reachabilityGeneration  uint64
 	reachability            map[string]reachabilityCacheEntry
@@ -615,6 +618,14 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		return
 	case "/v1/listening":
 		d.controlListening(w, r)
+	case "/v1/visibility":
+		d.controlVisibility(w, r)
+	case "/v1/remote":
+		d.controlRemote(w, r)
+	case "/v1/guest":
+		d.controlGuest(w, r)
+	case "/v1/localsend/send":
+		d.controlLocalSend(w, r)
 		return
 	case "/v1/self/name":
 		d.controlSelfName(w, r)
