@@ -259,7 +259,7 @@ internal fun AddDeviceSheet(
                                     containerColor = palette.ink,
                                     contentColor = if (palette.dark) Color(0xFF141413) else Color.White,
                                 ),
-                                modifier = Modifier.fillMaxWidth().height(44.dp),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                             ) { Text("Turn on receiving", fontWeight = FontWeight.Medium) }
                         }
                     }
@@ -269,7 +269,7 @@ internal fun AddDeviceSheet(
                         onClick = { mode = AddSheetMode.Scan },
                         shape = CircleShape,
                         border = BorderStroke(1.dp, palette.hairline),
-                        modifier = Modifier.fillMaxWidth().height(44.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     ) { Text("Scan its code", color = palette.ink, fontWeight = FontWeight.Medium) }
 
                     HorizontalDivider(color = palette.hairline)
@@ -301,7 +301,10 @@ internal fun AddDeviceSheet(
 
                     // 5. Quiet "It isn't showing up?" link
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        TextButton(onClick = onOpenNotShowingUp) {
+                        TextButton(
+                            onClick = onOpenNotShowingUp,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
                             Text(
                                 "It isn’t showing up?",
                                 style = MaterialTheme.typography.labelMedium,
@@ -322,7 +325,7 @@ internal fun AddDeviceSheet(
                         onClick = { mode = AddSheetMode.Main },
                         shape = CircleShape,
                         border = BorderStroke(1.dp, palette.hairline),
-                        modifier = Modifier.fillMaxWidth().height(44.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     ) { Text("Show my code", color = palette.ink) }
                 }
 
@@ -375,7 +378,7 @@ internal fun AddDeviceSheet(
                                 onClick = onCloseGuest,
                                 shape = CircleShape,
                                 border = BorderStroke(1.dp, palette.hairline),
-                                modifier = Modifier.fillMaxWidth().height(44.dp),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                             ) { Text("Close page", color = palette.ink, fontWeight = FontWeight.Medium) }
                         }
                     } else {
@@ -395,19 +398,19 @@ internal fun AddDeviceSheet(
                                     containerColor = palette.ink,
                                     contentColor = if (palette.dark) Color(0xFF141413) else Color.White,
                                 ),
-                                modifier = Modifier.fillMaxWidth().height(44.dp),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                             ) { Text("Choose files to share", fontWeight = FontWeight.Medium) }
                             OutlinedButton(
                                 onClick = { onStartGuest(false) },
                                 shape = CircleShape,
                                 border = BorderStroke(1.dp, palette.hairline),
-                                modifier = Modifier.fillMaxWidth().height(44.dp),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                             ) { Text("Receive from them", color = palette.ink) }
                         }
                     }
                     TextButton(
                         onClick = { mode = AddSheetMode.Main },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     ) { Text("Back to Add a device", color = palette.muted) }
                 }
             }
@@ -437,7 +440,7 @@ internal fun SheetHeader(title: String, onClose: (() -> Unit)?) {
         if (onClose != null) {
             IconButton(
                 onClick = onClose,
-                modifier = Modifier.size(36.dp).semantics { contentDescription = "Close" },
+                modifier = Modifier.size(48.dp).semantics { contentDescription = "Close" },
             ) {
                 HomeIcon(HomeIconKind.Close, size = 18.dp, tint = palette.muted)
             }

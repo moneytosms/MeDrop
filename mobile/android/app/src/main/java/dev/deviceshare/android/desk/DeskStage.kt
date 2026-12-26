@@ -20,9 +20,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -35,13 +37,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -59,6 +65,21 @@ import dev.deviceshare.android.viaLabel
 import kotlinx.coroutines.delay
 
 /**
+ * Clips strictly at the bottom edge (the desk horizon) while letting wall light
+ * spread freely left, right, and upward without a rectangular box edge.
+ */
+internal fun Modifier.clipBelowBottomEdge(): Modifier = drawWithContent {
+    clipRect(
+        left = -10_000f,
+        top = -10_000f,
+        right = size.width + 10_000f,
+        bottom = size.height,
+    ) {
+        this@drawWithContent.drawContent()
+    }
+}
+
+/**
  * Full-screen Desk room background: soft neutral wall curving down to a warm
  * physical desk surface with a crisp hairline highlight at the horizon edge.
  */
@@ -71,7 +92,7 @@ internal fun DeskRoomBackground(
     val palette = LocalDeskPalette.current
     Canvas(modifier.fillMaxSize().clearAndSetSemantics {}) {
         val edgeY = (deskEdgeYPx ?: (size.height * deskEdgeFraction.coerceIn(0.30f, 0.85f)))
-            .coerceIn(size.height * 0.22f, size.height * 0.85f)
+            .coerceIn(size.height * 0.14f, size.height * 0.85f)
         drawRect(
             brush = Brush.verticalGradient(
                 colors = listOf(palette.wallTop, palette.wallBottom),
@@ -124,31 +145,38 @@ internal fun DeskWallBackground(modifier: Modifier = Modifier) {
 internal fun DeskPillButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    visualModifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
     content: @Composable () -> Unit,
 ) {
     val palette = LocalDeskPalette.current
     val interaction = remember { MutableInteractionSource() }
-    Surface(
+    // Keep at least a 48dp touch target while keeping the raised pill visually sleek.
+    Box(
         modifier = modifier
-            .deskPressScale(interaction)
-            .clip(CircleShape)
+            .heightIn(min = 48.dp)
+            .widthIn(min = 48.dp)
             .clickable(
                 interactionSource = interaction,
                 indication = null,
                 role = Role.Button,
                 onClick = onClick,
             ),
-        shape = CircleShape,
-        color = palette.pillBg,
-        border = BorderStroke(1.dp, palette.pillEdge),
-        shadowElevation = if (palette.dark) 2.dp else 4.dp,
+        contentAlignment = Alignment.Center,
     ) {
-        Box(
-            modifier = Modifier.padding(contentPadding),
-            contentAlignment = Alignment.Center,
+        Surface(
+            modifier = visualModifier.deskPressScale(interaction),
+            shape = CircleShape,
+            color = palette.pillBg,
+            border = BorderStroke(1.dp, palette.pillEdge),
+            shadowElevation = if (palette.dark) 2.dp else 4.dp,
         ) {
-            content()
+            Box(
+                modifier = Modifier.padding(contentPadding),
+                contentAlignment = Alignment.Center,
+            ) {
+                content()
+            }
         }
     }
 }
@@ -217,6 +245,7 @@ internal fun DeskDeviceStand(
     sentRecently: Boolean,
     onTap: () -> Unit,
     onRetryFailed: (() -> Unit)? = null,
+    onWallBottomY: ((Float) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalDeskPalette.current
@@ -365,24 +394,31 @@ internal fun DeskDeviceStand(
             .padding(horizontal = 4.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // Wall zone: ambient glow + device standing on the desk horizon edge.
+        // Wall zone: ambient glow clipped cleanly at the desk edge + device standing on it.
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(frameHeight + 34.dp),
+                .height(frameHeight + 34.dp)
+                .onGloballyPositioned { coords -> onWallBottomY?.invoke(coords.boundsInRoot().bottom) },
             contentAlignment = Alignment.BottomCenter,
         ) {
-            DeviceWallGlow(
-                glowColor = glowColor,
-                intensity = effectiveGlow,
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(frameHeight + 48.dp)
-                    .align(Alignment.Center)
-                    .then(glowSharedModifier),
-            )
+                    .fillMaxSize()
+                    .clipBelowBottomEdge(),
+                contentAlignment = Alignment.Center,
+            ) {
+                DeviceWallGlow(
+                    glowColor = glowColor,
+                    intensity = effectiveGlow,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(frameHeight + 48.dp)
+                        .then(glowSharedModifier),
+                )
+            }
 
-            // Contact shadow right under the base of the device.
+            // Contact shadow directly under the base of the device on the desk edge.
             Box(
                 Modifier
                     .width(
@@ -392,10 +428,10 @@ internal fun DeskDeviceStand(
                             DeviceForm.Phone -> frameHeight * 0.46f
                         },
                     )
-                    .height(8.dp)
+                    .height(6.dp)
                     .graphicsLayer {
-                        alpha = if (palette.dark) 0.52f else 0.24f
-                        translationY = 3.dp.toPx()
+                        alpha = if (palette.dark) 0.48f else 0.22f
+                        translationY = 2.dp.toPx()
                     }
                     .background(
                         Brush.radialGradient(listOf(Color.Black, Color.Transparent)),
@@ -415,33 +451,13 @@ internal fun DeskDeviceStand(
             )
         }
 
-        // Desk zone: faint inverted reflection fading into the desk + name + status.
+        // Desk zone: name and status cleanly below the device base (no upward-flipped overlay).
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp),
+                .heightIn(min = 48.dp),
             contentAlignment = Alignment.TopCenter,
         ) {
-            if (picture != null && !reduced) {
-                Box(
-                    Modifier
-                        .height(30.dp)
-                        .graphicsLayer {
-                            transformOrigin = TransformOrigin(0.5f, 0f)
-                            scaleY = -0.35f
-                            alpha = palette.reflectionAlpha * glowBloom.value
-                        }
-                        .clip(RoundedCornerShape(8.dp))
-                        .clearAndSetSemantics {},
-                ) {
-                    DeviceFrame(
-                        name = person.displayLabel,
-                        form = person.form,
-                        picture = picture,
-                        height = frameHeight * 0.65f,
-                    )
-                }
-            }
 
             Column(
                 modifier = Modifier
@@ -514,16 +530,22 @@ internal fun DeskDeviceStand(
                         )
                     }
                     if (status.bad && onRetryFailed != null) {
-                        Text(
-                            text = "Try again",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Medium,
-                            color = palette.ink,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
+                        Box(
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .widthIn(min = 48.dp)
+                                .clip(RoundedCornerShape(8.dp))
                                 .clickable(role = Role.Button, onClick = onRetryFailed)
-                                .padding(horizontal = 6.dp, vertical = 1.dp),
-                        )
+                                .padding(horizontal = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "Try again",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = palette.ink,
+                            )
+                        }
                     } else if (viaText.isNotEmpty() && viaText != "Nearby") {
                         Text(
                             text = viaText,

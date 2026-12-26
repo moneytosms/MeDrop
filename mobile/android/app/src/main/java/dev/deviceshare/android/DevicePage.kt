@@ -45,7 +45,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -61,6 +65,7 @@ import dev.deviceshare.android.desk.LocalAnimatedVisibilityScope
 import dev.deviceshare.android.desk.LocalDeskPalette
 import dev.deviceshare.android.desk.LocalSharedTransitionScope
 import dev.deviceshare.android.desk.WallGlowCache
+import dev.deviceshare.android.desk.clipBelowBottomEdge
 import dev.deviceshare.android.desk.deskPressScale
 
 internal data class PeerPermissions(
@@ -155,64 +160,90 @@ internal fun DevicePage(
         }
     } else Modifier
 
-    Box(Modifier.fillMaxSize()) {
-        DeskRoomBackground(deskEdgeFraction = 0.42f)
+    var measuredDeskEdgeY by remember { mutableStateOf<Float?>(null) }
+    var rootTopY by remember { mutableStateOf(0f) }
 
-        Column(
+    Box(
+        Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { coords -> rootTopY = coords.boundsInRoot().top },
+    ) {
+        DeskRoomBackground(deskEdgeFraction = 0.42f, deskEdgeYPx = measuredDeskEdgeY)
+
+        Box(
             Modifier
                 .fillMaxSize()
                 .safeDrawingPadding(),
-            horizontalAlignment = Alignment.CenterHorizontally,
+            contentAlignment = Alignment.TopCenter,
         ) {
-            Column(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.semantics { contentDescription = "Back" },
-                    ) {
-                        HomeIcon(HomeIconKind.Back, size = 20.dp, tint = palette.ink)
-                    }
-                }
-
+            Box(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
                 Column(
                     Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
+                        .fillMaxSize()
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp, vertical = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
-                    // Hero device standing on the desk with its own ambient wall glow.
+                    Spacer(Modifier.height(52.dp))
+                    // Hero device standing flush on the desk edge with glow ending at the edge.
                     Column(
                         Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
+                        val heroHeight = when (person.form) {
+                            DeviceForm.Phone -> 200.dp
+                            DeviceForm.Tablet -> 182.dp
+                            DeviceForm.Computer -> 140.dp
+                        }
                         Box(
                             Modifier
                                 .fillMaxWidth()
-                                .height(220.dp),
-                            contentAlignment = Alignment.Center,
+                                .height(220.dp)
+                                .onGloballyPositioned { coords ->
+                                    measuredDeskEdgeY = coords.boundsInRoot().bottom - rootTopY
+                                },
+                            contentAlignment = Alignment.BottomCenter,
                         ) {
-                            DeviceWallGlow(
-                                glowColor = glowColor,
-                                intensity = if (person.presence == "away") palette.glowAlphaBase * 0.55f else palette.glowAlphaActive,
-                                modifier = Modifier
-                                    .size(260.dp)
-                                    .then(glowSharedModifier),
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .clipBelowBottomEdge(),
+                                contentAlignment = Alignment.BottomCenter,
+                            ) {
+                                DeviceWallGlow(
+                                    glowColor = glowColor,
+                                    intensity = if (person.presence == "away") palette.glowAlphaBase * 0.55f else palette.glowAlphaActive,
+                                    modifier = Modifier
+                                        .size(216.dp)
+                                        .then(glowSharedModifier),
+                                )
+                            }
+                            // Grounding contact shadow directly along the bottom seam of the base.
+                            Box(
+                                Modifier
+                                    .width(
+                                        when (person.form) {
+                                            DeviceForm.Computer -> heroHeight * 1.48f
+                                            DeviceForm.Tablet -> heroHeight * 0.72f
+                                            DeviceForm.Phone -> heroHeight * 0.46f
+                                        },
+                                    )
+                                    .height(7.dp)
+                                    .graphicsLayer {
+                                        alpha = if (palette.dark) 0.52f else 0.24f
+                                        translationY = 2.dp.toPx()
+                                    }
+                                    .background(
+                                        Brush.radialGradient(listOf(Color.Black, Color.Transparent)),
+                                        shape = CircleShape,
+                                    ),
                             )
                             DeviceFrame(
                                 name = person.displayLabel,
                                 form = person.form,
                                 picture = picture,
-                                height = when (person.form) {
-                                    DeviceForm.Phone -> 200.dp
-                                    DeviceForm.Tablet -> 182.dp
-                                    DeviceForm.Computer -> 140.dp
-                                },
+                                height = heroHeight,
                                 large = true,
                                 modifier = frameSharedModifier,
                             )
@@ -227,11 +258,12 @@ internal fun DevicePage(
                                     contentColor = palette.ink,
                                 ),
                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                modifier = Modifier.heightIn(min = 48.dp),
                             ) {
                                 Text("Change picture", fontWeight = FontWeight.Medium)
                             }
                             if (person.picture.isNotEmpty()) {
-                                TextButton(onClick = onResetPicture) {
+                                TextButton(onClick = onResetPicture, modifier = Modifier.heightIn(min = 48.dp)) {
                                     Text("Reset", color = palette.muted)
                                 }
                             }
@@ -244,6 +276,7 @@ internal fun DevicePage(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable(role = Role.Button) { renameOpen = true }
                                 .padding(vertical = 2.dp),
@@ -306,7 +339,7 @@ internal fun DevicePage(
                                         onClick = { textOpen = false; textValue = "" },
                                         shape = RoundedCornerShape(12.dp),
                                         border = BorderStroke(1.dp, palette.hairline),
-                                        modifier = Modifier.weight(1f).height(44.dp),
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                                     ) { Text("Cancel", color = palette.ink) }
                                     Button(
                                         enabled = textValue.isNotEmpty(),
@@ -320,7 +353,7 @@ internal fun DevicePage(
                                             containerColor = palette.ink,
                                             contentColor = if (palette.dark) Color(0xFF141413) else Color.White,
                                         ),
-                                        modifier = Modifier.weight(1f).height(44.dp),
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                                     ) { Text("Send", fontWeight = FontWeight.Medium) }
                                 }
                             }
@@ -339,7 +372,7 @@ internal fun DevicePage(
                                 contentPadding = PaddingValues(horizontal = 12.dp),
                                 modifier = Modifier
                                     .weight(1.2f)
-                                    .height(46.dp)
+                                    .heightIn(min = 48.dp)
                                     .deskPressScale(sendFilesInteraction),
                             ) {
                                 HomeIcon(HomeIconKind.File, size = 16.dp, tint = if (palette.dark) Color(0xFF141413) else Color.White)
@@ -458,7 +491,7 @@ internal fun DevicePage(
 
                     TextButton(
                         onClick = { confirmRemove = true },
-                        modifier = Modifier.fillMaxWidth().height(44.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     ) {
                         Text("Remove ${person.displayLabel}", color = palette.error, fontWeight = FontWeight.Medium)
                     }
@@ -467,6 +500,23 @@ internal fun DevicePage(
                         Text(error, color = palette.error, style = MaterialTheme.typography.bodySmall)
                     }
                     Spacer(Modifier.height(16.dp))
+                }
+
+                // Back button floats above the scrollable wall so the glow is never cut below it.
+                Row(
+                    Modifier
+                        .align(Alignment.TopStart)
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.semantics { contentDescription = "Back" },
+                    ) {
+                        HomeIcon(HomeIconKind.Back, size = 20.dp, tint = palette.ink)
+                    }
                 }
             }
         }
@@ -552,7 +602,7 @@ private fun ActionChipButton(label: String, icon: HomeIconKind, onClick: () -> U
         ),
         contentPadding = PaddingValues(horizontal = 12.dp),
         modifier = modifier
-            .height(46.dp)
+            .heightIn(min = 48.dp)
             .deskPressScale(interaction),
     ) {
         HomeIcon(icon, size = 16.dp, tint = palette.ink)

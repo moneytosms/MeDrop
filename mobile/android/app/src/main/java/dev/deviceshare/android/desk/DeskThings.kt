@@ -279,7 +279,6 @@ internal fun DraggableDeskThing(
     Column(
         modifier = modifier
             .width(size + 24.dp)
-            .clip(RoundedCornerShape(10.dp))
             .clickable(
                 interactionSource = interaction,
                 indication = null,
@@ -289,7 +288,8 @@ internal fun DraggableDeskThing(
             .semantics {
                 contentDescription = desc
                 customActions = customA11yActions
-            },
+            }
+            .padding(top = 12.dp, bottom = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {

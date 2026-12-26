@@ -85,7 +85,6 @@ private sealed class AppRoute {
     data object Settings : AppRoute()
     data object Hidden : AppRoute()
     data object Connection : AppRoute()
-    data object About : AppRoute()
 }
 
 private sealed class PendingLocalNetAction {
@@ -129,7 +128,6 @@ internal fun HomeHost(
             routeKey == "settings" -> AppRoute.Settings
             routeKey == "hidden" -> AppRoute.Hidden
             routeKey == "connection" -> AppRoute.Connection
-            routeKey == "about" -> AppRoute.About
             routeKey.startsWith("device:") -> AppRoute.Device(routeKey.removePrefix("device:"))
             else -> AppRoute.Home
         }
@@ -140,7 +138,6 @@ internal fun HomeHost(
             AppRoute.Settings -> "settings"
             AppRoute.Hidden -> "hidden"
             AppRoute.Connection -> "connection"
-            AppRoute.About -> "about"
             is AppRoute.Device -> "device:${next.fingerprint}"
         }
     }
@@ -260,23 +257,12 @@ internal fun HomeHost(
         if (mode != "off") localNetDenied = false
         runAction { active ->
             if (mode != "off") withContext(Dispatchers.IO) { AndroidLocalNetworks.push(context) }
-            val usedFallback = withContext(Dispatchers.IO) {
-                try {
-                    val payload = JSONObject().put("mode", mode).toString()
-                    active.call("POST", "visibility", payload)
-                    false
-                } catch (e: Exception) {
-                    val msg = e.message.orEmpty()
-                    if (msg.contains("status 501") || msg.contains("not available yet")) {
-                        active.setListening(mode != "off")
-                        true
-                    } else {
-                        throw e
-                    }
-                }
+            withContext(Dispatchers.IO) {
+                val payload = JSONObject().put("mode", mode).toString()
+                active.call("POST", "visibility", payload)
             }
             if (route == AppRoute.Settings) {
-                flashSettingsNotice(if (usedFallback && mode == "mine") "On (My devices needs an engine update)" else "Saved")
+                flashSettingsNotice("Saved")
             }
         }
     }
@@ -291,7 +277,7 @@ internal fun HomeHost(
         error = ""
         backProgress = 0f
         routeKey = when (route) {
-            AppRoute.Hidden, AppRoute.About -> "settings"
+            AppRoute.Hidden -> "settings"
             AppRoute.Connection -> connectionReturnKey
             else -> "home"
         }
@@ -1523,7 +1509,6 @@ internal fun HomeHost(
                             onRestartWithListen = ::restartWithListen,
                             onStopEngine = { context.stopService(Intent(context, TransferService::class.java)) },
                         )
-                        AppRoute.About -> AboutScreen(onBack = ::navigateBack)
                     }
                 }
             }

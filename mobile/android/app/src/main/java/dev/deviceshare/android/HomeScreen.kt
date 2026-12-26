@@ -253,6 +253,7 @@ internal fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier
                                 .weight(1f)
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .clickable(role = Role.Button) { renameOpen = true }
                                 .padding(horizontal = 4.dp, vertical = 6.dp),
@@ -349,10 +350,9 @@ internal fun HomeScreen(
 
                         DeskPillButton(
                             onClick = callbacks.onOpenSettings,
-                            contentPadding = PaddingValues(8.dp),
-                            modifier = Modifier
-                                .size(36.dp)
-                                .semantics { contentDescription = "Settings" },
+                            contentPadding = PaddingValues(9.dp),
+                            visualModifier = Modifier.size(36.dp),
+                            modifier = Modifier.semantics { contentDescription = "Settings" },
                         ) {
                             HomeIcon(HomeIconKind.Settings, size = 17.dp, tint = palette.ink)
                         }
@@ -425,8 +425,8 @@ internal fun HomeScreen(
                                     }
                                 },
                                 onRetryFailed = { jobId -> callbacks.onRetrySend(jobId) },
-                                onRowBottomY = { bottomY ->
-                                    measuredDeskEdgeY = (bottomY - rootTopY - captionHeightPx).coerceAtLeast(0f)
+                                onRowBottomY = { wallBottomY ->
+                                    measuredDeskEdgeY = (wallBottomY - rootTopY).coerceAtLeast(0f)
                                 },
                             )
                         } else if (isSearching) {
@@ -660,17 +660,23 @@ private fun QuietDeskNotice(
                 )
             }
             if (actionLabel != null && onAction != null) {
-                Text(
-                    text = actionLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = palette.ink,
-                    textDecoration = TextDecoration.Underline,
-                    modifier = Modifier
+                Box(
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .widthIn(min = 48.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .clickable(role = Role.Button, onClick = onAction)
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                )
+                        .padding(horizontal = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = actionLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.ink,
+                        textDecoration = TextDecoration.Underline,
+                    )
+                }
             }
         }
     }
@@ -720,6 +726,7 @@ private fun DeskDevicesRow(
             sentRecently = person.fingerprint in sentRecently,
             onTap = { onTap(person) },
             onRetryFailed = latestFailed?.let { job -> { onRetryFailed(job.id) } },
+            onWallBottomY = if (person == people.lastOrNull()) onRowBottomY else null,
             modifier = Modifier.onGloballyPositioned { coords ->
                 val b = coords.boundsInRoot()
                 onBoundsChanged(person.fingerprint, DeskRect(b.left, b.top, b.right, b.bottom))
@@ -731,7 +738,6 @@ private fun DeskDevicesRow(
         Row(
             Modifier
                 .fillMaxWidth()
-                .onGloballyPositioned { coords -> onRowBottomY(coords.boundsInRoot().bottom) }
                 .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -745,7 +751,6 @@ private fun DeskDevicesRow(
         Column(
             Modifier
                 .fillMaxWidth()
-                .onGloballyPositioned { coords -> onRowBottomY(coords.boundsInRoot().bottom) }
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -810,7 +815,7 @@ private fun HeldShareDeskFront(
                     color = palette.muted,
                 )
             }
-            TextButton(onClick = onClear) {
+            TextButton(onClick = onClear, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text("Don’t send", color = palette.muted)
             }
         }
@@ -949,8 +954,8 @@ private fun DeskReceivedSection(
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 28.dp, bottom = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(
             Modifier.fillMaxWidth(),
@@ -964,8 +969,8 @@ private fun DeskReceivedSection(
             )
             TextButton(
                 onClick = onClearAll,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                modifier = Modifier.height(32.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp),
             ) {
                 Text(
                     "Clear",
@@ -1111,14 +1116,14 @@ internal fun HomeBlankView(
                             containerColor = palette.ink,
                             contentColor = if (palette.dark) Color(0xFF141413) else Color.White,
                         ),
-                        modifier = Modifier.fillMaxWidth().height(44.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     ) {
                         Text(primaryLabel, fontWeight = FontWeight.Medium)
                     }
                     if (quietLabel != null && onQuiet != null) {
                         TextButton(
                             onClick = onQuiet,
-                            modifier = Modifier.fillMaxWidth().height(40.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         ) {
                             Text(quietLabel, color = palette.muted)
                         }
@@ -1157,8 +1162,8 @@ internal fun LocalNetworkDeniedCard(onOpenSettings: () -> Unit) {
                 onClick = onOpenSettings,
                 shape = CircleShape,
                 border = BorderStroke(1.dp, palette.hairline),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                modifier = Modifier.height(34.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                modifier = Modifier.heightIn(min = 48.dp),
             ) {
                 Text("Open", color = palette.ink, style = MaterialTheme.typography.labelMedium)
             }

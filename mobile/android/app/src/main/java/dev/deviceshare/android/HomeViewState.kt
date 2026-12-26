@@ -421,8 +421,6 @@ internal fun friendlyErrorText(raw: String): String = when {
         "That file was moved or deleted"
     raw.contains("did not confirm this send") ->
         "Check before sending that again"
-    raw.contains("status 501") || raw.contains("not available yet") ->
-        "Not ready in this version yet"
     raw.contains("status 404") ->
         "Update MeDrop to use this"
     else ->

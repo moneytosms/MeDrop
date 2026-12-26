@@ -9,6 +9,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,6 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -45,6 +48,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -72,6 +76,7 @@ import dev.deviceshare.android.desk.VisibilityDrawing
  *
  * No side tabs, no fold-outs, no Advanced page, no address or code entry.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SettingsScreen(
     self: HomeSelf,
@@ -206,6 +211,7 @@ internal fun SettingsScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     modifier = Modifier
+                                        .heightIn(min = 48.dp)
                                         .clip(RoundedCornerShape(6.dp))
                                         .clickable(role = Role.Button) { renameOpen = true }
                                         .padding(vertical = 2.dp),
@@ -226,23 +232,46 @@ internal fun SettingsScreen(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = palette.muted,
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedButton(
-                                        onClick = onChooseMyPicture,
-                                        shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(1.dp, palette.hairline),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                        modifier = Modifier.height(34.dp),
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .heightIn(min = 48.dp)
+                                            .clickable(role = Role.Button, onClick = onChooseMyPicture),
+                                        contentAlignment = Alignment.Center,
                                     ) {
-                                        Text("Change picture", style = MaterialTheme.typography.labelSmall, color = palette.ink)
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = palette.cardSurface,
+                                            border = BorderStroke(1.dp, palette.hairline),
+                                        ) {
+                                            Text(
+                                                "Change picture",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Medium,
+                                                color = palette.ink,
+                                                maxLines = 1,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                            )
+                                        }
                                     }
                                     if (self.picture.isNotEmpty()) {
-                                        TextButton(
-                                            onClick = onResetMyPicture,
-                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
-                                            modifier = Modifier.height(34.dp),
+                                        Box(
+                                            Modifier
+                                                .heightIn(min = 48.dp)
+                                                .widthIn(min = 48.dp)
+                                                .clickable(role = Role.Button, onClick = onResetMyPicture),
+                                            contentAlignment = Alignment.Center,
                                         ) {
-                                            Text("Wallpaper", style = MaterialTheme.typography.labelSmall, color = palette.muted)
+                                            Text(
+                                                "Wallpaper",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = palette.muted,
+                                                maxLines = 1,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                                            )
                                         }
                                     }
                                 }
@@ -304,25 +333,47 @@ internal fun SettingsScreen(
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = palette.ink,
                                 )
-                                Row(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(palette.well)
-                                        .padding(3.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    for ((key, label) in listOf(
-                                        "rename" to "Keep both",
-                                        "overwrite" to "Replace",
-                                        "reject" to "Skip",
-                                    )) {
-                                        SettingsSegment(
-                                            label = label,
-                                            selected = conflictPolicy == key,
-                                            onClick = { onSetConflictPolicy(key) },
-                                            modifier = Modifier.weight(1f),
-                                        )
+                                val stackConflict = LocalConfiguration.current.fontScale >= 1.5f
+                                val conflictOptions = listOf(
+                                    "rename" to "Keep both",
+                                    "overwrite" to "Replace",
+                                    "reject" to "Skip",
+                                )
+                                if (stackConflict) {
+                                    Column(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(palette.well)
+                                            .padding(3.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        for ((key, label) in conflictOptions) {
+                                            SettingsSegment(
+                                                label = label,
+                                                selected = conflictPolicy == key,
+                                                onClick = { onSetConflictPolicy(key) },
+                                                modifier = Modifier.fillMaxWidth(),
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(palette.well)
+                                            .padding(3.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        for ((key, label) in conflictOptions) {
+                                            SettingsSegment(
+                                                label = label,
+                                                selected = conflictPolicy == key,
+                                                onClick = { onSetConflictPolicy(key) },
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -405,25 +456,47 @@ internal fun SettingsScreen(
                                 verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Text("Appearance", style = MaterialTheme.typography.bodyMedium, color = palette.ink)
-                                Row(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(palette.well)
-                                        .padding(3.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    for ((key, label) in listOf(
-                                        "system" to "System",
-                                        "light" to "Light",
-                                        "dark" to "Dark",
-                                    )) {
-                                        SettingsSegment(
-                                            label = label,
-                                            selected = appearance == key,
-                                            onClick = { onSetAppearance(key) },
-                                            modifier = Modifier.weight(1f),
-                                        )
+                                val stackAppearance = LocalConfiguration.current.fontScale >= 1.5f
+                                val appearanceOptions = listOf(
+                                    "system" to "System",
+                                    "light" to "Light",
+                                    "dark" to "Dark",
+                                )
+                                if (stackAppearance) {
+                                    Column(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(palette.well)
+                                            .padding(3.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        for ((key, label) in appearanceOptions) {
+                                            SettingsSegment(
+                                                label = label,
+                                                selected = appearance == key,
+                                                onClick = { onSetAppearance(key) },
+                                                modifier = Modifier.fillMaxWidth(),
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(palette.well)
+                                            .padding(3.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        for ((key, label) in appearanceOptions) {
+                                            SettingsSegment(
+                                                label = label,
+                                                selected = appearance == key,
+                                                onClick = { onSetAppearance(key) },
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -732,7 +805,7 @@ private fun SettingsSegment(
     val palette = LocalDeskPalette.current
     Surface(
         modifier = modifier
-            .heightIn(min = 34.dp)
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(8.dp))
             .clickable(role = Role.RadioButton, onClick = onClick),
         shape = RoundedCornerShape(8.dp),
