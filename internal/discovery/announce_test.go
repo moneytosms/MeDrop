@@ -637,8 +637,8 @@ func TestAnnouncerRealLoopbackUDP(t *testing.T) {
 		trA.Close()
 		t.Fatalf("openAnnounceTransport B: %v", err)
 	}
-	portA := trA.(*unixAnnounceTransport).conn.LocalAddr().(*net.UDPAddr).Port
-	portB := trB.(*unixAnnounceTransport).conn.LocalAddr().(*net.UDPAddr).Port
+	portA := trA.(*udpAnnounceTransport).conn.LocalAddr().(*net.UDPAddr).Port
+	portB := trB.(*udpAnnounceTransport).conn.LocalAddr().(*net.UDPAddr).Port
 
 	var wg sync.WaitGroup
 	wg.Add(1)

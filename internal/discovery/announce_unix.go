@@ -13,7 +13,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-type unixAnnounceTransport struct {
+type udpAnnounceTransport struct {
 	conn *net.UDPConn
 	pc   *ipv4.PacketConn
 }
@@ -55,10 +55,10 @@ func openAnnounceTransport(port int, allowLoopback bool) (AnnounceTransport, err
 	if !allowLoopback {
 		_ = pc.SetMulticastLoopback(false)
 	}
-	return &unixAnnounceTransport{conn: conn, pc: pc}, nil
+	return &udpAnnounceTransport{conn: conn, pc: pc}, nil
 }
 
-func (t *unixAnnounceTransport) ReadFrom(buf []byte) (int, netip.AddrPort, AnnouncePacketMeta, error) {
+func (t *udpAnnounceTransport) ReadFrom(buf []byte) (int, netip.AddrPort, AnnouncePacketMeta, error) {
 	n, cm, addr, err := t.pc.ReadFrom(buf)
 	if err != nil {
 		return 0, netip.AddrPort{}, AnnouncePacketMeta{}, err
@@ -83,7 +83,7 @@ func (t *unixAnnounceTransport) ReadFrom(buf []byte) (int, netip.AddrPort, Annou
 	return n, netip.AddrPortFrom(ip.Unmap(), uint16(udpAddr.Port)), meta, nil
 }
 
-func (t *unixAnnounceTransport) WriteTo(p []byte, to netip.AddrPort, ifIndex int, src netip.Addr) error {
+func (t *udpAnnounceTransport) WriteTo(p []byte, to netip.AddrPort, ifIndex int, src netip.Addr) error {
 	var cm *ipv4.ControlMessage
 	if ifIndex > 0 || src.IsValid() {
 		cm = &ipv4.ControlMessage{IfIndex: ifIndex}
@@ -112,7 +112,7 @@ func lookupMulticastInterface(ifIndex int, name string) *net.Interface {
 	return nil
 }
 
-func (t *unixAnnounceTransport) JoinGroup(ifIndex int, name string, group netip.Addr) error {
+func (t *udpAnnounceTransport) JoinGroup(ifIndex int, name string, group netip.Addr) error {
 	nic := lookupMulticastInterface(ifIndex, name)
 	if nic == nil {
 		return net.InvalidAddrError("multicast interface unavailable")
@@ -120,7 +120,7 @@ func (t *unixAnnounceTransport) JoinGroup(ifIndex int, name string, group netip.
 	return t.pc.JoinGroup(nic, &net.UDPAddr{IP: net.IP(group.Unmap().AsSlice())})
 }
 
-func (t *unixAnnounceTransport) LeaveGroup(ifIndex int, name string, group netip.Addr) error {
+func (t *udpAnnounceTransport) LeaveGroup(ifIndex int, name string, group netip.Addr) error {
 	nic := lookupMulticastInterface(ifIndex, name)
 	if nic == nil {
 		return net.InvalidAddrError("multicast interface unavailable")
@@ -128,6 +128,6 @@ func (t *unixAnnounceTransport) LeaveGroup(ifIndex int, name string, group netip
 	return t.pc.LeaveGroup(nic, &net.UDPAddr{IP: net.IP(group.Unmap().AsSlice())})
 }
 
-func (t *unixAnnounceTransport) Close() error {
+func (t *udpAnnounceTransport) Close() error {
 	return t.conn.Close()
 }
