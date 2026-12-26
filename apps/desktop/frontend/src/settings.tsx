@@ -1,10 +1,9 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import './settings.css';
-import {ClipboardSection} from './clipboard';
-import {GrantDetailSheet, SyncFlowSheet, SyncIcon, WatchDetailSheet, personDisplay, syncStatusWords, useSyncData, type SyncGrant, type SyncWatch} from './sync';
+import {Confirm, GrantDetailSheet, SyncAskSheet, SyncFlowSheet, SyncIcon, WatchDetailSheet, personDisplay, syncStatusWords, useSyncData, type SyncAsk, type SyncGrant, type SyncWatch} from './sync';
 import {Icon, Mark, NOTIFY, Switch, THEME, api, baseName, clean, errorText, isTextField, size, store, when, type HomeView} from './ui';
 
-export type SettingsSection = 'general' | 'receiving' | 'sync' | 'clipboard' | 'connection' | 'about';
+export type SettingsSection = 'general' | 'receiving' | 'sync' | 'connection' | 'about';
 export type SettingsProps = {
   home: HomeView;
   section?: SettingsSection;
@@ -14,8 +13,11 @@ export type SettingsProps = {
   onNotificationsChange: (on: boolean) => void;
 };
 
+type SelfWithChosen = HomeView['self'] & {picture_chosen?: boolean};
+type HomeWithSyncAsks = HomeView & {sync_asks?: SyncAsk[]};
+
 type ReceivingConfig = {
-  receiving: {conflict_policy: string, default_dir: string, preserve_times: boolean, preserve_permissions: boolean};
+  receiving: {conflict_policy: string, default_dir: string, preserve_times: boolean};
   per_peer: Record<string, {receiving_dir: string}>;
 };
 type ArchivedReceipt = {
@@ -23,13 +25,7 @@ type ArchivedReceipt = {
 };
 type PrivateInterface = {name: string, address: string, vpn: boolean};
 type TailscaleInventory = {available: boolean, candidates: unknown[], message: string};
-type Diagnostics = {
-  app_version: string, daemon_reachable: boolean, daemon_error?: string, daemon_version?: string,
-  state_dir: string, os: string, arch: string,
-  status: {name?: string, address?: string, fingerprint?: string, version?: string},
-  peers: {name: string, address: string, endpoints?: string[], fingerprint: string}[],
-  optional_tools: Record<string, boolean>,
-};
+type Diagnostics = {app_version: string, daemon_reachable: boolean, daemon_version?: string};
 
 type ExtraAPI = {
   GetConfig(): Promise<ReceivingConfig>;
@@ -42,6 +38,7 @@ type ExtraAPI = {
   StartLocalDaemon(): Promise<void>;
   StartPrivateDaemon(address: string): Promise<boolean>;
   Diagnostics(): Promise<Diagnostics>;
+  OpenWebsite?(): Promise<void>;
 };
 const extraApi = () => api() as unknown as ExtraAPI;
 
@@ -49,7 +46,6 @@ const SECTIONS: {id: SettingsSection, label: string}[] = [
   {id: 'general', label: 'General'},
   {id: 'receiving', label: 'Receiving'},
   {id: 'sync', label: 'Sync folders'},
-  {id: 'clipboard', label: 'Clipboard'},
   {id: 'connection', label: 'Connection'},
   {id: 'about', label: 'About'},
 ];
@@ -62,7 +58,7 @@ const CONFLICT_LABELS: {value: string, label: string}[] = [
   {value: 'compare', label: 'Compare first'},
 ];
 
-const WEBSITE_URL = 'https://moneytosms.github.io/MeDrop/';
+const WEBSITE_LABEL = 'moneytosms.github.io/MeDrop';
 const LICENCE_NAME = 'MIT';
 
 function PencilIcon() {
@@ -83,11 +79,13 @@ function GeneralSection({home, run, onNotificationsChange}: {
   const [picture, setPicture] = useState('');
   const [renaming, setRenaming] = useState(false);
   const [draftName, setDraftName] = useState('');
-  const [login, setLogin] = useState<{supported: boolean, installed: boolean, path?: string}>();
+  const [login, setLogin] = useState<{supported: boolean, installed: boolean}>();
+  const [loginConfirm, setLoginConfirm] = useState<boolean>();
   const [menu, setMenu] = useState<{supported: boolean, installed: boolean}>();
   const [notify, setNotify] = useState(store.get(NOTIFY) !== '0');
   const [theme, setTheme] = useState(() => document.documentElement.dataset.theme || 'system');
   const renameInput = useRef<HTMLInputElement>(null);
+  const pictureChosen = !!(home.self as SelfWithChosen).picture_chosen;
 
   useEffect(() => {
     let live = true;
@@ -118,11 +116,8 @@ function GeneralSection({home, run, onNotificationsChange}: {
     run(() => api().SetMyName(next));
   };
 
-  const toggleLogin = (on: boolean) => {
-    const msg = on
-      ? 'Open MeDrop automatically when you sign in? This only opens the window.'
-      : 'Stop opening MeDrop when you sign in?';
-    if (!window.confirm(msg)) return;
+  const applyLogin = (on: boolean) => {
+    setLoginConfirm(undefined);
     run(async () => {
       await (on ? api().InstallAutostart() : api().RemoveAutostart());
       setLogin(await api().GetAutostart());
@@ -135,50 +130,50 @@ function GeneralSection({home, run, onNotificationsChange}: {
     store.set(THEME, next);
   };
 
-  return <div className="settings-section-body">
-    <div className="settings-self">
-      <div className="settings-self-frame" aria-hidden="true">
-        <div className="settings-self-screen">
+  return <div className="s-body">
+    <div className="s-self">
+      <div className="s-frame" aria-hidden="true">
+        <div className="s-screen">
           {picture ? <img src={picture} alt=""/> : <Mark size={28}/>}
         </div>
       </div>
-      <div className="settings-self-info">
-        {renaming ? <form className="settings-rename-form" onSubmit={e => { e.preventDefault(); submitName(); }}>
+      <div className="s-self-info">
+        {renaming ? <form className="s-rename" onSubmit={e => { e.preventDefault(); submitName(); }}>
           <input ref={renameInput} aria-label="Device name" value={draftName} maxLength={64} onChange={e => setDraftName(e.target.value)}
             onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setRenaming(false); } }}/>
           <button type="submit" className="primary">Save</button>
           <button type="button" className="quiet" onClick={() => setRenaming(false)}>Cancel</button>
         </form> : <>
-          <div className="settings-self-name">
+          <div className="s-self-name">
             <h2><bdi>{clean(home.self.name)}</bdi></h2>
             <button type="button" className="icon" aria-label="Rename this device" onClick={() => { setDraftName(home.self.name); setRenaming(true); }}>
               <PencilIcon/>
             </button>
           </div>
-          <p className="settings-muted">How others see this device</p>
+          <p className="hint">How others see this device</p>
         </>}
-        <div className="settings-self-actions">
+        <div className="s-inline">
           <button type="button" onClick={() => run(() => api().ChooseMyPicture())}>Change picture</button>
-          {home.self.picture && <button type="button" className="link" onClick={() => run(() => api().ResetMyPicture())}>Reset picture</button>}
+          {pictureChosen && <button type="button" className="link" onClick={() => run(() => api().ResetMyPicture())}>Use my wallpaper</button>}
         </div>
       </div>
     </div>
 
-    <div className="rows">
+    <div className="rows s-rows">
       <Switch label="Receiving" on={home.listening.on || !!home.listening.fixed} disabled={home.listening.fixed} onChange={on => run(() => api().SetReceiving(on))}/>
       <div className="row">
         <span>Save to</span>
-        <button type="button" className="link folder-link" title={clean(home.folder)} onClick={() => run(() => api().ChooseSaveFolder())}>
+        <button type="button" className="link folder" title={clean(home.folder)} onClick={() => run(() => api().ChooseSaveFolder())}>
           {home.folder ? <bdi>{clean(baseName(home.folder))}</bdi> : 'Choose'}
         </button>
       </div>
       <Switch label="Show my wallpaper to my devices" on={home.self.picture_shared !== false} onChange={on => run(() => api().SetWallpaperSharing(on))}/>
       <Switch label="Notifications" on={notify} onChange={on => { setNotify(on); store.set(NOTIFY, on ? '1' : '0'); onNotificationsChange(on); }}/>
-      {login?.supported && <Switch label="Open at login" on={login.installed} onChange={toggleLogin}/>}
+      {login?.supported && <Switch label="Open at login" on={login.installed} onChange={on => setLoginConfirm(on)}/>}
       {menu?.supported && typeof api().SetShareMenu === 'function' && <Switch label="Right-click menu" on={menu.installed} onChange={on => run(async () => { await api().SetShareMenu!(on); setMenu(await api().GetShareMenu!()); })}/>}
       <div className="row">
         <span>Appearance</span>
-        <div className="segments" role="group" aria-label="Appearance">
+        <div className="segments s-segs" role="group" aria-label="Appearance">
           {(['system', 'light', 'dark'] as const).map(opt => (
             <button key={opt} type="button" aria-pressed={theme === opt} onClick={() => setAppearance(opt)}>
               {opt === 'system' ? 'System' : opt === 'light' ? 'Light' : 'Dark'}
@@ -187,6 +182,14 @@ function GeneralSection({home, run, onNotificationsChange}: {
         </div>
       </div>
     </div>
+
+    {loginConfirm !== undefined && <Confirm
+      title={loginConfirm ? 'Open at login?' : 'Stop opening at login?'}
+      body={loginConfirm ? 'MeDrop will open when you sign in.' : 'MeDrop will no longer open when you sign in.'}
+      action={loginConfirm ? 'Turn on' : 'Turn off'}
+      onConfirm={() => applyLogin(loginConfirm)}
+      onCancel={() => setLoginConfirm(undefined)}
+    />}
   </div>;
 }
 
@@ -245,11 +248,10 @@ function ReceivingSection() {
       if (ok) {
         setHidden(old => old?.filter(r => r.transfer_key !== item.transfer_key));
         setHiddenNotice('Item restored');
-      } else {
-        setHiddenNotice('Restore cancelled');
+        void loadHidden();
       }
     } catch {
-      setHiddenError('Could not restore that item. Refresh to check');
+      setHiddenError('Could not restore that item');
     } finally {
       setHiddenBusy(false);
     }
@@ -258,10 +260,10 @@ function ReceivingSection() {
   const policy = config?.receiving.conflict_policy || 'rename';
   const knownPolicy = CONFLICT_LABELS.some(c => c.value === policy);
 
-  return <div className="settings-section-body">
-    <div className="settings-block">
+  return <div className="s-body">
+    <div className="s-block">
       {configError && <p role="alert" className="error">{configError}</p>}
-      <div className="rows">
+      <div className="rows s-rows">
         <div className="row">
           <label htmlFor="conflict-policy">If a file already exists</label>
           <select id="conflict-policy" value={policy} disabled={!config || busy} onChange={e => void updateReceiving({conflict_policy: e.target.value})}>
@@ -269,22 +271,16 @@ function ReceivingSection() {
             {!knownPolicy && <option value={policy}>{policy}</option>}
           </select>
         </div>
-        {config && <>
-          <Switch label="Keep file dates" on={!!config.receiving.preserve_times} disabled={busy} onChange={on => void updateReceiving({preserve_times: on})}/>
-          <Switch label="Keep file permissions" on={!!config.receiving.preserve_permissions} disabled={busy} onChange={on => void updateReceiving({preserve_permissions: on})}/>
-        </>}
+        {config && <Switch label="Keep file dates" on={!!config.receiving.preserve_times} disabled={busy} onChange={on => void updateReceiving({preserve_times: on})}/>}
       </div>
     </div>
 
-    <div className="settings-block">
-      <div className="settings-block-head">
-        <h2>Hidden items</h2>
-        <button type="button" className="link" disabled={hiddenBusy} onClick={() => void loadHidden()}>Refresh</button>
-      </div>
+    <div className="s-block">
+      <h2>Hidden items</h2>
       {hiddenError && <p role="alert" className="error">{hiddenError}</p>}
-      {hiddenNotice && <p role="status" className="settings-muted">{hiddenNotice}</p>}
-      {hidden && hidden.length === 0 && <p className="settings-muted settings-empty">No hidden items</p>}
-      {hidden && hidden.length > 0 && <div className="rows">
+      {hiddenNotice && <p role="status" className="hint">{hiddenNotice}</p>}
+      {hidden && hidden.length === 0 && <p className="hint s-empty">No hidden items</p>}
+      {hidden && hidden.length > 0 && <div className="rows s-rows">
         {hidden.map(item => {
           const bytes = Number(item.size_bytes);
           return <div className="row" key={item.transfer_key}>
@@ -300,149 +296,135 @@ function ReceivingSection() {
   </div>;
 }
 
-function SyncSection({home}: {home: HomeView}) {
+function SyncSection({home, run}: {home: HomeView, run: (f: () => Promise<unknown>) => void}) {
   const {grants, watches, loaded, error, refresh} = useSyncData();
   const [notice, setNotice] = useState('');
   const [flowOpen, setFlowOpen] = useState(false);
   const [detailWatch, setDetailWatch] = useState<SyncWatch>();
   const [detailGrant, setDetailGrant] = useState<SyncGrant>();
+  const [openAsk, setOpenAsk] = useState<SyncAsk>();
+  const asks = (home as HomeWithSyncAsks).sync_asks || [];
 
   const deviceLabel = (peer: string, pin?: string) => {
     const match = home.people.find(p => (pin && p.fingerprint === pin) || p.name === peer);
     return match ? personDisplay(match) : clean(peer);
   };
 
-  const onChanged = (msg: string) => {
-    setNotice(msg);
-    void refresh();
-  };
-
+  const onChanged = (msg: string) => { setNotice(msg); void refresh(); };
   const total = watches.length + grants.length;
 
-  return <div className="settings-section-body">
-    <div className="settings-block">
-      <div className="settings-block-head">
+  return <div className="s-body">
+    {asks.length > 0 && <div className="s-block">
+      <h2>Waiting requests</h2>
+      <div className="rows s-rows">
+        {asks.map(ask => (
+          <button key={ask.id} type="button" className="folder-row" onClick={() => setOpenAsk(ask)}>
+            <span className="folder-icon"><SyncIcon size={18}/></span>
+            <span className="folder-text">
+              <strong><bdi>{clean(ask.name)}</bdi></strong>
+              <small><bdi>{clean(ask.label || ask.peer)}</bdi> wants to sync here</small>
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>}
+
+    <div className="s-block">
+      <div className="s-head">
         <h2>Synced folders</h2>
         <button type="button" className="primary" onClick={() => setFlowOpen(true)}>Sync a folder</button>
       </div>
-      {error && <div className="settings-inline-actions"><p role="alert" className="error">{error}</p><button type="button" className="link" onClick={() => void refresh()}>Try again</button></div>}
-      {notice && <p role="status" className="settings-muted">{notice}</p>}
-      {loaded && total === 0 && !error && <p className="settings-muted settings-empty">No folders synced yet</p>}
-      {total > 0 && <div className="rows">
+      {error && <p role="alert" className="error">{error}</p>}
+      {notice && <p role="status" className="hint">{notice}</p>}
+      {loaded && total === 0 && !error && <p className="hint s-empty">No folders synced yet</p>}
+      {total > 0 && <div className="rows s-rows">
         {watches.map(w => (
-          <button key={w.id} type="button" className="settings-folder-row" onClick={() => setDetailWatch(w)}>
-            <span className="settings-folder-icon"><SyncIcon size={18}/></span>
-            <span className="settings-folder-text">
+          <button key={w.id} type="button" className="folder-row" onClick={() => setDetailWatch(w)}>
+            <span className="folder-icon"><SyncIcon size={18}/></span>
+            <span className="folder-text">
               <strong><bdi>{clean(baseName(w.source))}</bdi></strong>
               <small className={w.last_error ? 'error' : undefined}><bdi>{deviceLabel(w.peer, w.fingerprint)}</bdi> · {syncStatusWords(w)}</small>
             </span>
-            <span className="settings-muted">Details</span>
           </button>
         ))}
         {grants.map(g => (
-          <button key={'grant-' + g.name} type="button" className="settings-folder-row" onClick={() => setDetailGrant(g)}>
-            <span className="settings-folder-icon"><Icon name="folder" size={18}/></span>
-            <span className="settings-folder-text">
+          <button key={'grant-' + g.name} type="button" className="folder-row" onClick={() => setDetailGrant(g)}>
+            <span className="folder-icon"><Icon name="folder" size={18}/></span>
+            <span className="folder-text">
               <strong><bdi>{clean(g.name)}</bdi></strong>
-              <small><bdi>{deviceLabel(g.peer, g.fingerprint)}</bdi> · Saves into <bdi>{clean(baseName(g.root))}</bdi></small>
+              <small><bdi>{deviceLabel(g.peer, g.fingerprint)}</bdi> · Saving into <bdi>{clean(baseName(g.root))}</bdi></small>
             </span>
-            <span className="settings-muted">Details</span>
           </button>
         ))}
       </div>}
     </div>
 
-    {flowOpen && <SyncFlowSheet
-      people={home.people}
-      grants={grants}
-      onDone={msg => { setFlowOpen(false); onChanged(msg); }}
-      onClose={() => setFlowOpen(false)}
-    />}
-    {detailWatch && <WatchDetailSheet
-      watch={detailWatch}
-      displayDevice={deviceLabel(detailWatch.peer, detailWatch.fingerprint)}
-      onChanged={onChanged}
-      onClose={() => setDetailWatch(undefined)}
-    />}
-    {detailGrant && <GrantDetailSheet
-      grant={detailGrant}
-      displayDevice={deviceLabel(detailGrant.peer, detailGrant.fingerprint)}
-      onChanged={onChanged}
-      onClose={() => setDetailGrant(undefined)}
-    />}
+    {openAsk && <SyncAskSheet ask={openAsk} run={run} onClose={() => { setOpenAsk(undefined); void refresh(); }}/>}
+    {flowOpen && <SyncFlowSheet people={home.people} grants={grants} onDone={msg => { setFlowOpen(false); onChanged(msg); }} onClose={() => setFlowOpen(false)}/>}
+    {detailWatch && <WatchDetailSheet watch={detailWatch} displayDevice={deviceLabel(detailWatch.peer, detailWatch.fingerprint)} onChanged={onChanged} onClose={() => setDetailWatch(undefined)}/>}
+    {detailGrant && <GrantDetailSheet grant={detailGrant} displayDevice={deviceLabel(detailGrant.peer, detailGrant.fingerprint)} onChanged={onChanged} onClose={() => setDetailGrant(undefined)}/>}
   </div>;
 }
-
-type CheckItem = {label: string, ok: boolean, detail: string};
 
 function ConnectionSection({home, run}: {home: HomeView, run: (f: () => Promise<unknown>) => void}) {
   const [ifaces, setIfaces] = useState<PrivateInterface[]>([]);
   const [tailscale, setTailscale] = useState<TailscaleInventory>();
+  const [diag, setDiag] = useState<Diagnostics>();
   const [canStart, setCanStart] = useState(false);
   const [mode, setMode] = useState<'auto' | 'custom'>('auto');
   const [selectedIP, setSelectedIP] = useState('');
   const [port, setPort] = useState('49821');
-  const [diag, setDiag] = useState<Diagnostics>();
-  const [diagBusy, setDiagBusy] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [confirmAuto, setConfirmAuto] = useState(false);
   const [connError, setConnError] = useState('');
   const [connNotice, setConnNotice] = useState('');
   const [copied, setCopied] = useState(false);
 
-  const loadNetwork = useCallback(async () => {
+  const checkAll = useCallback(async () => {
+    setBusy(true); setConnError('');
     try {
-      const list = await extraApi().PrivateInterfaces();
+      const [list, ts, d, cs] = await Promise.all([
+        extraApi().PrivateInterfaces().catch(() => []),
+        extraApi().TailscaleCandidates().catch(() => undefined),
+        extraApi().Diagnostics().catch(() => undefined),
+        extraApi().CanStartDaemon().catch(() => false),
+      ]);
       const next = Array.isArray(list) ? list : [];
       setIfaces(next);
       setSelectedIP(cur => next.some(i => i.address === cur) ? cur : (next[0]?.address || ''));
-    } catch {
-      setIfaces([]);
-    }
-    try {
-      setTailscale(await extraApi().TailscaleCandidates());
-    } catch {
-      setTailscale(undefined);
-    }
-    try {
-      setCanStart(await extraApi().CanStartDaemon());
-    } catch {
-      setCanStart(false);
+      setTailscale(ts);
+      setDiag(d);
+      setCanStart(!!cs);
+    } finally {
+      setBusy(false);
     }
   }, []);
 
-  useEffect(() => { void loadNetwork(); }, [loadNetwork]);
+  useEffect(() => { void checkAll(); }, [checkAll]);
 
-  const checkConnection = async () => {
-    setDiagBusy(true); setConnError('');
-    try {
-      setDiag(await extraApi().Diagnostics());
-    } catch {
-      setConnError('Could not run the connection check');
-    } finally {
-      setDiagBusy(false);
-    }
-  };
-
-  const applyAddress = async () => {
-    setConnError(''); setConnNotice('');
-    if (mode === 'auto') {
-      if (!window.confirm('Switch MeDrop to automatic connection?')) return;
-      try {
-        await extraApi().StartLocalDaemon();
-        setConnNotice('Using automatic connection');
-      } catch (e) {
-        setConnError(errorText(e));
-      }
-      return;
-    }
+  const applyCustom = async () => {
     const p = Number(port);
     if (!selectedIP || !Number.isInteger(p) || p < 1 || p > 65535) {
       setConnError('Choose an address and a port between 1 and 65535');
       return;
     }
     const addr = selectedIP.includes(':') ? `[${selectedIP}]:${p}` : `${selectedIP}:${p}`;
+    setConnError(''); setConnNotice('');
     try {
       const started = await extraApi().StartPrivateDaemon(addr);
-      setConnNotice(started ? `Listening on ${addr}` : 'Not changed');
+      if (started) { setConnNotice('Address updated'); void checkAll(); }
+    } catch (e) {
+      setConnError(errorText(e));
+    }
+  };
+
+  const applyAuto = async () => {
+    setConfirmAuto(false);
+    setConnError(''); setConnNotice('');
+    try {
+      await extraApi().StartLocalDaemon();
+      setConnNotice('Using automatic connection');
+      void checkAll();
     } catch (e) {
       setConnError(errorText(e));
     }
@@ -456,111 +438,90 @@ function ConnectionSection({home, run}: {home: HomeView, run: (f: () => Promise<
 
   const wifiReady = ifaces.some(i => !i.vpn);
   const tailscaleReady = !!tailscale?.available || ifaces.some(i => i.vpn);
-  const checks: CheckItem[] = diag ? [
-    {
-      label: 'MeDrop engine',
-      ok: diag.daemon_reachable,
-      detail: diag.daemon_reachable ? (diag.status.address ? `Running on ${diag.status.address}` : 'Running') : 'Not running. Try Restart MeDrop',
-    },
-    {
-      label: 'Receiving',
-      ok: home.listening.on || !!home.listening.fixed,
-      detail: home.listening.on || home.listening.fixed ? 'On' : 'Turn on Receiving in General',
-    },
-    {
-      label: 'Network',
-      ok: home.listening.reachable || wifiReady || tailscaleReady,
-      detail: home.listening.reachable ? 'Reachable' : (wifiReady || tailscaleReady ? 'Connected, check firewall' : 'Connect to Wi-Fi or Tailscale'),
-    },
-    {
-      label: 'Saved devices',
-      ok: true,
-      detail: diag.peers.length === 0 ? 'None yet' : `${diag.peers.length} saved`,
-    },
-  ] : [];
-
+  const receivingOn = home.listening.on || !!home.listening.fixed;
+  const engineDown = diag && !diag.daemon_reachable;
   const formattedCode = home.self.fingerprint.match(/.{1,4}/g)?.join(' ') || home.self.fingerprint;
 
-  return <div className="settings-section-body">
-    <div className="settings-block">
-      <h2>Address</h2>
-      <div className="rows">
-        <label className="settings-choice-row">
-          <input className="settings-radio" type="radio" name="conn-mode" checked={mode === 'auto'} onChange={() => setMode('auto')}/>
-          <span>Automatic<small>MeDrop picks the best connection</small></span>
-        </label>
-        <label className="settings-choice-row">
-          <input className="settings-radio" type="radio" name="conn-mode" checked={mode === 'custom'} onChange={() => setMode('custom')}/>
-          <span>Chosen address<small>Listen only on one network address</small></span>
-        </label>
-      </div>
-      {mode === 'custom' && <div className="settings-conn-custom">
-        <select aria-label="Network address" value={selectedIP} onChange={e => setSelectedIP(e.target.value)}>
-          {ifaces.length === 0 && <option value="">No private addresses found</option>}
-          {ifaces.map(i => <option key={i.address} value={i.address}>{i.name} · {i.address}{i.vpn ? ' (Tailscale)' : ''}</option>)}
-        </select>
-        <input aria-label="Port" type="number" min={1} max={65535} value={port} onChange={e => setPort(e.target.value)}/>
-        <button type="button" disabled={!canStart || !selectedIP} onClick={() => void applyAddress()}>Use address</button>
-      </div>}
-      {mode === 'auto' && !home.listening.reachable && canStart && <div className="settings-inline-actions">
-        <button type="button" onClick={() => void applyAddress()}>Start automatic</button>
-      </div>}
-      {connError && <p role="alert" className="error">{connError}</p>}
-      {connNotice && <p role="status" className="settings-muted">{connNotice}</p>}
-    </div>
-
-    <div className="settings-block">
-      <h2>Status</h2>
-      <div className="rows">
+  return <div className="s-body">
+    <div className="s-block">
+      <div className="rows s-rows">
+        {engineDown && <div className="row">
+          <span>MeDrop engine</span>
+          <button type="button" className="link" onClick={() => run(() => api().RestartEngine())}>Restart</button>
+        </div>}
         <div className="row">
           <span>Wi-Fi</span>
-          <span className="settings-status" data-ready={wifiReady || undefined}><span className="settings-dot" aria-hidden="true"/>{wifiReady ? 'Connected' : 'Not connected'}</span>
+          <span className="s-status" data-ready={wifiReady || undefined}><span className="s-dot" aria-hidden="true"/>{wifiReady ? 'Connected' : 'Not connected'}</span>
         </div>
         <div className="row">
           <span>Tailscale</span>
-          <span className="settings-status" data-ready={tailscaleReady || undefined}><span className="settings-dot" aria-hidden="true"/>{tailscaleReady ? 'Connected' : tailscale ? 'Not connected' : 'Unavailable'}</span>
+          <span className="s-status" data-ready={tailscaleReady || undefined}><span className="s-dot" aria-hidden="true"/>{tailscaleReady ? 'Connected' : tailscale ? 'Not connected' : 'Not installed'}</span>
+        </div>
+        <div className="row">
+          <span>Receiving</span>
+          {receivingOn
+            ? <span className="s-status" data-ready><span className="s-dot" aria-hidden="true"/>On</span>
+            : <button type="button" className="link" onClick={() => run(() => api().SetReceiving(true))}>Turn on</button>}
         </div>
       </div>
-    </div>
-
-    <div className="settings-block">
-      <div className="settings-block-head">
-        <h2>Diagnostics</h2>
-        <button type="button" disabled={diagBusy} onClick={() => void checkConnection()}>{diagBusy ? 'Checking…' : 'Check connection'}</button>
+      <div className="s-inline">
+        <button type="button" className="quiet" disabled={busy} onClick={() => void checkAll()}>{busy ? 'Checking…' : 'Check again'}</button>
       </div>
-      {diag && <div className="settings-diag-list" role="status">
-        {checks.map(item => (
-          <div className="settings-diag-row" key={item.label} data-bad={!item.ok || undefined}>
-            <span className="settings-diag-icon"><Icon name={item.ok ? 'check' : 'close'} size={16}/></span>
-            <div className="settings-diag-text">
-              <strong>{item.label}</strong>
-              <small>{item.detail}</small>
-            </div>
-          </div>
-        ))}
-      </div>}
     </div>
 
-    <div className="settings-block">
-      <div className="settings-block-head">
-        <h2>This device’s security code</h2>
+    <div className="s-block">
+      <h2>Address</h2>
+      <div className="rows s-rows">
+        <label className="s-choice">
+          <input className="s-radio" type="radio" name="conn-mode" checked={mode === 'auto'} onChange={() => setMode('auto')}/>
+          <span>Automatic<small>MeDrop picks the best connection</small></span>
+        </label>
+        <label className="s-choice">
+          <input className="s-radio" type="radio" name="conn-mode" checked={mode === 'custom'} onChange={() => setMode('custom')}/>
+          <span>Chosen address<small>Listen only on one network address</small></span>
+        </label>
+      </div>
+      {mode === 'custom' && <div className="s-inline">
+        <select aria-label="Network address" value={selectedIP} onChange={e => setSelectedIP(e.target.value)}>
+          {ifaces.length === 0 && <option value="">No addresses found</option>}
+          {ifaces.map(i => <option key={i.address} value={i.address}>{i.name} · {i.address}{i.vpn ? ' (Tailscale)' : ''}</option>)}
+        </select>
+        <input aria-label="Port" className="s-port" type="number" min={1} max={65535} value={port} onChange={e => setPort(e.target.value)}/>
+        <button type="button" disabled={!canStart || !selectedIP} onClick={() => void applyCustom()}>Use address</button>
+      </div>}
+      {mode === 'auto' && !home.listening.reachable && canStart && <div className="s-inline">
+        <button type="button" onClick={() => setConfirmAuto(true)}>Use automatic</button>
+      </div>}
+      {connError && <p role="alert" className="error">{connError}</p>}
+      {connNotice && <p role="status" className="hint">{connNotice}</p>}
+    </div>
+
+    <div className="s-block">
+      <div className="s-head">
+        <h2>Security code</h2>
         <button type="button" className="link" onClick={copyCode}>{copied ? 'Copied' : 'Copy'}</button>
       </div>
-      <code className="settings-code">{formattedCode}</code>
+      <code className="s-code">{formattedCode}</code>
     </div>
 
-    <div className="settings-block">
-      <div className="rows">
-        <div className="row">
-          <span>Restart MeDrop<small>Restarts the background sharing engine</small></span>
-          <button type="button" onClick={() => run(() => api().RestartEngine())}>Restart MeDrop</button>
-        </div>
+    <div className="rows s-rows">
+      <div className="row">
+        <span>Restart MeDrop</span>
+        <button type="button" onClick={() => run(() => api().RestartEngine())}>Restart</button>
       </div>
     </div>
+
+    {confirmAuto && <Confirm
+      title="Use automatic connection?"
+      body="MeDrop will pick the best network connection for you."
+      action="Use automatic"
+      onConfirm={() => void applyAuto()}
+      onCancel={() => setConfirmAuto(false)}
+    />}
   </div>;
 }
 
-function AboutSection() {
+function AboutSection({run}: {run: (f: () => Promise<unknown>) => void}) {
   const [diag, setDiag] = useState<Diagnostics>();
   const [showQuit, setShowQuit] = useState(false);
 
@@ -573,29 +534,29 @@ function AboutSection() {
 
   const version = diag?.app_version || '1.0.0';
 
-  return <div className="settings-section-body">
-    <div className="settings-about-head">
+  return <div className="s-body">
+    <div className="s-about">
       <Mark size={40}/>
       <div>
         <h2>MeDrop</h2>
         <small>Share files between your devices</small>
       </div>
     </div>
-    <div className="rows">
+    <div className="rows s-rows">
       <div className="row">
         <span>Version</span>
-        <span className="settings-value">{version}{diag?.daemon_version && diag.daemon_version !== version ? ` (${diag.daemon_version})` : ''}</span>
+        <span className="val">{version}{diag?.daemon_version && diag.daemon_version !== version ? ` (${diag.daemon_version})` : ''}</span>
       </div>
       <div className="row">
         <span>Website</span>
-        <a className="settings-ext-link" href={WEBSITE_URL} target="_blank" rel="noreferrer">{WEBSITE_URL.replace(/^https:\/\//, '').replace(/\/$/, '')}</a>
+        <button type="button" className="link" onClick={() => run(async () => { await extraApi().OpenWebsite?.(); })}>{WEBSITE_LABEL}</button>
       </div>
       <div className="row">
         <span>Licence</span>
-        <span className="settings-value">{LICENCE_NAME}</span>
+        <span className="val">{LICENCE_NAME}</span>
       </div>
     </div>
-    {showQuit && <div className="settings-quit-row">
+    {showQuit && <div>
       <button type="button" className="link danger" onClick={() => { void api().Quit?.(); }}>Quit MeDrop</button>
     </div>}
   </div>;
@@ -604,16 +565,12 @@ function AboutSection() {
 export function SettingsPage({home, section: initialSection = 'general', error, run, onBack, onNotificationsChange}: SettingsProps) {
   const [active, setActive] = useState<SettingsSection>(initialSection);
 
-  useEffect(() => {
-    setActive(initialSection);
-  }, [initialSection]);
+  useEffect(() => { setActive(initialSection); }, [initialSection]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
-      if (e.key !== 'Escape') return;
-      if (document.querySelector('dialog[open]')) return;
-      if (isTextField(e.target) || isTextField(document.activeElement)) return;
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.key !== 'Escape') return;
+      if (document.querySelector('dialog[open]') || isTextField(e.target) || isTextField(document.activeElement)) return;
       e.preventDefault();
       onBack();
     };
@@ -624,36 +581,29 @@ export function SettingsPage({home, section: initialSection = 'general', error, 
   const title = SECTIONS.find(s => s.id === active)?.label || 'Settings';
 
   return <div className="settings-page">
-    <div className="settings-shell">
-      <nav className="settings-nav" aria-label="Settings sections">
-        <div className="settings-nav-head">
-          <button type="button" className="settings-back" aria-label="Back" onClick={onBack}><BackIcon/></button>
+    <div className="s-shell">
+      <nav className="s-nav" aria-label="Settings sections">
+        <div className="s-nav-head">
+          <button type="button" className="s-back" aria-label="Back" onClick={onBack}><BackIcon/></button>
           <h1>Settings</h1>
         </div>
-        <div className="settings-nav-list">
+        <div className="s-nav-list">
           {SECTIONS.map(item => (
-            <button
-              key={item.id}
-              type="button"
-              className="settings-nav-item"
-              aria-current={active === item.id ? 'page' : undefined}
-              onClick={() => setActive(item.id)}
-            >
+            <button key={item.id} type="button" className="s-nav-item" aria-current={active === item.id ? 'page' : undefined} onClick={() => setActive(item.id)}>
               {item.label}
             </button>
           ))}
         </div>
       </nav>
-      <main className="settings-main">
-        <div className="settings-content">
-          {active !== 'general' && active !== 'about' && <h1 className="settings-section-title">{title}</h1>}
+      <main className="s-main">
+        <div className="s-content">
+          {active !== 'general' && active !== 'about' && <h1 className="s-title">{title}</h1>}
           {error && <p role="alert" className="error">{error}</p>}
           {active === 'general' && <GeneralSection home={home} run={run} onNotificationsChange={onNotificationsChange}/>}
           {active === 'receiving' && <ReceivingSection/>}
-          {active === 'sync' && <SyncSection home={home}/>}
-          {active === 'clipboard' && <ClipboardSection people={home.people}/>}
+          {active === 'sync' && <SyncSection home={home} run={run}/>}
           {active === 'connection' && <ConnectionSection home={home} run={run}/>}
-          {active === 'about' && <AboutSection/>}
+          {active === 'about' && <AboutSection run={run}/>}
         </div>
       </main>
     </div>

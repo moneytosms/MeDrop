@@ -1,6 +1,6 @@
 import {useCallback, useEffect, useState} from 'react';
 import './settings.css';
-import {GrantDetailSheet, SyncFlowSheet, SyncIcon, WatchDetailSheet, matchesPerson, personDisplay, syncStatusWords, useSyncData, type SyncGrant, type SyncWatch} from './sync';
+import {Confirm, GrantDetailSheet, SyncFlowSheet, SyncIcon, WatchDetailSheet, matchesPerson, personDisplay, syncStatusWords, useSyncData, type SyncGrant, type SyncWatch} from './sync';
 import {Icon, Sheet, Switch, api, baseName, clean, type Person} from './ui';
 
 export type DeviceToolsProps = {person: Person, run: (f: () => Promise<unknown>) => void};
@@ -48,24 +48,24 @@ export function DeviceSync({person}: DeviceToolsProps) {
   return <div className="device-sync">
     <h2>Kept in sync</h2>
     {deviceWatches.map(w => (
-      <button key={w.id} type="button" className="settings-folder-row" onClick={() => setDetailWatch(w)}>
-        <span className="settings-folder-icon"><SyncIcon size={16}/></span>
-        <span className="settings-folder-text">
+      <button key={w.id} type="button" className="folder-row" onClick={() => setDetailWatch(w)}>
+        <span className="folder-icon"><SyncIcon size={16}/></span>
+        <span className="folder-text">
           <strong><bdi>{clean(baseName(w.source))}</bdi></strong>
           <small className={w.last_error ? 'error' : undefined}>{syncStatusWords(w)}</small>
         </span>
       </button>
     ))}
     {deviceGrants.map(g => (
-      <button key={'grant-' + g.name} type="button" className="settings-folder-row" onClick={() => setDetailGrant(g)}>
-        <span className="settings-folder-icon"><Icon name="folder" size={16}/></span>
-        <span className="settings-folder-text">
+      <button key={'grant-' + g.name} type="button" className="folder-row" onClick={() => setDetailGrant(g)}>
+        <span className="folder-icon"><Icon name="folder" size={16}/></span>
+        <span className="folder-text">
           <strong><bdi>{clean(g.name)}</bdi></strong>
-          <small>Saves into <bdi>{clean(baseName(g.root))}</bdi></small>
+          <small>Saving into <bdi>{clean(baseName(g.root))}</bdi></small>
         </span>
       </button>
     ))}
-    <button type="button" className="device-sync-add" onClick={() => setAdding(true)}>Add a folder</button>
+    <button type="button" className="sync-add" onClick={() => setAdding(true)}>Add a folder</button>
 
     {adding && <SyncFlowSheet
       people={[person]}
@@ -95,7 +95,7 @@ export function DeviceAccess({person, run}: DeviceToolsProps) {
   const [perms, setPerms] = useState<Permissions>({files: true, text: true, clipboard: true});
   const [tailscaleAvailable, setTailscaleAvailable] = useState(false);
   const [tailscaleGrant, setTailscaleGrant] = useState<TailscaleGrant>();
-  const [sheet, setSheet] = useState<'' | 'folder' | 'perms'>('');
+  const [sheet, setSheet] = useState<'' | 'folder' | 'perms' | 'tailscale'>('');
   const [error, setError] = useState('');
 
   const load = useCallback(async () => {
@@ -152,29 +152,27 @@ export function DeviceAccess({person, run}: DeviceToolsProps) {
     });
   };
 
-  const toggleTailscale = (enabled: boolean) => {
-    if (enabled && !window.confirm(`Share Tailscale device names and addresses with ${person.name} for this session? This does not grant trust or permission to send files.`)) return;
-    run(async () => {
-      const receipt = await toolsApi().SetTailscaleGrant(person.name, person.fingerprint, enabled);
-      setTailscaleGrant(receipt);
-    });
-  };
+  const setTailscale = (enabled: boolean) => run(async () => {
+    const receipt = await toolsApi().SetTailscaleGrant(person.name, person.fingerprint, enabled);
+    setTailscaleGrant(receipt);
+    setSheet('');
+  });
 
   const showTailscale = !!tailscaleGrant && (tailscaleAvailable || tailscaleGrant.enabled);
 
   return <div className="device-access">
-    <button type="button" className="device-access-row" onClick={() => { setError(''); setSheet('folder'); }}>
+    <button type="button" className="access-row" onClick={() => { setError(''); setSheet('folder'); }}>
       <span>Save its files to</span>
-      <span className="device-access-value" title={clean(peerDir)}>{peerDir ? <bdi>{clean(baseName(peerDir))}</bdi> : 'Default'}</span>
+      <span className="val" title={clean(peerDir)}>{peerDir ? <bdi>{clean(baseName(peerDir))}</bdi> : 'Default'}</span>
     </button>
-    <button type="button" className="device-access-row" onClick={() => { setError(''); setSheet('perms'); }}>
+    <button type="button" className="access-row" onClick={() => { setError(''); setSheet('perms'); }}>
       <span>It can send</span>
-      <span className="device-access-value">{permissionsSummary(perms)}</span>
+      <span className="val">{permissionsSummary(perms)}</span>
     </button>
-    {showTailscale && <Switch label="Share Tailscale suggestions" on={tailscaleGrant.enabled} onChange={toggleTailscale}/>}
+    {showTailscale && <Switch label="Share Tailscale suggestions" on={tailscaleGrant.enabled} onChange={on => on ? setSheet('tailscale') : setTailscale(false)}/>}
 
     {sheet === 'folder' && <Sheet title="Save its files to" onClose={() => setSheet('')} error={error}>
-      <p className="settings-muted">{peerDir ? <bdi>{clean(peerDir)}</bdi> : 'Using your default receiving folder'}</p>
+      <p className="hint">{peerDir ? <bdi>{clean(peerDir)}</bdi> : 'Using your default folder'}</p>
       <div className="stack">
         <button type="button" className="primary" onClick={chooseDir}>Choose folder</button>
         {peerDir && <button type="button" className="quiet" onClick={() => setDir('')}>Use default</button>}
@@ -188,5 +186,13 @@ export function DeviceAccess({person, run}: DeviceToolsProps) {
         <Switch label="Clipboard" on={perms.clipboard} onChange={on => togglePerm('clipboard', on)}/>
       </div>
     </Sheet>}
+
+    {sheet === 'tailscale' && <Confirm
+      title="Share Tailscale names?"
+      body={`Shares Tailscale device names and addresses with ${personDisplay(person)} for this session.`}
+      action="Share"
+      onConfirm={() => setTailscale(true)}
+      onCancel={() => setSheet('')}
+    />}
   </div>;
 }
