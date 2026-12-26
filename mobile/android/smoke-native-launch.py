@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bounded native launch/blank-pairing smoke for a fresh disposable AVD only."""
+"""Bounded native launch smoke for a fresh disposable AVD only."""
 
 import argparse
 import hashlib
@@ -150,12 +150,11 @@ def verify_app_ui(adb, exercise_engine=False):
                 if len(containers) == 1:
                     x1, y1, x2, y2 = bounds(containers[0])
                     x = str((x1 + x2) // 2)
-                    bottom, top = str((y1 + 3*y2) // 4), str((3*y1 + y2) // 4)
+                    bottom, top = str((y1 + 3 * y2) // 4), str((3 * y1 + y2) // 4)
                     upward = scroll == "up" or (scroll == "both" and attempt < 6)
                     first, last = (top, bottom) if upward else (bottom, top)
                     adb("shell", "input", "swipe", x, first, x, last, "350")
             time.sleep(0.3)
-        # Do not emit the hierarchy or app text.
         raise RuntimeError(f"expected Android UI control was not observed: {label}")
 
     def tap_control(label, button):
@@ -176,94 +175,52 @@ def verify_app_ui(adb, exercise_engine=False):
         capture_ui(adb, "01-first-question")
         tap("Not now")
         print("Native smoke stage: confirm new home screen", flush=True)
-        find("Settings", forbidden=("Peer name", "Listen address", "Text or link", "Clear staged files",
-                                      "Start sharing", "Receive on Wi-Fi or VPN", "Compose"))
+        find("Settings", forbidden=("Advanced", "Clipboard", "Peer name", "Listen address"))
         find("Receiving is off")
         capture_ui(adb, "02-home")
         if exercise_engine:
             verify_no_off_loopback_listeners(adb)
             print("Native smoke stage: nothing listens off loopback after Not now", flush=True)
+        tap("Add")
+        find("Add a device")
+        capture_ui(adb, "03-add-device")
+        tap("Close")
+        find("Receiving is off")
         tap("Settings")
-        find("Receiving")
-        find("Advanced", scroll=True)
-        capture_ui(adb, "03-settings-sheet")
-        tap("Advanced", scroll=True)
-        print("Native smoke stage: confirm Advanced devices view", flush=True)
-        find("Settings", forbidden=("Peer name", "Listen address", "Text or link", "Clear staged files",
-                                      "Start sharing", "Receive on Wi-Fi or VPN", "Compose"))
-        capture_ui(adb, "04-advanced-devices")
+        find("Receiving", forbidden=("Advanced", "Clipboard"))
+        capture_ui(adb, "04-settings-top")
+        find("Connection", scroll=True, forbidden=("Advanced", "Clipboard"))
+        capture_ui(adb, "04-settings")
+        tap("Connection", scroll=True)
+        find("This phone only")
         if exercise_engine:
-            find("Ready to send")
-            tap("Stop", scroll=True)
-            find("Sharing paused")
-            tap("Settings")
-            tap("Use loopback only", scroll=True)
-            find("127.0.0.1:49821", scroll=True)
-            capture_ui(adb, "05-connection-settings")
-            tap("Devices")
-            print("Native smoke stage: start default loopback engine", flush=True)
-            tap("Find devices", scroll=True)
-            find("Ready to send")
-            print("Native smoke stage: engine reports sharing is on", flush=True)
-            tap("Settings")
-            status_node, _ = find("verified default loopback status", scroll=True, predicate=lambda n: bool(re.fullmatch(
-                r"127\.0\.0\.1:49821\s+[0-9a-fA-F]{64}", n.get("text", ""))))
-            first_status = status_node.get("text", "")
-            print("Native smoke stage: loopback engine status verified", flush=True)
-            tap("Devices")
-            find("No devices found")
-        print("Native smoke stage: dedicated navigation and blank send/trust controls", flush=True)
-        tap("Send")
-        label, send = find("Send now", scroll=True, forbidden=("Peer name", "Listen address", "Clear staged files"))
-        require(label.get("enabled") == "false" or send.get("enabled") == "false",
-                "empty unpaired draft unexpectedly enabled sending")
-        capture_ui(adb, "06-compose-empty")
-        tap("Activity")
-        find("Nothing queued", forbidden=("Text or link", "Peer name", "Listen address"))
-        capture_ui(adb, "07-transfers-empty")
-        tap("Inbox")
-        find("Your inbox is clear", forbidden=("Peer name", "Text or link", "Listen address"))
-        capture_ui(adb, "08-inbox-empty")
-        tap("Devices")
-        if exercise_engine:
-            find("No devices found")
-        else:
-            find("Settings")
-        tap("Add device", scroll=True)
-        find("My pairing QR", forbidden=("Text or link", "Peer name", "Listen address"))
-        capture_ui(adb, "09-pairing-methods")
-        tap("Enter address or import QR")
-        label, trust = find("Trust verified peer", scroll=True)
-        require(label.get("enabled") == "false" or trust.get("enabled") == "false",
-                "blank pairing draft permitted approval")
-        capture_ui(adb, "10-pairing-manual")
-        tap("Devices")
-        if exercise_engine:
-            print("Native smoke stage: stop engine", flush=True)
-            tap("Stop", scroll=True)
-            find("Sharing paused")
-            print("Native smoke stage: restart existing local engine/database", flush=True)
-            tap("Find devices", scroll=True)
-            find("Ready to send")
-            tap("Settings")
-            find("unchanged local loopback identity after restart", scroll=True,
-                 predicate=lambda n: n.get("text", "") == first_status)
-            tap("Devices")
-            find("No devices found")
-            tap("Stop", scroll=True)
-            find("Sharing paused")
-            print("Native smoke stage: existing local engine/database restarted safely", flush=True)
+            tap("This phone only")
+            find("127.0.0.1:49821", scroll="both")
+            status_node, _ = find(
+                "local security code",
+                scroll="both",
+                predicate=lambda n: bool(re.fullmatch(r"(?:[0-9a-f]{4} ){15}[0-9a-f]{4}", n.get("text", ""))),
+            )
+            first_code = status_node.get("text", "")
+            capture_ui(adb, "05-connection")
+            tap("Check connection", scroll="up")
+            tap("Stop", scroll="up")
+            tap("Automatic", scroll="up")
+            tap("This phone only", scroll="up")
+            find("unchanged security code", scroll="both", predicate=lambda n: n.get("text", "") == first_code)
+            tap("Automatic", scroll="up")
+        tap("Back")
+        find("Settings")
+        tap("Back")
+        find("Settings")
     finally:
         try:
             adb("shell", "rm", "-f", "--", UI_FILE)
         except (RuntimeError, OSError, subprocess.SubprocessError):
-            pass  # The disposable AVD is separately torn down by the workflow.
+            pass
 
 
 def report_synthetic_crash(crash, go_crash=b""):
-    # logcat -v threadtime emits PID/TID/priority/tag. Find the log writer
-    # of the exact app crash record, then retain only that writer/tag block.
-    # The hosted workflow uses a freshly wiped emulator with no user data.
     prefix = re.compile(rb"^\d\d-\d\d\s+\d\d:\d\d:\d\d\.\d+\s+(\d+)\s+\d+\s+[A-Z]\s+([^:]+):\s?(.*)$")
     package = re.compile(rb"(?:Process:\s*" + re.escape(PACKAGE.encode()) + rb"(?:,|\s|$)|>>>\s*" + re.escape(PACKAGE.encode()) + rb"\s*<<<)")
     rows = [match for line in crash.splitlines() if (match := prefix.match(line))]
@@ -272,9 +229,6 @@ def report_synthetic_crash(crash, go_crash=b""):
     if selected:
         text = b"\n".join(selected)[:12000].decode("utf-8", errors="replace")
         print("Synthetic exact-package fatal record (bounded):\n" + text, flush=True)
-        # Go's Android runtime writes panic/fatal output to main/Go:E, not
-        # necessarily to the crash buffer. Restrict it to app PID identified
-        # in the matching Java/tombstone record; never dump the main buffer.
         app_pids = set()
         for r in rows:
             if (r.group(1), r.group(2)) in writers:
@@ -288,8 +242,6 @@ def report_synthetic_crash(crash, go_crash=b""):
 
 
 def verify_process_alive(adb, expected_pid=None, diagnostic=False):
-    # Only the crash buffer of the fresh synthetic emulator is queried. Never
-    # print raw logcat or UI content. Detect Java and native fatal records.
     crash = adb("logcat", "-v", "threadtime", "-b", "crash", "-d", "-t", "500")
     require(len(crash) <= MAX_CRASH_BYTES, "oversized crash buffer")
     pattern = rb"(?:Process:\s*" + re.escape(PACKAGE.encode()) + rb"(?:,|\s|$)|>>>\s*" + re.escape(PACKAGE.encode()) + rb"\s*<<<)"
@@ -305,18 +257,12 @@ def verify_process_alive(adb, expected_pid=None, diagnostic=False):
         detail = ", ".join(names) if names else "native or uncategorized fatal error"
         if locations:
             detail += "; app frames: " + ", ".join(locations)
-        # ART's verifier exception contains static class/method names and DEX
-        # offsets, not app data. Retain only the specific verifier line if it
-        # identifies our exact package class, bounded and printable. Do not
-        # report arbitrary exception messages or other package log entries.
         for line in crash.splitlines():
             match = re.search(rb"java\.lang\.VerifyError: (Verifier rejected class dev\.deviceshare\.android\.[^\r\n]{1,2400})", line)
             if match:
                 detail += "; " + re.sub(rb"[^ -~]", b"?", match.group(1)).decode("ascii")
                 break
         raise RuntimeError(f"Android app crashed: {detail}")
-    # `pidof` must return exactly one positive process PID, which must not
-    # change across initial launch, all UI checks, and the stability interval.
     pid = adb("shell", "pidof", PACKAGE).strip()
     require(re.fullmatch(rb"[1-9][0-9]*", pid), "Android app process is missing")
     require(expected_pid is None or pid == expected_pid, "Android app process restarted")
@@ -327,7 +273,7 @@ def run(args):
     require(re.fullmatch(r"emulator-[0-9]{4,5}", args.serial), "disposable emulator serial required")
     require(re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", args.avd), "exact AVD name required")
     require(re.fullmatch(r"[0-9a-f]{64}", args.sha256), "exact APK SHA-256 required")
-    require(args.apk.is_file() and args.apk.suffix == ".apk", "debug APK required")
+    require(args.apk.is_file() and args.apk.suffix == ".apk", "APK required")
     with args.apk.open("rb") as source:
         require(hashlib.file_digest(source, "sha256").hexdigest() == args.sha256, "APK SHA mismatch")
     env = {key: val for key, val in os.environ.items() if key not in {
@@ -357,7 +303,8 @@ def run(args):
         time.sleep(1)
     packages = adb("shell", "pm", "list", "packages", PACKAGE).splitlines()
     require(("package:" + PACKAGE).encode() not in packages, "fresh installation required")
-    require(b"Success" in adb("install", str(args.apk), timeout=180 if slow else 90), "debug APK install failed")
+    require(b"Success" in adb("install", str(args.apk), timeout=180 if slow else 90), "APK install failed")
+    adb("shell", "settings", "put", "global", "device_name", "Pixel")  # name shown in captures
     adb("logcat", "-b", "crash", "-c")
     adb("shell", "wm", "dismiss-keyguard")
     print("Native smoke stage: cold activity launch", flush=True)
@@ -374,7 +321,7 @@ def run(args):
     verify_process_alive(adb, pid, diagnostic=diagnostic)
     time.sleep(3)
     verify_process_alive(adb, pid, diagnostic=diagnostic)
-    print(f"PASS: native launch, default loopback engine start/stop/restart, dock navigation, disabled send and trust for blank drafts; APK SHA-256 {args.sha256}")
+    print(f"PASS: native launch, Home/Add/Settings/Connection flow, unchanged security code; APK SHA-256 {args.sha256}")
 
 
 def main():
@@ -389,7 +336,6 @@ def main():
     try:
         run(parser.parse_args())
     except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as err:
-        # ADB stderr and dumps can include content. Do not print them.
         detail = str(err) if isinstance(err, RuntimeError) else type(err).__name__
         parser.exit(1, f"native Android smoke failed: {detail}\n")
 

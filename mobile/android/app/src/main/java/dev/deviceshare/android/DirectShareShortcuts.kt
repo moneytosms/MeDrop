@@ -26,7 +26,7 @@ internal object DirectShareShortcuts {
         }
         val icon = Icon.createWithResource(context, R.drawable.ic_medrop_mark)
         val shortcuts = ownDevices.map { device ->
-            val label = cleanUntrustedText(device.name).trim().take(32).ifBlank { "Device" }
+            val label = device.displayLabel.trim().take(32).ifBlank { "Device" }
             val shortcutId = SHORTCUT_PEER_PREFIX + device.fingerprint
             val targetIntent = Intent(context, MainActivity::class.java)
                 .setAction(Intent.ACTION_VIEW)

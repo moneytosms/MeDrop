@@ -2,6 +2,7 @@
 <resources>
     <string name="app_name">MeDrop</string>
     <string name="transfer_channel_name">MeDrop transfers</string>
+    <string name="received_channel_name">Received files</string>
     <string name="incoming_channel_name">Incoming requests</string>
     <string name="transfer_notification_title">MeDrop sharing is running</string>
     <string name="tile_sharing_on">MeDrop on</string>

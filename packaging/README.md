@@ -1,30 +1,11 @@
-# Local release staging
+# Packaging
 
-Run `python3 packaging/build-portable.py VERSION TARGET OUTPUT` for the
-unsigned CLI/daemon ZIP (`darwin-amd64`, `darwin-arm64`, `windows-amd64`,
-`windows-arm64`). These are portable archives, not installers. Use Python
-3.11+ and the Go version in the root module. Linux has its own
-[reproducible tar and Debian builders](linux/README.md). These commands do not install,
-start, or publish anything.
+Official releases are built and published by `.github/workflows/release.yml` when a tag matching `vX.Y.Z` is pushed on `main` (with release notes at `docs/releases/vX.Y.Z.md`). Release assets use unversioned filenames so `releases/latest/download/<name>` stays stable.
 
-Build with one pinned source revision and toolchain, verify the SHA-256
-sidecar, extract into a fresh directory, and run `share version` natively.
-On macOS preserve executable bits when extracting (for example, use
-`unzip`). Re-run the two-daemon acceptance checks on the target operating
-system and record the artifact hash and architecture.
+Scripts:
+- `packaging/mac.sh VERSION arm64|intel OUTPUT_DIR`: builds `MeDrop.app` with `Contents/Helpers/{share,shared,share-lan,share-pair}`, re-signs ad hoc, and outputs `MeDrop-mac-<arch>.zip` and `MeDrop-mac-<arch>.dmg` (using `hdiutil`).
+- `packaging/linux.sh VERSION x64|arm64 OUTPUT_DIR`: builds `MeDrop-linux-<arch>.AppImage` using system GTK 3 and WebKitGTK 4.1 (`AppRun` checks both and prints `apt`, `dnf`, and `pacman` package names if missing).
+- `packaging/windows.ps1 -Version VERSION -OutputDir OUTPUT_DIR`: builds `MeDrop-windows-x64.zip` and the per-user NSIS installer `MeDrop-windows-x64-setup.exe` (`packaging/windows/installer.nsi`).
+- `packaging/android.sh VERSION OUTPUT_DIR [--throwaway-key]`: builds, verifies, and checks the signing certificate for `MeDrop-android.apk`.
 
-Before public release, maintainers must separately sign/notarize applicable
-macOS artifacts, Authenticode-sign Windows executables/installers, and sign the
-Android release with the intended key. Validate trusted signatures and clean
-install/uninstall on each supported platform. None of the scripts require or
-read signing credentials; an unsigned portable ZIP is not proof of signing,
-native GUI behavior, or OS service installation.
-
-Windows portable archives include an [explicit current-user startup helper](windows/README.md).
-Startup remains disabled until the user installs its managed shortcut; no
-service or administrator action is performed by the archive builder.
-
-For manually dispatched, revision-pinned unsigned CLI test artifacts and
-separate desktop/Android delivery boundaries, see [RC-CLI.md](RC-CLI.md).
-
-For local checksum and dependency-inventory staging, see [RC-MANIFEST.md](RC-MANIFEST.md).
+Legacy helpers `build-portable.py`, `linux/build-release.sh`, and `linux/user-service.py` are kept for CI and local tests.

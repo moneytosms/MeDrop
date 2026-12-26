@@ -3,10 +3,10 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp"
     android:viewportWidth="64" android:viewportHeight="64">
-    <path android:pathData="M32,12 A20,20 0,1 1,32,52 A20,20 0,1 1,32,12 Z"
-        android:fillColor="@android:color/transparent" android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="4" android:strokeLineCap="round"/>
-    <path android:pathData="M32,22 L32,42 M24,34 L32,42 L40,34"
-        android:fillColor="@android:color/transparent" android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="4" android:strokeLineCap="round" android:strokeLineJoin="round"/>
+    <path android:pathData="M15,15 H17 A4,4 0,0 1,21,19 V45 A4,4 0,0 1,17,49 H15 A4,4 0,0 1,11,45 V19 A4,4 0,0 1,15,15 Z"
+        android:fillColor="#FFFFFFFF"/>
+    <path android:pathData="M47,15 H49 A4,4 0,0 1,53,19 V45 A4,4 0,0 1,49,49 H47 A4,4 0,0 1,43,45 V19 A4,4 0,0 1,47,15 Z"
+        android:fillColor="#FFFFFFFF"/>
+    <path android:pathData="M27.6,15 H36.4 A3.6,3.6 0,0 1,39.8,19.8 L35.4,32.8 A3.6,3.6 0,0 1,28.6,32.8 L24.2,19.8 A3.6,3.6 0,0 1,27.6,15 Z"
+        android:fillColor="#FFFFFFFF"/>
 </vector>

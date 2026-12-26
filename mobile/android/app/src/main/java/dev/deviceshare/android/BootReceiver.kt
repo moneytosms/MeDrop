@@ -16,8 +16,11 @@ class BootReceiver : BroadcastReceiver() {
         val start = Intent(context, TransferService::class.java)
             .setAction(TransferService.START)
             .putExtra("listen", AppSettings.listen(context))
-            .putExtra("name", AppSettings.name(context))
             .putExtra("advertise", AppSettings.advertise(context))
+            .apply {
+                val chosen = AppSettings.chosenName(context)
+                if (chosen.isNotEmpty()) putExtra("name", chosen)
+            }
         try {
             context.startForegroundService(start)
             AppSettings.setBootError(context, "")

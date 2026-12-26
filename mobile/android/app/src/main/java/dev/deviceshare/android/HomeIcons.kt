@@ -1,19 +1,9 @@
 package dev.deviceshare.android
 
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -24,22 +14,18 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-
-internal val CalmEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
 internal enum class HomeIconKind {
-    Computer, Phone, File, Folder, Text, Link, Settings, Plus, Close, Check,
+    Computer, Phone, File, Folder, Photo, Text, Link, Settings, Plus, Close, Check, Back, Edit, Clipboard, Copy, Trash,
 }
 
 @Composable
 internal fun HomeIcon(
     kind: HomeIconKind,
     size: Dp = 18.dp,
-    tint: Color = LocalContentColorOrInk(),
+    tint: Color = MaterialTheme.colorScheme.onSurface,
 ) {
     Canvas(Modifier.size(size).clearAndSetSemantics {}) {
         val s = this.size.minDimension / 24f
@@ -90,10 +76,22 @@ internal fun HomeIcon(
                 }
                 drawPath(path, tint, style = stroke)
             }
+            HomeIconKind.Photo -> {
+                drawRoundRect(tint, p(3f, 5f), Size(18f * s, 14f * s), CornerRadius(2f * s), style = stroke)
+                drawCircle(tint, 1.8f * s, p(8.5f, 10f), style = stroke)
+                val path = Path().apply {
+                    moveTo(3.5f * s, 16.5f * s)
+                    lineTo(9f * s, 12f * s)
+                    lineTo(13.5f * s, 16f * s)
+                    lineTo(16.5f * s, 13.5f * s)
+                    lineTo(20.5f * s, 17f * s)
+                }
+                drawPath(path, tint, style = stroke)
+            }
             HomeIconKind.Text -> {
-                line(5f, 6f, 19f, 6f)
-                line(5f, 12f, 19f, 12f)
-                line(5f, 18f, 13f, 18f)
+                line(6f, 6f, 18f, 6f)
+                line(12f, 6f, 12f, 18f)
+                line(9.5f, 18f, 14.5f, 18f)
             }
             HomeIconKind.Link -> {
                 val left = Path().apply {
@@ -137,68 +135,41 @@ internal fun HomeIcon(
                 }
                 drawPath(path, tint, style = stroke)
             }
-        }
-    }
-}
-
-@Composable
-private fun LocalContentColorOrInk(): Color = MaterialTheme.colorScheme.onSurface
-
-/**
- * Circular avatar with optional progress ring. The ring closes (1f) and turns
- * into a check mark only when the receiver has verified and kept the transfer.
- */
-@Composable
-internal fun DeviceAvatar(
-    name: String,
-    icon: HomeIconKind? = null,
-    progress: Float? = null,
-    size: Dp = 48.dp,
-    alpha: Float = 1f,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val done = progress != null && progress >= 1f
-    val targetSweep = (progress ?: 0f).coerceIn(0f, 1f) * 360f
-    val animatedSweep by animateFloatAsState(
-        targetValue = targetSweep,
-        animationSpec = tween(durationMillis = 300, easing = CalmEasing),
-        label = "ring-sweep",
-    )
-    val contentTint = (if (done) scheme.primary else scheme.onSurface).copy(alpha = alpha)
-    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
-        Surface(
-            modifier = Modifier.size(size),
-            shape = CircleShape,
-            color = scheme.background.copy(alpha = alpha),
-            border = BorderStroke(1.dp, scheme.outlineVariant),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                when {
-                    done -> HomeIcon(HomeIconKind.Check, size = size / 2, tint = contentTint)
-                    icon != null -> HomeIcon(icon, size = size / 2, tint = contentTint)
-                    else -> Text(
-                        text = firstInitial(name),
-                        fontSize = (size.value * 0.4f).sp,
-                        fontWeight = FontWeight.Medium,
-                        color = contentTint,
-                    )
+            HomeIconKind.Back -> {
+                val path = Path().apply {
+                    moveTo(15f * s, 6f * s)
+                    lineTo(9f * s, 12f * s)
+                    lineTo(15f * s, 18f * s)
                 }
+                drawPath(path, tint, style = stroke)
             }
-        }
-        if (progress != null) {
-            val accent = scheme.primary
-            Canvas(Modifier.size(size).clearAndSetSemantics {}) {
-                val strokeWidth = 3.dp.toPx()
-                val inset = strokeWidth / 2f
-                drawArc(
-                    color = accent,
-                    startAngle = -90f,
-                    sweepAngle = animatedSweep,
-                    useCenter = false,
-                    topLeft = Offset(inset, inset),
-                    size = Size(this.size.width - strokeWidth, this.size.height - strokeWidth),
-                    style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
-                )
+            HomeIconKind.Edit -> {
+                val path = Path().apply {
+                    moveTo(15.5f * s, 4.5f * s)
+                    lineTo(19.5f * s, 8.5f * s)
+                    lineTo(9f * s, 19f * s)
+                    lineTo(5f * s, 19f * s)
+                    lineTo(5f * s, 15f * s)
+                    close()
+                }
+                drawPath(path, tint, style = stroke)
+            }
+            HomeIconKind.Clipboard, HomeIconKind.Copy -> {
+                drawRoundRect(tint, p(6f, 6f), Size(12f * s, 15f * s), CornerRadius(2f * s), style = stroke)
+                drawRoundRect(tint, p(9f, 3f), Size(6f * s, 3f * s), CornerRadius(1f * s), style = stroke)
+            }
+            HomeIconKind.Trash -> {
+                line(5f, 7f, 19f, 7f)
+                line(9f, 7f, 9f, 4f)
+                line(9f, 4f, 15f, 4f)
+                line(15f, 4f, 15f, 7f)
+                val body = Path().apply {
+                    moveTo(7f * s, 7f * s)
+                    lineTo(8f * s, 20f * s)
+                    lineTo(16f * s, 20f * s)
+                    lineTo(17f * s, 7f * s)
+                }
+                drawPath(body, tint, style = stroke)
             }
         }
     }

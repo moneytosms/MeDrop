@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 558" role="img" aria-labelledby="t d">
+<title id="t">MeDrop in the terminal</title><desc id="d">The terminal app lists your devices, nearby devices and received files, with a file being sent to a phone.</desc>
+<style>text{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;font-size:23px;white-space:pre}.n{fill:#d8d8d4}.b{fill:#fff;font-weight:700}.d{fill:#8b8b85}</style>
+<rect x="1" y="1" width="1198" height="556" rx="20" fill="#1a1a19" stroke="#3a3a37" stroke-width="2"/>
+<g fill="#4a4a46"><circle cx="38" cy="36" r="8"/><circle cx="64" cy="36" r="8"/><circle cx="90" cy="36" r="8"/></g>
+<text class="b" x="60.4" y="104" textLength="85.2" lengthAdjust="spacingAndGlyphs">MeDrop</text>
+<text class="b" x="174.0" y="104" textLength="14.2" lengthAdjust="spacingAndGlyphs">/</text>
+<text class="b" x="216.6" y="104" textLength="85.2" lengthAdjust="spacingAndGlyphs">pontus</text>
+<text class="d" x="60.4" y="134" textLength="1079.2" lengthAdjust="spacingAndGlyphs">----------------------------------------------------------------------------</text>
+<text class="b" x="60.4" y="164" textLength="142.0" lengthAdjust="spacingAndGlyphs">My devices</text>
+<text class="b" x="60.4" y="194" textLength="113.6" lengthAdjust="spacingAndGlyphs">&gt; Helios</text>
+<text class="n" x="88.8" y="224" textLength="71.0" lengthAdjust="spacingAndGlyphs">Pixel</text>
+<rect x="940.8" y="207" width="85.2" height="20" fill="#5cbf87"/><rect x="1026.0" y="207" width="56.8" height="20" fill="#3a3a37"/>
+<text class="n" x="1097.0" y="224">64%</text>
+<text class="n" x="88.8" y="254" textLength="142.0" lengthAdjust="spacingAndGlyphs">Galaxy Tab</text>
+<text class="n" x="1082.8" y="254" textLength="56.8" lengthAdjust="spacingAndGlyphs">Away</text>
+<text class="b" x="60.4" y="284" textLength="85.2" lengthAdjust="spacingAndGlyphs">Nearby</text>
+<text class="n" x="88.8" y="314" textLength="170.4" lengthAdjust="spacingAndGlyphs">Maya&#x27;s phone</text>
+<text class="d" x="88.8" y="344" textLength="340.8" lengthAdjust="spacingAndGlyphs">homeserver, needs MeDrop</text>
+<text class="b" x="60.4" y="374" textLength="113.6" lengthAdjust="spacingAndGlyphs">Received</text>
+<text class="n" x="88.8" y="404" textLength="142.0" lengthAdjust="spacingAndGlyphs">Sunset.jpg</text>
+<text class="n" x="1068.6" y="404" textLength="71.0" lengthAdjust="spacingAndGlyphs">Pixel</text>
+<text class="n" x="88.8" y="434" textLength="227.2" lengthAdjust="spacingAndGlyphs">lease-signed.pdf</text>
+<text class="n" x="1054.4" y="434" textLength="85.2" lengthAdjust="spacingAndGlyphs">Helios</text>
+<text class="n" x="60.4" y="518" textLength="113.6" lengthAdjust="spacingAndGlyphs">j/k Move</text>
+<text class="n" x="202.4" y="518" textLength="170.4" lengthAdjust="spacingAndGlyphs">enter Select</text>
+<text class="n" x="401.2" y="518" textLength="113.6" lengthAdjust="spacingAndGlyphs">e Rename</text>
+<text class="n" x="543.2" y="518" textLength="170.4" lengthAdjust="spacingAndGlyphs">D Clear list</text>
+<text class="n" x="742.0" y="518" textLength="156.2" lengthAdjust="spacingAndGlyphs">r Receiving</text>
+<text class="n" x="926.6" y="518" textLength="85.2" lengthAdjust="spacingAndGlyphs">q Quit</text>
+</svg>

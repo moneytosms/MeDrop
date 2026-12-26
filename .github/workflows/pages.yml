@@ -1,10 +1,10 @@
 name: Project landing page
 on:
   pull_request:
-    paths: ['site/**', '.github/workflows/pages.yml']
+    paths: ['site/**', '.github/workflows/pages.yml', 'packaging/install.sh', 'packaging/install.ps1']
   push:
     branches: [main]
-    paths: ['site/**', '.github/workflows/pages.yml']
+    paths: ['site/**', '.github/workflows/pages.yml', 'packaging/install.sh', 'packaging/install.ps1']
   workflow_dispatch:
 permissions:
   contents: read
@@ -29,6 +29,8 @@ jobs:
           mkdir -p public
           cp site/index.html public/
           cp -R site/assets public/assets
+          cp packaging/install.sh public/
+          cp packaging/install.ps1 public/
           touch public/.nojekyll
       - uses: actions/upload-pages-artifact@v3
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'

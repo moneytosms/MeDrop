@@ -3,8 +3,19 @@ set -eu
 cd "$(dirname "$0")/.."
 root=$(pwd)
 aar_only=false
-if [ "${1-}" = "--aar-only" ]; then aar_only=true; shift; fi
-if [ "$#" != 0 ]; then echo "usage: $0 [--aar-only]" >&2; exit 2; fi
+release=false
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --aar-only) aar_only=true ;;
+        --release) release=true ;;
+        *) echo "usage: $0 [--aar-only | --release]" >&2; exit 2 ;;
+    esac
+    shift
+done
+if [ "$aar_only" = true ] && [ "$release" = true ]; then
+    echo "usage: $0 [--aar-only | --release]" >&2
+    exit 2
+fi
 : "${ANDROID_HOME:?Set ANDROID_HOME to an Android SDK with platform 35 and a supported NDK.}"
 mobile_bin=$(command -v gomobile) || { echo "Install and initialize Go Mobile first." >&2; exit 1; }
 if [ "$aar_only" = false ]; then command -v gradle >/dev/null || { echo "Install Gradle 8.11.1." >&2; exit 1; }; fi
@@ -31,4 +42,10 @@ cp -R "$root/mobile/bindings" "$tmp/mobile/"
         -o "$tmp/bindings.aar" ./mobile/bindings
 )
 cp "$tmp/bindings.aar" "$root/mobile/android/app/libs/bindings.aar"
-if [ "$aar_only" = false ]; then gradle -p "$root/mobile/android" --no-daemon :app:assembleDebug; fi
+if [ "$aar_only" = false ]; then
+    if [ "$release" = true ]; then
+        gradle -p "$root/mobile/android" --no-daemon :app:assembleRelease
+    else
+        gradle -p "$root/mobile/android" --no-daemon :app:assembleDebug
+    fi
+fi

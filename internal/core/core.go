@@ -53,12 +53,17 @@ func (p Peer) allows(kind string) bool {
 }
 
 type Peer struct {
-	Name        string       `json:"name"`
-	Address     string       `json:"address"`
-	Fingerprint string       `json:"fingerprint"`
-	Endpoints   []string     `json:"endpoints,omitempty"`
-	Permissions *Permissions `json:"permissions,omitempty"`
-	Device      string       `json:"device,omitempty"` // phone or computer, for its picture only
+	Name          string       `json:"name"`
+	Address       string       `json:"address"`
+	Fingerprint   string       `json:"fingerprint"`
+	Endpoints     []string     `json:"endpoints,omitempty"`
+	Permissions   *Permissions `json:"permissions,omitempty"`
+	Device        string       `json:"device,omitempty"` // phone, tablet or computer, for its picture only
+	Label         string       `json:"label,omitempty"`
+	RemoteName    string       `json:"remote_name,omitempty"`
+	OS            string       `json:"os,omitempty"`
+	RemotePicture string       `json:"remote_picture,omitempty"`
+	CustomPicture string       `json:"custom_picture,omitempty"`
 }
 type Job struct {
 	// Volatile classification of the last attempt; not persisted or accepted
@@ -120,7 +125,8 @@ type db struct {
 	Config       DaemonConfig `json:"Config,omitempty"`
 }
 type daemon struct {
-	label                   string // this device's name as others see it
+	defaultLabel            string // startup device name, immutable after Run starts
+	label                   string // this device's name as others see it; guarded by mu
 	fixedAddress            string // set unless auto chooses the addresses
 	auto                    *autoListener
 	nearby                  nearbyPairing
@@ -155,6 +161,7 @@ type daemon struct {
 	watchID                 string
 	watchCancel             context.CancelFunc
 	syncMu                  sync.Mutex
+	syncAsks                syncAskState
 	mu                      sync.Mutex
 	storeMu                 sync.Mutex
 	store                   *sqliteStore
@@ -326,7 +333,11 @@ func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInter
 	if listen == "" {
 		listen = "127.0.0.1:0"
 	}
-	d.label = discovery.DisplayLabel(name)
+	d.defaultLabel = discovery.DisplayLabel(name)
+	d.label = d.defaultLabel
+	if d.data.Config.SelfName != "" {
+		d.label = d.data.Config.SelfName
+	}
 	var pl net.Listener
 	if listen != ListenAuto {
 		host, _, splitErr := net.SplitHostPort(listen)
@@ -371,6 +382,14 @@ func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInter
 		}
 		if _, ok := d.peerByFingerprint(pin); !ok {
 			http.Error(w, "not paired", http.StatusForbidden)
+			return
+		}
+		if r.URL.Path == peerProfilePath {
+			d.receiveProfile(w, r, pin)
+			return
+		}
+		if r.URL.Path == peerProfilePicturePath {
+			d.receiveProfilePicture(w, r, pin)
 			return
 		}
 		if r.URL.Path == peerTailscaleHintsPath {
@@ -425,6 +444,10 @@ func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInter
 			d.receiveSyncCreateReview(w, r)
 			return
 		}
+		if r.URL.Path == peerSyncAskPath {
+			d.receiveSyncAsk(w, r, pin)
+			return
+		}
 		if r.URL.Path == "/peer/v1/sync" {
 			d.receiveSync(w, r)
 			return
@@ -437,7 +460,7 @@ func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInter
 	}
 	peer := newPeerServer()
 	if pl == nil {
-		d.auto = &autoListener{open: map[string]*openListener{}, label: d.label, serve: newPeerServer}
+		d.auto = &autoListener{open: map[string]*openListener{}, label: d.selfLabel(), serve: newPeerServer}
 	}
 	control := &http.Server{BaseContext: func(net.Listener) context.Context { return ctx }, ReadHeaderTimeout: 5 * time.Second, MaxHeaderBytes: 8192, IdleTimeout: 15 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != cl.Addr().String() || r.Header.Get("Origin") != "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
@@ -449,7 +472,7 @@ func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInter
 			cancel()
 			return
 		}
-		d.control(w, r, Peer{Name: name, Address: d.selfAddress(), Fingerprint: d.ownPin()})
+		d.control(w, r, Peer{Name: d.selfLabel(), Address: d.selfAddress(), Fingerprint: d.ownPin()})
 	})}
 	for k, v := range map[string]string{"control.token": token, "control.addr": cl.Addr().String()} {
 		p := filepath.Join(dir, k)
@@ -593,6 +616,24 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 	case "/v1/listening":
 		d.controlListening(w, r)
 		return
+	case "/v1/self/name":
+		d.controlSelfName(w, r)
+		return
+	case "/v1/self/picture":
+		d.controlSelfPicture(w, r)
+		return
+	case "/v1/self/picture-sharing":
+		d.controlSelfPictureSharing(w, r)
+		return
+	case "/v1/peers/label":
+		d.controlPeerLabel(w, r)
+		return
+	case "/v1/peers/picture":
+		d.controlPeerPicture(w, r)
+		return
+	case "/v1/picture":
+		d.controlPicture(w, r)
+		return
 	case "/v1/pair/nearby/start", "/v1/pair/nearby/confirm", "/v1/pair/nearby/cancel", "/v1/pair/nearby/card":
 		d.controlNearbyPairing(w, r)
 		return
@@ -667,6 +708,14 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		d.controlSyncCreateReview(w, r)
 		return
 	}
+	if r.URL.Path == localSyncAskPath {
+		d.controlSyncAsk(w, r)
+		return
+	}
+	if r.URL.Path == localSyncAnswerPath {
+		d.controlSyncAnswer(w, r)
+		return
+	}
 	if r.URL.Path == "/v1/sync/watches" || r.URL.Path == "/v1/sync" || r.URL.Path == "/v1/sync/grants" || strings.HasPrefix(r.URL.Path, "/v1/sync/grants/") {
 		d.controlSync(w, r)
 		return
@@ -730,6 +779,8 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		d.controlInboxRestore(w, r)
 	case "POST /v1/inbox/dismiss":
 		d.controlInboxDismiss(w, r)
+	case "POST /v1/inbox/clear":
+		d.controlInboxClear(w, r)
 	case "POST /v1/inbox/forward":
 		d.controlInboxForward(w, r)
 	case "GET /v1/queue":
@@ -847,6 +898,15 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 			if p.Device = deviceKind(p.Device); exists && p.Device == "" {
 				p.Device = old.Device
 			}
+			if exists {
+				p.Label = old.Label
+				p.RemoteName = old.RemoteName
+				p.OS = old.OS
+				p.RemotePicture = old.RemotePicture
+				p.CustomPicture = old.CustomPicture
+			} else {
+				p.Label, p.RemoteName, p.OS, p.RemotePicture, p.CustomPicture = "", "", "", "", ""
+			}
 			d.data.Peers[p.Name] = p
 		}
 		oldClipboard := d.data.Config.Clipboard
@@ -890,6 +950,13 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		}
 		d.clipboardFileRequestLocked(time.Now()) // Never revive a ticket after revocation or permission loss.
 		if revoking && exists {
+			d.removePeerPictureFiles(old.Fingerprint)
+			d.syncAsks.forgetPeer(old.Fingerprint)
+			d.live.mu.Lock()
+			delete(d.live.profileAt, old.Fingerprint)
+			delete(d.live.profileMissing, old.Fingerprint)
+			delete(d.live.remotePicSeen, old.Fingerprint)
+			d.live.mu.Unlock()
 			if d.clipboardOffer != nil && d.clipboardOffer.pin == old.Fingerprint {
 				d.clearClipboardOffer()
 			}

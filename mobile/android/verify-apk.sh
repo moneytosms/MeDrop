@@ -17,23 +17,39 @@ command -v go >/dev/null # require actual JNI Go build metadata, not just ELF he
 "$tools/zipalign" -c -P 16 4 "$apk"
 unzip -tq "$apk"
 badging=$("$tools/aapt" dump badging "$apk")
-grep -Fq "package: name='dev.deviceshare.android'" <<<"$badging"
-grep -Fxq "sdkVersion:'26'" <<<"$badging"
-grep -Fxq "targetSdkVersion:'35'" <<<"$badging"
-grep -Fq "launchable-activity: name='dev.deviceshare.android.MainActivity'" <<<"$badging"
+grep -Fq "package: name='dev.deviceshare.android'" <<<"$badging" || { echo "Unexpected package name in badging" >&2; exit 1; }
+grep -Fxq "sdkVersion:'26'" <<<"$badging" || { echo "Unexpected sdkVersion in badging" >&2; exit 1; }
+grep -Fxq "targetSdkVersion:'35'" <<<"$badging" || { echo "Unexpected targetSdkVersion in badging" >&2; exit 1; }
+grep -Fq "launchable-activity: name='dev.deviceshare.android.MainActivity'" <<<"$badging" || { echo "Missing MainActivity launchable-activity" >&2; exit 1; }
 # Validate the actual compiled launcher identity, not only source XML.
-grep -Fxq "application-label:'MeDrop'" <<<"$badging"
+grep -Fxq "application-label:'MeDrop'" <<<"$badging" || { echo "Unexpected application-label in badging" >&2; exit 1; }
 icon_path=$(sed -n "s/^application: label='MeDrop' icon='\([^']*\)'.*/\1/p" <<<"$badging")
-[[ "$icon_path" == res/*/ic_medrop_launcher.xml ]]
+# AGP optimizeReleaseResources shortens resource paths (e.g. res/Ab.xml) in
+# release APKs, while debug APKs keep res/*/ic_medrop_launcher.xml.
+if [[ "$icon_path" != res/*/ic_medrop_launcher.xml && ! "$icon_path" =~ ^res/[^/]+\.xml$ ]]; then
+  echo "Unexpected launcher icon path in APK badging: '$icon_path'" >&2
+  exit 1
+fi
 members=$(unzip -Z1 "$apk")
-grep -Fxq "$icon_path" <<<"$members"
+grep -Fxq "$icon_path" <<<"$members" || { echo "Launcher icon entry missing from APK: '$icon_path'" >&2; exit 1; }
 # Resource-table names are stable even if AAPT chooses a different implicit
 # version qualifier in the archive (the minimum Android API is already 26).
-resources=$("$tools/aapt" dump resources "$apk")
+# --values is required so aapt prints the resolved file path (e.g. "res/ZJ.xml").
+resources=$("$tools/aapt" dump --values resources "$apk")
 for resource in mipmap/ic_medrop_launcher drawable/ic_medrop_mark \
   drawable/ic_medrop_foreground drawable/ic_medrop_monochrome drawable/ic_medrop_status; do
-  grep -Fq "dev.deviceshare.android:$resource" <<<"$resources"
+  grep -Fq "dev.deviceshare.android:$resource" <<<"$resources" || { echo "Missing resource in APK table: dev.deviceshare.android:$resource" >&2; exit 1; }
 done
+# Confirm mipmap/ic_medrop_launcher actually resolves to the badging icon path.
+if ! awk -v icon="$icon_path" '
+  /resource 0x[0-9a-f]+ dev\.deviceshare\.android:mipmap\/ic_medrop_launcher/ { in_res=1; next }
+  in_res && /^[[:space:]]*(spec )?resource / { in_res=0 }
+  in_res && index($0, "\"" icon "\"") { found=1; exit }
+  END { exit !found }
+' <<<"$resources"; then
+  echo "mipmap/ic_medrop_launcher does not resolve to '$icon_path'" >&2
+  exit 1
+fi
 echo "MeDrop launcher label, icon and native vector resources verified."
 # APK must ship the exact upstream SQLite driver license from source.
 license_member=assets/licenses/go-sqlite3-LICENSE.md

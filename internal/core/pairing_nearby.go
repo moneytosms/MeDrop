@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	syncatomic "sync/atomic"
 	"time"
 
 	"deviceshare/internal/discovery"
@@ -131,13 +132,22 @@ func parseNonce(s string) (out [32]byte, ok bool) {
 
 // deviceKind keeps only what the interface can draw.
 func deviceKind(s string) string {
-	if s == "phone" || s == "computer" {
+	if s == "phone" || s == "tablet" || s == "computer" {
 		return s
 	}
 	return ""
 }
 
+// ownTablet is set by the Android app, the only one that knows its screen.
+var ownTablet syncatomic.Bool
+
+// SetTablet says whether this device is a tablet. Call it before Run.
+func SetTablet(on bool) { ownTablet.Store(on) }
+
 func ownDevice() string {
+	if ownTablet.Load() {
+		return "tablet"
+	}
 	if runtime.GOOS == "android" || runtime.GOOS == "ios" {
 		return "phone"
 	}
@@ -270,7 +280,7 @@ func (d *daemon) receivePairing(w http.ResponseWriter, r *http.Request, pin stri
 		emit(w, struct {
 			Name   string `json:"name"`
 			Device string `json:"device"`
-		}{d.label, ownDevice()})
+		}{d.selfLabel(), ownDevice()})
 	case "start":
 		var q pairHello
 		if !decode(w, r, &q) {
@@ -305,7 +315,7 @@ func (d *daemon) receivePairing(w http.ResponseWriter, r *http.Request, pin stri
 		p.clearLocked()
 		p.session = &pairSession{id: random(), incoming: true, state: pairConnecting, commit: commit, nonce: newNonce(), deadline: now.Add(pairRevealTTL),
 			peer: Peer{Name: discovery.DisplayLabel(q.Name), Device: deviceKind(q.Device), Fingerprint: pin, Address: endpoints[0], Endpoints: endpoints[1:]}}
-		emit(w, pairHello{Name: d.label, Device: ownDevice(), Endpoints: d.pairEndpoints(), ID: p.session.id, Nonce: hex.EncodeToString(p.session.nonce[:])})
+		emit(w, pairHello{Name: d.selfLabel(), Device: ownDevice(), Endpoints: d.pairEndpoints(), ID: p.session.id, Nonce: hex.EncodeToString(p.session.nonce[:])})
 	case "reveal":
 		var q pairReveal
 		if !decode(w, r, &q) {
@@ -398,6 +408,10 @@ func (d *daemon) trustPeer(p Peer, mode string) error {
 		if v.Fingerprint == p.Fingerprint {
 			old, existed = v, true
 			p.Name, p.Permissions = v.Name, v.Permissions
+			p.Label, p.RemoteName, p.OS, p.RemotePicture, p.CustomPicture = v.Label, v.RemoteName, v.OS, v.RemotePicture, v.CustomPicture
+			if p.Device == "" {
+				p.Device = v.Device
+			}
 		}
 	}
 	oldPolicy, hadPolicy := d.data.Config.IncomingPeerPolicies[p.Name]
@@ -532,7 +546,7 @@ func (d *daemon) controlNearbyPairing(w http.ResponseWriter, r *http.Request) {
 		p.mu.Lock()
 		p.strikes = nil // the person here is asking to be found
 		p.mu.Unlock()
-		card := paircard.Card{Name: d.label, Address: d.selfAddress(), Fingerprint: d.ownPin()}
+		card := paircard.Card{Name: d.selfLabel(), Address: d.selfAddress(), Fingerprint: d.ownPin()}
 		text, err := paircard.Encode(card)
 		if err != nil {
 			http.Error(w, "receiving is off", http.StatusConflict)
@@ -624,7 +638,7 @@ func (d *daemon) runPairing(ctx context.Context, s *pairSession) {
 	nonce := newNonce()
 	commit := pairCommit(nonce)
 	var hello pairHello
-	status, err := call(ctx, "start", pairHello{Name: d.label, Device: ownDevice(), Endpoints: d.pairEndpoints(), Commit: hex.EncodeToString(commit[:])}, &hello)
+	status, err := call(ctx, "start", pairHello{Name: d.selfLabel(), Device: ownDevice(), Endpoints: d.pairEndpoints(), Commit: hex.EncodeToString(commit[:])}, &hello)
 	theirs, ok := parseNonce(hello.Nonce)
 	if err != nil || !ok || !validReceivingFingerprint(hello.ID) {
 		fail(status, err)

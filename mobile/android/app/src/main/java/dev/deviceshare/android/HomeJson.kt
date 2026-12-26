@@ -15,6 +15,8 @@ internal fun parseHomeView(raw: String): HomeView {
             name = cleanUntrustedText(selfObj.optString("name")),
             fingerprint = selfObj.optString("fingerprint"),
             address = selfObj.optString("address"),
+            picture = selfObj.optString("picture"),
+            pictureShared = if (selfObj.has("picture_shared")) selfObj.optBoolean("picture_shared", true) else true,
         ),
         listening = HomeListening(
             asked = listenObj.optBoolean("asked"),
@@ -25,7 +27,10 @@ internal fun parseHomeView(raw: String): HomeView {
         people = obj.optJSONArray("people").toList { p ->
             HomePerson(
                 name = cleanUntrustedText(p.optString("name")),
+                label = cleanUntrustedText(p.optString("label")),
                 device = p.optString("device"),
+                os = p.optString("os"),
+                picture = p.optString("picture"),
                 fingerprint = p.optString("fingerprint"),
                 mine = p.optBoolean("mine"),
                 presence = p.optString("presence", "unknown"),
@@ -35,6 +40,15 @@ internal fun parseHomeView(raw: String): HomeView {
             HomeNearby(
                 name = cleanUntrustedText(n.optString("name")),
                 address = n.optString("address"),
+                os = n.optString("os"),
+            )
+        },
+        tailnet = obj.optJSONArray("tailnet").toList { t ->
+            HomeTailnet(
+                name = cleanUntrustedText(t.optString("name")),
+                device = t.optString("device"),
+                os = t.optString("os"),
+                online = t.optBoolean("online"),
             )
         },
         pairing = pairObj?.let { p ->
@@ -62,6 +76,9 @@ internal fun parseHomeView(raw: String): HomeView {
             )
         },
         sending = obj.optJSONArray("sending").toList { s ->
+            val eta = if (s.has("eta_seconds") && !s.isNull("eta_seconds")) {
+                s.optDouble("eta_seconds").takeIf { it.isFinite() && it > 0.0 }
+            } else null
             HomeSend(
                 id = s.optString("id"),
                 peer = cleanUntrustedText(s.optString("peer")),
@@ -73,6 +90,7 @@ internal fun parseHomeView(raw: String): HomeView {
                 sent = s.optLong("sent"),
                 state = s.optString("state"),
                 error = s.optString("error"),
+                etaSeconds = eta,
             )
         },
         received = obj.optJSONArray("received").toList { r ->
@@ -84,6 +102,7 @@ internal fun parseHomeView(raw: String): HomeView {
                 size = r.optLong("size"),
                 sender = cleanUntrustedText(r.optString("sender")),
                 received = r.optString("received"),
+                digest = r.optString("digest"),
             )
         },
         folder = obj.optString("folder"),

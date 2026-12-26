@@ -15,6 +15,9 @@ object AppSettings {
     private const val KEY_BOOT_ERROR = "boot_error"
     private const val KEY_NOTIFICATIONS = "notifications"
     private const val KEY_APPEARANCE = "appearance"
+    private const val KEY_SAVE_TREE_URI = "save_tree_uri"
+    private const val KEY_SAVE_TREE_LABEL = "save_tree_label"
+    private const val KEY_WALLPAPER_SIG = "wallpaper_sig"
     private const val KEY_TAILNET_SOURCE_NAME = "tailnet_source_name"
     private const val KEY_TAILNET_SOURCE_PIN = "tailnet_source_pin"
 
@@ -39,17 +42,31 @@ object AppSettings {
         context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
     fun listen(context: Context): String =
-        prefs(context).getString(KEY_LISTEN, "127.0.0.1:49821") ?: "127.0.0.1:49821"
+        prefs(context).getString(KEY_LISTEN, "auto") ?: "auto"
 
     fun setListen(context: Context, value: String) {
         prefs(context).edit().putString(KEY_LISTEN, value).apply()
     }
 
+    /** Returns only a name explicitly typed by the user in the app, or empty. */
+    fun chosenName(context: Context): String {
+        val stored = prefs(context).getString(KEY_NAME, "").orEmpty().trim()
+        return if (stored == "Android") "" else stored
+    }
+
+    /** Returns the user-chosen name, or the live system device name when none is set. */
     fun name(context: Context): String =
-        prefs(context).getString(KEY_NAME, "Android") ?: "Android"
+        chosenName(context).ifEmpty { defaultDeviceName(context) }
 
     fun setName(context: Context, value: String) {
-        prefs(context).edit().putString(KEY_NAME, value).apply()
+        val cleaned = cleanUntrustedText(value).trim()
+        val edit = prefs(context).edit()
+        if (cleaned.isEmpty() || cleaned == "Android") {
+            edit.remove(KEY_NAME)
+        } else {
+            edit.putString(KEY_NAME, cleaned)
+        }
+        edit.apply()
     }
 
     /** Opt-in LAN advertisement. Default off: discovery hints grant no trust. */
@@ -85,5 +102,29 @@ object AppSettings {
     fun setAppearance(context: Context, value: String) {
         val safe = value.takeIf { it in setOf("system", "light", "dark") } ?: "system"
         prefs(context).edit().putString(KEY_APPEARANCE, safe).apply()
+    }
+
+    /** Optional user-picked SAF folder URI for auto-saving received files. Empty = Downloads/MeDrop. */
+    fun saveTreeUri(context: Context): String =
+        prefs(context).getString(KEY_SAVE_TREE_URI, "").orEmpty()
+
+    fun saveTreeLabel(context: Context): String =
+        prefs(context).getString(KEY_SAVE_TREE_LABEL, "").orEmpty()
+
+    fun setSaveTree(context: Context, uri: String, label: String) {
+        val edit = prefs(context).edit()
+        if (uri.isBlank()) {
+            edit.remove(KEY_SAVE_TREE_URI).remove(KEY_SAVE_TREE_LABEL)
+        } else {
+            edit.putString(KEY_SAVE_TREE_URI, uri).putString(KEY_SAVE_TREE_LABEL, label.take(80))
+        }
+        edit.apply()
+    }
+
+    fun wallpaperSig(context: Context): String =
+        prefs(context).getString(KEY_WALLPAPER_SIG, "").orEmpty()
+
+    fun setWallpaperSig(context: Context, sig: String) {
+        prefs(context).edit().putString(KEY_WALLPAPER_SIG, sig.take(128)).apply()
     }
 }

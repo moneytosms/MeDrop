@@ -4,195 +4,102 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <meta name="description" content="MeDrop shares files, folders and clipboard content between the devices you own. Local-first, open-source and network agnostic.">
-  <title>MeDrop — Your devices. One place to share.</title>
+  <title>MeDrop: send files between your own devices</title>
+  <meta name="description" content="MeDrop sends files between your own devices and people you trust, directly. No account and no cloud.">
   <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="assets/site.css">
-  <script src="assets/demo.js" defer></script>
   <script src="assets/downloads.js" defer></script>
 </head>
 <body>
-  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
-    <symbol id="icon-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
-    <symbol id="icon-external" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12"/></symbol>
-    <symbol id="icon-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
-    <symbol id="icon-laptop" viewBox="0 0 48 48"><rect x="8" y="7" width="32" height="25" rx="3"/><path d="m8 32-5 7h42l-5-7M19 39h10"/></symbol>
-    <symbol id="icon-phone" viewBox="0 0 48 48"><rect x="14" y="4" width="20" height="40" rx="5"/><path d="M21 9h6m-5 29h4"/></symbol>
-    <symbol id="icon-server" viewBox="0 0 48 48"><rect x="7" y="7" width="34" height="14" rx="3"/><rect x="7" y="27" width="34" height="14" rx="3"/><path d="M13 14h2m-2 20h2m8-20h12M23 34h12"/></symbol>
-    <symbol id="icon-file" viewBox="0 0 32 32"><path d="M6 3h12l8 8v18H6zM18 3v8h8M11 17h10m-10 5h8"/></symbol>
-    <symbol id="icon-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/></symbol>
-    <symbol id="icon-check" viewBox="0 0 24 24"><path d="m5 12 4 4 10-10"/></symbol>
-    <symbol id="icon-clipboard" viewBox="0 0 32 32"><rect x="7" y="6" width="18" height="23" rx="3"/><rect x="12" y="3" width="8" height="6" rx="2"/><path d="M12 15h8m-8 5h8"/></symbol>
-    <symbol id="icon-terminal" viewBox="0 0 32 32"><rect x="3" y="5" width="26" height="22" rx="4"/><path d="m9 11 5 5-5 5m9 0h6"/></symbol>
-  </svg>
-  <a class="skip" href="#main">Skip to content</a>
-  <header class="header" id="top">
-    <div class="shell nav">
-      <a class="brand" href="#top"><img src="assets/mark.svg" width="36" height="36" alt="">MeDrop</a>
-      <nav aria-label="Main navigation">
-        <a href="#interface">Product</a><a href="#platforms">Get it</a><a href="#testing">Testing</a>
-      </nav>
-      <a class="source-link" href="https://github.com/moneytosms/MeDrop">GitHub <svg aria-hidden="true"><use href="#icon-external"/></svg></a>
-    </div>
+  <header class="top">
+    <a class="brand" href="#top"><img src="assets/mark.svg" width="28" height="28" alt="" aria-hidden="true"><span>MeDrop</span></a>
+    <nav aria-label="Site">
+      <a href="https://github.com/moneytosms/MeDrop/blob/main/docs/USAGE.md">Guide</a>
+      <a href="#downloads">Downloads</a>
+      <a href="https://github.com/moneytosms/MeDrop/blob/main/SECURITY.md">Security</a>
+      <a href="https://github.com/moneytosms/MeDrop">GitHub</a>
+    </nav>
   </header>
-  <main id="main">
-    <section class="shell hero">
-      <div class="hero-copy">
-        <div class="edition">Open source. Cross-platform preview.</div>
-        <h1>Your devices.<br>One place to share<span class="period">.</span></h1>
-        <p class="lede">One home screen for your devices. Pair by matching code. Send directly.</p>
-        <div class="hero-actions">
-          <a class="button primary" href="#platforms"><svg aria-hidden="true"><use href="#icon-download"/></svg> Get MeDrop</a>
-          <a class="text-link" href="https://github.com/moneytosms/MeDrop/blob/main/docs/USAGE.md">How to use <svg aria-hidden="true"><use href="#icon-arrow"/></svg></a>
-        </div>
-        <p class="disclosure">Android, desktop and terminal previews. Not a stable V1. <a href="https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/SHA256SUMS">Verify checksum.</a></p>
-      </div>
-      <section class="demo" id="demo" data-phase="idle" data-peer="phone" aria-labelledby="demo-heading">
-        <div class="demo-header">
-          <div><p>Interactive demo</p><h2 id="demo-heading">Choose a destination</h2></div>
 
-        </div>
-        <div class="demo-stage">
-          <svg class="routes" viewBox="0 0 400 280" preserveAspectRatio="none" aria-hidden="true">
-            <g class="rings"><ellipse cx="200" cy="85" rx="64" ry="60"/><ellipse cx="200" cy="85" rx="109" ry="101"/><ellipse cx="200" cy="85" rx="158" ry="147"/></g>
-            <g class="route-lines"><path class="route route-laptop" d="M200 85 68 217"/><path class="route route-phone" d="M200 85V217"/><path class="route route-server" d="M200 85 332 217"/></g>
-          </svg>
-          <div class="origin" aria-hidden="true"><img src="assets/mark.svg" width="54" height="54" alt=""><span>This device</span></div>
-          <div class="packet" aria-hidden="true"><svg><use href="#icon-file"/></svg></div>
-          <div class="peers" role="group" aria-label="Sample destinations">
-            <button class="peer" type="button" data-peer="laptop" aria-pressed="false" disabled><span class="peer-mark"><svg aria-hidden="true"><use href="#icon-laptop"/></svg></span><span>Laptop</span></button>
-            <button class="peer" type="button" data-peer="phone" aria-pressed="true" disabled><span class="peer-mark"><svg aria-hidden="true"><use href="#icon-phone"/></svg></span><span>Android</span></button>
-            <button class="peer" type="button" data-peer="server" aria-pressed="false" disabled><span class="peer-mark"><svg aria-hidden="true"><use href="#icon-server"/></svg></span><span>Server</span></button>
+  <main id="top">
+    <section class="hero">
+      <h1>Send files between your own devices.</h1>
+      <p class="lede">MeDrop sends files directly to your devices and to people you trust, with no account and no cloud.</p>
+
+      <a class="button big" id="android-download" hidden href="https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-android.apk">Download MeDrop for Android</a>
+      <p class="hint" id="android-hint" hidden>Open the file. If Android asks, allow installs from this browser. Android 8.0 or newer.</p>
+
+      <div class="install" aria-labelledby="install-title">
+        <div class="install-head">
+          <h2 id="install-title">Install</h2>
+          <div class="segments" role="group" aria-label="Your system">
+            <button type="button" aria-pressed="true" data-command="curl -fsSL https://moneytosms.github.io/MeDrop/install.sh | sh">Mac and Linux</button>
+            <button type="button" aria-pressed="false" data-command="irm https://moneytosms.github.io/MeDrop/install.ps1 | iex">Windows</button>
           </div>
         </div>
-        <div class="demo-controls">
-          <div class="sample-file"><span class="sample-icon"><svg aria-hidden="true"><use href="#icon-file"/></svg></span><div><strong>notes.pdf</strong><span id="demo-target">To Android</span></div></div>
-          <button type="button" id="demo-send" class="demo-send" disabled>Send sample <svg aria-hidden="true"><use href="#icon-arrow"/></svg></button>
+        <div class="command">
+          <code id="install-command">curl -fsSL https://moneytosms.github.io/MeDrop/install.sh | sh</code>
+          <button type="button" id="copy-install" class="copy">Copy</button>
         </div>
-        <p class="demo-status" id="demo-status" role="status" aria-live="polite">Interactive demo. No actual files or devices.</p>
-        <noscript><p class="demo-status">Enable JavaScript to try this local illustration.</p></noscript>
-      </section>
-    </section>
-
-    <section class="shell essentials" aria-label="Principles">
-      <div><svg aria-hidden="true"><use href="#icon-lock"/></svg><strong>Pair once</strong><span>Same code on both screens.</span></div>
-      <div><svg aria-hidden="true"><use href="#icon-server"/></svg><strong>Direct sharing</strong><span>Works on Wi-Fi or your VPN.</span></div>
-      <div><svg aria-hidden="true"><use href="#icon-check"/></svg><strong>No accounts</strong><span>No cloud.</span></div>
-    </section>
-
-    <section class="shell interface-section" id="interface">
-      <div class="section-head">
-        <h2>See who is near. Tap. Sent<span class="period">.</span></h2>
-        <p>Start from one home screen. Pair once by checking the same code on both screens. Files from your own devices save by themselves; files from others ask first.</p>
-      </div>
-      <figure class="app-preview">
-        <div class="window-bar"><span>Desktop home screen</span><span>Preview 7</span></div>
-        <img src="assets/home-preview.webp" width="1200" height="520" alt="MeDrop home screen showing sample devices Phone, Laptop sending at 64 percent, Maya, a nearby Tablet, and two received items.">
-        <figcaption>Home screen with sample devices and files, captured from a browser build rather than an installed app. <a href="assets/home-preview.webp">View full size <svg aria-hidden="true"><use href="#icon-external"/></svg></a></figcaption>
-      </figure>
-      <p class="disclosure">One Receiving switch controls when others can find this device. Desktop sharing is available from the right-click menu. Trust is always explicit.</p>
-    </section>
-
-    <section class="capabilities" id="capabilities">
-      <div class="shell">
-        <div class="section-head"><h2>More than files<span class="period">.</span></h2><p>Different content, one transfer engine.</p></div>
-        <div class="feature-rows">
-          <article class="feature">
-            <div class="feature-visual file-flow" aria-hidden="true">
-              <div class="flow-card"><svg><use href="#icon-file"/></svg><span>Archive.zip</span></div>
-              <div class="flow-line"><span></span><svg><use href="#icon-arrow"/></svg></div>
-              <div class="flow-card receipt"><svg><use href="#icon-check"/></svg><span>Inbox</span></div>
-            </div>
-            <div class="feature-copy"><span class="feature-num">01</span><h3>Files &amp; folders</h3><p>Stream directly. Queue, pause and resume offline work.</p></div>
-          </article>
-          <article class="feature">
-            <div class="feature-visual clip-flow" aria-hidden="true">
-              <div class="clip-note"><svg><use href="#icon-clipboard"/></svg><span>See you at 4.</span></div>
-              <div class="flow-line"><span></span><svg><use href="#icon-arrow"/></svg></div>
-              <div class="clip-note clip-receive"><svg><use href="#icon-phone"/></svg><span>Copy by choice</span></div>
-            </div>
-            <div class="feature-copy"><span class="feature-num">02</span><h3>Clipboard, on your terms</h3><p>Share text, links or supported rich offers. No OS-wide background capture.</p></div>
-          </article>
-          <article class="feature">
-            <div class="feature-visual sync-flow" aria-hidden="true">
-              <div class="block-group"><span>Source</span><div class="blocks"><i></i><i></i><i></i><i></i><i></i></div></div>
-              <div class="flow-line"><span></span><svg><use href="#icon-arrow"/></svg></div>
-              <div class="block-group"><span>Destination</span><div class="blocks"><i></i><i></i><i class="changed"></i><i></i><i></i></div><small>Changed block</small></div>
-            </div>
-            <div class="feature-copy"><span class="feature-num">03</span><h3>Incremental sync</h3><p>Preview a one-way update and reuse matching blocks. Advanced review remains in progress.</p></div>
-          </article>
-        </div>
-        <div class="browser-note"><svg aria-hidden="true"><use href="#icon-external"/></svg><div><strong>Need to share without the app?</strong><span>Temporary private-network browser links, with explicit scope and expiry.</span></div><a class="text-link" href="https://github.com/moneytosms/MeDrop/blob/main/docs/USAGE.md">Browser guide <svg aria-hidden="true"><use href="#icon-arrow"/></svg></a></div>
+        <p class="hint"><span id="copy-status" role="status" aria-live="polite"></span> On a server with no desktop, add <code>-s -- --cli</code> after <code>sh</code>.</p>
       </div>
     </section>
 
-    <section class="shell platform-section" id="platforms">
-      <div class="section-head"><h2>Get MeDrop<span class="period">.</span></h2><p>Preview 7. Choose your platform and CPU.</p></div>
-      <div class="download-picker" id="download-picker">
-        <div class="download-tabs" role="tablist" aria-label="Download platform" hidden>
-          <button type="button" id="tab-android" role="tab" aria-controls="download-android" data-platform="android" aria-selected="true" tabindex="0"><svg aria-hidden="true"><use href="#icon-phone"/></svg><span>Android</span></button>
-<button type="button" id="tab-macos" role="tab" aria-controls="download-macos" data-platform="macos" aria-selected="false" tabindex="-1"><svg aria-hidden="true"><use href="#icon-laptop"/></svg><span>macOS</span></button>
-<button type="button" id="tab-windows" role="tab" aria-controls="download-windows" data-platform="windows" aria-selected="false" tabindex="-1"><svg aria-hidden="true"><use href="#icon-laptop"/></svg><span>Windows</span></button>
-<button type="button" id="tab-linux" role="tab" aria-controls="download-linux" data-platform="linux" aria-selected="false" tabindex="-1"><svg aria-hidden="true"><use href="#icon-terminal"/></svg><span>Linux</span></button>
-        </div>
-        <section class="platform-panel" id="download-android" data-platform="android" aria-label="Android downloads">
-        <div class="android-package">
-          <div class="phone-art" aria-hidden="true"><svg><use href="#icon-phone"/></svg><span class="phone-ring"></span></div>
-          <div><h3>Android app</h3><p>Android 8+ to send; <strong>Android 11+ to receive.</strong> Test-signed build; installing over Preview 6 needs a reinstall and deletes app data. Use disposable data only.</p>
-          <a class="button primary download-apk" href="https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/MeDrop-0.1.0-preview.7-debug.apk"><svg aria-hidden="true"><use href="#icon-download"/></svg> Download test APK</a></div>
-        </div>
-      </section>
-<section class="platform-panel" id="download-macos" data-platform="macos" aria-label="macOS downloads">
-        <div class="platform-note"><h3>macOS</h3><p>Keep the bundled tools beside MeDrop.app. Open it and turn on Receiving.</p></div>
-        <div class="package-columns">
-          <div class="package-group"><h4>Desktop app</h4><p>App and matching terminal tools.</p><a class="package-link" href="https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/device-share-desktop-0.1.0-preview.7-darwin-arm64.zip"><span><strong>Apple silicon</strong><small>ARM64 ZIP</small></span><svg aria-hidden="true"><use href="#icon-download"/></svg></a><a class="package-link" href="https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/device-share-desktop-0.1.0-preview.7-darwin-amd64.zip"><span><strong>Intel Mac</strong><small>x64 ZIP</small></span><svg aria-hidden="true"><use href="#icon-download"/></svg></a></div>
-          <div class="package-group"><h4>Terminal only</h4><p>CLI, TUI and headless engine.</p><a class="package-link" href="https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/device-share-0.1.0-preview.7-darwin-arm64.zip"><span><strong>Apple silicon</strong><small>ARM64 ZIP</small></span><svg aria-hidden="true"><use href="#icon-download"/></svg></a><a class="package-link" href="https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/device-share-0.1.0-preview.7-darwin-amd64.zip"><span><strong>Intel Mac</strong><small>x64 ZIP</small></span><svg aria-hidden="true"><use href="#icon-download"/></svg></a></div>
-        </div>
-      </section>
-<section class="platform-panel" id="download-windows" data-platform="windows" aria-label="Windows downloads">
-        <div class="platform-note"><h3>Windows</h3><p>WebView2 is required. ARM64 desktop is not packaged.</p></div>
-        <div class="package-columns">
-          <div class="package-group"><h4>Desktop app</h4><p>App and matching terminal tools.</p><a class="package-link" href="https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/device-share-desktop-0.1.0-preview.7-windows-amd64.zip"><span><strong>Intel or AMD</strong><small>x64 ZIP</small></span><svg aria-hidden="true"><use href="#icon-download"/></svg></a></div>
-          <div class="package-group"><h4>Terminal only</h4><p>CLI, TUI and headless engine.</p><a class="package-link" href="https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/device-share-0.1.0-preview.7-windows-amd64.zip"><span><strong>Intel or AMD</strong><small>x64 ZIP</small></span><svg aria-hidden="true"><use href="#icon-download"/></svg></a><a class="package-link" href="https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/device-share-0.1.0-preview.7-windows-arm64.zip"><span><strong>Windows on ARM</strong><small>ARM64 ZIP</small></span><svg aria-hidden="true"><use href="#icon-download"/></svg></a></div>
-        </div>
-      </section>
-<section class="platform-panel" id="download-linux" data-platform="linux" aria-label="Linux downloads">
-        <div class="platform-note"><h3>Linux</h3><p>Desktop requires GTK 3 and WebKitGTK 4.1.</p></div>
-        <div class="package-columns">
-          <div class="package-group"><h4>Desktop app</h4><p>App and matching terminal tools.</p><a class="package-link" href="https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/device-share-desktop-0.1.0-preview.7-linux-amd64.zip"><span><strong>Intel or AMD</strong><small>x64 ZIP</small></span><svg aria-hidden="true"><use href="#icon-download"/></svg></a><a class="package-link" href="https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/device-share-desktop-0.1.0-preview.7-linux-arm64.zip"><span><strong>ARM devices</strong><small>ARM64 ZIP</small></span><svg aria-hidden="true"><use href="#icon-download"/></svg></a></div>
-          <div class="package-group"><h4>Terminal only</h4><p>CLI, TUI and headless engine.</p><a class="package-link" href="https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/device-share-0.1.0-preview.7-linux-amd64.tar.gz"><span><strong>Intel or AMD</strong><small>x64 TAR.GZ</small></span><svg aria-hidden="true"><use href="#icon-download"/></svg></a><a class="package-link" href="https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/device-share-0.1.0-preview.7-linux-arm64.tar.gz"><span><strong>ARM devices</strong><small>ARM64 TAR.GZ</small></span><svg aria-hidden="true"><use href="#icon-download"/></svg></a></div>
-        </div>
-      </section>
-        <div class="download-footer"><p>Test builds, not signed for production. Open the app and turn on Receiving to share.</p><div class="release-links"><a href="https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/SHA256SUMS">SHA-256</a><a href="https://github.com/moneytosms/MeDrop/releases/tag/v0.1.0-preview.7">Release assets</a><a href="https://github.com/moneytosms/MeDrop/blob/main/docs/DOWNLOADS.md">Install guide <svg aria-hidden="true"><use href="#icon-arrow"/></svg></a></div></div>
-      </div>
-      <div class="install-strip" id="terminal-install">
-        <div><h3>Install terminal tools</h3><p>Linux and macOS. No sudo, no automatic service start.</p><a class="text-link" href="https://github.com/moneytosms/MeDrop/blob/main/docs/DOWNLOADS.md#terminal-installer">Installer details <svg aria-hidden="true"><use href="#icon-arrow"/></svg></a></div>
-        <div class="command-area"><div class="command-panel"><code id="install-command">curl -fL --proto '=https' https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/install.sh -o install.sh</code><button type="button" id="copy-install" hidden>Copy command</button></div><p class="copy-status" id="copy-status" role="status" aria-live="polite"></p><p>Review and verify <a href="https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/SHA256SUMS">SHA-256</a>, then run <code>sh install.sh</code>.</p></div>
-      </div>
+    <figure class="shot">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/home-dark.webp">
+        <img src="assets/home.webp" width="1000" height="640" alt="The MeDrop home screen: your devices with their pictures, nearby devices, and received files">
+      </picture>
+    </figure>
+
+    <section class="steps" aria-labelledby="steps-title">
+      <h2 id="steps-title">Three steps</h2>
+      <ol>
+        <li><h3>Open MeDrop on both devices.</h3><p>Use the same Wi-Fi, or Tailscale.</p></li>
+        <li><h3>Click the other device.</h3><p>Check that both show the same code.</p></li>
+        <li><h3>Drop files on it.</h3><p>Your own devices save them by themselves. Other people are asked first.</p></li>
+      </ol>
     </section>
 
-    <section class="verification" id="testing">
-      <div class="shell verification-inner">
-        <div><div class="edition">Honest limits</div><h2>Built to be tested<span class="period">.</span></h2><p>This is a test build and is not signed for production. Android needs 8+ to send and 11+ to receive, and must be reinstalled over Preview 6, which deletes the app’s data. It has not yet been tried by hand on two real devices.</p></div>
-        <div class="proof-links">
-          <a href="https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/release-provenance.json"><svg aria-hidden="true"><use href="#icon-check"/></svg><span>Release details</span><svg aria-hidden="true"><use href="#icon-external"/></svg></a>
-          <a href="https://github.com/moneytosms/MeDrop/releases/download/v0.1.0-preview.7/android-preview-provenance.json"><svg aria-hidden="true"><use href="#icon-check"/></svg><span>Android build record</span><svg aria-hidden="true"><use href="#icon-external"/></svg></a>
-          <a href="https://github.com/moneytosms/MeDrop/blob/main/docs/TESTING.md"><svg aria-hidden="true"><use href="#icon-file"/></svg><span>Testing guide</span><svg aria-hidden="true"><use href="#icon-external"/></svg></a>
-          <a href="https://github.com/moneytosms/MeDrop/blob/main/docs/V1-IMPLEMENTATION-MAP.md"><svg aria-hidden="true"><use href="#icon-file"/></svg><span>V1 limitations</span><svg aria-hidden="true"><use href="#icon-external"/></svg></a>
+    <section class="downloads" id="downloads" aria-labelledby="downloads-title">
+      <h2 id="downloads-title">Download</h2>
+      <div class="platforms">
+        <div class="platform">
+          <h3>Mac</h3>
+          <a class="button" href="https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-mac-arm64.dmg">Apple silicon</a>
+          <a class="button quiet" href="https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-mac-intel.dmg">Intel</a>
+        </div>
+        <div class="platform">
+          <h3>Windows</h3>
+          <a class="button" href="https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-windows-x64-setup.exe">Setup for 64-bit</a>
+        </div>
+        <div class="platform">
+          <h3>Linux</h3>
+          <a class="button" href="https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-linux-x64.AppImage">x64 AppImage</a>
+          <a class="button quiet" href="https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-linux-arm64.AppImage">arm64 AppImage</a>
+        </div>
+        <div class="platform">
+          <h3>Android</h3>
+          <a class="button" href="https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-android.apk">APK</a>
         </div>
       </div>
+      <p class="hint">Check your download against <code>SHA256SUMS</code> on <a href="https://github.com/moneytosms/MeDrop/releases/latest">the release page</a>. <a href="https://github.com/moneytosms/MeDrop/blob/main/docs/DOWNLOADS.md">Install notes</a></p>
     </section>
 
-    <section class="shell closing">
-      <div><h2>Yours to explore<span class="period">.</span></h2><p>Use your own devices and test files. Check matching codes. Keep receiving private.</p></div>
-      <div class="closing-actions"><a class="button primary" href="#platforms">Choose your platform <svg aria-hidden="true"><use href="#icon-arrow"/></svg></a><a class="text-link" href="https://github.com/moneytosms/MeDrop/issues">Report an issue <svg aria-hidden="true"><use href="#icon-external"/></svg></a></div>
+    <section class="privacy" aria-labelledby="privacy-title">
+      <h2 id="privacy-title">Private by design</h2>
+      <p>Files go straight from one of your devices to another, encrypted. Nothing goes through a server, and there is no account and no telemetry. Two devices trust each other only after you check that both show the same code.</p>
     </section>
   </main>
-  <footer class="footer">
-    <div class="shell footer-inner">
-      <div><a class="brand" href="#top"><img src="assets/mark.svg" width="30" height="30" alt="">MeDrop</a><p>MIT licensed. Local-first.</p></div>
-      <div class="footer-links"><a href="https://github.com/moneytosms/MeDrop">Source</a><a href="https://github.com/moneytosms/MeDrop/blob/main/docs/USAGE.md">Usage</a><a href="https://github.com/moneytosms/MeDrop/blob/main/docs/TESTING.md">Testing</a><a href="https://github.com/moneytosms/MeDrop/blob/main/docs/RELEASE-PREVIEW.md">Preview</a><a href="https://github.com/moneytosms/MeDrop/blob/main/SECURITY.md">Security</a><a href="https://github.com/moneytosms/MeDrop/blob/main/LICENSE">License</a></div>
-    </div>
+
+  <footer>
+    <p>MeDrop is free software under the MIT licence.</p>
+    <nav aria-label="Footer">
+      <a href="https://github.com/moneytosms/MeDrop/blob/main/docs/USAGE.md">Guide</a>
+      <a href="https://github.com/moneytosms/MeDrop/blob/main/docs/CLI-REFERENCE.md">Terminal</a>
+      <a href="https://github.com/moneytosms/MeDrop/blob/main/SECURITY.md">Security</a>
+      <a href="https://github.com/moneytosms/MeDrop">Source</a>
+    </nav>
   </footer>
 </body>
 </html>

@@ -1,0 +1,11 @@
+/* Neutral surfaces. Color comes from the devices' own pictures; green only ever means ready or sending. */
+:root{
+  --canvas:#f4f4f3;--surface:#fff;--ink:#1a1a19;--muted:#65655f;--accent:#1a1a19;--on-accent:#fff;--live:#2c8a57;--bad:#b3261e;
+  --mark:#1a1a19;--mark-ink:#fff;--device:#0c0c0c;
+  --line:color-mix(in srgb,var(--ink) 10%,transparent);--hover:color-mix(in srgb,var(--ink) 5%,var(--surface));
+  --ease:cubic-bezier(.22,1,.36,1);
+  color-scheme:light;background:var(--canvas);color:var(--ink);
+  font:400 14px/20px -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
+}
+:root[data-theme=dark]{--canvas:#161615;--surface:#222221;--ink:#f0f0ee;--muted:#9d9d98;--accent:#f0f0ee;--on-accent:#161615;--live:#5fc48c;--bad:#ffb3ad;--mark:#f0f0ee;--mark-ink:#161615;color-scheme:dark}
+@media(prefers-color-scheme:dark){:root[data-theme=system]{--canvas:#161615;--surface:#222221;--ink:#f0f0ee;--muted:#9d9d98;--accent:#f0f0ee;--on-accent:#161615;--live:#5fc48c;--bad:#ffb3ad;--mark:#f0f0ee;--mark-ink:#161615;color-scheme:dark}}
