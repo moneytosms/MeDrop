@@ -53,6 +53,8 @@ class TransferService : Service() {
             listen == "auto" || isSafeSharingEndpoint(listen)
     }
 
+    private val lifecycleLock = Any()
+    private var startGeneration = 0L
     private var owned: Session? = null
     private var ownedListen: String = "auto"
     private var discovery: LanDiscovery? = null
@@ -73,6 +75,7 @@ class TransferService : Service() {
             if (owned != null && ownedListen == "auto") {
                 AndroidLocalNetworks.push(this@TransferService)
             }
+            MulticastLockHolder.refresh(this@TransferService)
         }
         override fun onAvailable(network: Network) = refreshNetworks()
         override fun onLost(network: Network) = refreshNetworks()
@@ -102,47 +105,7 @@ class TransferService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun start(intent: Intent): Int {
-        val listen = (intent.getStringExtra("listen") ?: AppSettings.listen(this)).trim()
-        val explicitName = intent.getStringExtra("name")?.trim().orEmpty().takeIf { it.isNotEmpty() && it != "Android" }
-        val chosen = explicitName ?: AppSettings.chosenName(this)
-        val name = chosen.ifEmpty { defaultDeviceName(this) }
-        val existing = owned
-        if (existing != null) {
-            if (!existing.ended()) {
-                if (ownedListen == "auto") AndroidLocalNetworks.push(this)
-                if (intent.hasExtra("advertise")) configureAdvertising(intent.getBooleanExtra("advertise", false))
-                return START_NOT_STICKY
-            }
-            stopHomeWatcher()
-            unregisterNetworkCallback()
-            unregisterWallpaperListener()
-            clearAllTransientNotifications()
-            advertisedPort = null
-            discovery?.stopAdvertising()
-            discovery = null
-            owned = null
-            if (current.value === existing) current.value = null
-        }
-        if (!isAllowedListen(listen)) {
-            errors.value = "Choose a loopback or private network address in MeDrop settings."
-            stopSelf()
-            return START_NOT_STICKY
-        }
-        AppSettings.setListen(this, listen)
-        ReceivedFilesStore.ensureLoaded(this)
-
-        val nm = requireNotNull(getSystemService(NotificationManager::class.java))
-        clearLeftoverIncomingNotifications(nm)
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL, getString(R.string.transfer_channel_name), NotificationManager.IMPORTANCE_LOW),
-        )
-        nm.createNotificationChannel(
-            NotificationChannel(INCOMING_CHANNEL, getString(R.string.incoming_channel_name), NotificationManager.IMPORTANCE_HIGH),
-        )
-        nm.createNotificationChannel(
-            NotificationChannel(RECEIVED_CHANNEL, getString(R.string.received_channel_name), NotificationManager.IMPORTANCE_DEFAULT),
-        )
+    private fun buildStatusNotification(statusText: String): Notification {
         val pendingOpen = PendingIntent.getActivity(
             this,
             1,
@@ -155,19 +118,38 @@ class TransferService : Service() {
             Intent(this, TransferService::class.java).setAction(STOP),
             PendingIntent.FLAG_IMMUTABLE,
         )
-        val statusText = if (listen == "auto") "MeDrop is ready." else "Using the chosen address."
+        return Notification.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_medrop_status)
+            .setContentTitle(getString(R.string.transfer_notification_title))
+            .setContentText(statusText)
+            .setContentIntent(pendingOpen)
+            .addAction(Notification.Action.Builder(null, "Stop", pendingStop).build())
+            .setOngoing(true)
+            .build()
+    }
+
+    private fun start(intent: Intent): Int {
+        val explicitListen = intent.getStringExtra("listen")?.trim()
+        val explicitName = intent.getStringExtra("name")?.trim().orEmpty().takeIf { it.isNotEmpty() && it != "Android" }
+        val hasAdvertiseExtra = intent.hasExtra("advertise")
+        val advertiseExtra = if (hasAdvertiseExtra) intent.getBooleanExtra("advertise", false) else false
+
+        val nm = requireNotNull(getSystemService(NotificationManager::class.java))
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL, getString(R.string.transfer_channel_name), NotificationManager.IMPORTANCE_LOW),
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(INCOMING_CHANNEL, getString(R.string.incoming_channel_name), NotificationManager.IMPORTANCE_HIGH),
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(RECEIVED_CHANNEL, getString(R.string.received_channel_name), NotificationManager.IMPORTANCE_DEFAULT),
+        )
+
+        // Call startForeground synchronously to satisfy Android's 5s limit,
+        // without doing disk I/O, network enumeration, or libgojni.so loading on the main thread.
+        val initialStatus = if (explicitListen == null || explicitListen == "auto") "MeDrop is ready." else "Using the chosen address."
         try {
-            startForeground(
-                1,
-                Notification.Builder(this, CHANNEL)
-                    .setSmallIcon(R.drawable.ic_medrop_status)
-                    .setContentTitle(getString(R.string.transfer_notification_title))
-                    .setContentText(statusText)
-                    .setContentIntent(pendingOpen)
-                    .addAction(Notification.Action.Builder(null, "Stop", pendingStop).build())
-                    .setOngoing(true)
-                    .build(),
-            )
+            startForeground(1, buildStatusNotification(initialStatus))
         } catch (_: IllegalStateException) {
             errors.value = "Android did not allow MeDrop to start."
             stopSelf()
@@ -177,6 +159,77 @@ class TransferService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+
+        val gen = synchronized(lifecycleLock) { ++startGeneration }
+        val worker = Thread({
+            initializeEngine(
+                gen = gen,
+                nm = nm,
+                explicitListen = explicitListen,
+                explicitName = explicitName,
+                hasAdvertiseExtra = hasAdvertiseExtra,
+                advertiseExtra = advertiseExtra,
+            )
+        }, "medrop-service-start")
+        worker.isDaemon = true
+        worker.start()
+        return START_NOT_STICKY
+    }
+
+    private fun isCurrentStart(gen: Long): Boolean = synchronized(lifecycleLock) {
+        startGeneration == gen
+    }
+
+    private fun initializeEngine(
+        gen: Long,
+        nm: NotificationManager,
+        explicitListen: String?,
+        explicitName: String?,
+        hasAdvertiseExtra: Boolean,
+        advertiseExtra: Boolean,
+    ) {
+        val listen = (explicitListen ?: AppSettings.listen(this)).trim()
+        val chosen = explicitName ?: AppSettings.chosenName(this)
+        val name = chosen.ifEmpty { defaultDeviceName(this) }
+
+        if (!isCurrentStart(gen)) return
+
+        val existing = synchronized(lifecycleLock) { owned }
+        if (existing != null) {
+            if (!existing.ended()) {
+                if (ownedListen == "auto") AndroidLocalNetworks.push(this)
+                if (hasAdvertiseExtra) configureAdvertising(advertiseExtra)
+                return
+            }
+            stopHomeWatcher()
+            unregisterNetworkCallback()
+            unregisterWallpaperListener()
+            clearAllTransientNotifications()
+            MulticastLockHolder.setServiceNeedsIt(this, false)
+            advertisedPort = null
+            discovery?.stopAdvertising()
+            discovery = null
+            synchronized(lifecycleLock) {
+                if (owned === existing) owned = null
+            }
+            if (current.value === existing) current.value = null
+        }
+
+        if (!isAllowedListen(listen)) {
+            errors.value = "Choose a loopback or private network address in MeDrop settings."
+            stopSelf()
+            return
+        }
+
+        AppSettings.setListen(this, listen)
+        ReceivedFilesStore.ensureLoaded(this)
+        clearLeftoverIncomingNotifications(nm)
+        if (!isCurrentStart(gen)) return
+
+        if (listen != "auto" && (explicitListen == null || explicitListen == "auto")) {
+            runCatching { nm.notify(1, buildStatusNotification("Using the chosen address.")) }
+        }
+
         errors.value = ""
         ownedListen = listen
         if (listen == "auto") {
@@ -185,21 +238,34 @@ class TransferService : Service() {
         }
         Bindings.setTablet(detectIsTablet(this))
         val session = Bindings.start(File(filesDir, "engine").absolutePath, listen, name)
-        owned = session
+        val accepted = synchronized(lifecycleLock) {
+            if (startGeneration == gen) {
+                owned = session
+                true
+            } else {
+                false
+            }
+        }
+        if (!accepted) {
+            session.stop()
+            return
+        }
         current.value = session
         registerWallpaperListener(session)
         if (listen != "auto") {
-            if (intent.hasExtra("advertise")) configureAdvertising(intent.getBooleanExtra("advertise", false))
+            if (hasAdvertiseExtra) configureAdvertising(advertiseExtra)
             else configureAdvertising(AppSettings.advertise(this))
+            MulticastLockHolder.setServiceNeedsIt(this, false)
+        } else {
+            MulticastLockHolder.setServiceNeedsIt(this, LocalNetworkPermission.isGranted(this))
         }
         startHomeWatcher(session)
-        return START_NOT_STICKY
     }
 
     private fun registerWallpaperListener(session: Session) {
         unregisterWallpaperListener()
         wallpaperToken = DevicePictureStore.registerWallpaperListener(this) { colors ->
-            val active = owned ?: return@registerWallpaperListener
+            val active = synchronized(lifecycleLock) { owned } ?: return@registerWallpaperListener
             if (active === session) {
                 Thread {
                     DevicePictureStore.pushWallpaperIfChanged(this@TransferService, active, colors)
@@ -209,7 +275,7 @@ class TransferService : Service() {
         Thread {
             // Delay briefly so the engine finishes binding its control socket.
             runCatching { Thread.sleep(800) }
-            if (owned === session && !session.ended()) {
+            if (synchronized(lifecycleLock) { owned } === session && !session.ended()) {
                 DevicePictureStore.pushWallpaperIfChanged(this@TransferService, session)
             }
         }.start()
@@ -258,7 +324,7 @@ class TransferService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         postedIncomingIds.remove(id)
         runCatching { nm?.cancel(incomingNotificationId(id)) }
-        val session = owned
+        val session = synchronized(lifecycleLock) { owned }
         if (session == null || session.ended()) {
             val openPending = PendingIntent.getActivity(
                 this,
@@ -268,8 +334,10 @@ class TransferService : Service() {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
             runCatching { openPending.send() }
-            if (session != null && owned === session) {
-                owned = null
+            if (session != null) {
+                synchronized(lifecycleLock) {
+                    if (owned === session) owned = null
+                }
                 if (current.value === session) current.value = null
             }
             stopSelf()
@@ -285,17 +353,18 @@ class TransferService : Service() {
         watcherStop.set(false)
         val thread = Thread({
             var since = ""
-            while (!watcherStop.get() && owned === session) {
+            while (!watcherStop.get() && synchronized(lifecycleLock) { owned } === session) {
                 if (session.ended()) {
-                    if (owned === session) {
-                        owned = null
-                        if (current.value === session) current.value = null
+                    synchronized(lifecycleLock) {
+                        if (owned === session) owned = null
                     }
+                    if (current.value === session) current.value = null
+                    MulticastLockHolder.setServiceNeedsIt(this@TransferService, false)
                     break
                 }
                 try {
                     val raw = session.homeQuiet(since)
-                    if (watcherStop.get() || owned !== session) break
+                    if (watcherStop.get() || synchronized(lifecycleLock) { owned } !== session) break
                     val view = parseHomeView(raw)
                     since = view.revision
                     syncAutoAdvertising(view)
@@ -307,13 +376,14 @@ class TransferService : Service() {
                 } catch (_: Exception) {
                     since = ""
                     if (session.ended()) {
-                        if (owned === session) {
-                            owned = null
-                            if (current.value === session) current.value = null
+                        synchronized(lifecycleLock) {
+                            if (owned === session) owned = null
                         }
+                        if (current.value === session) current.value = null
+                        MulticastLockHolder.setServiceNeedsIt(this@TransferService, false)
                         break
                     }
-                    if (watcherStop.get() || owned !== session) break
+                    if (watcherStop.get() || synchronized(lifecycleLock) { owned } !== session) break
                     try {
                         Thread.sleep(1500)
                     } catch (_: InterruptedException) {
@@ -335,8 +405,11 @@ class TransferService : Service() {
 
     private fun syncAutoAdvertising(view: HomeView) {
         if (ownedListen != "auto") return
-        val shouldAdvertise = view.listening.on && view.listening.reachable &&
+        val visibleEveryone = view.visibility == "everyone" ||
+            (view.visibility.isEmpty() && view.listening.on)
+        val shouldAdvertise = visibleEveryone && view.listening.reachable &&
             LocalNetworkPermission.isGranted(this)
+        MulticastLockHolder.setServiceNeedsIt(this, shouldAdvertise)
         val port = if (shouldAdvertise) LanDiscovery.privateListenPort(view.self.address) else null
         if (port == null) {
             if (advertisedPort != null) {
@@ -560,6 +633,7 @@ class TransferService : Service() {
     }
 
     private fun shutdown() {
+        MulticastLockHolder.setServiceNeedsIt(this, false)
         stopHomeWatcher()
         unregisterNetworkCallback()
         unregisterWallpaperListener()
@@ -567,8 +641,12 @@ class TransferService : Service() {
         advertisedPort = null
         discovery?.stopAdvertising()
         discovery = null
-        val session = owned
-        owned = null
+        val session = synchronized(lifecycleLock) {
+            startGeneration++
+            val s = owned
+            owned = null
+            s
+        }
         if (session != null) {
             if (current.value === session) current.value = null
             Thread { session.stop() }.start()
@@ -578,6 +656,7 @@ class TransferService : Service() {
     }
 
     override fun onDestroy() {
+        MulticastLockHolder.setServiceNeedsIt(this, false)
         stopHomeWatcher()
         unregisterNetworkCallback()
         unregisterWallpaperListener()
@@ -585,8 +664,12 @@ class TransferService : Service() {
         advertisedPort = null
         discovery?.stopAdvertising()
         discovery = null
-        val session = owned
-        owned = null
+        val session = synchronized(lifecycleLock) {
+            startGeneration++
+            val s = owned
+            owned = null
+            s
+        }
         if (session != null) {
             if (current.value === session) current.value = null
             Thread { session.stop() }.start()
