@@ -69,6 +69,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import bindings.Session
@@ -194,8 +195,9 @@ internal fun HomeScreen(
                         canTurnOnReceiving -> {
                             Text(
                                 text = "Receiving is off",
-                                color = scheme.onSurfaceVariant,
+                                color = scheme.onBackground,
                                 style = MaterialTheme.typography.labelMedium,
+                                textDecoration = TextDecoration.Underline,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(6.dp))
                                     .clickable(role = Role.Button) { callbacks.onSetReceiving(true) }

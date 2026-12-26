@@ -227,7 +227,10 @@ class UI:
                 return match
             if direction:
                 containers = [n for n in tree.iter("node") if n.get("package") == PACKAGE and n.get("scrollable") == "true"]
-                require(len(containers) == 1, f"scroll container missing for {label}")
+                require(len(containers) <= 1, f"ambiguous scroll container for {label}")
+                if not containers:  # everything fits on this screen; it may still be updating
+                    time.sleep(0.5)
+                    continue
                 a, b, c, d = native.bounds(containers[0])
                 x = str((a + c) // 2)
                 top = str((3 * b + d) // 4)
