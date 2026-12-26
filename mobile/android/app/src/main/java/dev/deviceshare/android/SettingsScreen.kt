@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -227,23 +228,43 @@ internal fun SettingsScreen(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = palette.muted,
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedButton(
-                                        onClick = onChooseMyPicture,
-                                        shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(1.dp, palette.hairline),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                        modifier = Modifier.heightIn(min = 48.dp),
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Box(
+                                        Modifier
+                                            .heightIn(min = 48.dp)
+                                            .clickable(role = Role.Button, onClick = onChooseMyPicture),
+                                        contentAlignment = Alignment.Center,
                                     ) {
-                                        Text("Change picture", style = MaterialTheme.typography.labelSmall, color = palette.ink)
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = palette.cardSurface,
+                                            border = BorderStroke(1.dp, palette.hairline),
+                                        ) {
+                                            Text(
+                                                "Change picture",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Medium,
+                                                color = palette.ink,
+                                                maxLines = 1,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                            )
+                                        }
                                     }
                                     if (self.picture.isNotEmpty()) {
-                                        TextButton(
-                                            onClick = onResetMyPicture,
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                            modifier = Modifier.heightIn(min = 48.dp),
+                                        Box(
+                                            Modifier
+                                                .heightIn(min = 48.dp)
+                                                .widthIn(min = 48.dp)
+                                                .clickable(role = Role.Button, onClick = onResetMyPicture),
+                                            contentAlignment = Alignment.Center,
                                         ) {
-                                            Text("Wallpaper", style = MaterialTheme.typography.labelSmall, color = palette.muted)
+                                            Text(
+                                                "Wallpaper",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = palette.muted,
+                                                maxLines = 1,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                                            )
                                         }
                                     }
                                 }

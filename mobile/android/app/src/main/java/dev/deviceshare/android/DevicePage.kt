@@ -158,33 +158,21 @@ internal fun DevicePage(
     Box(Modifier.fillMaxSize()) {
         DeskRoomBackground(deskEdgeFraction = 0.42f)
 
-        Column(
+        Box(
             Modifier
                 .fillMaxSize()
                 .safeDrawingPadding(),
-            horizontalAlignment = Alignment.CenterHorizontally,
+            contentAlignment = Alignment.TopCenter,
         ) {
-            Column(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.semantics { contentDescription = "Back" },
-                    ) {
-                        HomeIcon(HomeIconKind.Back, size = 20.dp, tint = palette.ink)
-                    }
-                }
-
+            Box(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
                 Column(
                     Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
+                        .fillMaxSize()
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp, vertical = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
+                    Spacer(Modifier.height(52.dp))
                     // Hero device standing on the desk with its own ambient wall glow.
                     Column(
                         Modifier.fillMaxWidth(),
@@ -201,7 +189,7 @@ internal fun DevicePage(
                                 glowColor = glowColor,
                                 intensity = if (person.presence == "away") palette.glowAlphaBase * 0.55f else palette.glowAlphaActive,
                                 modifier = Modifier
-                                    .size(260.dp)
+                                    .size(216.dp)
                                     .then(glowSharedModifier),
                             )
                             DeviceFrame(
@@ -227,11 +215,12 @@ internal fun DevicePage(
                                     contentColor = palette.ink,
                                 ),
                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                                modifier = Modifier.heightIn(min = 48.dp),
                             ) {
                                 Text("Change picture", fontWeight = FontWeight.Medium)
                             }
                             if (person.picture.isNotEmpty()) {
-                                TextButton(onClick = onResetPicture) {
+                                TextButton(onClick = onResetPicture, modifier = Modifier.heightIn(min = 48.dp)) {
                                     Text("Reset", color = palette.muted)
                                 }
                             }
@@ -459,7 +448,7 @@ internal fun DevicePage(
 
                     TextButton(
                         onClick = { confirmRemove = true },
-                        modifier = Modifier.fillMaxWidth().height(44.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     ) {
                         Text("Remove ${person.displayLabel}", color = palette.error, fontWeight = FontWeight.Medium)
                     }
@@ -468,6 +457,23 @@ internal fun DevicePage(
                         Text(error, color = palette.error, style = MaterialTheme.typography.bodySmall)
                     }
                     Spacer(Modifier.height(16.dp))
+                }
+
+                // Back button floats above the scrollable wall so the glow is never cut below it.
+                Row(
+                    Modifier
+                        .align(Alignment.TopStart)
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.semantics { contentDescription = "Back" },
+                    ) {
+                        HomeIcon(HomeIconKind.Back, size = 20.dp, tint = palette.ink)
+                    }
                 }
             }
         }
