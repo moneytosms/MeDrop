@@ -5,7 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -95,17 +95,17 @@ internal fun PairingRequestSheet(
                             containerColor = palette.ink,
                             contentColor = if (palette.dark) Color(0xFF141413) else Color.White,
                         ),
-                        modifier = Modifier.fillMaxWidth().height(46.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     ) { Text("Yes, it’s mine", fontWeight = FontWeight.Medium) }
                     OutlinedButton(
                         onClick = { onConfirm(false) },
                         shape = CircleShape,
                         border = BorderStroke(1.dp, palette.hairline),
-                        modifier = Modifier.fillMaxWidth().height(44.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     ) { Text("Yes, it’s someone else’s", color = palette.ink) }
                     TextButton(
                         onClick = onCancel,
-                        modifier = Modifier.fillMaxWidth().height(40.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     ) { Text("No", color = palette.muted) }
                 }
             } else if (pairing.state == "failed") {
@@ -113,7 +113,7 @@ internal fun PairingRequestSheet(
                     onClick = onCancel,
                     shape = CircleShape,
                     border = BorderStroke(1.dp, palette.hairline),
-                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) { Text("Close", color = palette.ink) }
             }
             if (error.isNotBlank()) Text(error, color = palette.error, style = MaterialTheme.typography.bodySmall)
@@ -167,7 +167,7 @@ internal fun IncomingRequestSheet(
                     onClick = { answered = true; onAnswer(false) },
                     shape = CircleShape,
                     border = BorderStroke(1.dp, palette.hairline),
-                    modifier = Modifier.weight(1f).height(46.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 ) { Text("Decline", color = palette.ink) }
                 Button(
                     enabled = !answered,
@@ -177,7 +177,7 @@ internal fun IncomingRequestSheet(
                         containerColor = palette.ink,
                         contentColor = if (palette.dark) Color(0xFF141413) else Color.White,
                     ),
-                    modifier = Modifier.weight(1f).height(46.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 ) { Text("Accept", fontWeight = FontWeight.Medium) }
             }
             if (error.isNotBlank()) Text(error, color = palette.error, style = MaterialTheme.typography.bodySmall)

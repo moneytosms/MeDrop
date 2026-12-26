@@ -893,9 +893,12 @@ Numbers are from single machines on the day, not guarantees.
 Between two real computers (a Mac on a Linux laptop's hotspot, both also on one
 tailnet, isolated engines):
 
-- The Linux laptop saw the Mac 0.3 s after its window opened, and 2.9 s after
-  the Mac's engine started. Its firewall drops everything arriving from the
-  hotspot. Turning receiving off took the Mac away in 7.1 s, quitting in 9.0 s.
+- Each computer listed the other exactly once. The Linux laptop, whose firewall
+  drops everything arriving from the hotspot, saw the Mac 0.1 s after its window
+  opened and 2.7 s after the Mac's engine started. The Mac saw the laptop over
+  the tailnet at once when its window opened, and 4.9 s after a start.
+- After receiving was turned off or MeDrop was quit, the device was gone in 4 to
+  16 s.
 - Pairing started on the firewalled laptop, then 3 KB and 30 MB both ways,
   intact. The connection stayed inside the Wi-Fi.
 
@@ -914,6 +917,11 @@ Android, on emulators only (x86-64, Android 15):
   (median), 1.0.0 took 188 to 194 ms on the same emulator.
 - CI installs the shrunk APK, connects it to a real engine and compares the
   SHA-256 of files sent both ways.
+- By a script on the same APK: a declined send, a receiver that leaves during a
+  16 MB file and returns, no network, sharing a picture, three files and text
+  from another app, sharing to a device that is away, the page for phones without
+  MeDrop in both directions, LocalSend in both directions and declined, text at
+  200%, and an update over 1.0.0 that keeps devices and received items.
 
 On a Windows runner, bytes accepted from a device were counted after it was
 removed, blocked, or receiving was turned off: no more in 9 of 9 cases.
@@ -923,6 +931,7 @@ Not verified for 1.1.0:
 - Tap to send on real phones, with a second phone or a sticker. The steps are in
   [the checklist](../mobile/android/NFC-PHONE-CHECKLIST.md).
 - A real Android phone, a phone on mobile data, and IPv6.
+- Android 17's local network permission.
 - The whole app between two different networks.
 - Sending to and from the LocalSend apps themselves.
 - The shared clipboard with a person copying in real apps.

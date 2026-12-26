@@ -62,6 +62,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -190,6 +191,7 @@ internal fun HomeScreen(
     val captionHeightPx = with(density) { 56.dp.toPx() }
     val thingSizeCache = remember { mutableIntStateOf(88) }
     var measuredDeskEdgeY by remember { mutableStateOf<Float?>(null) }
+    var receivedTopY by remember { mutableStateOf<Float?>(null) }
     var rootTopY by remember { mutableStateOf(0f) }
 
     fun resolveHoveredPerson(center: Offset): HomePerson? {
@@ -214,7 +216,12 @@ internal fun HomeScreen(
 
         DeskRoomBackground(
             deskEdgeFraction = metrics.deskEdgeRatio,
-            deskEdgeYPx = if (orderedPeople.isNotEmpty()) measuredDeskEdgeY else null,
+            deskEdgeYPx = when {
+                orderedPeople.isNotEmpty() -> measuredDeskEdgeY
+                // No device stands on the desk yet: received things still lie on it.
+                receivedGroups.isNotEmpty() && (nearbyMerged.isNotEmpty() || home.tailnet.isNotEmpty()) -> receivedTopY
+                else -> null
+            },
         )
         DeskScanBand(active = isSearching)
 
@@ -543,6 +550,11 @@ internal fun HomeScreen(
 
                         // Front of the desk: received prints, paper sheets, notes, and link slips.
                         if (receivedGroups.isNotEmpty()) {
+                            Spacer(
+                                Modifier.onGloballyPositioned { coords ->
+                                    receivedTopY = (coords.positionInRoot().y - rootTopY).coerceAtLeast(0f)
+                                },
+                            )
                             DeskReceivedSection(
                                 groups = receivedGroups,
                                 people = orderedPeople,
@@ -810,7 +822,7 @@ private fun HeldShareDeskFront(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "Tap a device above to send",
+                    text = "Tap a device to send",
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.muted,
                 )
