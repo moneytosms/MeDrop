@@ -54,8 +54,8 @@ internal val LightDeskPalette = DeskPalette(
     note = Color(DeskColors.LIGHT_NOTE),
     scanBand = Color(0x99FFFFFF),
     neutralGlow = Color(DeskColors.NEUTRAL_GLOW_LIGHT),
-    glowAlphaBase = 0.40f,
-    glowAlphaActive = 0.68f,
+    glowAlphaBase = 0.56f,
+    glowAlphaActive = 0.84f,
     reflectionAlpha = 0.16f,
 )
 
@@ -80,8 +80,8 @@ internal val DarkDeskPalette = DeskPalette(
     note = Color(DeskColors.DARK_NOTE),
     scanBand = Color(0x24FFFFFF),
     neutralGlow = Color(DeskColors.NEUTRAL_GLOW_DARK),
-    glowAlphaBase = 0.52f,
-    glowAlphaActive = 0.80f,
+    glowAlphaBase = 0.68f,
+    glowAlphaActive = 0.92f,
     reflectionAlpha = 0.28f,
 )
 

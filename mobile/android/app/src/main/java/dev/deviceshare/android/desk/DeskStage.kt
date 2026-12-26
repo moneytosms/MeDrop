@@ -65,11 +65,13 @@ import kotlinx.coroutines.delay
 @Composable
 internal fun DeskRoomBackground(
     deskEdgeFraction: Float,
+    deskEdgeYPx: Float? = null,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalDeskPalette.current
     Canvas(modifier.fillMaxSize().clearAndSetSemantics {}) {
-        val edgeY = (size.height * deskEdgeFraction.coerceIn(0.35f, 0.85f))
+        val edgeY = (deskEdgeYPx ?: (size.height * deskEdgeFraction.coerceIn(0.30f, 0.85f)))
+            .coerceIn(size.height * 0.22f, size.height * 0.85f)
         drawRect(
             brush = Brush.verticalGradient(
                 colors = listOf(palette.wallTop, palette.wallBottom),
@@ -172,13 +174,13 @@ internal fun DeviceWallGlow(
                 scaleY = s
             },
     ) {
-        val radius = size.minDimension * 0.56f
+        val radius = size.minDimension * 0.68f
         val center = Offset(size.width * 0.5f, size.height * 0.52f)
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    glowColor.copy(alpha = 0.72f),
-                    glowColor.copy(alpha = 0.28f),
+                    glowColor.copy(alpha = 0.82f),
+                    glowColor.copy(alpha = 0.34f),
                     Color.Transparent,
                 ),
                 center = center,
@@ -406,6 +408,7 @@ internal fun DeskDeviceStand(
                 form = person.form,
                 picture = picture,
                 height = frameHeight,
+                maxWidth = (slotWidth - 8.dp).coerceAtLeast(64.dp),
                 screenLit = screenWake.value,
                 rippleProgress = rippleProgress.value,
                 modifier = frameSharedModifier,

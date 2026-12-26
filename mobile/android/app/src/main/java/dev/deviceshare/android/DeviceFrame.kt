@@ -54,6 +54,7 @@ internal fun DeviceFrame(
     picture: Bitmap?,
     modifier: Modifier = Modifier,
     height: Dp = 96.dp,
+    maxWidth: Dp = Dp.Unspecified,
     large: Boolean = false,
     screenLit: Float = 1f,
     rippleProgress: Float = 0f,
@@ -84,9 +85,11 @@ internal fun DeviceFrame(
             val bezelWidth = if (large) 4.5.dp else 3.dp
             val screenCorner = if (large) 14.dp else 9.dp
             val outerCorner = screenCorner + bezelWidth
+            val maxHFromW = if (maxWidth != Dp.Unspecified) (maxWidth / 0.76f) else height
+            val tabletHeight = minOf(height * 0.92f, maxHFromW)
             Box(
                 modifier = modifier
-                    .height(height * 0.92f)
+                    .height(tabletHeight)
                     .aspectRatio(0.76f)
                     .clip(RoundedCornerShape(outerCorner))
                     .background(BezelBrush)
@@ -106,7 +109,13 @@ internal fun DeviceFrame(
                 bottomStart = 4.dp,
                 bottomEnd = 4.dp,
             )
-            val screenHeight = height * 0.84f
+            // Keep a true 1.54:1 wide laptop aspect ratio even inside narrow phone slots.
+            val maxScreenHFromW = if (maxWidth != Dp.Unspecified) {
+                (maxWidth / 1.16f) / 1.54f
+            } else {
+                height * 0.84f
+            }
+            val screenHeight = minOf(height * 0.84f, maxScreenHFromW).coerceAtLeast(36.dp)
             val lidWidth = screenHeight * 1.54f
             val baseWidth = lidWidth * 1.16f
             val baseHeight = if (large) 8.dp else 6.dp

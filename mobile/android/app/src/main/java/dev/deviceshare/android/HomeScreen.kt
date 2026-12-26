@@ -182,13 +182,15 @@ internal fun HomeScreen(
     val shareMode = heldCount > 0
     val visibility = home.visibility
     val isReceivingOff = visibility == "off" && !home.listening.fixed
-    val isFixedOn = home.listening.fixed && (home.listening.on || home.listening.reachable)
     val isNoNetwork = !isReceivingOff && home.listening.on && !home.listening.reachable && !home.listening.fixed
     val isSearching = !isReceivingOff && !isNoNetwork && orderedPeople.isEmpty() && nearbyMerged.isEmpty() && home.tailnet.isEmpty()
 
     val density = LocalDensity.current
     val hitPadPx = with(density) { 18.dp.toPx() }
+    val captionHeightPx = with(density) { 56.dp.toPx() }
     val thingSizeCache = remember { mutableIntStateOf(88) }
+    var measuredDeskEdgeY by remember { mutableStateOf<Float?>(null) }
+    var rootTopY by remember { mutableStateOf(0f) }
 
     fun resolveHoveredPerson(center: Offset): HomePerson? {
         val rects = orderedPeople.mapNotNull { p -> deviceBounds[p.fingerprint]?.let { p to it } }
@@ -196,7 +198,11 @@ internal fun HomeScreen(
         return if (idx >= 0) rects[idx].first else null
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { coords -> rootTopY = coords.boundsInRoot().top },
+    ) {
         val metrics = computeDeskMetrics(
             widthDp = maxWidth.value,
             heightDp = maxHeight.value,
@@ -206,7 +212,10 @@ internal fun HomeScreen(
         )
         thingSizeCache.intValue = metrics.thingSizeDp.toInt()
 
-        DeskRoomBackground(deskEdgeFraction = metrics.deskEdgeRatio)
+        DeskRoomBackground(
+            deskEdgeFraction = metrics.deskEdgeRatio,
+            deskEdgeYPx = if (orderedPeople.isNotEmpty()) measuredDeskEdgeY else null,
+        )
         DeskScanBand(active = isSearching)
 
         Scaffold(
@@ -269,7 +278,14 @@ internal fun HomeScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 ) {
-                                    val dotActive = isFixedOn || (!isReceivingOff && !isNoNetwork)
+                                    val (pillText, dotActive) = when {
+                                        home.listening.fixed -> (if (metrics.isWide) "Private address" else "On") to true
+                                        visibility == "off" -> "Off" to false
+                                        isNoNetwork -> (if (metrics.isWide) "No network" else "Offline") to false
+                                        metrics.isWide -> visibilityLabel(visibility) to true
+                                        visibility == "everyone" -> "All" to true
+                                        else -> "Mine" to true
+                                    }
                                     Box(
                                         Modifier
                                             .size(7.dp)
@@ -279,13 +295,6 @@ internal fun HomeScreen(
                                                 else palette.muted.copy(alpha = 0.55f),
                                             ),
                                     )
-                                    val pillText = when {
-                                        isFixedOn && visibility == "off" -> if (metrics.isWide) "Private address" else "On"
-                                        metrics.isWide -> visibilityLabel(visibility)
-                                        visibility == "everyone" -> "All"
-                                        visibility == "mine" -> "Mine"
-                                        else -> "Off"
-                                    }
                                     Text(
                                         text = pillText,
                                         style = MaterialTheme.typography.labelMedium,
@@ -416,6 +425,9 @@ internal fun HomeScreen(
                                     }
                                 },
                                 onRetryFailed = { jobId -> callbacks.onRetrySend(jobId) },
+                                onRowBottomY = { bottomY ->
+                                    measuredDeskEdgeY = (bottomY - rootTopY - captionHeightPx).coerceAtLeast(0f)
+                                },
                             )
                         } else if (isSearching) {
                             DeskEmptyStage(
@@ -678,6 +690,7 @@ private fun DeskDevicesRow(
     onBoundsChanged: (String, DeskRect) -> Unit,
     onTap: (HomePerson) -> Unit,
     onRetryFailed: (String) -> Unit,
+    onRowBottomY: (Float) -> Unit = {},
 ) {
     val context = LocalContext.current
 
@@ -718,6 +731,7 @@ private fun DeskDevicesRow(
         Row(
             Modifier
                 .fillMaxWidth()
+                .onGloballyPositioned { coords -> onRowBottomY(coords.boundsInRoot().bottom) }
                 .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -731,6 +745,7 @@ private fun DeskDevicesRow(
         Column(
             Modifier
                 .fillMaxWidth()
+                .onGloballyPositioned { coords -> onRowBottomY(coords.boundsInRoot().bottom) }
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
