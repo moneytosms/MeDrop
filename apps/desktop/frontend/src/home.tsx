@@ -241,7 +241,7 @@ function AddSheet({home, error, run, onInstall, onClose}: {
   }, [ready]);
   const found = (card: string) => { setScan(''); run(() => api().PairWith('', '', card)); };
   return <Sheet title="Add a device" onClose={onClose} error={error || qrError}>
-    {home.nearby.length > 0 && <div className="stack">{home.nearby.map(n => <button key={n.address} className="nearby-row" onClick={() => run(() => api().PairWith(n.name, n.address, ''))}><Icon name="plus" size={16}/><span className="cut"><bdi>{clean(n.name)}</bdi></span></button>)}</div>}
+    {home.nearby.length > 0 && <div className="stack">{home.nearby.map(n => <button key={n.address} className="nearby-row" onClick={() => run(() => api().PairWith(n.name, n.address, ''))}><Icon name={deviceIcon(n.device)} size={18}/><span className="cut"><bdi>{clean(n.name)}</bdi></span><Icon name="plus" size={16}/></button>)}</div>}
     {scan ? scan === 'native' ? <NativePairCamera getAPI={api} onCard={found}/> : <PairCamera onCard={found} fallback="Scan from the other device instead"/>
       : ready ? <div className="center">{qr && <img className="qr" src={'data:image/png;base64,' + qr} alt="Code to scan with the other device"/>}<p>Scan with MeDrop on the other device</p></div>
       : (on || fixed) ? <p className="center">Connect to Wi-Fi first</p>
@@ -666,6 +666,7 @@ function Home() {
     </div>;
   }
 
+  const firstPair = <FirstPairPanel listening={listening} run={run} onError={e => setError(problem(e))}/>;
   return <div className="home" data-dragging={dragging || undefined} style={dropTarget}>
     <header className="home-header">
       <Mark size={32}/>
@@ -703,16 +704,17 @@ function Home() {
         </div>}
         {group('My devices', people.filter(p => p.mine))}
         {group('People', people.filter(p => !p.mine))}
-        {!people.length && <FirstPairPanel listening={listening} run={run} onError={e => setError(problem(e))}/>}
+        {!people.length && !nearby.length && firstPair}
         {chipItems.length > 0 && <section className="chips-section" aria-label={chipTitle}>
           <h2>{chipTitle}</h2>
           <div className="chips">
             {shownChips.map(entry => entry.kind === 'nearby'
-              ? <button className="chip" key={'n:' + entry.item.address} onClick={() => run(() => api().PairWith(entry.item.name, entry.item.address, ''))}><Icon name="plus" size={14}/><span className="cut"><bdi>{clean(entry.item.name)}</bdi></span></button>
+              ? <button className="chip" key={'n:' + entry.item.address} onClick={() => run(() => api().PairWith(entry.item.name, entry.item.address, ''))}><Icon name={deviceIcon(entry.item.device)} size={16}/><span className="cut"><bdi>{clean(entry.item.name)}</bdi></span><Icon name="plus" size={14}/></button>
               : <button className="chip chip-dim" key={'t:' + entry.item.name} onClick={() => setInstallTarget(entry.item)}><span className="cut"><bdi>{clean(entry.item.name)}</bdi> · needs MeDrop</span></button>)}
             {extraChips > 0 && <button className="chip chip-more" onClick={() => open('add')}>+{extraChips}</button>}
           </div>
         </section>}
+        {!people.length && nearby.length > 0 && firstPair}
         {people.length > 0 && !sending.length && !hasHeld && <p className="hint">Drop files on a device</p>}
         {error && !view && !installTarget && <div className="error-bar" role="alert"><p className="error">{error}</p><button className="quiet" onClick={() => setError('')}>Dismiss</button></div>}
       </main>
