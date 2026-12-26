@@ -62,6 +62,8 @@ class TransferService : Service() {
     private val watcherStop = AtomicBoolean(false)
     private var watcherThread: Thread? = null
     private val postedIncomingIds = ConcurrentHashMap<String, Int>()
+    private val seenTextKeys = HashSet<String>()
+    private var initializedTextKeys = false
     private var lastShortcutsKey: String = ""
     private var pairingNotifiedId: String = ""
 
@@ -138,7 +140,7 @@ class TransferService : Service() {
             NotificationChannel(INCOMING_CHANNEL, getString(R.string.incoming_channel_name), NotificationManager.IMPORTANCE_HIGH),
         )
         nm.createNotificationChannel(
-            NotificationChannel(RECEIVED_CHANNEL, getString(R.string.transfer_channel_name), NotificationManager.IMPORTANCE_DEFAULT),
+            NotificationChannel(RECEIVED_CHANNEL, getString(R.string.received_channel_name), NotificationManager.IMPORTANCE_DEFAULT),
         )
         val pendingOpen = PendingIntent.getActivity(
             this,
@@ -298,6 +300,7 @@ class TransferService : Service() {
                     syncShortcuts(view)
                     val newlySaved = ReceivedFilesStore.processIncoming(this@TransferService, view.received)
                     notifyNewlySaved(newlySaved)
+                    notifyNewText(view.received)
                     syncBackgroundNotifications(view)
                 } catch (_: Exception) {
                     since = ""
@@ -381,6 +384,37 @@ class TransferService : Service() {
                 .setSmallIcon(R.drawable.ic_medrop_status)
                 .setContentTitle(title)
                 .setContentText("Saved from $sender")
+                .setContentIntent(pending)
+                .setAutoCancel(true)
+                .build()
+            runCatching { nm.notify(notifId, notification) }
+        }
+    }
+
+    private fun notifyNewText(items: List<HomeReceived>) {
+        val textItems = items.filter { it.kind != "file" }
+        if (!initializedTextKeys) {
+            initializedTextKeys = true
+            seenTextKeys.addAll(textItems.map { it.rowKey })
+            return
+        }
+        val fresh = textItems.filter { seenTextKeys.add(it.rowKey) }
+        if (fresh.isEmpty() || inForeground.get() || !canPostNotifications()) return
+        val nm = getSystemService(NotificationManager::class.java) ?: return
+        for (item in fresh) {
+            val notifId = receivedNotificationId(item.rowKey)
+            val sender = cleanUntrustedText(item.sender).ifBlank { "Someone" }
+            val pending = PendingIntent.getActivity(
+                this,
+                notifId,
+                Intent(this, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            // Never include the received text body itself in a notification.
+            val notification = Notification.Builder(this, RECEIVED_CHANNEL)
+                .setSmallIcon(R.drawable.ic_medrop_status)
+                .setContentTitle("Text from $sender")
                 .setContentIntent(pending)
                 .setAutoCancel(true)
                 .build()

@@ -691,10 +691,11 @@ private fun TailnetChip(item: HomeTailnet) {
 private fun NobodyEmptyState() {
     val scheme = MaterialTheme.colorScheme
     val lineColor = scheme.outlineVariant
+    val context = androidx.compose.ui.platform.LocalContext.current
     Column(
         Modifier.fillMaxWidth().padding(vertical = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(Modifier.size(200.dp), contentAlignment = Alignment.Center) {
             Canvas(Modifier.size(200.dp).clearAndSetSemantics {}) {
@@ -713,6 +714,22 @@ private fun NobodyEmptyState() {
             "Open MeDrop on your other device",
             style = MaterialTheme.typography.bodyMedium,
             color = scheme.onSurfaceVariant,
+        )
+        Text(
+            "moneytosms.github.io/MeDrop",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Medium,
+            color = scheme.onSurface,
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(role = Role.Button) {
+                    val share = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(android.content.Intent.EXTRA_TEXT, "https://moneytosms.github.io/MeDrop")
+                    }
+                    runCatching { context.startActivity(android.content.Intent.createChooser(share, "Share MeDrop")) }
+                }
+                .padding(horizontal = 12.dp, vertical = 6.dp),
         )
     }
 }

@@ -563,6 +563,40 @@ def exercise(adb, args):
                 args.proof["explicit_copy"] = True
                 args.proof["clipboard_paste_no_submission"] = True
 
+                # Delete the received file from Downloads and verify the row disappears on foreground return.
+                adb("shell", "content", "delete", "--uri", "content://media/external_primary/downloads",
+                    "--where", f"_display_name='{INCOMING_FILE}'")
+                adb("shell", "rm", "-f", "--", download_path)
+                adb("shell", "input", "keyevent", "KEYCODE_HOME")
+                time.sleep(1.0)
+                adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
+                host.eventually(lambda: native.find_control(ui.tree(), INCOMING_FILE) is None,
+                                "deleted Downloads file stayed in Received list", timeout=20)
+                args.proof["deleted_file_pruned"] = True
+                print("PASS deleted Downloads file pruned from Received list", flush=True)
+
+                # Capture dark mode Device and Settings screens when screenshots requested.
+                if os.environ.get("MEDROP_UI_SCREENSHOTS"):
+                    orig_mode = adb("shell", "cmd", "uimode", "night").decode().strip()
+                    m = re.search(r"Night mode:\s*(yes|no|auto|custom)\b", orig_mode)
+                    if m:
+                        try:
+                            adb("shell", "cmd", "uimode", "night", "yes")
+                            time.sleep(1.2)
+                            ui.find(host.HOST_PEER, "up")
+                            native.capture_ui(adb, "11-paired-home-dark")
+                            ui.tap(host.HOST_PEER, "up")
+                            ui.find("Change picture")
+                            native.capture_ui(adb, "12-device-page-dark")
+                            ui.tap("Back")
+                            ui.tap("Settings")
+                            ui.find("Receiving")
+                            native.capture_ui(adb, "13-settings-dark")
+                            ui.tap("Back")
+                        finally:
+                            adb("shell", "cmd", "uimode", "night", m.group(1))
+                            time.sleep(1.2)
+
                 # Outbound picker cancel + select + send on Device page.
                 if args.outbound_file:
                     outbound = Path(temp) / OUTGOING_FILE
@@ -618,7 +652,8 @@ def validate_evidence(proof, *, original_lifecycle, saf, outbound_file):
     booleans = ("verified_loopback_bind", "loopback_only", "host_forward_loopback_only",
                 "one_sided_no_trust", "explicit_mutual_pin", "explicit_copy",
                 "clipboard_paste_no_submission", "stable_process", "persisted_no_extra_jobs",
-                "home_receiving_private_only", "downloads_autosave_verified", "private_copy_deleted")
+                "home_receiving_private_only", "downloads_autosave_verified", "private_copy_deleted",
+                "deleted_file_pruned")
     require(all(proof.get(key) is True for key in booleans), "paired evidence missing required checks")
     require(proof.get("schema") == 1 and re.fullmatch(r"[0-9a-f]{64}", proof.get("apk_sha256", "")),
             "invalid exact APK evidence")

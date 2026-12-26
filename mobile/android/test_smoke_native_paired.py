@@ -152,7 +152,7 @@ class PairedSmokeTests(unittest.TestCase):
             "one_sided_no_trust", "explicit_mutual_pin", "explicit_copy",
             "clipboard_paste_no_submission", "stable_process", "lifecycle_restart",
             "persisted_no_extra_jobs", "home_receiving_private_only",
-            "downloads_autosave_verified", "private_copy_deleted",
+            "downloads_autosave_verified", "private_copy_deleted", "deleted_file_pruned",
         )}
         proof.update(schema=1, apk_sha256="c" * 64, small_file_from_android_sha256=None, persisted_jobs=1, persisted_inbox=2)
         for key, fixture in (("text_android_to_host_sha256", paired.TO_HOST),
@@ -160,7 +160,7 @@ class PairedSmokeTests(unittest.TestCase):
                              ("small_file_to_android_sha256", paired.INCOMING_BYTES)):
             proof[key] = hashlib.sha256(fixture).hexdigest()
         paired.validate_evidence(proof, original_lifecycle=True, saf=False, outbound_file=False)
-        for key in ("downloads_autosave_verified", "private_copy_deleted",
+        for key in ("downloads_autosave_verified", "private_copy_deleted", "deleted_file_pruned",
                     "text_android_to_host_sha256", "small_file_to_android_sha256",
                     "stable_process", "loopback_only", "persisted_jobs", "persisted_inbox"):
             modified = dict(proof)

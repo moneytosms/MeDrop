@@ -306,6 +306,7 @@ internal fun HomeHost(
             bootError = AppSettings.bootError(context)
             bootStartEnabled = AppSettings.bootStart(context)
             if (LocalNetworkPermission.isGranted(context)) localNetDenied = false
+            withContext(Dispatchers.IO) { ReceivedFilesStore.pruneMissing(context, force = true) }
         }
     }
 
@@ -349,6 +350,9 @@ internal fun HomeHost(
                     withContext(Dispatchers.IO) {
                         ReceivedFilesStore.processIncoming(context, next.received)
                     }
+                }
+                withContext(Dispatchers.IO) {
+                    ReceivedFilesStore.pruneMissing(context, force = false)
                 }
                 if (before != null && before.revision != next.revision) {
                     val finishedNow = next.sending.filter { s ->

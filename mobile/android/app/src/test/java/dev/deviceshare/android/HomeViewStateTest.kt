@@ -116,6 +116,28 @@ class HomeViewStateTest {
     }
 
     @Test
+    fun prunesOnlyDefinitelyDeletedSavedItems() {
+        val exists = HomeReceived("k1", "keep.jpg", "inbox/p/k1/keep.jpg", "file", 10, "Pixel", "2026-01-01T10:00:00Z", savedUri = "content://media/downloads/1")
+        val gone = exists.copy(transferKey = "k2", name = "deleted.jpg", savedUri = "content://media/downloads/2")
+        val unknown = exists.copy(transferKey = "k3", name = "sd-card.jpg", savedUri = "content://media/downloads/3")
+        val text = exists.copy(transferKey = "k4", name = "text.txt", kind = "text", savedUri = "")
+
+        val (kept, removed) = pruneMissingSavedItems(listOf(exists, gone, unknown, text)) { item ->
+            when (item.transferKey) {
+                "k2" -> SavedExistence.GONE
+                "k3" -> SavedExistence.UNKNOWN
+                else -> SavedExistence.EXISTS
+            }
+        }
+        assertTrue(removed)
+        assertEquals(listOf("k1", "k3", "k4"), kept.map { it.transferKey })
+
+        val (keptUnknown, removedUnknown) = pruneMissingSavedItems(listOf(unknown)) { SavedExistence.UNKNOWN }
+        assertFalse(removedUnknown)
+        assertEquals(1, keptUnknown.size)
+    }
+
+    @Test
     fun groupsReceivedTransfersByJob() {
         val items = listOf(
             HomeReceived("abc-0", "one.jpg", "inbox/abc-0/one.jpg", "file", 10, "Alice", "2026-01-01T10:00:00Z"),

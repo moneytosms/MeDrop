@@ -356,6 +356,30 @@ internal fun deviceStatus(
     }
 }
 
+internal enum class SavedExistence { EXISTS, GONE, UNKNOWN }
+
+/**
+ * Drops saved file rows only when [check] reports a definite GONE result.
+ * Security errors, missing providers, or unmounted storage (UNKNOWN) keep rows.
+ */
+internal fun pruneMissingSavedItems(
+    items: List<HomeReceived>,
+    check: (HomeReceived) -> SavedExistence,
+): Pair<List<HomeReceived>, Boolean> {
+    var removed = false
+    val kept = items.filter { item ->
+        if (item.kind != "file" || item.savedUri.isEmpty()) {
+            true
+        } else if (check(item) == SavedExistence.GONE) {
+            removed = true
+            false
+        } else {
+            true
+        }
+    }
+    return kept to removed
+}
+
 internal fun mergeReceivedItems(
     engineItems: List<HomeReceived>,
     savedItems: List<HomeReceived>,

@@ -1,5 +1,6 @@
 package dev.deviceshare.android
 
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -11,6 +12,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.system.ErrnoException
 import android.util.LruCache
 import android.util.Size
 import android.webkit.MimeTypeMap
@@ -22,6 +24,9 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileNotFoundException
+import java.io.FileOutputStream
+import java.io.SyncFailedException
 import java.security.MessageDigest
 import java.util.Locale
 
@@ -53,6 +58,11 @@ internal object ReceivedFilesStore {
 
     @Volatile
     private var loaded = false
+
+    @Volatile
+    private var lastPruneMs = 0L
+
+    private const val PRUNE_MIN_INTERVAL_MS = 5_000L
 
     fun ensureLoaded(context: Context) {
         if (loaded) return
@@ -279,6 +289,158 @@ internal object ReceivedFilesStore {
         }
     }
 
+    /**
+     * Removes saved-ledger rows whose underlying file was definitely deleted or
+     * trashed. Runs at most once every 5s unless [force] is true. Security
+     * errors, missing providers, or unmounted storage keep the row intact.
+     */
+    fun pruneMissing(context: Context, force: Boolean = false) {
+        ensureLoaded(context)
+        val now = System.currentTimeMillis()
+        if (!force && now - lastPruneMs < PRUNE_MIN_INTERVAL_MS) return
+        lastPruneMs = now
+
+        val snapshot = synchronized(lock) { _savedItems.value }
+        if (snapshot.isEmpty()) return
+
+        val mediaItems = mutableMapOf<String, Long>()
+        val otherItems = mutableListOf<HomeReceived>()
+        for (item in snapshot) {
+            if (item.kind != "file" || item.savedUri.isEmpty()) continue
+            val uri = runCatching { Uri.parse(item.savedUri) }.getOrNull() ?: continue
+            if (uri.scheme == "content" && uri.authority == MediaStore.AUTHORITY) {
+                val id = runCatching { ContentUris.parseId(uri) }.getOrNull()
+                if (id != null && id >= 0L) {
+                    mediaItems[item.rowKey] = id
+                }
+            } else {
+                otherItems.add(item)
+            }
+        }
+
+        val mediaState = checkMediaStoreBatch(context, mediaItems.values.toSet())
+        val otherState = HashMap<String, SavedExistence>(otherItems.size)
+        for (item in otherItems) {
+            otherState[item.rowKey] = checkDocumentExists(context, Uri.parse(item.savedUri))
+        }
+
+        synchronized(lock) {
+            val current = _savedItems.value
+            val (kept, removed) = pruneMissingSavedItems(current) { item ->
+                val mediaId = mediaItems[item.rowKey]
+                when {
+                    mediaId != null -> mediaState[mediaId] ?: SavedExistence.UNKNOWN
+                    else -> otherState[item.rowKey] ?: SavedExistence.UNKNOWN
+                }
+            }
+            if (removed) {
+                _savedItems.value = kept
+                writeLedgerLocked(context)
+            }
+        }
+    }
+
+    private fun checkMediaStoreBatch(context: Context, ids: Set<Long>): Map<Long, SavedExistence> {
+        if (ids.isEmpty() || Build.VERSION.SDK_INT < 29) return emptyMap()
+        return try {
+            val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            val hasTrashed = Build.VERSION.SDK_INT >= 30
+            val projection = if (hasTrashed) {
+                arrayOf(MediaStore.Downloads._ID, MediaStore.MediaColumns.IS_TRASHED)
+            } else {
+                arrayOf(MediaStore.Downloads._ID)
+            }
+            val placeholders = ids.joinToString(",") { "?" }
+            val args = ids.map { it.toString() }.toTypedArray()
+            val cursor = context.contentResolver.query(
+                collection,
+                projection,
+                "${MediaStore.Downloads._ID} IN ($placeholders)",
+                args,
+                null,
+            ) ?: return ids.associateWith { SavedExistence.UNKNOWN }
+            cursor.use { c ->
+                val live = HashSet<Long>(c.count)
+                val idIdx = c.getColumnIndex(MediaStore.Downloads._ID)
+                val trashedIdx = if (hasTrashed) c.getColumnIndex(MediaStore.MediaColumns.IS_TRASHED) else -1
+                if (idIdx < 0) return ids.associateWith { SavedExistence.UNKNOWN }
+                while (c.moveToNext()) {
+                    val id = c.getLong(idIdx)
+                    val trashed = trashedIdx >= 0 && c.getInt(trashedIdx) == 1
+                    if (!trashed) live.add(id)
+                }
+                ids.associateWith { id -> if (id in live) SavedExistence.EXISTS else SavedExistence.GONE }
+            }
+        } catch (_: SecurityException) {
+            ids.associateWith { SavedExistence.UNKNOWN }
+        } catch (_: IllegalArgumentException) {
+            ids.associateWith { SavedExistence.UNKNOWN }
+        } catch (_: RuntimeException) {
+            ids.associateWith { SavedExistence.UNKNOWN }
+        }
+    }
+
+    private fun checkDocumentExists(context: Context, uri: Uri): SavedExistence = try {
+        val cursor = context.contentResolver.query(
+            uri,
+            arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID),
+            null,
+            null,
+            null,
+        ) ?: return SavedExistence.UNKNOWN
+        cursor.use { c ->
+            if (c.moveToFirst()) SavedExistence.EXISTS else SavedExistence.GONE
+        }
+    } catch (_: FileNotFoundException) {
+        SavedExistence.GONE
+    } catch (_: SecurityException) {
+        SavedExistence.UNKNOWN
+    } catch (_: IllegalArgumentException) {
+        SavedExistence.UNKNOWN
+    } catch (_: RuntimeException) {
+        SavedExistence.UNKNOWN
+    }
+
+    private fun copyVerifiedToUri(
+        context: Context,
+        uri: Uri,
+        src: File,
+        expectedSize: Long,
+        expectedDigest: String,
+    ) {
+        val digest = MessageDigest.getInstance("SHA-256")
+        var copied = 0L
+        val pfd = context.contentResolver.openFileDescriptor(uri, "w")
+            ?: error("Could not open output descriptor")
+        pfd.use { descriptor ->
+            FileOutputStream(descriptor.fileDescriptor).use { dst ->
+                src.inputStream().use { input ->
+                    val buf = ByteArray(128 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        dst.write(buf, 0, n)
+                        digest.update(buf, 0, n)
+                        copied += n
+                    }
+                }
+                dst.flush()
+                try {
+                    descriptor.fileDescriptor.sync()
+                } catch (_: SyncFailedException) {
+                    // Provider does not support fsync; carry on.
+                } catch (_: ErrnoException) {
+                    // Provider does not support fsync; carry on.
+                }
+            }
+        }
+        val actualHash = digest.digest().joinToString("") { "%02x".format(it) }
+        if (expectedSize >= 0L && copied != expectedSize) error("Size mismatch")
+        if (expectedDigest.matches(Regex("[0-9a-f]{64}")) && actualHash != expectedDigest) {
+            error("Digest mismatch")
+        }
+    }
+
     private fun copyToMediaStoreDownloads(
         context: Context,
         src: File,
@@ -301,27 +463,7 @@ internal object ReceivedFilesStore {
         onCreated(uri)
         synchronized(lock) { recordPendingLocked(context, uri.toString()) }
 
-        val digest = MessageDigest.getInstance("SHA-256")
-        var copied = 0L
-        val out = resolver.openOutputStream(uri, "w") ?: error("Could not open Downloads stream")
-        out.use { dst ->
-            src.inputStream().use { input ->
-                val buf = ByteArray(128 * 1024)
-                while (true) {
-                    val n = input.read(buf)
-                    if (n < 0) break
-                    dst.write(buf, 0, n)
-                    digest.update(buf, 0, n)
-                    copied += n
-                }
-            }
-            dst.flush()
-        }
-        val actualHash = digest.digest().joinToString("") { "%02x".format(it) }
-        if (expectedSize >= 0L && copied != expectedSize) error("Size mismatch")
-        if (expectedDigest.matches(Regex("[0-9a-f]{64}")) && actualHash != expectedDigest) {
-            error("Digest mismatch")
-        }
+        copyVerifiedToUri(context, uri, src, expectedSize, expectedDigest)
 
         val publish = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
         val updated = resolver.update(uri, publish, null, null)
@@ -348,27 +490,8 @@ internal object ReceivedFilesStore {
         onCreated(uri)
         synchronized(lock) { recordPendingLocked(context, uri.toString()) }
 
-        val digest = MessageDigest.getInstance("SHA-256")
-        var copied = 0L
-        val out = resolver.openOutputStream(uri, "w") ?: error("Could not open folder stream")
-        out.use { dst ->
-            src.inputStream().use { input ->
-                val buf = ByteArray(128 * 1024)
-                while (true) {
-                    val n = input.read(buf)
-                    if (n < 0) break
-                    dst.write(buf, 0, n)
-                    digest.update(buf, 0, n)
-                    copied += n
-                }
-            }
-            dst.flush()
-        }
-        val actualHash = digest.digest().joinToString("") { "%02x".format(it) }
-        if (expectedSize >= 0L && copied != expectedSize) error("Size mismatch")
-        if (expectedDigest.matches(Regex("[0-9a-f]{64}")) && actualHash != expectedDigest) {
-            error("Digest mismatch")
-        }
+        copyVerifiedToUri(context, uri, src, expectedSize, expectedDigest)
+
         synchronized(lock) { clearPendingLocked(context, uri.toString()) }
         return uri
     }

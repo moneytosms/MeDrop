@@ -87,10 +87,10 @@ internal fun AboutScreen(onBack: () -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column {
-                    ValueRow("Website", "github.com/moneytosms/medrop") {
+                    ValueRow("Website", "moneytosms.github.io/MeDrop") {
                         runCatching {
                             context.startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/moneytosms/medrop")),
+                                Intent(Intent.ACTION_VIEW, Uri.parse("https://moneytosms.github.io/MeDrop")),
                             )
                         }
                     }
