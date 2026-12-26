@@ -55,7 +55,7 @@ func run(ctx context.Context, args []string) error {
 	state := f.String("state", filepath.Join(config, "device-share"), "daemon state directory")
 	machine := f.Bool("json", false, "compact JSON output")
 	f.Usage = func() {
-		fmt.Fprintln(f.Output(), "share [--state PATH] [--json] status|devices|peers|trust|peer-book|transfers|discover|inbox|receive|queue|pair|revoke|send|send-group|text|clip|stop|tui|share|sync|scp|rsync|doctor|version|completion|sync-grants|watch|networks|config|history|daemon")
+		fmt.Fprintln(f.Output(), "share [--state PATH] [--json] visibility|internet|clipboard|phone|status|devices|peers|trust|peer-book|transfers|discover|inbox|receive|queue|pair|revoke|send|send-group|text|clip|stop|tui|share|sync|scp|rsync|doctor|version|completion|sync-grants|watch|networks|config|history|daemon")
 		f.PrintDefaults()
 	}
 	if e = f.Parse(args); e != nil {
@@ -113,6 +113,14 @@ func run(ctx context.Context, args []string) error {
 			return errors.New("usage: version")
 		}
 		return writeVersion(os.Stdout, *machine)
+	case "visibility":
+		return runVisibility(ctx, *state, *machine, a[1:], os.Stdout)
+	case "internet":
+		return runInternet(ctx, *state, *machine, a[1:], os.Stdout)
+	case "clipboard":
+		return runSharedClipboard(ctx, *state, *machine, a[1:], os.Stdout)
+	case "phone":
+		return runPhone(ctx, *state, *machine, a[1:], os.Stdout)
 	case "daemon":
 		return runDaemon(ctx, *state, *machine, a[1:], os.Stdout)
 	case "history":
@@ -462,7 +470,7 @@ func run(ctx context.Context, args []string) error {
 			return nil
 		}
 		if len(a) < 3 {
-			return errors.New("usage: send [--include-hidden] PEER FILE [FILE...] | send PEER - [DISPLAY_FILENAME] | send --snapshot --fingerprint FULL_PIN PEER FILE")
+			return errors.New("usage: send [--include-hidden] PEER FILE [FILE...] | send localsend:NAME FILE [FILE...] | send PEER - [DISPLAY_FILENAME] | send --snapshot --fingerprint FULL_PIN PEER FILE")
 		}
 		paths := make([]string, 0, len(a)-2)
 		for _, name := range a[2:] {
@@ -471,6 +479,12 @@ func run(ctx context.Context, args []string) error {
 				return e
 			}
 			paths = append(paths, n)
+		}
+		if name, ok := localSendTarget(a[1]); ok {
+			if includeHidden {
+				return errors.New("LocalSend does not support --include-hidden")
+			}
+			return sendToLocalSend(ctx, *state, *machine, name, paths, "", os.Stdout)
 		}
 		m = "POST"
 		p = map[string]any{"peer": a[1], "paths": paths, "kind": "file", "include_hidden": includeHidden}
@@ -549,6 +563,9 @@ func run(ctx context.Context, args []string) error {
 				return errors.New("stdin is not valid UTF-8; use send FILE for binary content")
 			}
 			value = string(b)
+		}
+		if name, ok := localSendTarget(a[1]); ok && cmd == "text" {
+			return sendToLocalSend(ctx, *state, *machine, name, nil, value, os.Stdout)
 		}
 		p = map[string]string{"peer": a[1], "text": value, "kind": cmd}
 	default:
