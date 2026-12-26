@@ -1518,7 +1518,7 @@ func (m homeModel) renderFirstRunBody(width int) []string {
 	if name := cleanText(m.view.Self.Name); name != "" {
 		lines = append(lines, wrapWidth(fmt.Sprintf("People nearby will see %q.", name), width)...)
 	}
-	lines = append(lines, wrapWidth("Only devices you add can send.", width)...)
+	lines = append(lines, wrapWidth("You accept each time, unless it is one of your devices.", width)...)
 	lines = append(lines, "")
 	lines = append(lines, truncateWidth("y  Turn on", width))
 	lines = append(lines, truncateWidth("n  Not now", width))
