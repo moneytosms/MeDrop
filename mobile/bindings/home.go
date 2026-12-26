@@ -46,7 +46,17 @@ func SetLocalNetworks(jsonList string) error {
 		list = []core.MobileNetwork{}
 	}
 	core.SetMobileNetworks(list)
+	core.NotifyLocalNetworksChanged()
 	return nil
+}
+
+// SetMulticastAvailable tells the engine whether Android's
+// WifiManager.MulticastLock is currently held. Call SetMulticastAvailable(true)
+// after acquiring the lock and SetMulticastAvailable(false) before releasing it
+// (or when acquiring it fails). The engine keeps working via subnet broadcast,
+// unicast replies, and scan fallback when multicast is unavailable.
+func SetMulticastAvailable(available bool) {
+	core.SetMobileMulticastAvailable(available)
 }
 
 // Home returns the /v1/home snapshot as JSON. Passing the previous revision

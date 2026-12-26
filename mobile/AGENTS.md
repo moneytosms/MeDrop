@@ -11,13 +11,32 @@ enumeration, and preference/ledger loads run off the main thread
 private networks through `SetLocalNetworks` (`AndroidLocalNetworks.kt`,
 `mobile/bindings/home.go`), and `internal/core/mobile_networks.go` checks each
 one with the same filter as the desktop: Wi-Fi, Ethernet, hotspot and Tailscale
-only. `MulticastLockHolder.kt` holds a `WifiManager.MulticastLock` only while a
-MeDrop screen is visible or `TransferService` needs LAN/hotspot listening.
-`HomeQuiet` long-polls `/v1/home?background=1` for background watchers. It
-contacts no other device. `TransferService.kt` uses it for notifications,
-shortcuts, and auto-saving received files to `Downloads/MeDrop`
-(`ReceivedFilesStore.kt`). On Android 17 (API 37), `ACCESS_LOCAL_NETWORK` gates
-turning on Receiving and nearby pairing (`LocalNetworkPermission.kt`).
+only. Calling `SetLocalNetworks` also wakes the engine's listener/discovery
+loop immediately via `core.NotifyLocalNetworksChanged()`.
+
+**Multicast hook for fast discovery (`224.0.0.237:49822`):**
+`MulticastLockHolder.kt` holds a `WifiManager.MulticastLock` (not reference
+counted) only while a MeDrop screen is visible or visibility is `everyone` on
+Wi-Fi, Ethernet, or hotspot:
+1. Acquires `wifiManager.createMulticastLock("medrop").apply { setReferenceCounted(false); acquire() }`.
+2. Calls `Bindings.setMulticastAvailable(true)` after acquiring (and
+   `Bindings.setMulticastAvailable(false)` before releasing or if acquire
+   fails / permission is denied).
+3. Keeps calling `Bindings.setLocalNetworks(json)` whenever networks or hotspot
+   interfaces change (tethering `ap0`/`wlan0`/`swlan0`, Wi-Fi, Tailscale).
+   Includes `"index"` from `NetworkInterface.getIndex()` on each entry so Go
+   can call `JoinGroup`/`LeaveGroup` even when recent Android refuses
+   `net.InterfaceByName`. Omitting `"index"` or passing `0` keeps working via
+   subnet broadcast and unicast replies.
+4. If multicast is unavailable, Go skips multicast joins/sends and continues
+   with subnet broadcast, unicast replies, and the 10 s/60 s scan fallback.
+5. `HomeQuiet` long-polls `/v1/home?background=1` for background watchers. It
+   contacts no other device.
+
+`TransferService.kt` uses it for notifications, shortcuts, and auto-saving
+received files to `Downloads/MeDrop` (`ReceivedFilesStore.kt`). On Android 17
+(API 37), `ACCESS_LOCAL_NETWORK` gates turning on Receiving and nearby pairing
+(`LocalNetworkPermission.kt`).
 
 Published release APKs ship `arm64-v8a` and `armeabi-v7a` only, with Go
 symbols stripped (`-ldflags="-s -w"`, `-trimpath`), R8 minification and

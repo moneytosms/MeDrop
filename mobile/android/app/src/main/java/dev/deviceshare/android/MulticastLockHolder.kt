@@ -2,6 +2,7 @@ package dev.deviceshare.android
 
 import android.content.Context
 import android.net.wifi.WifiManager
+import bindings.Bindings
 import java.util.concurrent.Executors
 
 internal fun shouldHoldMulticastLock(
@@ -11,12 +12,14 @@ internal fun shouldHoldMulticastLock(
 ): Boolean = hasLocalOrHotspotNetwork && (screenVisible || serviceNeedsIt)
 
 /**
- * Holds a single WifiManager.MulticastLock only while a MeDrop screen is visible
- * or TransferService needs discovery/listening on Wi-Fi, Ethernet or hotspot.
+ * Holds a single WifiManager.MulticastLock (not reference counted) only while
+ * a MeDrop screen is visible or TransferService needs LAN/hotspot discovery
+ * (visibility == "everyone"). Calls Bindings.setMulticastAvailable(true) after
+ * acquiring and false before releasing (or when acquiring fails).
  * Never blocks the main thread: updates run on a single background executor.
  */
 internal object MulticastLockHolder {
-    private const val TAG = "medrop-discovery"
+    private const val TAG = "medrop"
     private val stateLock = Any()
     private val executor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "medrop-multicast-lock").apply { isDaemon = true }
@@ -25,6 +28,7 @@ internal object MulticastLockHolder {
     private var screenVisible = false
     private var serviceNeedsIt = false
     private var lock: WifiManager.MulticastLock? = null
+    private var lastReported: Boolean? = null
 
     fun setScreenVisible(context: Context, visible: Boolean) {
         val appContext = context.applicationContext
@@ -48,6 +52,12 @@ internal object MulticastLockHolder {
         }
     }
 
+    private fun reportAvailable(available: Boolean) {
+        if (lastReported == available) return
+        lastReported = available
+        runCatching { Bindings.setMulticastAvailable(available) }
+    }
+
     private fun reconcile(appContext: Context) {
         val (wantScreen, wantService) = synchronized(stateLock) { screenVisible to serviceNeedsIt }
         val shouldCheckNetwork = wantScreen || wantService
@@ -65,11 +75,23 @@ internal object MulticastLockHolder {
         )
         synchronized(stateLock) {
             if (wantHeld) {
-                val active = lock ?: createLock(appContext)?.also { lock = it } ?: return
+                val active = lock ?: createLock(appContext)?.also { lock = it }
+                if (active == null) {
+                    reportAvailable(false)
+                    return
+                }
                 if (!active.isHeld) {
-                    runCatching { active.acquire() }
+                    val acquired = runCatching {
+                        active.acquire()
+                        active.isHeld
+                    }.getOrDefault(false)
+                    reportAvailable(acquired)
+                } else {
+                    reportAvailable(true)
                 }
             } else {
+                // Tell the engine before releasing the multicast lock.
+                reportAvailable(false)
                 val active = lock ?: return
                 if (active.isHeld) {
                     runCatching { active.release() }

@@ -128,6 +128,7 @@ internal data class HomeView(
     val sending: List<HomeSend> = emptyList(),
     val received: List<HomeReceived> = emptyList(),
     val folder: String = "",
+    val visibility: String = "",
 )
 
 internal data class DeviceStatus(
@@ -147,6 +148,7 @@ internal data class AndroidNetCandidate(
     val interfaceName: String,
     val address: String,
     val prefix: Int = 0,
+    val index: Int = 0,
     val isWifi: Boolean = false,
     val isEthernet: Boolean = false,
     val isVpn: Boolean = false,
@@ -160,6 +162,7 @@ internal data class LocalNetEntry(
     val iface: String,
     val address: String,
     val prefix: Int,
+    val index: Int = 0,
 )
 
 private val BLOCKED_IFACE_PREFIXES = listOf(
@@ -629,10 +632,11 @@ internal fun filterAndroidLocalNetworks(candidates: List<AndroidNetCandidate>): 
         if (c.isCellular && !c.isHotspot) continue
 
         val isTunnel = c.isVpn || isTunnelInterfaceName(iface)
+        val safeIndex = if (c.index > 0) c.index else 0
         val entry = when {
-            isTunnel && isTailscaleIpv4(ip) -> LocalNetEntry("mesh", iface, ip, c.prefix)
+            isTunnel && isTailscaleIpv4(ip) -> LocalNetEntry("mesh", iface, ip, c.prefix, safeIndex)
             !isTunnel && (c.isWifi || c.isEthernet || c.isHotspot) && isPrivateLanIpv4(ip) ->
-                LocalNetEntry("lan", iface, ip, c.prefix)
+                LocalNetEntry("lan", iface, ip, c.prefix, safeIndex)
             else -> null
         } ?: continue
         if (seen.add(entry.address)) out.add(entry)

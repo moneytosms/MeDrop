@@ -405,7 +405,9 @@ class TransferService : Service() {
 
     private fun syncAutoAdvertising(view: HomeView) {
         if (ownedListen != "auto") return
-        val shouldAdvertise = view.listening.on && view.listening.reachable &&
+        val visibleEveryone = view.visibility == "everyone" ||
+            (view.visibility.isEmpty() && view.listening.on)
+        val shouldAdvertise = visibleEveryone && view.listening.reachable &&
             LocalNetworkPermission.isGranted(this)
         MulticastLockHolder.setServiceNeedsIt(this, shouldAdvertise)
         val port = if (shouldAdvertise) LanDiscovery.privateListenPort(view.self.address) else null

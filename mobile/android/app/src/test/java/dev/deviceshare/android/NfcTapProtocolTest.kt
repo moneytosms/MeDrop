@@ -311,4 +311,21 @@ class NfcTapProtocolTest {
         assertTrue(shouldHoldMulticastLock(screenVisible = false, serviceNeedsIt = true, hasLocalOrHotspotNetwork = true))
         assertTrue(shouldHoldMulticastLock(screenVisible = true, serviceNeedsIt = true, hasLocalOrHotspotNetwork = true))
     }
+
+    @Test
+    fun filterAndroidLocalNetworksPreservesPositiveIndex() {
+        val filtered = filterAndroidLocalNetworks(
+            listOf(
+                AndroidNetCandidate(interfaceName = "wlan0", address = "192.168.1.42", prefix = 24, index = 17, isWifi = true),
+                AndroidNetCandidate(interfaceName = "ap0", address = "192.168.43.1", prefix = 24, index = -3, isHotspot = true),
+            ),
+        )
+        assertEquals(
+            listOf(
+                LocalNetEntry("lan", "wlan0", "192.168.1.42", 24, 17),
+                LocalNetEntry("lan", "ap0", "192.168.43.1", 24, 0),
+            ),
+            filtered,
+        )
+    }
 }

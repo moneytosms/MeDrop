@@ -92,6 +92,7 @@ type nearbyPairing struct {
 	session *pairSession
 	strikes []time.Time // requests nobody here accepted
 	aboutAt map[string]time.Time
+	qrUntil time.Time // allows incoming start while the QR code is shown in "mine" mode
 }
 
 type pairHello struct {
@@ -249,7 +250,7 @@ func (d *daemon) receivePairing(w http.ResponseWriter, r *http.Request, pin stri
 			http.Error(w, "request body not allowed", http.StatusBadRequest)
 			return
 		}
-		if !d.listeningView().On {
+		if d.visibility() != visibilityEveryone {
 			http.Error(w, "receiving is off", http.StatusForbidden)
 			return
 		}
@@ -291,9 +292,31 @@ func (d *daemon) receivePairing(w http.ResponseWriter, r *http.Request, pin stri
 			http.Error(w, "invalid pairing request", http.StatusBadRequest)
 			return
 		}
+		vis := d.visibility()
+		if d.auto == nil {
+			d.mu.Lock()
+			cfgVis := d.data.Config.Visibility
+			d.mu.Unlock()
+			if validVisibilityMode(cfgVis) {
+				vis = cfgVis
+			} else {
+				vis = visibilityEveryone
+			}
+		}
+		if vis == visibilityOff {
+			http.Error(w, "receiving is off", http.StatusForbidden)
+			return
+		}
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		p.expireLocked(now)
+		if vis == visibilityMine {
+			outgoingMatch := p.session != nil && !p.session.incoming && p.session.live() && (p.session.peer.Fingerprint == "" || p.session.peer.Fingerprint == pin)
+			if !now.Before(p.qrUntil) && !outgoingMatch {
+				http.Error(w, "receiving is off", http.StatusForbidden)
+				return
+			}
+		}
 		// A request that has not reached the screen yet holds nobody up.
 		if s := p.session; s != nil && s.live() && !(s.incoming && s.code == "") {
 			// Both people tapped at once. The lower identity's request wins.
@@ -383,6 +406,7 @@ func (d *daemon) settlePairLocked(s *pairSession) {
 		return
 	}
 	d.nearby.strikes = nil
+	d.nearby.qrUntil = time.Time{}
 	s.finish(pairDone, "")
 }
 
@@ -545,6 +569,7 @@ func (d *daemon) controlNearbyPairing(w http.ResponseWriter, r *http.Request) {
 	case "card":
 		p.mu.Lock()
 		p.strikes = nil // the person here is asking to be found
+		p.qrUntil = time.Now().Add(pairSessionTTL)
 		p.mu.Unlock()
 		card := paircard.Card{Name: d.selfLabel(), Address: d.selfAddress(), Fingerprint: d.ownPin()}
 		text, err := paircard.Encode(card)

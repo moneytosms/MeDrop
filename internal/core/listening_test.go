@@ -69,8 +69,23 @@ func TestOnlyPrivateNetworksAreUsed(t *testing.T) {
 		{"en0", "203.0.113.4/24", "", false},
 		{"rmnet_data0", "10.1.2.3/30", "", false},
 		{"docker0", "172.17.0.1/16", "", false},
+		{"br-abc123", "172.18.0.1/16", "", false},
+		{"virbr0", "192.168.122.1/24", "", false},
+		{"vmnet1", "192.168.50.1/24", "", false},
+		{"vboxnet0", "192.168.56.1/24", "", false},
+		{"bridge0", "192.168.3.1/24", "", false},
+		{"bridge1", "192.168.4.1/24", "", false},
+		{"bridge101", "192.168.64.1/24", "", false},
 		{"tap0", "192.168.1.8/24", "", false},
 		{"en0", "fe80::1/64", "", false},
+		// Hotspots across OSes.
+		{"wlan0", "10.42.0.1/24", "lan", false},
+		{"ap0", "10.42.0.1/24", "lan", false},
+		{"bridge100", "192.168.2.1/24", "lan", false},
+		{"bridge100", "192.168.64.1/24", "lan", false},
+		{"Local Area Connection* 10", "192.168.137.1/24", "lan", false},
+		{"swlan0", "192.168.43.1/24", "lan", false},
+		{"rndis0", "192.168.42.129/24", "lan", false},
 	} {
 		n, ok := describeNetwork(c.name, c.tunnel, netip.MustParsePrefix(c.prefix))
 		if ok != (c.kind != "") || ok && n.Kind != c.kind {
@@ -89,14 +104,14 @@ func TestAutoListenerClosesActiveConnectionWhenNetworkChanges(t *testing.T) {
 		return &http.Server{TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}}}
 	}}
 	network := localNetwork{Kind: "lan", Interface: "test0", Address: "127.0.0.1"}
-	a.reconcile(context.Background(), []localNetwork{network})
+	a.reconcile(context.Background(), []localNetwork{network}, false)
 	address := a.open[network.Address].address
 	active, err := net.DialTimeout("tcp", address, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer active.Close()
-	a.reconcile(context.Background(), nil)
+	a.reconcile(context.Background(), nil, false)
 	if len(a.open) != 0 {
 		t.Fatal("old listener remained after its network disappeared")
 	}
