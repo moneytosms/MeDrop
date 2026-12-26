@@ -69,7 +69,7 @@ environment() {
     export REAL_HOME
     # Everything a tool writes "at home" lands in the lab.
     export HOME=$LAB/home
-    export TMPDIR=$caller/tmp
+    export TMPDIR=$caller/tmp ANDROID_TMP=$caller/tmp # the emulator ignores TMPDIR
     export XDG_RUNTIME_DIR=$caller/run XDG_CONFIG_HOME=$HOME/.config XDG_CACHE_HOME=$HOME/.cache XDG_DATA_HOME=$HOME/.local/share
     export ANDROID_HOME=$LAB/sdk ANDROID_SDK_ROOT=$LAB/sdk ANDROID_USER_HOME=$HOME/.android
     export GRADLE_USER_HOME=$LAB/gradle-home
@@ -183,7 +183,7 @@ build_apk() {
     gradle -p mobile/android --no-daemon :app:testDebugUnitTest
     local abis=()
     # Newer sources check the published ABIs by default; a debug build has the emulator's too.
-    if [[ -f packaging/android.sh ]]; then abis=(--abis "arm64-v8a,armeabi-v7a,x86_64"); fi
+    if grep -q -- '--abis' mobile/android/verify-apk.sh; then abis=(--abis "arm64-v8a,armeabi-v7a,x86_64"); fi
     ./mobile/android/verify-apk.sh ${abis[@]+"${abis[@]}"} "$out/app-debug.apk"
     exec 5>&-
     say "build took $((SECONDS - start))s"
@@ -193,7 +193,7 @@ build_apk() {
 smoke() {
     local apk=$out/app-debug.apk flags=()
     cd "$src"
-    if [[ -f packaging/android.sh ]]; then # then CI emulates the x86_64 release build
+    if grep -q 'packaging/android\.sh .*--abis x86_64' .github/workflows/android-check.yml; then # CI emulates a release build
         build_slot
         ./packaging/android.sh "$(pin 'android\.sh ([0-9]+\.[0-9]+\.[0-9]+)')" "$out/emu" --throwaway-key --abis x86_64
         exec 5>&-
