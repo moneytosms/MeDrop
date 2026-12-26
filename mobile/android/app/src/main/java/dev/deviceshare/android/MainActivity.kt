@@ -12,19 +12,22 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.view.WindowCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
 /**
  * Small entry activity: handles intents (launcher, share sheet, direct share,
- * notification taps), theme appearance, lifecycle, and staging picked documents
- * into app-private storage for the shared engine.
+ * NFC sticker taps, notification taps), theme appearance, lifecycle, and
+ * staging picked documents into app-private storage for the shared engine.
  */
 class MainActivity : ComponentActivity() {
     private var sharedUris by mutableStateOf<List<Uri>>(emptyList())
@@ -32,15 +35,20 @@ class MainActivity : ComponentActivity() {
     private var startedFromShare by mutableStateOf(false)
     private var directSharePin by mutableStateOf<String?>(null)
     private var openReceivedKey by mutableStateOf<String?>(null)
+    private var pendingStickerId by mutableStateOf<String?>(null)
     private var appearance by mutableStateOf("system")
     private var foreground by mutableStateOf(false)
+    private var resumed by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        appearance = AppSettings.appearance(this)
         readIncomingIntent(intent)
         setContent {
+            // Load appearance off the main thread so cold start never blocks on SharedPreferences.
+            LaunchedEffect(Unit) {
+                appearance = withContext(Dispatchers.IO) { AppSettings.appearance(this@MainActivity) }
+            }
             val systemDark = isSystemInDarkTheme()
             val dark = when (appearance) {
                 "dark" -> true
@@ -55,12 +63,15 @@ class MainActivity : ComponentActivity() {
                 }
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     HomeHost(
+                        activity = this@MainActivity,
                         foreground = foreground,
+                        resumed = resumed,
                         sharedUris = sharedUris,
                         sharedText = sharedText,
                         startedFromShare = startedFromShare,
                         directSharePin = directSharePin,
                         pendingOpenReceivedKey = openReceivedKey,
+                        pendingStickerId = pendingStickerId,
                         appearance = appearance,
                         onAppearanceChange = { appearance = it },
                         onClearHeldShare = {
@@ -71,6 +82,7 @@ class MainActivity : ComponentActivity() {
                             discardExternalIntent()
                         },
                         onConsumeOpenReceived = { openReceivedKey = null },
+                        onConsumeSticker = { pendingStickerId = null },
                         onShareSent = { finish() },
                         stageDocuments = ::stageDocuments,
                     )
@@ -89,15 +101,33 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         foreground = true
         TransferService.setAppInForeground(true)
+        MulticastLockHolder.setScreenVisible(this, true)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+    }
+
+    override fun onPause() {
+        resumed = false
+        NfcTapController.onActivityPaused(this)
+        super.onPause()
     }
 
     override fun onStop() {
         foreground = false
         TransferService.setAppInForeground(false)
+        MulticastLockHolder.setScreenVisible(this, false)
         super.onStop()
     }
 
     private fun readIncomingIntent(value: Intent) {
+        val stickerId = NfcTapController.extractStickerIdFromIntent(value)
+        if (stickerId != null) {
+            pendingStickerId = stickerId
+            return
+        }
         val recKey = value.getStringExtra(TransferService.EXTRA_OPEN_RECEIVED_KEY)
         if (!recKey.isNullOrBlank()) {
             openReceivedKey = recKey

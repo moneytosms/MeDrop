@@ -12,7 +12,7 @@ The links below always point to the latest release.
 | `MeDrop-windows-x64-setup.exe` | Windows, 64-bit |
 | `MeDrop-linux-x64.AppImage` | Linux, 64-bit Intel or AMD |
 | `MeDrop-linux-arm64.AppImage` | Linux, 64-bit ARM |
-| `MeDrop-android.apk` | Android 8.0 or newer |
+| `MeDrop-android.apk` | Android 8.0 or newer, phones and tablets with an ARM processor |
 | `SHA256SUMS` | Checksums for every file in the release |
 
 Terminal tools only, for servers and people who prefer the command line:

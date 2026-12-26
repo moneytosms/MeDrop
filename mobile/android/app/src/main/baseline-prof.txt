@@ -1,0 +1,26 @@
+# Baseline profile rules for MeDrop cold startup and home screen rendering.
+# Merged automatically with AndroidX/Compose bundled profiles by AGP profgen.
+# Class-only rules remain valid after R8 renaming.
+Ldev/deviceshare/android/MainActivity;
+Ldev/deviceshare/android/HomeHostKt;
+Ldev/deviceshare/android/HomeScreenKt;
+Ldev/deviceshare/android/ShareDesignKt;
+Ldev/deviceshare/android/HomeIconsKt;
+Ldev/deviceshare/android/HomeJsonKt;
+Ldev/deviceshare/android/HomeViewStateKt;
+Ldev/deviceshare/android/AppSettings;
+Ldev/deviceshare/android/TransferService;
+Ldev/deviceshare/android/ReceivedFilesStore;
+Ldev/deviceshare/android/AndroidLocalNetworks;
+Ldev/deviceshare/android/LocalNetworkPermission;
+Ldev/deviceshare/android/DevicePictureStore;
+Ldev/deviceshare/android/DeviceFrameKt;
+Ldev/deviceshare/android/NfcTapController;
+Ldev/deviceshare/android/NfcTapProtocol;
+Ldev/deviceshare/android/NfcTapStore;
+Ldev/deviceshare/android/NfcTapService;
+Ldev/deviceshare/android/MulticastLockHolder;
+Lbindings/Bindings;
+Lbindings/Session;
+Lgo/Seq;
+Lgo/Universe;

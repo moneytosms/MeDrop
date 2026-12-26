@@ -533,12 +533,23 @@ jobs:
             ANDROID_KEYSTORE_FILE="$ks" ANDROID_KEYSTORE_PASSWORD="$ANDROID_KEYSTORE_PASSWORD" \
               ./packaging/android.sh "$VERSION" "$out"
           fi
-      - name: Pair, send and receive on an emulator with the release APK
+      - name: Build x86_64 R8 release APK for emulator check
+        shell: bash
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          # Hosted Linux runners only emulate x86_64. Build an x86_64 APK with
+          # the exact same R8, resource shrinking, native symbol stripping,
+          # compression, and baseline profile setup as the published APK.
+          # The published arm64-v8a/armeabi-v7a binary is NOT emulated here.
+          ./packaging/android.sh "$VERSION" "$RUNNER_TEMP/emu-out" --throwaway-key --abis x86_64
+      - name: Pair, send and receive on an emulator (x86_64 R8 release build)
         timeout-minutes: 45
         shell: bash
         run: |
           set -euo pipefail
-          apk="$RUNNER_TEMP/out/MeDrop-android.apk"
+          apk="$RUNNER_TEMP/emu-out/MeDrop-android.apk"
           sha=$(sha256sum "$apk" | cut -d' ' -f1)
           bash mobile/android/ci-native-paired.sh "$apk" "$sha" "$RUNNER_TEMP/paired-evidence.json" --saf --outbound-file
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
