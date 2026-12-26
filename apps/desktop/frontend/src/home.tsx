@@ -12,12 +12,13 @@ import {DevicePage, TextSheet} from './device';
 import {deviceForm} from './picture';
 import {SettingsPage} from './settings';
 import {SyncAskSheet} from './sync';
-import {Icon, NOTIFY, Sheet, active, api, clean, count, dropTarget, errorText, eta, isTextField, personLabel, problem, sameRates, sendProblem, size, stopped, store, updateRates, wails, when, type Ask, type HomeView, type Nearby, type Person, type RateSample, type Received, type Sending} from './ui';
+import {Icon, NOTIFY, Sheet, active, api, clean, count, dropTarget, errorText, eta, isTextField, personLabel, problem, sameRates, sendProblem, sendReason, size, stopped, store, updateRates, wails, when, type Ask, type HomeView, type Nearby, type Person, type RateSample, type Received, type Sending} from './ui';
 
 const UNDO_MS = 6000;
 const SENT_MS = 4000;
 
-const jobsFor = (n: Nearby, sending: Sending[]) => sending.filter(s => s.fingerprint ? s.fingerprint === n.id : s.peer === n.name);
+// A send to a LocalSend device carries the name it had, not the id it has in the list of devices.
+const jobsFor = (n: Nearby, sending: Sending[], people: Person[]) => sending.filter(s => s.peer === n.name && !people.some(p => p.fingerprint === s.fingerprint));
 
 // What its transfers say about a device, or nothing when they say nothing.
 function sendStatus(jobs: Sending[], away: boolean, sent: boolean, samples: Map<string, RateSample>): Status | undefined {
@@ -34,7 +35,8 @@ function sendStatus(jobs: Sending[], away: boolean, sent: boolean, samples: Map<
     }
     if (now.some(s => s.state === 'asking')) return {text: 'Waiting for a yes', progress};
     if (now.every(s => s.state === 'paused')) return {text: 'Paused', progress};
-    return {text: away ? 'Away, sends when back' : 'Waiting', progress};
+    const reason = away ? '' : now.map(s => sendReason(s.error)).find(Boolean);
+    return reason ? {text: reason, tone: 'bad', progress} : {text: away ? 'Away, sends when back' : 'Waiting', progress};
   }
   if (sent && jobs[0]?.state === 'done') {
     const skipped = Math.max(0, Math.floor(jobs[0].skipped || 0));
@@ -191,7 +193,7 @@ function Home() {
     next.sending = next.sending.map(s => s.sent || !active(s) ? s : {...s, sent: before?.sending.find(b => b.id === s.id)?.sent || 0});
     last.current = next;
     setHome(next);
-    setDown('');
+    setDown(next.remote ? '' : 'old'); // an engine from before 1.1 is still running
     const nextRates = updateRates(rateSamples.current, next.sending, Date.now());
     setRates(old => sameRates(old, nextRates) ? old : nextRates);
     if (next.pairing && (view === 'add' || view === 'help')) setView('');
@@ -433,19 +435,19 @@ function Home() {
     });
     if (home.guest) add({
       id: 'guest', kind: 'guest', name: 'Guest phone', form: 'phone', awake: 1,
-      status: home.guest.visited ? {text: 'Opened the page', tone: 'live'} : {text: home.guest.files.length ? 'Gets ' + count(home.guest.files.length, 'file') : 'Waiting for a scan'},
+      status: home.guest.visited ? {text: 'Opened the page', tone: 'live'} : {text: home.guest.files.length ? 'Scan to get ' + count(home.guest.files.length, 'file') : 'Waiting for a scan'},
       screen: guestCode.png ? <img className="self-code" src={'data:image/png;base64,' + guestCode.png} alt=""/> : <span className="self-code"/>,
     });
     for (const n of home.nearby) {
-      const jobs = n.app ? jobsFor(n, sending) : [], busy = jobs.some(active);
+      const jobs = n.app ? jobsFor(n, sending, home.people) : [], busy = jobs.some(active);
       add({
         id: ids.near(n), kind: n.app ? 'app' : 'new', name: clean(n.name), form: deviceForm(n.device, n.os), back: true, awake: busy ? 1 : 0,
-        status: n.app && sendStatus(jobs, false, (n.id || '') in sent || n.name in sent, rateSamples.current) || {text: n.app ? 'LocalSend' : 'Not added yet'},
+        status: n.app && sendStatus(jobs, false, jobs.some(s => (s.fingerprint || s.peer) in sent), rateSamples.current) || {text: n.app ? 'LocalSend' : 'Not added yet'},
         label: clean(n.name) + (n.app ? ', uses LocalSend, send to it' : ', connect'),
       });
     }
   }
-  const standOf = (pin: string, name = '') => stands.find(s => s.pin === pin && s.kind === 'person') || stands.find(s => s.kind === 'app' && (s.id === 'n:' + pin || !pin && s.name === clean(name)));
+  const standOf = (pin: string, name = '') => stands.find(s => s.pin === pin && s.kind === 'person') || stands.find(s => s.kind === 'app' && s.name === clean(name));
   const fromStand = ({sender, transfer_key}: Received) => { const p = transfer_key.startsWith('localsend-') ? undefined : everyone.find(o => o.name === sender); return p && ids.person(p); };
 
   // What lies in front: first what came back, then what arrived.
@@ -513,7 +515,7 @@ function Home() {
           : alone && seen === 'off' ? <button type="button" className="primary" onClick={() => run(() => api().SetReceiving(true))}>Turn on receiving</button>
           : alone && reachable ? <button type="button" onClick={() => open('help')}>Get MeDrop on it</button>
           : up && !alone ? home.people.length ? 'Drop files on a device' : 'Click a device to connect' : undefined}
-        after={undoItems ? <button type="button" onClick={undoReceived}>Undo</button> : groups.length ? <button type="button" onClick={() => open('received')}>All received</button> : undefined}/>
+        after={!up ? undefined : undoItems ? <button type="button" onClick={undoReceived}>Undo</button> : groups.length ? <button type="button" onClick={() => open('received')}>All received</button> : undefined}/>
       {up && asked && <Top home={home} hidden={!!person} run={run} onAdd={() => open('add')} onSettings={() => open('settings')} onEditing={setEditingSelf}/>}
       {up && asked && !alone && !person && (seen === 'off' ? <p className="quiet-line">Nothing can arrive<button type="button" onClick={() => run(() => api().SetReceiving(true))}>Turn on</button></p>
         : !reachable && <p className="quiet-line" role="status">No network. Connect to Wi-Fi first</p>)}

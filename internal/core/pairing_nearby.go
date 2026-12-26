@@ -581,10 +581,18 @@ func (d *daemon) controlNearbyPairing(w http.ResponseWriter, r *http.Request) {
 		}
 		p.mu.Unlock()
 	case "card":
-		p.mu.Lock()
-		p.strikes = nil // the person here is asking to be found
-		p.qrUntil = time.Now().Add(pairSessionTTL)
-		p.mu.Unlock()
+		var q struct {
+			Prepare bool `json:"prepare"` // drawn ahead, not shown yet
+		}
+		if !decode(w, r, &q) {
+			return
+		}
+		if !q.Prepare {
+			p.mu.Lock()
+			p.strikes = nil // the person here is asking to be found
+			p.qrUntil = time.Now().Add(pairSessionTTL)
+			p.mu.Unlock()
+		}
 		card := paircard.Card{Name: d.selfLabel(), Address: d.selfAddress(), Fingerprint: d.ownPin()}
 		text, err := paircard.Encode(card)
 		if err != nil {

@@ -711,6 +711,43 @@ func TestRateLimitAndSessionCap(t *testing.T) {
 	}
 }
 
+// Apps drop the whole list of requests when one path in it is over the limit.
+func TestRenamedTwinKeepsThePathLimit(t *testing.T) {
+	cert := testCert(t, "long-recv")
+	var asked []IncomingFile
+	ip, port, _, _ := startTestServer(t, "127.0.0.1:0", cert, ServerConfig{AllowLoopback: true, Hooks: Hooks{
+		CanAnnounce: func() bool { return true },
+		SelfInfo:    func() DeviceInfo { return DeviceInfo{Alias: "Long"} },
+		RequestApproval: func(_ context.Context, r IncomingRequest) (bool, error) {
+			asked = r.Files
+			return false, nil
+		},
+	}})
+	dir := strings.Repeat(strings.Repeat("d", 203)+"/", 5)[:1010]
+	name := dir + "/x.txt"
+	if name = strings.Repeat("e", MaxRelativeBytes-len(name)) + name; len(name) != MaxRelativeBytes {
+		t.Fatal(len(name))
+	}
+	body, _ := json.Marshal(PrepareUploadRequest{
+		Info:  DeviceInfo{Alias: "Stranger", Version: "2.1", Protocol: "https", Fingerprint: strings.Repeat("a", 64)},
+		Files: map[string]FileMeta{"1": {ID: "1", FileName: name, Size: 1}, "2": {ID: "2", FileName: name, Size: 1}},
+	})
+	hc := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
+	r, err := hc.Post("https://"+FormatHostPort(ip, port)+PathPrepareUpload, "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Body.Close()
+	for _, f := range asked {
+		if len(f.Relative) > MaxRelativeBytes {
+			t.Fatalf("asked with a path of %d bytes", len(f.Relative))
+		}
+	}
+	if r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status %d", r.StatusCode)
+	}
+}
+
 func TestMaxSessionsAndPrepareCancel(t *testing.T) {
 	srvCert := testCert(t, "cap-recv")
 	release := make(chan struct{})

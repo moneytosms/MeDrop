@@ -380,6 +380,13 @@ func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInter
 			return
 		}
 		pin := fingerprint(r.TLS.PeerCertificates[0].Raw)
+		d.mu.Lock()
+		_, blocked := d.data.BlockedPeers[pin]
+		d.mu.Unlock()
+		if blocked {
+			http.Error(w, "not paired", http.StatusForbidden)
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, pairPathPrefix) {
 			d.receivePairing(w, r, pin)
 			return
@@ -862,6 +869,9 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		if request.RequireNew && exists || comparePin && (!exists || old.Fingerprint != p.Fingerprint) {
 			http.Error(w, "peer changed; reload before editing", 409)
 			return
+		}
+		if revoking {
+			p.Fingerprint = old.Fingerprint // a request may name only the device
 		}
 		if r.URL.Path == "/v1/peers" && request.RequireExisting && p.Address == "" && len(p.Endpoints) == 0 {
 			p.Address, p.Endpoints = old.Address, old.Endpoints

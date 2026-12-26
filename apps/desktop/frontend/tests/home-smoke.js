@@ -8,7 +8,7 @@ const fakeThumbs = {};
 const view = {
   self: {name: 'helios', fingerprint: pin('e'), address: '192.168.1.20:49821', picture: '', picture_shared: true},
   listening: {asked: false, on: false, reachable: false},
-  visibility: 'everyone', people: [], nearby: [], tailnet: [], incoming: [], sending: [], received: [], folder: '',
+  visibility: 'everyone', remote: {on: true, state: 'ready'}, people: [], nearby: [], tailnet: [], incoming: [], sending: [], received: [], folder: '',
 };
 let revision = 1, dropFiles, handOver, picked = ['/synthetic/report.pdf'], clipboardText = '', down = '', engineStarts = 0, guestFails = '', sendFails = '', answerFails = '';
 let choosePicVersion = 0;
@@ -104,6 +104,8 @@ const gone = s => until(() => !document.body.innerText.includes(s), 'no ' + s);
 const scope = () => [...document.querySelectorAll('dialog[open]')].at(-1) || document;
 const button = name => until(() => [...scope().querySelectorAll('button')].find(b => !b.disabled && (b.getAttribute('aria-label') === name || b.textContent.trim() === name)), 'button ' + name);
 const click = async name => (await button(name)).click();
+// Whether a click there reaches the button.
+const onTop = async name => { const b = await button(name), r = b.getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('button') === b; };
 const dev = name => until(() => [...document.querySelectorAll('.dev:not([data-leaving]) .dev-hit')].find(t => t.querySelector('strong')?.textContent === name), 'device ' + name);
 const noDev = name => until(() => ![...document.querySelectorAll('.dev .dev-hit strong')].some(t => t.textContent === name), 'no device ' + name);
 const thing = name => until(() => [...document.querySelectorAll('.thing:not([inert]) .thing-hit')].find(t => t.getAttribute('aria-label') === name), 'thing ' + name);
@@ -290,6 +292,9 @@ addEventListener('load', async () => {
     sendFails = 'not a regular file';
     drop(await dev('pontus'), ['/synthetic/dev']);
     await text('Some of that can’t be sent');
+    sendFails = 'daemon rejected the request (HTTP 400): missing source';
+    drop(await dev('pontus'), ['/synthetic/gone']);
+    await text('That file was moved or deleted');
     sendFails = '';
     await click('Dismiss');
     // Files over the window: the device under them is the one that gets them.
@@ -307,20 +312,20 @@ addEventListener('load', async () => {
     await text('Choose who gets it');
     await text('2 files');
     (await dev('Asha')).click();
-    await until(() => called('Send').length === 3, 'held sent to first');
+    await until(() => called('Send').length === 4, 'held sent to first');
     await button('Done');
     (await dev('Asha')).click();
     await sleep(50);
-    check(called('Send').length === 3, 'second click sent twice');
+    check(called('Send').length === 4, 'second click sent twice');
     await carry(await thing('Waiting: 2 files'), middle(await dev('pontus')));
-    await until(() => called('Send').length === 4, 'carried to second');
-    check(called('Send')[3].join() === `pontus,${pin('b')},/synthetic/a.png,/synthetic/b.png,`, 'carried elsewhere');
+    await until(() => called('Send').length === 5, 'carried to second');
+    check(called('Send')[4].join() === `pontus,${pin('b')},/synthetic/a.png,/synthetic/b.png,`, 'carried elsewhere');
     await click('Done');
     await gone('Choose who gets it');
     // Files for a device that is not added yet: connect first, the files wait.
     drop(await dev('studio-pc'), ['/synthetic/late.pdf']);
     await text('Connecting');
-    check(called('PairWith').at(-1)[0] === 'studio-pc' && called('Send').length === 4, 'sent before connecting');
+    check(called('PairWith').at(-1)[0] === 'studio-pc' && called('Send').length === 5, 'sent before connecting');
     await click('Close');
     await until(() => !document.querySelector('dialog[open]'), 'sheet closed');
     await text('late.pdf');
@@ -362,7 +367,7 @@ addEventListener('load', async () => {
       {transfer_key: pin('d') + '-' + pin('3') + '-0', digest: digest('4'), name: 'note.txt', path: 'inbox/y', kind: 'text', size: 9, sender: 'Asha', received: at(20)},
       {transfer_key: 'localsend-9-0', digest: digest('5'), name: 'lease-signed.pdf', path: '/synthetic/Downloads/lease-signed.pdf', kind: 'file', size: 9, sender: 'Tim (LocalSend)', received: at(30)},
     ];
-    set({received, sending: [{...send, id: 's1', sent: 640, state: 'sending', files: 200}, {...send, id: 's2', peer: 'Asha', fingerprint: pin('d'), sent: 0, state: 'asking'}, {...send, id: 's9', peer: 'Tim', fingerprint: 'ls1', sent: 0, state: 'waiting'}]});
+    set({received, sending: [{...send, id: 's1', sent: 640, state: 'sending', files: 200}, {...send, id: 's2', peer: 'Asha', fingerprint: pin('d'), sent: 0, state: 'asking'}, {...send, id: 's9', peer: 'Tim', fingerprint: pin('9'), sent: 0, state: 'waiting'}]});
     await text('Sending 200 files, 64%');
     check(await status('Asha') === 'Waiting for a yes' && await status('Tim') === 'Waiting', 'wrong words while sending');
     check(!!(await dev('pontus')).querySelector('.dev-line'), 'missing progress line');
@@ -370,12 +375,24 @@ addEventListener('load', async () => {
     const phases = [
       [[{...send, id: 's1', sent: 500, state: 'sending'}, {...send, id: 's5', sent: 0, state: 'waiting'}, {...send, id: 's6', sent: 100, state: 'sending'}], 'Sending 3 things, 20%'],
       [[{...send, id: 's1', sent: 500, state: 'paused'}], 'Paused'],
-      [[{...send, id: 's1', sent: 0, state: 'waiting'}], 'Waiting'],
+      [[{...send, id: 's8', sent: 0, state: 'waiting'}], 'Waiting'],
+      [[{...send, id: 's8', sent: 0, state: 'waiting', error: 'receiver status 507'}], 'Can’t save there. Is it full?'],
+      [[{...send, id: 's8', sent: 0, state: 'waiting', error: 'open /synthetic/a.png: permission denied'}], 'Can’t read the file'],
+      [[{...send, id: 's8', sent: 0, state: 'waiting', error: 'lstat /synthetic/a.png: no such file or directory'}], 'The file changed or is gone'],
     ];
     for (const [sending, words] of phases) {
       set({sending});
       await until(() => [...document.querySelectorAll('.dev-hit')].find(d => d.dataset.pin === pin('b'))?.querySelector('.dev-status').textContent === words, words);
     }
+    set({sending: [{...send, id: 's3', sent: 600, state: 'sending'}]});
+    await text('Sending, 60%');
+    set({sending: [{...send, id: 's3', sent: 0, state: 'paused'}]}); // the engine stops counting while it is paused
+    await text('Paused');
+    await sleep(900);
+    check((await dev('pontus')).querySelector('.dev-line i').style.transform.includes('.6'), 'a pause lost the progress');
+    set({sending: [{...send, id: 's4', peer: 'Tim', fingerprint: pin('9'), sent: 1000, state: 'done'}]});
+    const tim = await dev('Tim');
+    await until(() => tim.querySelector('.dev-status').textContent === 'Sent', 'Sent on a LocalSend device');
     set({sending: [{...send, id: 's7', sent: 990, state: 'sending'}]});
     await text('Sending, 97%'); // never full before it is there
     set({sending: [{...send, id: 's7', sent: 1000, state: 'done', skipped: 2}]});
@@ -384,7 +401,7 @@ addEventListener('load', async () => {
 
     // What did not go comes back onto the desk with a plain reason and a way to try again.
     const bad = [
-      [{state: 'failed', error: 'dial tcp 10.0.0.1:1: refused'}, 'Can’t reach it'], [{state: 'failed', error: 'source changed'}, 'The file changed'],
+      [{state: 'failed', error: 'dial tcp 10.0.0.1:1: refused'}, 'Can’t reach it'], [{state: 'failed', error: 'source changed'}, 'The file changed or is gone'],
       [{state: 'failed', error: 'no answer'}, 'No answer'], [{state: 'failed', error: 'weird 10.0.0.1'}, 'Didn’t send'],
       [{state: 'declined'}, 'Declined'], [{state: 'expired'}, 'Took too long'],
     ];
@@ -464,6 +481,8 @@ addEventListener('load', async () => {
     await until(() => called('ClearReceived').length === 1, 'ClearReceived called');
     await text('Nothing here');
     await click('Close');
+    await button('Undo');
+    check(!document.querySelector('.front-hint'), 'Undo lies on the line below the devices');
     await click('Undo');
     await thing('Show 2 files');
 
@@ -566,6 +585,7 @@ addEventListener('load', async () => {
     // A draft survives a request on top of it.
     await click('Text');
     type(await until(() => document.querySelector('textarea'), 'text area'), 'keep draft');
+    check(document.activeElement?.tagName === 'TEXTAREA', 'typing needs a click first');
     set({incoming: [{...ask, id: 'q4'}]});
     await text('12 files');
     await sleep(550);
@@ -692,9 +712,12 @@ addEventListener('load', async () => {
 
     // 13. The engine stopped, or is an old one.
     const started = engineStarts;
+    set({received: [{kind: 'file', name: 'left.txt', path: '/synthetic/Downloads/left.txt', size: 1, sender: 'Pixel', received: new Date().toISOString(), transfer_key: 'k-j-0', digest: 'd'}]});
+    await button('All received');
     down = 'local daemon did not respond';
     set({});
     await text('MeDrop stopped');
+    check(await onTop('Start again'), 'something covers Start again');
     check(engineStarts === started + 1, 'engine starts ' + engineStarts);
     await click('Start again');
     check(engineStarts === started + 2, 'Start again did not start');
@@ -703,7 +726,12 @@ addEventListener('load', async () => {
     down = 'daemon rejected the request (HTTP 404)';
     set({});
     await text('MeDrop was updated');
+    check(await onTop('Finish updating'), 'something covers Finish updating');
     await click('Finish updating');
+    await dev('Pixel');
+    set({remote: undefined}); // 1.0 answers, but knows less
+    await text('MeDrop was updated');
+    set({remote: {on: true, state: 'ready'}});
     await dev('Pixel');
 
     document.body.dataset.qa = 'pass';

@@ -208,3 +208,27 @@ func TestQuitStopsOnlyTheEngineThisAppStarted(t *testing.T) {
 		}
 	}
 }
+
+func TestGuestRequestIsNotifiedWhileNobodyElseCanSend(t *testing.T) {
+	const ask = `{"listening":{"on":false},"incoming":[{"id":"one","peer":"Web browser","state":"pending","files":2}]`
+	for _, tc := range []struct {
+		home string
+		want int
+	}{
+		{ask + `,"guest":{"url":"http://192.0.2.1:9/x","files":[]}}`, 1},
+		{ask + `}`, 0}, // no page is open: nothing can arrive
+	} {
+		var h backgroundHome
+		if err := json.Unmarshal([]byte(tc.home), &h); err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		w := &requestWatcher{seen: make(map[string]struct{}), notify: func(_, _, body string) { got = append(got, body) }, app: &App{}}
+		w.app.notificationsEnabled.Store(true)
+		w.hidden.Store(true)
+		w.process(h)
+		if len(got) != tc.want || tc.want == 1 && got[0] != "Web browser wants to send 2 items" {
+			t.Fatalf("notifications = %q", got)
+		}
+	}
+}

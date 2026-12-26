@@ -118,6 +118,12 @@ func TestVisibilityPersistenceAndListeningCompatibility(t *testing.T) {
 		t.Fatalf("stranger start in mine mode = %d, want 403", code)
 	}
 
+	// A card drawn ahead for a tap is shown to nobody yet.
+	post(t, a, "/v1/pair/nearby/card", map[string]bool{"prepare": true}, 200)
+	if code := callPeer("start", startBody); code != http.StatusForbidden {
+		t.Fatalf("stranger start after a prepared card = %d, want 403", code)
+	}
+
 	// Opening QR card in mine mode allows scanning stranger to start pairing.
 	cardRaw := post(t, a, "/v1/pair/nearby/card", map[string]string{}, 200)
 	var cardResp struct {
@@ -624,6 +630,42 @@ func TestEnsureAnnouncerRetryBackoff(t *testing.T) {
 	}
 }
 
+// Off opens no port to other devices, except while this device looks for them.
+func TestOffClosesTheAnnounceSocket(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	hub := newLoopbackHub()
+	at := netip.MustParseAddrPort("127.0.0.1:49822")
+	ann, err := discovery.StartAnnouncer(ctx, discovery.AnnounceOptions{Transport: hub.add(at), AllowLoopback: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ann.Stop()
+	open := func() bool {
+		hub.mu.Lock()
+		defer hub.mu.Unlock()
+		return hub.nodes[at] != nil
+	}
+	a := &autoListener{open: map[string]*openListener{}, announcer: ann, wakeCh: make(chan struct{}, 1)}
+	d := &daemon{auto: a, runCtx: ctx, data: db{Config: DaemonConfig{Visibility: visibilityOff}}}
+	d.noteHomeWindowOpen()
+	a.follow(ctx, d)
+	if !open() {
+		t.Fatal("closed while a home screen looks for devices")
+	}
+	d.live.windowUntil = time.Time{}
+	a.follow(ctx, d)
+	if open() {
+		t.Fatal("still open to the network in Off")
+	}
+	a.noteWindowOpen()
+	select {
+	case <-a.wakeCh:
+	default:
+		t.Fatal("a home screen that opens must bring it back at once")
+	}
+}
+
 func TestTailnetConnectionFloodAndLoopLimit(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -770,5 +812,45 @@ func TestNudgeTailnetDepartureConnectsOnce(t *testing.T) {
 	case <-gotConn:
 	case <-time.After(time.Second):
 		t.Fatal("departure nudge did not connect to recently checked tailnet address")
+	}
+}
+
+// With no home screen open only Everyone nearby may greet the tailnet. In My
+// devices a stranger there has nothing to learn, not even that it is running.
+func TestMyDevicesDoesNotGreetTheTailnetUnseen(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	greeted := make(chan struct{}, 8)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+			greeted <- struct{}{}
+		}
+	}()
+	cert, err := identity(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for mode, want := range map[string]bool{visibilityMine: false, visibilityEveryone: true} {
+		ctx, cancel := context.WithCancel(context.Background())
+		d := &daemon{cert: cert, runCtx: ctx, auto: &autoListener{open: map[string]*openListener{}}, data: db{Config: DaemonConfig{Visibility: mode}}}
+		d.tailscaleInventory = tailscaleInventoryCache{refreshed: time.Now(), hasDevices: true, result: discovery.TailscaleInventory{Available: true,
+			Candidates: []discovery.TailscaleCandidate{{Candidate: discovery.Candidate{Name: "Stranger", Address: ln.Addr().String()}}}}}
+		d.onNetworksChanged(mode)
+		d.background.Wait()
+		cancel()
+		if got := len(greeted) > 0; got != want {
+			t.Errorf("%s: greeted a tailnet device: %v", mode, got)
+		}
+		for len(greeted) > 0 {
+			<-greeted
+		}
 	}
 }

@@ -406,6 +406,15 @@ func TestRevokedMidwayIsCutOff(t *testing.T) {
 	}
 }
 
+// The command line names only the device.
+func TestRemovedByNameLosesItsSecretAtOnce(t *testing.T) {
+	_, _, b := startApart(t)
+	post(t, b, "/v1/revoke", map[string]string{"name": "A"}, 200)
+	if len(secretsOf(t, b)) != 0 {
+		t.Fatal("the secret was kept")
+	}
+}
+
 func TestReceivingOffClosesTheInternetRouteToo(t *testing.T) {
 	_, a, b := startApart(t)
 	id, _ := midway(t, a)
@@ -454,7 +463,7 @@ func TestSecretExchangeIsForPairedDevicesNearby(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		d := &daemon{cert: cert}
+		d := &daemon{dir: t.TempDir(), cert: cert}
 		c, tr := d.clipboardPeerClient(b.status.Fingerprint)
 		defer tr.CloseIdleConnections()
 		tr.DialContext = nil
