@@ -322,7 +322,9 @@ class UI:
         print("Paired smoke: verified exact " + label + " entry", flush=True)
 
     def saf_find(self, labels, optional=False):
-        for _ in range(4 if optional else 10):
+        # The system file picker can take long to open on a busy CI emulator.
+        end = time.monotonic() + (4 if optional else 60)
+        while time.monotonic() < end:
             button = saf_control(self.tree(), labels)
             if button is not None:
                 return button
