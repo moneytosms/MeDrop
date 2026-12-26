@@ -236,3 +236,19 @@ func TestHomeScreenReportsSkippedLinks(t *testing.T) {
 		t.Fatalf("home screen sending rows: %+v", screen.Sending)
 	}
 }
+
+func TestManyFilesPickedOneByOneArriveInChosenFolder(t *testing.T) {
+	a, b := startDaemonPair(t)
+	src, dst := canonicalTempDir(t), canonicalTempDir(t)
+	post(t, b, "/v1/config", map[string]any{"receiving": map[string]string{"default_dir": dst, "conflict_policy": "rename"}}, 200)
+	paths := make([]string, 300)
+	for i := range paths {
+		paths[i] = filepath.Join(src, fmt.Sprintf("photo %d.jpg", i))
+		if err := os.WriteFile(paths[i], fmt.Appendf(nil, "photo %d", i), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	post(t, a, "/v1/send", map[string]any{"peer": "B", "kind": "file", "paths": paths}, 202)
+	waitFor(t, "300 files", func() bool { got, err := os.ReadDir(dst); return err == nil && len(got) == len(paths) })
+	post(t, a, "/v1/send", map[string]any{"peer": "B", "kind": "file", "paths": make([]string, maxJobFiles+1)}, 400)
+}

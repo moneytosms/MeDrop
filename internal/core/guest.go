@@ -293,7 +293,7 @@ func (g guestReceiver) Offer(phone string, files []guest.File) (guest.Batch, err
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.sweepIncomingApprovalsLocked(time.Now())
-	if len(d.data.Inbox)+len(files) > 10000 || len(d.incomingApprovals) >= incomingNoticeLimit {
+	if d.inboxFullLocked(len(files), "") || len(d.incomingApprovals) >= incomingNoticeLimit {
 		return nil, errors.New("inbox full")
 	}
 	// Never borrow the name of a device that is paired.
@@ -491,7 +491,7 @@ func (s *guestSink) Commit() error {
 
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if !b.allowedLocked() || len(d.data.Inbox) >= 10000 {
+	if !b.allowedLocked() || d.inboxFullLocked(1, transferKey) {
 		return errors.New("not accepted")
 	}
 	if !dst.external {

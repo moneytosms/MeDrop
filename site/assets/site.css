@@ -58,6 +58,7 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 .brand:hover img { transform: translateY(-2px); }
 .brand:active img { transform: scale(.94); transition-duration: 80ms; }
 .top nav, footer nav { display: flex; gap: 4px 24px; }
+footer nav { flex-wrap: wrap; }
 .top nav a, footer nav a { display: inline-flex; align-items: center; min-height: 40px; font-size: 15px; color: var(--soft); text-decoration-color: transparent; transition: color 120ms, text-decoration-color 120ms; }
 .top nav a:hover, footer nav a:hover { color: var(--ink); text-decoration-color: currentColor; }
 
@@ -340,7 +341,7 @@ footer { display: flex; flex-wrap: wrap; justify-content: space-between; align-i
   .front { bottom: 28px; justify-content: flex-start; } .things { gap: 16px; }
   .print .face { width: 84px; height: 84px; padding: 6px; } .sheet .face { width: 68px; height: 90px; }
   .hold { width: 36px; height: 36px; }
-  .cap { width: 120px; margin-left: -60px; } .cap b { font-size: 15px; } .state { font-size: 13px; }
+  .cap { width: 120px; margin-left: -60px; } .cap b { font-size: 15px; } .state { font-size: 13px; white-space: normal; }
   .words p:not(.fine) { font-size: 18px; }
   .shelf { --u: 2vw; } .wide .row { gap: 6vw; } .wide { --u: 1.52vw; min-height: 600px; }
   .wide .laptop { --w: 22; --h: 15.2; }
@@ -351,7 +352,8 @@ footer { display: flex; flex-wrap: wrap; justify-content: space-between; align-i
   .platform h3 { flex-basis: 100%; }
   #install { padding: 22px 18px; } .command { flex-wrap: wrap; padding: 14px; } .command code { flex-basis: 100%; white-space: normal; overflow-wrap: anywhere; } .copy { width: 100%; }
 }
-@media (max-width: 349px) { .top nav a:first-child { display: none; } .things li:nth-child(3) { display: none; } }
+@media (max-width: 379px) { .top nav a:first-child { display: none; } }
+@media (max-width: 349px) { .things li:nth-child(3) { display: none; } }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, ::before, ::after { transition: none !important; animation: none !important; }

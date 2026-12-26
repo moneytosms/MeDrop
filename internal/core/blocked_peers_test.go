@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -250,5 +251,37 @@ func TestBlockedPeerClearsNetworkRetryAndRollbackRestores(t *testing.T) {
 	d.rollbackBlockLocked(record, old)
 	if d.data.Queue[0].Status != "queued" || !d.data.Queue[0].networkRetryEligible {
 		t.Fatal("failed block did not restore exact retry eligibility")
+	}
+}
+
+// The handshake refuses a blocked device, but it may have a connection open.
+func TestBlockedOnAnOpenConnectionCannotAskAgain(t *testing.T) {
+	a, b := startAlone(t, "A", "127.0.0.1:0"), startAlone(t, "B", "127.0.0.1:0")
+	va, vb := startPair(t, a, b)
+	post(t, a, "/v1/pair/nearby/confirm", map[string]string{"id": va.ID, "mode": "manual"}, 200)
+	post(t, b, "/v1/pair/nearby/confirm", map[string]string{"id": vb.ID, "mode": "manual"}, 200)
+	waitFor(t, "trust", func() bool { return len(controlJSON[[]Peer](t, a, "/v1/peers")) == 1 })
+	cert, err := identity(b.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}, InsecureSkipVerify: true}}
+	defer tr.CloseIdleConnections()
+	ask := func() int {
+		res, err := (&http.Client{Transport: tr, Timeout: 5 * time.Second}).Post(peerURL(a.status.Address, pairPathPrefix+"start"),
+			"application/json", strings.NewReader(`{"name":"x","commit":"`+strings.Repeat("0", 64)+`"}`))
+		if err != nil {
+			return 0
+		}
+		defer res.Body.Close()
+		_, _ = io.Copy(io.Discard, res.Body)
+		return res.StatusCode
+	}
+	if got := ask(); got != 200 {
+		t.Fatalf("before: %d", got)
+	}
+	post(t, a, "/v1/peers/block", map[string]string{"name": "B", "fingerprint": b.status.Fingerprint}, 200)
+	if got := ask(); got != 403 {
+		t.Fatalf("a blocked device may ask to pair: %d", got)
 	}
 }

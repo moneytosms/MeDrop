@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -92,7 +93,7 @@ func TestCoreLocalSendReceiveApprovalInboxAndSafety(t *testing.T) {
 	defer cleanup()
 
 	// Set an external receiving directory to confirm text STILL stays in private inbox.
-	extDir := t.TempDir()
+	extDir := canonicalTempDir(t)
 	d.mu.Lock()
 	d.data.Config.Receiving.DefaultDir = extDir
 	d.data.Config.Receiving.ConflictPolicy = "replace" // LocalSend must NEVER overwrite.
@@ -452,6 +453,31 @@ func TestCoreLocalSendNearbyHidesMeDropAndControlSend(t *testing.T) {
 	}
 }
 
+// A stranger can announce a new name hundreds of times a second.
+func TestLocalSendFloodWakesHomeRarely(t *testing.T) {
+	cert, err := identity(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &daemon{cert: cert}
+	svc := d.newLocalSendService()
+	addr := netip.MustParseAddr("192.168.7.7")
+	wakes, start := 0, time.Now()
+	for i := range 100 {
+		woke := d.homeWaitCh()
+		svc.RecordDevice(localsend.Device{ID: "ls_x", Alias: "Name " + strconv.Itoa(i), Addr: addr, Port: 53317, Protocol: "https",
+			Address: "192.168.7.7:53317", Fingerprint: strings.Repeat("a", 64)})
+		select {
+		case <-woke:
+			wakes++
+		case <-time.After(time.Millisecond):
+		}
+	}
+	if limit := 2 + 2*int(time.Since(start)/announceWakeInterval); wakes == 0 || wakes > limit {
+		t.Fatalf("%d wakes, want 1 to %d", wakes, limit)
+	}
+}
+
 func TestCoreLocalSendClaimedPairedFingerprintAndFolderGrouping(t *testing.T) {
 	d, cleanup := startLocalSendCoreTestDaemon(t, "Host")
 	defer cleanup()
@@ -583,6 +609,7 @@ type oneShotAnnounceTransport struct {
 	pkt    []byte
 	from   netip.AddrPort
 	sent   bool
+	joined chan struct{} // the announcer drops what arrives before it knows its networks
 	closed chan struct{}
 }
 
@@ -594,12 +621,17 @@ func newOneShotAnnounceTransport(name string, from netip.AddrPort) *oneShotAnnou
 		Port:    from.Port(),
 		Name:    name,
 	})
-	return &oneShotAnnounceTransport{pkt: raw, from: from, closed: make(chan struct{})}
+	return &oneShotAnnounceTransport{pkt: raw, from: from, joined: make(chan struct{}, 1), closed: make(chan struct{})}
 }
 
 func (t *oneShotAnnounceTransport) ReadFrom(buf []byte) (int, netip.AddrPort, discovery.AnnouncePacketMeta, error) {
 	if !t.sent {
 		t.sent = true
+		select {
+		case <-t.joined:
+		case <-t.closed:
+			return 0, netip.AddrPort{}, discovery.AnnouncePacketMeta{}, net.ErrClosed
+		}
 		n := copy(buf, t.pkt)
 		return n, t.from, discovery.AnnouncePacketMeta{IfIndex: 1, TTL: 255, Dst: netip.MustParseAddr("127.0.0.1"), HasMeta: true}, nil
 	}
@@ -608,8 +640,14 @@ func (t *oneShotAnnounceTransport) ReadFrom(buf []byte) (int, netip.AddrPort, di
 }
 
 func (t *oneShotAnnounceTransport) WriteTo([]byte, netip.AddrPort, int, netip.Addr) error { return nil }
-func (t *oneShotAnnounceTransport) JoinGroup(int, string, netip.Addr) error               { return nil }
-func (t *oneShotAnnounceTransport) LeaveGroup(int, string, netip.Addr) error              { return nil }
+func (t *oneShotAnnounceTransport) JoinGroup(int, string, netip.Addr) error {
+	select {
+	case t.joined <- struct{}{}:
+	default:
+	}
+	return nil
+}
+func (t *oneShotAnnounceTransport) LeaveGroup(int, string, netip.Addr) error { return nil }
 func (t *oneShotAnnounceTransport) Close() error {
 	select {
 	case <-t.closed:

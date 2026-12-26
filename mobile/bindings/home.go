@@ -158,6 +158,12 @@ func (s *Session) PairNearbyCard() (string, error) {
 	return string(data), err
 }
 
+// PrepareNearbyCard returns the same card without letting anyone ask to pair.
+func (s *Session) PrepareNearbyCard() (string, error) {
+	data, err := s.callResponse(s.ctx, http.MethodPost, "pair/nearby/card", `{"prepare":true}`, homeReplyLimit, 8*time.Second)
+	return string(data), err
+}
+
 // AnswerIncoming approves or declines an incoming transfer request by exact ID.
 func (s *Session) AnswerIncoming(id string, accept bool) (string, error) {
 	action := "decline"

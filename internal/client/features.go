@@ -275,7 +275,7 @@ func SendLocalSend(ctx context.Context, state, id string, paths []string, text s
 	if len(paths) > 0 && text != "" {
 		return "", errors.New("send files or text, not both")
 	}
-	if len(paths) > 128 {
+	if len(paths) > 1000 { // what one LocalSend transfer may hold
 		return "", errors.New("too many files selected")
 	}
 	payload := map[string]any{

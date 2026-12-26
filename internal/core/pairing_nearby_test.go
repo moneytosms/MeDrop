@@ -92,6 +92,24 @@ func TestMatchingCodePairsBothWays(t *testing.T) {
 	waitFor(t, "presence", func() bool { return controlJSON[homeView](t, b, "/v1/home").People[0].Presence == "ready" })
 }
 
+func TestJustPairedDevicesShowReadyAtOnce(t *testing.T) {
+	a, b := startAlone(t, "A", "127.0.0.1:0"), startAlone(t, "B", "127.0.0.1:0")
+	va, vb := startPair(t, a, b)
+	started := time.Now()
+	post(t, a, "/v1/pair/nearby/confirm", map[string]string{"id": va.ID, "mode": "automatic"}, 200)
+	time.Sleep(2 * pairPoll)
+	post(t, b, "/v1/pair/nearby/confirm", map[string]string{"id": vb.ID, "mode": "automatic"}, 200)
+	for _, d := range []*testDaemon{a, b} {
+		waitFor(t, "the new device", func() bool {
+			people := controlJSON[homeView](t, d, "/v1/home").People
+			return len(people) == 1 && people[0].Presence == "ready"
+		})
+	}
+	if took := time.Since(started); took > homeRefresh/2 {
+		t.Fatalf("shown after %v", took)
+	}
+}
+
 func TestPairingCanBeRefusedByEitherSide(t *testing.T) {
 	a, b := startAlone(t, "A", "127.0.0.1:0"), startAlone(t, "B", "127.0.0.1:0")
 	va, vb := startPair(t, a, b)

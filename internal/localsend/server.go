@@ -427,6 +427,10 @@ func (s *Server) handlePrepareUpload(w http.ResponseWriter, r *http.Request, ip 
 			return
 		}
 		name, rel = DeduplicatePath(taken, name, rel)
+		if len(rel) > MaxRelativeBytes {
+			http.Error(w, ErrInvalidPayload.Error(), http.StatusBadRequest)
+			return
+		}
 		sha := ""
 		if meta.SHA256 != "" {
 			norm, valid := NormalizeFingerprint(meta.SHA256)

@@ -618,7 +618,7 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if len(d.data.Inbox) >= 10000 {
+	if d.inboxFullLocked(1, transferKey) {
 		d.mu.Unlock()
 		http.Error(w, "inbox full", 507)
 		return
@@ -659,7 +659,9 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 			info, es := ent.Info()
 			base := filepath.Join(".partial", strings.TrimSuffix(ent.Name(), ".digest"))
 			_, working := d.active[base]
-			if es == nil && !working && time.Since(info.ModTime()) > 72*time.Hour {
+			// 1.0 kept the staged copy of files it had already saved elsewhere.
+			_, received, _ := d.receipts.firstConflict(d.data.Inbox, filepath.Base(base), "", false)
+			if es == nil && !working && (received || time.Since(info.ModTime()) > 72*time.Hour) {
 				// Remove the manifest last so an interrupted cleanup cannot orphan content.
 				if e := d.root.Remove(base); e == nil || os.IsNotExist(e) {
 					_ = d.root.Remove(filepath.Join(".partial", ent.Name()))
@@ -871,7 +873,7 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if len(d.data.Inbox) >= 10000 {
+	if d.inboxFullLocked(1, transferKey) {
 		cleanupExternal()
 		http.Error(w, "inbox full", 507)
 		return
@@ -901,10 +903,8 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 	}
 	if outcome.result == "skipped" || outcome.result == "present" {
 		cleanupExternal()
-		if !dst.external {
-			_ = d.root.Remove(temp)
-			_ = d.root.Remove(digestPath)
-		}
+		_ = d.root.Remove(temp)
+		_ = d.root.Remove(digestPath)
 		d.finishIncomingLocked(gate, notice)
 		setReceiveResult(w, outcome.result, "")
 		w.WriteHeader(200)
@@ -929,10 +929,8 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 		_ = dst.root.Remove(outcome.backupRel)
 	}
 	cleanupExternal()
-	if !dst.external {
-		_ = d.root.Remove(temp)
-		_ = d.root.Remove(digestPath)
-	}
+	_ = d.root.Remove(temp)
+	_ = d.root.Remove(digestPath)
 	d.finishIncomingLocked(gate, notice)
 	setReceiveResult(w, outcome.result, outcome.storedName)
 	w.WriteHeader(201)

@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"runtime"
 	"slices"
 	"strconv"
 	"sync"
@@ -503,11 +504,11 @@ func (svc *Service) Send(ctx context.Context, dev Device, req SendRequest, onPro
 	return svc.client.Send(ctx, dev, req, onProgress)
 }
 
+// isAddrInUse also knows the two Windows socket errors, which Go does not map to
+// EADDRINUSE: 10048 for a taken port, 10013 when its owner asked for it alone.
 func isAddrInUse(err error) bool {
-	if errors.Is(err, syscall.EADDRINUSE) {
-		return true
-	}
-	return false
+	return errors.Is(err, syscall.EADDRINUSE) ||
+		runtime.GOOS == "windows" && (errors.Is(err, syscall.Errno(10048)) || errors.Is(err, syscall.Errno(10013)))
 }
 
 // connLimitListener caps simultaneously open connections per listener and

@@ -328,8 +328,8 @@ func TestServersThatReplayAlterOrFlood(t *testing.T) {
 func TestMessageCountsOnce(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, 1)
+	w.relays[0].Refuse(true) // nothing arrives but what is handed over here
 	a, b := pairUp(t, w, nil, nil)
-	eventually(t, "the greeting", 5*time.Second, func() bool { return b.hellos.Load() > 0 })
 	a.mu.Lock()
 	out, err := a.sealLocked(a.pairs[b.own], message{Kind: "hello"})
 	a.mu.Unlock()

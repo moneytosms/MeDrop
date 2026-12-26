@@ -380,6 +380,13 @@ func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInter
 			return
 		}
 		pin := fingerprint(r.TLS.PeerCertificates[0].Raw)
+		d.mu.Lock()
+		_, blocked := d.data.BlockedPeers[pin]
+		d.mu.Unlock()
+		if blocked {
+			http.Error(w, "not paired", http.StatusForbidden)
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, pairPathPrefix) {
 			d.receivePairing(w, r, pin)
 			return
@@ -863,6 +870,9 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 			http.Error(w, "peer changed; reload before editing", 409)
 			return
 		}
+		if revoking {
+			p.Fingerprint = old.Fingerprint // a request may name only the device
+		}
 		if r.URL.Path == "/v1/peers" && request.RequireExisting && p.Address == "" && len(p.Endpoints) == 0 {
 			p.Address, p.Endpoints = old.Address, old.Endpoints
 		}
@@ -1153,7 +1163,7 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 			return
 		}
 		j := req.Job
-		if req.IncludeHidden && len(j.Paths) == 0 || len(j.Paths) == 0 && j.Text == "" || len(j.Paths) > 128 || len(j.Text) > 1<<20 || len(j.Paths) > 0 && j.Text != "" {
+		if req.IncludeHidden && len(j.Paths) == 0 || len(j.Paths) == 0 && j.Text == "" || len(j.Paths) > maxJobFiles || len(j.Text) > 1<<20 || len(j.Paths) > 0 && j.Text != "" {
 			http.Error(w, "invalid sources", 400)
 			return
 		}
@@ -1216,7 +1226,7 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 					if f.IsDir() {
 						return nil
 					}
-					if len(j.Files) >= 10000 {
+					if len(j.Files) >= maxJobFiles {
 						return errors.New("too many files")
 					}
 					i, e := f.Info()
@@ -1498,6 +1508,8 @@ func (d *daemon) workLane(ctx context.Context, smallOnly bool) {
 }
 
 const (
+	// Files in one job, chosen one by one or found inside folders.
+	maxJobFiles = 10000
 	// Files of one job sent at the same time.
 	sendStreams = 3
 	// Transfers accepted at once, enough for two busy senders plus a message.

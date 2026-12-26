@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -188,6 +189,9 @@ func fetch(t *testing.T, s *Server, c *Client, file int, size int64) ([]byte, st
 func TestDownloadMatchesAndOddNamesSurvive(t *testing.T) {
 	big := pattern(3*chunkSize + 17)
 	names := []string{"big.bin", "empty", "r\u00e9sum\u00e9 #1 (\"final\") <b>.pdf", "\u202egpj.exe"}
+	if runtime.GOOS == "windows" { // no such file names there
+		names[2] = "r\u00e9sum\u00e9 #1 ('final') &b;.pdf"
+	}
 	contents := [][]byte{big, nil, []byte("x"), []byte("y")}
 	var paths []string
 	for i, n := range names {

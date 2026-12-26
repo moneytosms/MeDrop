@@ -133,12 +133,19 @@ export function when(stamp: string) {
   if (at.toDateString() === new Date().toDateString()) return at.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
   return at.toLocaleDateString([], {day: 'numeric', month: 'short'});
 }
+// What keeps a send from going on, in words, or nothing when it only waits for its device.
+export function sendReason(e = '') {
+  if (/permission denied|access is denied|operation not permitted/i.test(e)) return 'Can’t read the file';
+  if (/^source|snapshotted|no such file|cannot find/.test(e)) return 'The file changed or is gone';
+  if (/receiver status 507/.test(e)) return 'Can’t save there. Is it full?';
+  return '';
+}
 export function sendProblem(s: Sending) {
   if (s.state === 'declined') return 'Declined';
   if (s.state === 'expired') return 'Took too long';
   const e = s.error || '';
   if (e === 'no answer') return 'No answer';
-  if (/^source|snapshotted|no such file|cannot find/.test(e)) return 'The file changed';
+  if (sendReason(e)) return sendReason(e);
   if (/dial|connect|timeout|unreachable|deadline/i.test(e)) return 'Can’t reach it';
   return 'Didn’t send';
 }
@@ -154,7 +161,10 @@ export function problem(e: unknown) {
   if (/not a pairing code|invalid address/.test(text)) return 'That code isn’t from MeDrop';
   if (/receiving is off/.test(text)) return 'Turn on receiving first';
   if (/finish the current request/.test(text)) return 'Finish the other request first';
-  if (/moved or deleted/.test(text)) return 'That file was moved or deleted';
+  if (/stale or already decided/.test(text)) return 'That request has ended';
+  if (/invalid sources/.test(text)) return 'Too much at once. Send less, or a folder';
+  if (/permission denied|access is denied/i.test(text)) return 'MeDrop can’t read that';
+  if (/moved or deleted|missing source/.test(text)) return 'That file was moved or deleted';
   if (/did not confirm this send/.test(text)) return 'Check before sending that again';
   return 'That didn’t work. Try again';
 }
@@ -207,7 +217,7 @@ export function Sheet({title, onClose, onBack, error, pin, className, children}:
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const dialog = ref.current!;
     dialog.showModal();
-    dialog.focus(); // no button is one stray Enter away
+    (dialog.querySelector('textarea') || dialog).focus(); // ready to type, or no button is one stray Enter away
     return () => { farewell(dialog); dialog.close(); if (opener?.isConnected) opener.focus(); };
   }, []);
   return <dialog ref={ref} className={className} tabIndex={-1} aria-label={title} data-pin={pin} onCancel={e => { e.preventDefault(); (onBack || onClose)?.(); }} onClick={e => { if (e.target === e.currentTarget) onClose?.(); }}>

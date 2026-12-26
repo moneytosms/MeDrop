@@ -41,7 +41,7 @@ try {
       for (let y = 0; y < document.body.scrollHeight; y += innerHeight * 0.8) {
         scrollTo({ top: y, behavior: 'instant' });
         await new Promise(r => setTimeout(r, 120));
-        if (document.documentElement.scrollWidth > innerWidth) wide.push(y);
+        if (document.documentElement.scrollWidth > innerWidth) wide.push(...[...document.querySelectorAll('nav a, main *')].filter(e => e.getBoundingClientRect().right > innerWidth + 0.5).slice(0, 4).map(e => e.tagName + '.' + e.className));
       }
       // Drawn devices of one scene stay inside the page.
       const cut = [...document.querySelectorAll('.dev')].filter(d => d.offsetWidth).filter(d => { const r = d.getBoundingClientRect(); return r.left < -1 || r.right > innerWidth + 1; }).length;
@@ -56,7 +56,7 @@ try {
           .filter(el => el.getClientRects().length && el.getBoundingClientRect().height < 32).map(el => el.textContent.trim()),
       };
     })()`);
-    expect(!layout.wide.length, `${label}: the page scrolls sideways`);
+    expect(!layout.wide.length, `${label}: the page scrolls sideways: ${layout.wide.join(', ')}`);
     expect(!layout.cut, `${label}: ${layout.cut} drawn device(s) cut off at the side`);
     expect(layout.shift < 0.01, `${label}: layout shift ${layout.shift}`);
     expect(layout.imagesLoaded, `${label}: an image did not load`);

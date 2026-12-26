@@ -341,6 +341,7 @@ type Announcer struct {
 	onEvent       func(AnnounceEvent)
 	id            [announceIDLen]byte
 
+	stepMu       sync.Mutex // one step at a time, so what is due was sent when it returns
 	mu           sync.Mutex
 	closed       bool
 	multicastOn  bool
@@ -732,6 +733,8 @@ func (a *Announcer) Stop() {
 // step advances scheduled bursts, repeats, replies, and expiry using a.now().
 // Normal operation runs it from timerLoop; package tests with a fake clock call it directly.
 func (a *Announcer) step() (nextWait time.Duration) {
+	a.stepMu.Lock()
+	defer a.stepMu.Unlock()
 	now := a.now()
 	var sendHello bool
 	var helloPayload []byte
