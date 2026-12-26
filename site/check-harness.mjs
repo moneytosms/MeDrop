@@ -60,11 +60,11 @@ export async function startBrowser(chrome, label) {
     }
   }
   async function until(fn, explanation) {
-    for (let i = 0; i < 200; i++) {
+    for (let i = 0; i < 800; i++) {
       try { const value = await fn(); if (value) return value; } catch {}
       if (spawnError) throw spawnError;
       if (browserClosed || child.exitCode !== null || child.signalCode !== null) throw new Error('Chromium exited: ' + log);
-      await wait(100);
+      await wait(25);
     }
     throw new Error(explanation + '\n' + log);
   }
@@ -89,18 +89,33 @@ export async function startBrowser(chrome, label) {
   }
 
   const browser = {
-    url, call, js, until,
+    url, call, js, until, wait,
+    // Real pointer and key input, not synthetic events.
+    async mouse(type, x, y) { await call('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 }); },
+    async key(key, code = key) {
+      const vk = { Enter: 13, Escape: 27, ArrowRight: 39, ArrowLeft: 37 }[key] ?? 0;
+      await call('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: vk, ...(key === 'Enter' ? { text: '\r' } : {}) });
+      await call('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: vk });
+    },
+    async click(selector) {
+      const [x, y] = await js(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+      await this.mouse('mousePressed', x, y);
+      await this.mouse('mouseReleased', x, y);
+    },
     // Set the viewport width and the color scheme and motion preference, then load the page.
-    async open(width, { scheme = 'light', reducedMotion = false } = {}) {
-      await call('Emulation.setDeviceMetricsOverride', { width, height: 960, deviceScaleFactor: 1, mobile: false });
+    // Within one browser the opening plays only on the first load; `opening` makes it play again.
+    async open(width, { scheme = 'light', reducedMotion = false, height = 960, hash = '', opening = false } = {}) {
+      if (opening) await js('sessionStorage.clear()').catch(() => {});
+      await call('Page.navigate', { url: 'about:blank' });
+      await call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
       await call('Emulation.setEmulatedMedia', {
         features: [
           { name: 'prefers-color-scheme', value: scheme },
           { name: 'prefers-reduced-motion', value: reducedMotion ? 'reduce' : 'no-preference' },
         ],
       });
-      await call('Page.navigate', { url });
-      await until(() => js(`document.readyState === 'complete' && !!document.querySelector('h1') && location.href === ${JSON.stringify(url)}`), 'Page never loaded');
+      await call('Page.navigate', { url: url + hash });
+      await until(() => js(`document.readyState === 'complete' && !!document.querySelector('h1') && location.href === ${JSON.stringify(url + hash)}`), 'Page never loaded');
     },
     // A full-page capture when `full` is set, otherwise the visible viewport.
     async screenshot(file, { full = false } = {}) {

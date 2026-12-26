@@ -62,8 +62,11 @@ func validIncomingHex(s string) bool {
 	return err == nil
 }
 func validDesktopIncoming(n desktopIncomingNotice) bool {
-	if !validIncomingHex(n.ID) || !validIncomingHex(n.Fingerprint) || n.Digest != "" && !validIncomingHex(n.Digest) ||
-		!strings.HasPrefix(n.TransferKey, n.Fingerprint+"-") || len(n.TransferKey) > 135 || n.Size < 0 || n.Expires.IsZero() ||
+	// A LocalSend sender has no verified identity.
+	known := validIncomingHex(n.Fingerprint) && strings.HasPrefix(n.TransferKey, n.Fingerprint+"-")
+	localSend := n.Fingerprint == "" && strings.HasPrefix(n.TransferKey, "localsend-")
+	if !validIncomingHex(n.ID) || n.Digest != "" && !validIncomingHex(n.Digest) ||
+		!known && !localSend || len(n.TransferKey) > 135 || n.Size < 0 || n.Expires.IsZero() ||
 		n.Peer == "" || len(n.Peer) > 100 || n.Name == "" || len(n.Name) > 240 || len(n.Relative) > 1024 || len(n.ReceivingDirectory) > 4096 ||
 		len(n.Mtime) > 32 || len(n.Mode) > 8 || !conflictPolicies[n.ConflictPolicy] {
 		return false
@@ -86,31 +89,41 @@ func validDesktopIncoming(n desktopIncomingNotice) bool {
 	return true
 }
 
+const desktopIncomingLimit = 64
+
+// listDesktopIncoming returns the requests that can be shown, up to its limit.
+// A bad one must not hide the others.
 func (a *App) listDesktopIncoming(ctx context.Context) ([]desktopIncomingNotice, error) {
 	var raw json.RawMessage
 	if err := a.call(ctx, http.MethodGet, "incoming", nil, &raw, requestOptions{replyLimit: 1 << 20, expectStatus: http.StatusOK}); err != nil || !utf8.Valid(raw) {
 		return nil, errors.New("incoming requests unavailable; use a matching daemon")
 	}
 	var records []json.RawMessage
-	if json.Unmarshal(raw, &records) != nil || records == nil || len(records) > 64 {
+	if json.Unmarshal(raw, &records) != nil || records == nil {
 		return nil, errors.New("invalid incoming requests response")
 	}
-	out := make([]desktopIncomingNotice, 0, len(records))
+	out := []desktopIncomingNotice{}
 	seen := map[string]bool{}
+next:
 	for _, record := range records {
 		var n desktopIncomingNotice
 		fields, err := decodeObjectValue(record)
 		if err != nil || json.Unmarshal(record, &n) != nil || !validDesktopIncoming(n) || seen[n.ID] {
-			return nil, errors.New("invalid incoming requests response")
+			continue
 		}
 		for _, k := range []string{"size", "preserve_times", "preserve_permissions"} {
 			raw, ok := fields[k]
 			if !ok || string(raw) == "null" {
-				return nil, errors.New("invalid incoming requests response")
+				continue next
 			}
 		}
 		seen[n.ID] = true
-		out = append(out, n)
+		if out = append(out, n); len(out) == desktopIncomingLimit {
+			break
+		}
+	}
+	if len(out) == 0 && len(records) != 0 {
+		return nil, errors.New("invalid incoming requests response")
 	}
 	return out, nil
 }

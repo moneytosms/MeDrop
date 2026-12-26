@@ -22,7 +22,7 @@ func (a *App) Home(since string, hidden bool) (json.RawMessage, error) {
 	raw, err := a.fetchHome(context.Background(), since, hidden || a.WindowIsHidden())
 	if err == nil && a.notificationsEnabled.Load() && !a.notificationsAsked() {
 		var view backgroundHome
-		if json.Unmarshal(raw, &view) == nil && view.Listening.On {
+		if json.Unmarshal(raw, &view) == nil && view.canArrive() {
 			go a.prepareNotifications()
 		}
 	}
@@ -48,12 +48,17 @@ func (a *App) RestartEngine() error {
 	if !a.CanStartDaemon() {
 		return errors.New("reinstall MeDrop to finish updating")
 	}
+	_, old, _ := a.loopbackControl()
 	if err := a.request(context.Background(), http.MethodPost, "stop", map[string]string{}, nil); err != nil {
 		return err
 	}
 	for range 50 {
-		if _, _, err := a.loopbackControl(); err != nil {
+		_, token, err := a.loopbackControl()
+		if err != nil {
 			return a.StartEngine()
+		}
+		if token != old {
+			return nil // the page noticed first and started the new one
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
@@ -64,16 +69,23 @@ func (a *App) RestartEngine() error {
 // set to arrive in Downloads and never replace anything there.
 func (a *App) SetReceiving(on bool) error {
 	if on {
-		cfg, err := a.GetConfig()
-		if err != nil {
+		if err := a.useDownloads(); err != nil {
 			return err
-		}
-		if home, err := a.homeDir(); err == nil && cfg.Receiving.DefaultDir == "" {
-			// Without a Downloads folder, files wait in the app instead.
-			_ = a.saveFolder(filepath.Join(home, "Downloads"))
 		}
 	}
 	return a.request(context.Background(), http.MethodPost, "listening", map[string]bool{"on": on}, nil)
+}
+
+func (a *App) useDownloads() error {
+	cfg, err := a.GetConfig()
+	if err != nil {
+		return err
+	}
+	if home, err := a.homeDir(); err == nil && cfg.Receiving.DefaultDir == "" {
+		// Without a Downloads folder, files wait in the app instead.
+		_ = a.saveFolder(filepath.Join(home, "Downloads"))
+	}
+	return nil
 }
 
 func (a *App) saveFolder(dir string) error {

@@ -7,7 +7,15 @@ internal fun parseHomeView(raw: String): HomeView {
     val obj = JSONObject(raw)
     val selfObj = obj.optJSONObject("self") ?: JSONObject()
     val listenObj = obj.optJSONObject("listening") ?: JSONObject()
+    val listening = HomeListening(
+        asked = listenObj.optBoolean("asked"),
+        on = listenObj.optBoolean("on"),
+        reachable = listenObj.optBoolean("reachable"),
+        fixed = listenObj.optBoolean("fixed"),
+    )
     val pairObj = obj.optJSONObject("pairing")
+    val remoteObj = obj.optJSONObject("remote")
+    val guestObj = obj.optJSONObject("guest")
 
     return HomeView(
         revision = obj.optString("revision"),
@@ -18,12 +26,7 @@ internal fun parseHomeView(raw: String): HomeView {
             picture = selfObj.optString("picture"),
             pictureShared = if (selfObj.has("picture_shared")) selfObj.optBoolean("picture_shared", true) else true,
         ),
-        listening = HomeListening(
-            asked = listenObj.optBoolean("asked"),
-            on = listenObj.optBoolean("on"),
-            reachable = listenObj.optBoolean("reachable"),
-            fixed = listenObj.optBoolean("fixed"),
-        ),
+        listening = listening,
         people = obj.optJSONArray("people").toList { p ->
             HomePerson(
                 name = cleanUntrustedText(p.optString("name")),
@@ -34,6 +37,7 @@ internal fun parseHomeView(raw: String): HomeView {
                 fingerprint = p.optString("fingerprint"),
                 mine = p.optBoolean("mine"),
                 presence = p.optString("presence", "unknown"),
+                via = p.optString("via"),
             )
         },
         nearby = obj.optJSONArray("nearby").toList { n ->
@@ -41,6 +45,9 @@ internal fun parseHomeView(raw: String): HomeView {
                 name = cleanUntrustedText(n.optString("name")),
                 address = n.optString("address"),
                 os = n.optString("os"),
+                device = n.optString("device"),
+                app = n.optString("app"),
+                id = n.optString("id"),
             )
         },
         tailnet = obj.optJSONArray("tailnet").toList { t ->
@@ -106,19 +113,115 @@ internal fun parseHomeView(raw: String): HomeView {
             )
         },
         folder = obj.optString("folder"),
+        visibility = resolveVisibility(obj.optString("visibility"), listening),
+        remote = remoteObj?.let { parseRemoteViewObject(it) } ?: HomeRemote(),
+        guest = guestObj?.let { parseGuestViewObject(it) },
     )
+}
+
+internal fun parseRemoteView(raw: String): HomeRemote =
+    runCatching { parseRemoteViewObject(JSONObject(raw)) }.getOrDefault(HomeRemote())
+
+private fun parseRemoteViewObject(obj: JSONObject): HomeRemote = HomeRemote(
+    on = obj.optBoolean("on", false),
+    state = obj.optString("state", "off").lowercase().trim().ifBlank { "off" },
+)
+
+internal fun parseGuestView(raw: String): HomeGuest? {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty() || trimmed == "null") return null
+    return runCatching { parseGuestViewObject(JSONObject(trimmed)) }.getOrNull()
+}
+
+private fun parseGuestViewObject(obj: JSONObject): HomeGuest? {
+    val url = cleanUntrustedText(obj.optString("url")).trim()
+    if (url.isEmpty()) return null
+    val filesArr = obj.optJSONArray("files")
+    val files = if (filesArr != null) {
+        buildList(filesArr.length().coerceAtMost(64)) {
+            for (i in 0 until filesArr.length().coerceAtMost(64)) {
+                val f = cleanUntrustedText(filesArr.optString(i)).trim()
+                if (f.isNotEmpty()) add(f)
+            }
+        }
+    } else emptyList()
+    return HomeGuest(
+        url = url,
+        expires = cleanUntrustedText(obj.optString("expires")),
+        files = files,
+        visited = obj.optBoolean("visited", false),
+    )
+}
+
+internal fun parseSharedClipboard(raw: String): HomeSharedClipboard =
+    runCatching {
+        val obj = JSONObject(raw)
+        val last = obj.optJSONObject("last")
+        HomeSharedClipboard(
+            on = obj.optBoolean("on", false),
+            lastFrom = cleanUntrustedText(last?.optString("from").orEmpty()).trim(),
+            lastAt = last?.optString("at").orEmpty(),
+            lastKind = last?.optString("kind").orEmpty(),
+        )
+    }.getOrDefault(HomeSharedClipboard())
+
+internal fun parseSharedClipboardTake(raw: String): dev.deviceshare.android.desk.SharedClipboardTake =
+    runCatching {
+        val obj = JSONObject(raw)
+        val kind = obj.optString("kind").lowercase().trim()
+        dev.deviceshare.android.desk.SharedClipboardTake(
+            on = obj.optBoolean("on", false),
+            seq = obj.optLong("n", 0L),
+            from = cleanUntrustedText(obj.optString("from")).trim(),
+            kind = kind,
+            text = if (kind == "text" || kind == "link") obj.optString("text") else "",
+            pictureBase64 = if (kind == "picture") obj.optString("picture") else "",
+        )
+    }.getOrDefault(dev.deviceshare.android.desk.SharedClipboardTake())
+
+internal fun parseConflictPolicy(raw: String): String =
+    runCatching {
+        val obj = JSONObject(raw)
+        val rec = obj.optJSONObject("receiving") ?: return@runCatching "rename"
+        when (rec.optString("conflict_policy")) {
+            "overwrite" -> "overwrite"
+            "reject" -> "reject"
+            else -> "rename"
+        }
+    }.getOrDefault("rename")
+
+internal fun parseBlockedDevices(raw: String): List<BlockedDevice> {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty() || trimmed == "null") return emptyList()
+    return runCatching {
+        val arr = JSONArray(trimmed)
+        buildList(arr.length().coerceAtMost(256)) {
+            for (i in 0 until arr.length().coerceAtMost(256)) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val pin = obj.optString("fingerprint").trim().lowercase()
+                if (!isSafeHexId(pin)) continue
+                add(
+                    BlockedDevice(
+                        fingerprint = pin,
+                        name = cleanUntrustedText(obj.optString("name")).trim().ifBlank { "Device" },
+                        revision = obj.optString("revision").trim().lowercase(),
+                    ),
+                )
+            }
+        }
+    }.getOrDefault(emptyList())
 }
 
 internal fun encodeLocalNetworksJson(entries: List<LocalNetEntry>): String {
     val arr = JSONArray()
     for (entry in entries) {
-        arr.put(
-            JSONObject()
-                .put("kind", entry.kind)
-                .put("interface", entry.iface)
-                .put("address", entry.address)
-                .put("prefix", entry.prefix),
-        )
+        val obj = JSONObject()
+            .put("kind", entry.kind)
+            .put("interface", entry.iface)
+            .put("address", entry.address)
+            .put("prefix", entry.prefix)
+        if (entry.index > 0) obj.put("index", entry.index)
+        arr.put(obj)
     }
     return arr.toString()
 }

@@ -1,10 +1,11 @@
 import {useEffect, useState} from 'react';
-import {api, clean} from './ui';
+import {api} from './ui';
+import type {Form} from './desk/figure';
 
 const pictureCache = new Map<string, string>();
 const thumbCache = new Map<string, string>();
 
-export function deviceForm(device?: string, os?: string): 'phone' | 'tablet' | 'laptop' {
+export function deviceForm(device?: string, os?: string): Form {
   const d = (device || '').toLowerCase();
   if (d === 'phone' || d === 'tablet') return d;
   if (d === 'computer' || d === 'laptop' || d === 'desktop') return 'laptop';
@@ -13,22 +14,20 @@ export function deviceForm(device?: string, os?: string): 'phone' | 'tablet' | '
   return 'laptop';
 }
 
-export function useDevicePicture(pin: string, version?: string): string {
+// '' means it has no picture, undefined that it is still on its way.
+export function useDevicePicture(pin: string, version?: string): string | undefined {
   const key = version ? `${pin}:${version}` : '';
-  const [url, setUrl] = useState(() => (key ? pictureCache.get(key) || '' : ''));
+  const [loaded, setLoaded] = useState<{key: string, url: string}>();
   useEffect(() => {
-    if (!key || !version) { setUrl(''); return; }
-    const hit = pictureCache.get(key);
-    if (hit !== undefined) { setUrl(hit); return; }
+    if (!key || !version || pictureCache.has(key)) return;
     let live = true;
-    setUrl('');
-    void api().Picture(pin, version).then(next => {
-      if (next) pictureCache.set(key, next);
-      if (live) setUrl(next || '');
-    }).catch(() => { if (live) setUrl(''); });
+    void api().Picture(pin, version).then(url => {
+      if (url) pictureCache.set(key, url);
+      if (live) setLoaded({key, url: url || ''});
+    }).catch(() => { if (live) setLoaded({key, url: ''}); });
     return () => { live = false; };
   }, [pin, version, key]);
-  return url;
+  return key ? pictureCache.get(key) ?? (loaded?.key === key ? loaded.url : undefined) : '';
 }
 
 const IMAGE_EXT = /\.(jpe?g|png|gif)$/i;
@@ -49,24 +48,4 @@ export function useThumbnail(path: string, enabled: boolean): string {
     return () => { live = false; };
   }, [path, canThumb]);
   return url;
-}
-
-function initialLetter(name: string): string {
-  return [...clean(name).trim()][0]?.toUpperCase() || '?';
-}
-
-export function DeviceFigure({name, device, os, pin, version, size = 'card'}: {
-  name: string, device?: string, os?: string, pin: string, version?: string, size?: 'card' | 'hero',
-}) {
-  const form = deviceForm(device, os);
-  const picture = useDevicePicture(pin, version);
-  const screenStyle = picture ? {backgroundImage: `url(${JSON.stringify(picture)})`} : undefined;
-  return <div className={`device-frame device-${form} device-${size}`} aria-hidden="true">
-    <div className="device-body">
-      <div className="device-screen" data-empty={!picture || undefined} style={screenStyle}>
-        {!picture && <span className="device-initial">{initialLetter(name)}</span>}
-      </div>
-    </div>
-    {form === 'laptop' && <div className="device-base"/>}
-  </div>;
 }

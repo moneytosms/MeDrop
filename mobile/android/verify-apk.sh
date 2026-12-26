@@ -1,18 +1,38 @@
 #!/usr/bin/env bash
 # Read-only artifact checks; does not install or run the app.
 set -euo pipefail
-if [[ $# != 1 || ! -r "$1" ]]; then
-  echo "usage: ANDROID_HOME=SDK $0 APP.apk" >&2
+abis="arm64-v8a,armeabi-v7a"
+apk=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --abis)
+      shift
+      [[ $# -gt 0 ]] || { echo "usage: ANDROID_HOME=SDK $0 [--abis LIST] APP.apk" >&2; exit 2; }
+      abis=$1
+      ;;
+    -*)
+      echo "usage: ANDROID_HOME=SDK $0 [--abis LIST] APP.apk" >&2
+      exit 2
+      ;;
+    *)
+      [[ -z "$apk" ]] || { echo "usage: ANDROID_HOME=SDK $0 [--abis LIST] APP.apk" >&2; exit 2; }
+      apk=$1
+      ;;
+  esac
+  shift
+done
+if [[ -z "$apk" || ! -r "$apk" ]]; then
+  echo "usage: ANDROID_HOME=SDK $0 [--abis LIST] APP.apk" >&2
   exit 2
 fi
 : "${ANDROID_HOME:?Set ANDROID_HOME to the Android SDK}"
 tools="$ANDROID_HOME/build-tools/${ANDROID_BUILD_TOOLS_VERSION:-35.0.0}"
-apk=$1
 for cmd in apksigner zipalign aapt; do
   [[ -x "$tools/$cmd" ]] || { echo "Missing $tools/$cmd" >&2; exit 2; }
 done
 command -v readelf >/dev/null
 command -v go >/dev/null # require actual JNI Go build metadata, not just ELF headers
+command -v python3 >/dev/null
 "$tools/apksigner" verify --verbose "$apk"
 "$tools/zipalign" -c -P 16 4 "$apk"
 unzip -tq "$apk"
@@ -56,11 +76,31 @@ license_member=assets/licenses/go-sqlite3-LICENSE.md
 [[ "$(grep -Fxc "$license_member" <<<"$members")" == 1 ]]
 unzip -p "$apk" "$license_member" | cmp - "$(dirname "$0")/app/src/main/assets/licenses/go-sqlite3-LICENSE.md"
 echo "Embedded Android native SQLite driver license verified."
+
+IFS=',' read -r -a expected_abis <<<"$abis"
+for i in "${!expected_abis[@]}"; do
+  expected_abis[$i]=$(printf '%s' "${expected_abis[$i]}" | tr -d ' ')
+done
+actual_abis=$(printf '%s\n' "$members" | awk -F/ '/^lib\/[^/]+\// { print $2 }' | sort -u)
+want_sorted=$(printf '%s\n' "${expected_abis[@]}" | sort -u)
+if [[ "$actual_abis" != "$want_sorted" ]]; then
+  echo "Unexpected ABI set in APK:" >&2
+  echo "  want: $(tr '\n' ' ' <<<"$want_sorted")" >&2
+  echo "  got:  $(tr '\n' ' ' <<<"$actual_abis")" >&2
+  exit 1
+fi
+
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+for abi in "${expected_abis[@]}"; do
   unzip -p "$apk" "lib/$abi/libgojni.so" >"$tmp/libgojni.so"
-  case "$abi" in arm64-v8a) goarch=arm64 ;; armeabi-v7a) goarch=arm ;; x86) goarch=386 ;; x86_64) goarch=amd64 ;; esac
+  case "$abi" in
+    arm64-v8a) goarch=arm64 ;;
+    armeabi-v7a) goarch=arm ;;
+    x86) goarch=386 ;;
+    x86_64) goarch=amd64 ;;
+    *) echo "Unsupported ABI: $abi" >&2; exit 2 ;;
+  esac
   build_info=$(go version -m "$tmp/libgojni.so")
   grep -Fxq $'\tbuild\tGOOS=android' <<<"$build_info"
   grep -Fxq $'\tbuild\tCGO_ENABLED=1' <<<"$build_info"
@@ -85,5 +125,40 @@ for abi in arm64-v8a armeabi-v7a x86 x86_64; do
     END { if (!n || bad) exit 1; printf "%s: %d ELF LOAD segments aligned to 16 KiB\n", abi, n }
   '
 done
+
+python3 - "$apk" <<'PY'
+import os, sys, zipfile
+p = sys.argv[1]
+total_file = os.path.getsize(p)
+with zipfile.ZipFile(p) as z:
+    groups = {}
+    for info in z.infolist():
+        n = info.filename
+        if n.startswith("lib/"):
+            k = "/".join(n.split("/")[:2])
+        elif n.endswith(".dex"):
+            k = "dex"
+        elif n.startswith("res/") or n == "resources.arsc":
+            k = "res+arsc"
+        elif n.startswith("assets/"):
+            k = "assets"
+        elif n.startswith("META-INF/"):
+            k = "META-INF"
+        else:
+            k = "other"
+        raw, comp, cnt, meth = groups.get(k, (0, 0, 0, set()))
+        meth.add(info.compress_type)
+        groups[k] = (raw + info.file_size, comp + info.compress_size, cnt + 1, meth)
+    print(f"APK size breakdown: {total_file:,} bytes ({total_file / 1024 / 1024:.2f} MiB)")
+    for k, (raw, comp, cnt, meth) in sorted(groups.items(), key=lambda x: -x[1][1]):
+        print(f"  {k:20s} files={cnt:4d} raw={raw:11,} comp={comp:11,} methods={sorted(meth)}")
+    for prof in ("assets/dexopt/baseline.prof", "assets/dexopt/baseline.profm"):
+        try:
+            info = z.getinfo(prof)
+            print(f"  profile: {prof} size={info.file_size:,} bytes")
+        except KeyError:
+            print(f"  profile: {prof} missing")
+PY
+
 sha256sum "$apk"
 echo "APK artifact checks passed (not device runtime)."

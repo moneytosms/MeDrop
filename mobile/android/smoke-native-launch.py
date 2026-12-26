@@ -187,11 +187,15 @@ def verify_app_ui(adb, exercise_engine=False):
         tap("Close")
         find("Receiving is off")
         tap("Settings")
-        find("Receiving", forbidden=("Advanced", "Clipboard"))
+        find("Who can send to me", forbidden=("Advanced", "Clipboard"))
         capture_ui(adb, "04-settings-top")
-        find("Connection", scroll=True, forbidden=("Advanced", "Clipboard"))
+        find("About", scroll=True, forbidden=("Advanced", "Clipboard"))
         capture_ui(adb, "04-settings")
-        tap("Connection", scroll=True)
+        tap("Back")
+        find("Settings")
+        tap("Add")
+        find("Add a device")
+        tap("It isn\u2019t showing up?", scroll=True)
         find("This phone only")
         if exercise_engine:
             tap("This phone only")
@@ -209,8 +213,6 @@ def verify_app_ui(adb, exercise_engine=False):
             tap("This phone only", scroll="up")
             find("unchanged security code", scroll="both", predicate=lambda n: n.get("text", "") == first_code)
             tap("Automatic", scroll="up")
-        tap("Back")
-        find("Settings")
         tap("Back")
         find("Settings")
     finally:
@@ -309,9 +311,34 @@ def run(args):
     adb("shell", "wm", "dismiss-keyguard")
     print("Native smoke stage: cold activity launch", flush=True)
     launched = adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity", timeout=120 if slow else 45)
+    launch_text = launched.decode("utf-8", errors="replace")
+    for key in ("LaunchState", "TotalTime", "WaitTime"):
+        m = re.search(rf"^{key}:\s*(\S+)", launch_text, re.MULTILINE)
+        if m:
+            print(f"Cold start {key}: {m.group(1)}", flush=True)
     pid = verify_process_alive(adb, diagnostic=diagnostic)
     print("Native smoke stage: cold process alive", flush=True)
     require(b"Status: ok" in launched, "native app launch failed")
+    # Measure warm/cold restart timings (best effort, diagnostic only) without altering app state.
+    if os.environ.get("MEDROP_MEASURE_COLD_START", "1") == "1":
+        samples = []
+        for idx in range(3):
+            adb("shell", "am", "force-stop", PACKAGE)
+            time.sleep(0.5)
+            out = adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity", timeout=120 if slow else 45)
+            text = out.decode("utf-8", errors="replace")
+            m_total = re.search(r"^TotalTime:\s*(\d+)", text, re.MULTILINE)
+            m_wait = re.search(r"^WaitTime:\s*(\d+)", text, re.MULTILINE)
+            if m_total:
+                total_ms = int(m_total.group(1))
+                wait_ms = int(m_wait.group(1)) if m_wait else total_ms
+                samples.append((total_ms, wait_ms))
+                print(f"Cold start sample {idx + 1}: TotalTime={total_ms}ms WaitTime={wait_ms}ms", flush=True)
+        if samples:
+            totals = sorted(s[0] for s in samples)
+            print(f"Cold start median TotalTime: {totals[len(totals) // 2]}ms (samples={totals})", flush=True)
+        # Ensure we observe the final process PID for the remaining checks.
+        pid = verify_process_alive(adb, diagnostic=diagnostic)
     try:
         verify_app_ui(adb, exercise_engine=True)
     except RuntimeError as err:

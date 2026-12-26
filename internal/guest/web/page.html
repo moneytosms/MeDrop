@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="format-detection" content="telephone=no">
+<title>MeDrop</title>
+<link rel="icon" href="data:,">
+<style>/*css*/</style>
+</head>
+<body>
+<main id="app" hidden>
+  <header>
+    <svg viewBox="0 0 64 64" aria-hidden="true"><rect class="mark" width="64" height="64" rx="15"/><g class="ink"><rect x="11" y="15" width="10" height="34" rx="4"/><rect x="43" y="15" width="10" height="34" rx="4"/><path d="M27.6 15h8.8a3.6 3.6 0 0 1 3.4 4.8l-4.4 13a3.6 3.6 0 0 1-6.8 0l-4.4-13a3.6 3.6 0 0 1 3.4-4.8z"/></g></svg>
+    <h1 id="computer" dir="auto"></h1>
+    <p id="summary"></p>
+  </header>
+  <ul id="files"></ul>
+  <footer>
+    <section id="card" aria-live="polite" hidden>
+      <div id="cardIcon" class="icon"></div>
+      <h2 id="cardTitle"></h2>
+      <p id="cardText" dir="auto"></p>
+      <div class="bar" id="cardBar"><i></i></div>
+      <button id="cardButton" class="quiet" type="button"></button>
+    </section>
+    <button id="get" class="primary" type="button"><i></i><span></span></button>
+    <button id="send" type="button">Send files</button>
+    <input id="pick" type="file" multiple hidden>
+  </footer>
+</main>
+<section id="notice" hidden>
+  <div class="icon"></div>
+  <h2></h2>
+  <p></p>
+  <button type="button" class="quiet" hidden>Try again</button>
+</section>
+<noscript><p>Turn on JavaScript to use this page.</p></noscript>
+<script>/*noble*/</script>
+<script>/*js*/</script>
+</body>
+</html>

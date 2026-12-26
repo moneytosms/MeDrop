@@ -65,7 +65,7 @@ export function DeviceSync({person}: DeviceToolsProps) {
         </span>
       </button>
     ))}
-    <button type="button" className="sync-add" onClick={() => setAdding(true)}>Add a folder</button>
+    <button type="button" className="sync-add" onClick={() => setAdding(true)}>Add folder</button>
 
     {adding && <SyncFlowSheet
       people={[person]}
@@ -147,6 +147,7 @@ export function DeviceAccess({person, run}: DeviceToolsProps) {
         await toolsApi().SetPeerPermissions(person.name, person.fingerprint, next);
       } catch (e) {
         setPerms(perms);
+        setError('Couldn’t save that change. Try again.');
         throw e;
       }
     });

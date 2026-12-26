@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
@@ -145,7 +146,7 @@ internal fun ConnectionScreen(
                             shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(1.dp, if (listenMode == "auto") scheme.primary else scheme.outlineVariant),
                             contentPadding = PaddingValues(horizontal = 8.dp),
-                            modifier = Modifier.weight(1f).height(44.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                         ) { Text("Automatic", color = scheme.onSurface, maxLines = 1) }
                         OutlinedButton(
                             onClick = {
@@ -156,7 +157,7 @@ internal fun ConnectionScreen(
                             shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(1.dp, if (listenMode == "127.0.0.1:49821") scheme.primary else scheme.outlineVariant),
                             contentPadding = PaddingValues(horizontal = 8.dp),
-                            modifier = Modifier.weight(1f).height(44.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                         ) { Text("This phone only", color = scheme.onSurface, maxLines = 1) }
                     }
                     for (ep in localEndpoints) {

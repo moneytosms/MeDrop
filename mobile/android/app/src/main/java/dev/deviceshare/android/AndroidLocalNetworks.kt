@@ -19,6 +19,11 @@ internal object AndroidLocalNetworks {
         val candidates = mutableListOf<AndroidNetCandidate>()
         val cellularIfaces = HashSet<String>()
         val cmIfaces = HashSet<String>()
+        val ifaceIndices = HashMap<String, Int>()
+
+        fun indexFor(name: String): Int = ifaceIndices.getOrPut(name) {
+            runCatching { NetworkInterface.getByName(name)?.index ?: 0 }.getOrDefault(0)
+        }
 
         runCatching {
             for (network in cm.allNetworks) {
@@ -32,6 +37,7 @@ internal object AndroidLocalNetworks {
                 val isVpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
                 if (isCellular && !isVpn) cellularIfaces.add(iface)
                 cmIfaces.add(iface)
+                val ifIndex = indexFor(iface)
                 for (linkAddr in props.linkAddresses) {
                     val addr = linkAddr.address
                     if (addr !is Inet4Address) continue
@@ -41,6 +47,7 @@ internal object AndroidLocalNetworks {
                             interfaceName = iface,
                             address = ip,
                             prefix = linkAddr.prefixLength,
+                            index = ifIndex,
                             isWifi = isWifi,
                             isEthernet = isEthernet,
                             isVpn = isVpn,
@@ -63,6 +70,7 @@ internal object AndroidLocalNetworks {
                 if (!runCatching { nic.isUp && !nic.isLoopback }.getOrDefault(false)) continue
                 if (isBlockedInterfaceName(name) || isTunnelInterfaceName(name)) continue
                 if (!isLikelyHotspotInterface(name)) continue
+                val ifIndex = runCatching { nic.index }.getOrDefault(0)
                 for (ifaceAddr in nic.interfaceAddresses) {
                     val addr = ifaceAddr.address
                     if (addr !is Inet4Address) continue
@@ -72,6 +80,7 @@ internal object AndroidLocalNetworks {
                             interfaceName = name,
                             address = ip,
                             prefix = ifaceAddr.networkPrefixLength.toInt(),
+                            index = ifIndex,
                             isHotspot = true,
                         ),
                     )

@@ -242,3 +242,79 @@ func TestReceiveFailsIfExternalFolderDisappearsDuringBody(t *testing.T) {
 		t.Fatalf("retry content %q, err %v", got, err)
 	}
 }
+
+// Files saved to a chosen folder must not leave their staged copy behind: 64
+// of them would stop everything else from arriving.
+func TestReceiveIntoChosenFolderLeavesNothingStaged(t *testing.T) {
+	dir, external := canonicalTempDir(t), canonicalTempDir(t)
+	staged := filepath.Join(dir, ".partial")
+	if err := os.Mkdir(staged, 0700); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	cert := []byte("many files fixture")
+	fp := fingerprint(cert)
+	d := &daemon{dir: dir, root: root, inbound: make(chan struct{}, 4), active: map[string]struct{}{}, data: db{
+		Peers:  map[string]Peer{"sender": {Name: "sender", Fingerprint: fp}},
+		Config: DaemonConfig{Receiving: ReceivingSettings{DefaultDir: external, ConflictPolicy: "rename"}},
+	}}
+	cleanupFixtureStore(t, d)
+	send := func(method, id, name string, total, offset int, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "https://local/peer/v1/"+id, strings.NewReader(body))
+		r.ContentLength = int64(total - offset)
+		r.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{{Raw: cert}}}
+		r.Header.Set("X-File", hex.EncodeToString([]byte(name)))
+		r.Header.Set("X-Kind", "file")
+		r.Header.Set("X-Total", strconv.Itoa(total))
+		r.Header.Set("X-SHA256", fingerprint([]byte("half and half")))
+		if total != 13 {
+			r.Header.Set("X-SHA256", fingerprint([]byte(name)))
+		}
+		r.Header.Set("X-Offset", strconv.Itoa(offset))
+		w := httptest.NewRecorder()
+		d.receive(w, r)
+		return w
+	}
+	// What 1.0 left behind for files it had already received.
+	for i := range 64 {
+		key := fp + "-" + strings.Repeat("a", 64) + "-" + strconv.Itoa(i)
+		d.data.Inbox = append(d.data.Inbox, Item{TransferKey: key, Name: "old", Path: filepath.Join(external, "old"+strconv.Itoa(i)), Kind: "file"})
+		for _, name := range []string{key, key + ".digest"} {
+			if err := os.WriteFile(filepath.Join(staged, name), []byte("old"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// A transfer that stopped halfway.
+	half := strings.Repeat("b", 64) + "-0"
+	r := send("PUT", half, "half.txt", 13, 0, "half a")
+	if r.Code == 201 {
+		t.Fatal("half a file was accepted")
+	}
+	for i := range 100 {
+		name := "photo" + strconv.Itoa(i)
+		if w := send("PUT", strings.Repeat("c", 64)+"-"+strconv.Itoa(i), name, len(name), 0, name); w.Code != 201 {
+			t.Fatalf("file %d: %d %s", i, w.Code, w.Body)
+		}
+	}
+	w := send("HEAD", half, "half.txt", 13, 0, "")
+	if w.Code != 200 || w.Header().Get("X-Offset") != "6" {
+		t.Fatalf("the unfinished transfer was lost: %d %q", w.Code, w.Header().Get("X-Offset"))
+	}
+	if w := send("PUT", half, "half.txt", 13, 6, "nd half"); w.Code != 201 {
+		t.Fatalf("resume: %d %s", w.Code, w.Body)
+	}
+	if got, err := os.ReadFile(filepath.Join(external, "half.txt")); err != nil || string(got) != "half and half" {
+		t.Fatalf("resumed file %q, %v", got, err)
+	}
+	if left, err := os.ReadDir(staged); err != nil || len(left) != 0 {
+		t.Fatalf("%d staged files stayed behind, %v", len(left), err)
+	}
+	if got, err := os.ReadDir(external); err != nil || len(got) != 101 {
+		t.Fatalf("%d files arrived, %v", len(got), err)
+	}
+}

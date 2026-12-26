@@ -192,13 +192,14 @@ class EmulatorSmokeTests(unittest.TestCase):
         photos = iter([
             ui("Receive files here?"), ui("Not now"), ui("Settings"), ui("Receiving is off"),
             ui("Add"), ui("Add a device"), ui("Close"), ui("Receiving is off"),
-            ui("Settings"), ui("Receiving"), ui("Connection"), ui("Connection"),
-            ui("This phone only"), ui("Back"), ui("Settings"), ui("Back"), ui("Settings"),
+            ui("Settings"), ui("Who can send to me"), ui("About"), ui("Back"), ui("Settings"),
+            ui("Add"), ui("Add a device"), ui("It isn\u2019t showing up?"),
+            ui("This phone only"), ui("Back"), ui("Settings"),
         ])
         adb = Mock(side_effect=lambda *a: next(photos) if a[0] == "exec-out" else b"")
         native.verify_app_ui(adb)
         gestures = [item.args for item in adb.call_args_list if item.args[:2] == ("shell", "input")]
-        self.assertEqual(gestures, [("shell", "input", "tap", "50", "50")] * 7)
+        self.assertEqual(gestures, [("shell", "input", "tap", "50", "50")] * 8)
         self.assertEqual(adb.call_args.args, ("shell", "rm", "-f", "--", native.UI_FILE))
         self.assertIsNone(native.find_control(native.parse_ui(ui("Add", package="synthetic.other")), "Add"))
         for raw in (b"<!DOCTYPE hierarchy><hierarchy/>", b"<malformed", b"x" * (native.MAX_UI_BYTES + 1)):
@@ -233,11 +234,12 @@ class EmulatorSmokeTests(unittest.TestCase):
         names = [
             "Receive files here?", "Not now", "Settings", "Receiving is off",
             "Add", "Add a device", "Close", "Receiving is off",
-            "Settings", "Receiving", "Connection", "Connection",
+            "Settings", "Who can send to me", "About", "Back", "Settings",
+            "Add", "Add a device", "It isn\u2019t showing up?",
             "This phone only", "This phone only", "127.0.0.1:49821",
             "__need_down__", code_a,
             "Check connection", "Stop", "Automatic", "This phone only",
-            code_a, "Automatic", "Back", "Settings", "Back", "Settings",
+            code_a, "Automatic", "Back", "Settings",
         ]
         for changed in (False, True):
             with self.subTest(changed_identity=changed), patch.object(native.time, "sleep"):

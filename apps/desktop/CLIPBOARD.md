@@ -1,9 +1,20 @@
+# Shared clipboard
+
+Off by default (`clipboard_shared.go`). While it is on, the app watches the
+system clipboard, reports copies to the engine and writes copies that arrive
+from the person's own devices. The engine decides who gets what.
+
+- Files, copies marked private or concealed, and anything too large take their
+  place in the order but are never sent. A locked screen counts the same way.
+- Linux needs `wl-clipboard` on Wayland (KDE, Hyprland, Sway; GNOME does not
+  allow it) or `xclip` on X11. Without them the switch has no effect here.
+- Only `clipboard_shared_darwin_test.go` uses a pasteboard, a private one.
+  Never read or write the real clipboard in a test.
+
 # Automatic draft offers
 
-Off by default and after each restart. The desktop never monitors the shared
-OS clipboard. It cannot reliably identify an original source app or whether
-another clipboard provider marked content sensitive. Global clipboard capture
-stays unavailable rather than guessing provenance.
+A separate, older tool. Off by default and after each restart. It never
+watches the system clipboard, because it cannot identify the source app.
 
 For an explicitly selected, trusted target, open **Automatic draft offers**
 and choose **Review and enable policy…**. The native confirmation shows the

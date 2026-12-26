@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -129,6 +130,31 @@ func TestDesktopIncomingRejectsMalformedRequiredFields(t *testing.T) {
 		mu.Lock()
 		fixture[field] = value
 		mu.Unlock()
+	}
+}
+
+func TestDesktopIncomingOneBadRequestDoesNotHideTheOthers(t *testing.T) {
+	good := func(i int) desktopIncomingNotice {
+		id := fmt.Sprintf("%064x", i)
+		return desktopIncomingNotice{ID: id, Peer: "Phone (LocalSend)", TransferKey: "localsend-" + id, Name: "a.txt", Kind: "file", ConflictPolicy: "rename", State: "pending", Expires: time.Now().Add(time.Minute)}
+	}
+	long := good(1000)
+	long.Relative = strings.Repeat("x", 1025)
+	var reply []any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _ = json.NewEncoder(w).Encode(reply) }))
+	defer server.Close()
+	a := daemonFixture(t, strings.TrimPrefix(server.URL, "http://"))
+
+	reply = []any{long, "nonsense", map[string]any{"id": 7}, good(1), good(1), good(2)}
+	if rows, err := a.IncomingRequests(); err != nil || len(rows) != 2 || rows[0].ID != good(1).ID || rows[1].ID != good(2).ID {
+		t.Fatalf("%d rows, %v", len(rows), err)
+	}
+	reply = []any{long}
+	for i := range 70 {
+		reply = append(reply, good(i))
+	}
+	if rows, err := a.IncomingRequests(); err != nil || len(rows) != desktopIncomingLimit || rows[0].ID != good(0).ID {
+		t.Fatalf("%d rows, %v", len(rows), err)
 	}
 }
 

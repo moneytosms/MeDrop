@@ -8,4 +8,6 @@
     <string name="tile_sharing_on">MeDrop on</string>
     <string name="tile_description_on">MeDrop sharing is on. Tap to stop.</string>
     <string name="tile_description_off">MeDrop sharing is off. Tap to start.</string>
+    <string name="nfc_service_description">MeDrop tap to send</string>
+    <string name="nfc_aid_group_description">MeDrop tap</string>
 </resources>

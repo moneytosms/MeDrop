@@ -102,23 +102,58 @@ func TestScanKeepsSilentDeviceWhenAnotherDeviceAnnounces(t *testing.T) {
 	d.live.scanAt = time.Now()
 
 	announced := []discovery.Candidate{{Name: "Announced", Address: "192.168.1.2:49821"}}
-	d.scanNearbyNow(context.Background(), true)
+	d.scanNearbyNow(context.Background())
 	if got := scannedNamesFromView(d.homeViewWithAnnounced("Me", announced)); got != "Announced/ Silent/" {
 		t.Fatalf("nearby after refresh = %q", got)
 	}
 	d.live.scanAt = time.Now()
-	d.scanNearbyNow(context.Background(), true)
+	d.scanNearbyNow(context.Background())
 	if got := scannedNamesFromView(d.homeViewWithAnnounced("Me", announced)); got != "Announced/ Silent/" {
 		t.Fatalf("nearby after next refresh = %q", got)
 	}
 }
 
-func TestScanIntervalsDependOnAnnouncements(t *testing.T) {
-	if got := nearbyScanInterval(false); got != time.Minute {
-		t.Fatalf("without announcements: interval %s", got)
+func TestScanIntervalsDependOnLastScan(t *testing.T) {
+	if got := nearbyScanInterval(false); got != 10*time.Second {
+		t.Fatalf("nothing found in last scan: interval %s, want 10s", got)
 	}
-	if got := nearbyScanInterval(true); got != 5*time.Minute {
-		t.Fatalf("with announcements: interval %s", got)
+	if got := nearbyScanInterval(true); got != time.Minute {
+		t.Fatalf("device found in last scan: interval %s, want 60s", got)
+	}
+}
+
+func TestOrderScanHostsChecksKnownFirst(t *testing.T) {
+	hosts := []string{"192.168.1.2:49821", "192.168.1.3:49821", "192.168.1.4:49821", "192.168.1.5:49821"}
+	known := []string{"192.168.1.99:49821", "192.168.1.4:49821", "192.168.1.4:49821", "192.168.1.3:49821"}
+	got := orderScanHosts(hosts, known)
+	want := "192.168.1.4:49821 192.168.1.3:49821 192.168.1.2:49821 192.168.1.5:49821"
+	if strings.Join(got, " ") != want {
+		t.Fatalf("ordered hosts = %s, want %s", strings.Join(got, " "), want)
+	}
+}
+
+func TestScanRunsWhileReceivingIsOff(t *testing.T) {
+	old := localNetworks
+	localNetworks = func() ([]localNetwork, error) {
+		return []localNetwork{{Kind: "lan", Interface: "test0", Address: "127.0.0.1", Prefix: netip.MustParsePrefix("127.0.0.0/30")}}, nil
+	}
+	t.Cleanup(func() { localNetworks = old })
+	cert, err := identity(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &daemon{
+		fixedAddress: "127.0.0.1:0",
+		auto:         &autoListener{},
+		data:         db{Config: DaemonConfig{Visibility: visibilityOff, Listening: ListeningSettings{Asked: true, On: false}}},
+		cert:         cert,
+	}
+	d.scanNearby(context.Background())
+	d.live.mu.Lock()
+	scannedAt := d.live.scanAt
+	d.live.mu.Unlock()
+	if scannedAt.IsZero() {
+		t.Fatal("scanNearby did not run while visibility is off")
 	}
 }
 

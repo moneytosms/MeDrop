@@ -10,7 +10,7 @@ import (
 	"deviceshare/internal/discovery"
 )
 
-const inventoryRefreshInterval = 15 * time.Second
+const inventoryRefreshInterval = 5 * time.Second
 
 type tailscaleInventoryCache struct {
 	mu         sync.Mutex

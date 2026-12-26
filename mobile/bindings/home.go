@@ -46,7 +46,17 @@ func SetLocalNetworks(jsonList string) error {
 		list = []core.MobileNetwork{}
 	}
 	core.SetMobileNetworks(list)
+	core.NotifyLocalNetworksChanged()
 	return nil
+}
+
+// SetMulticastAvailable tells the engine whether Android's
+// WifiManager.MulticastLock is currently held. Call SetMulticastAvailable(true)
+// after acquiring the lock and SetMulticastAvailable(false) before releasing it
+// (or when acquiring it fails). The engine keeps working via subnet broadcast,
+// unicast replies, and scan fallback when multicast is unavailable.
+func SetMulticastAvailable(available bool) {
+	core.SetMobileMulticastAvailable(available)
 }
 
 // Home returns the /v1/home snapshot as JSON. Passing the previous revision
@@ -145,6 +155,12 @@ func (s *Session) PairNearbyCancel(id string) (string, error) {
 // PairNearbyCard returns the device's pairing card and base64 QR PNG.
 func (s *Session) PairNearbyCard() (string, error) {
 	data, err := s.callResponse(s.ctx, http.MethodPost, "pair/nearby/card", "{}", homeReplyLimit, 8*time.Second)
+	return string(data), err
+}
+
+// PrepareNearbyCard returns the same card without letting anyone ask to pair.
+func (s *Session) PrepareNearbyCard() (string, error) {
+	data, err := s.callResponse(s.ctx, http.MethodPost, "pair/nearby/card", `{"prepare":true}`, homeReplyLimit, 8*time.Second)
 	return string(data), err
 }
 

@@ -1,0 +1,31 @@
+# NFC tap-to-send phone test checklist
+
+The hosted emulator has no NFC hardware, so run these checks on two physical NFC phones and one writable blank NTAG213/215/216 sticker.
+
+1. **No NFC hardware / NFC off**
+   - On a phone without NFC: confirm no NFC line appears on Home and no "Set up a tap sticker" row appears on a paired computer's page.
+   - On an NFC phone with NFC turned off: confirm Home shows `"NFC is off. Turn on"`, tapping it opens Android NFC settings, and returning after enabling NFC clears the line.
+
+2. **Unpaired phone-to-phone tap**
+   - Open MeDrop Home on both unlocked phones with Receiving on.
+   - Hold backs together for 1–2 seconds until haptic tick + expanding ring appear.
+   - Confirm the 6-digit compare sheet opens on both phones at once.
+   - Confirm choosing Mine / Someone else's works normally and pairing completes.
+
+3. **Paired phone-to-phone tap (connect & send)**
+   - With nothing chosen on either phone: tap backs together; confirm each phone opens the other's device page.
+   - Share a photo/file to MeDrop on phone A (held banner visible), hold backs together with phone B (unlocked on Home): confirm the file sends immediately over the network to phone B without tapping a card.
+
+4. **Lock / wrong-screen gating**
+   - Lock phone B (or leave it on Settings / Device page / another app) and tap with phone A: confirm phone B does not answer.
+   - Pull the phones apart halfway through contact: confirm neither phone shows a broken state and a second tap succeeds.
+
+5. **Computer tap sticker**
+   - On a paired computer's page, tap "Set up a tap sticker" and touch a blank sticker. Confirm "Sticker ready" appears.
+   - Tap the same sticker later with nothing chosen: confirm MeDrop opens straight to that computer's page.
+   - Share a file to MeDrop, then tap the sticker: confirm the file sends immediately to that computer.
+   - Touch a sticker that already contains a URL or another app's data during setup: confirm MeDrop asks `"Replace sticker?"` before overwriting, and Cancel leaves the existing content intact.
+   - Test a sticker written by a different phone (unknown random ID): confirm MeDrop ignores it and grants no trust.
+
+6. **Reduced motion**
+   - Turn on "Remove animations" in Android Accessibility settings (animator duration scale 0), then tap: confirm the haptic tick still fires and no expanding ring animates.

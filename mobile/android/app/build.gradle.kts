@@ -17,6 +17,20 @@ android {
     }
     buildFeatures { compose = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    packaging {
+        jniLibs {
+            // Compress .so libraries inside the APK so direct sideload downloads are
+            // sharply smaller (Go libraries shrink ~2x with DEFLATE). Tradeoff: Android
+            // extracts them on install, so installed on-disk size is larger than
+            // uncompressed mmap, and first install takes slightly longer.
+            useLegacyPackaging = true
+        }
+    }
+    val requestedAbis = providers.gradleProperty("deviceShareAbis").orNull
+        ?.split(',')
+        ?.map { it.trim() }
+        ?.filter { it.isNotEmpty() }
+        .orEmpty()
     val keystoreFile = providers.environmentVariable("ANDROID_KEYSTORE_FILE").orNull
     val keystorePassword = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD").orNull
     val hasReleaseSigning = !keystoreFile.isNullOrBlank() && !keystorePassword.isNullOrBlank()
@@ -33,10 +47,29 @@ android {
     }
     buildTypes {
         getByName("release") {
-            isMinifyEnabled = false
-            isShrinkResources = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+            ndk {
+                abiFilters.clear()
+                abiFilters.addAll(
+                    if (requestedAbis.isNotEmpty()) requestedAbis
+                    else listOf("arm64-v8a", "armeabi-v7a"),
+                )
+            }
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
+            }
+        }
+        getByName("debug") {
+            if (requestedAbis.isNotEmpty()) {
+                ndk {
+                    abiFilters.clear()
+                    abiFilters.addAll(requestedAbis)
+                }
             }
         }
     }

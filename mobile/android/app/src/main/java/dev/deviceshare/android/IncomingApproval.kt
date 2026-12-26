@@ -24,10 +24,20 @@ private data class IncomingRequest(
     val state: String, val expiry: Instant
 )
 
+private const val INCOMING_LIMIT = 64
+
+/** The rows that can be read, up to [limit]. A bad one must not hide the others. */
+internal fun <T> readableRows(count: Int, limit: Int, id: (T) -> String, read: (Int) -> T): List<T> {
+    val rows = (0 until count).asSequence()
+        .mapNotNull { i -> runCatching { read(i) }.getOrNull() }
+        .distinctBy(id).take(limit).toList()
+    require(count == 0 || rows.isNotEmpty())
+    return rows
+}
+
 private fun incomingRows(raw: String): List<IncomingRequest> {
     val values = JSONArray(raw)
-    require(values.length() <= 64)
-    return List(values.length()) { i ->
+    return readableRows(values.length(), INCOMING_LIMIT, IncomingRequest::id) { i ->
         val n = values.getJSONObject(i)
         IncomingRequest(n.getString("id"), n.getString("peer"), n.getString("fingerprint"),
             n.getString("transfer_key"), n.getString("name"), n.optString("relative"),
@@ -36,7 +46,7 @@ private fun incomingRows(raw: String): List<IncomingRequest> {
             n.getBoolean("preserve_times"), n.getBoolean("preserve_permissions"),
             n.optString("mtime"), n.optString("mode"), n.getString("state"),
             Instant.parse(n.getString("expires")))
-    }.also { rows -> require(rows.map { it.id }.distinct().size == rows.size) }
+    }
 }
 
 private data class IncomingDecision(val request: IncomingRequest, val action: String)

@@ -37,6 +37,7 @@ type DaemonConfig struct {
 	PerPeer              map[string]PeerReceiving      `json:"per_peer"`
 	IncomingPeerPolicies map[string]IncomingPeerPolicy `json:"incoming_peer_policies,omitempty"`
 	Listening            ListeningSettings             `json:"listening,omitzero"`
+	Visibility           string                        `json:"visibility,omitempty"`
 	SelfName             string                        `json:"self_name,omitempty"`
 	PictureSharingOff    bool                          `json:"picture_sharing_off,omitempty"`
 	SelfPictures         selfPictures                  `json:"self_pictures,omitzero"`
@@ -142,6 +143,9 @@ func validateStoredConfig(c DaemonConfig) error {
 		if validConfigPeerName(name) != nil || !validReceivingFingerprint(policy.Fingerprint) || (policy.Mode != "manual" && policy.Mode != "automatic") {
 			return errors.New("invalid stored incoming peer policy")
 		}
+	}
+	if c.Visibility != "" && !validVisibilityMode(c.Visibility) {
+		return errors.New("invalid stored visibility mode")
 	}
 	if c.SelfName != "" {
 		if _, err := validateSelfName(c.SelfName); err != nil {

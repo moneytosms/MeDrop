@@ -25,6 +25,40 @@ interface returns; a fixed listener needs an explicit restart.
 narrows to the device's own /24), without the device's own, network and
 broadcast addresses. Core scans even when announcements arrive.
 
+## Fast UDP announce (`announce.go`)
+
+Next to DNS-SD (kept for older versions), `Announcer` runs a small link-local
+UDP discovery protocol on multicast group `224.0.0.237` (RFC 5771 Local Network
+Control Block, never routed) and each active LAN interface's subnet broadcast
+address, using fixed UDP port **`49822`** (`AnnounceGroup`, `AnnouncePort`).
+
+- Packet format (`DSA1`, max 512 bytes, binary): version (1), kind
+  (`1=hello`, `2=here`, `3=bye`), peer TCP port (0 when not visible), device
+  kind (`computer`, `phone`, `tablet`, or empty), random 16-byte per-start ID,
+  and length-prefixed display label (max 48 bytes). No certificate pin, key, or
+  OS hostname is carried. Trailing padding bytes must be zero.
+- `hello` packets are zero-padded to at least 64 bytes so a responder's maximum
+  74-byte `here` reply never amplifies more than ~1.16x; the responder also
+  enforces `len(reply) <= 2*len(query)`.
+- Only private IPv4 sources on the same active subnet with TTL 255 (when IPv4
+  control metadata is present) are accepted; own ID, own IP, network/broadcast
+  addresses, and oversized/malformed packets are dropped. Replies are jittered
+  0–100 ms and rate-limited (16/s accepted packets and 4/s replies per source,
+  32/s overall replies; 512/s read cap; max 4 candidates per source IP, 64 total,
+  and 32 queued replies).
+- Window open, network change, and visibility turning `everyone` send a burst
+  at 0, 100, 500, and 2000 ms. While a window is open, a steady-state repeat
+  runs every 3 s; silent candidates expire after 9 s. Stop, visibility leaving
+  `everyone`, and interface loss send `bye` immediately (validated by matching
+  source IP and per-start ID).
+- Browse-only mode (`Advertise: false`, used in `mine` and `off`) sends
+  `hello` with port 0 and empty name/device while a window is open and never
+  answers. Every announcement is an untrusted display hint and address
+  candidate only; core still runs `peekPin` and `aboutPeer`.
+- `SetMulticastAvailable(false)` skips multicast joins/sends while continuing
+  with subnet broadcast and unicast replies. If sockets cannot open, core keeps
+  working with DNS-SD and scan fallback.
+
 The authenticated daemon control route `GET /v1/discovery/tailscale` reads
 `tailscale status --json` on demand on Linux, macOS and Windows. It caches
 results for 15 seconds in memory. It is read on demand and while the desktop

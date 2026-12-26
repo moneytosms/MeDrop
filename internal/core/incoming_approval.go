@@ -95,6 +95,9 @@ func (d *daemon) invalidateIncomingApprovalsLocked() {
 
 func (d *daemon) sweepIncomingApprovalsLocked(now time.Time) {
 	for k, n := range d.incomingApprovals {
+		if d.guestOwnsNoticeLocked(k, now) {
+			continue
+		}
 		p, ok := d.data.Peers[n.Peer]
 		if !now.Before(n.Expires) || !ok || p.Fingerprint != n.Fingerprint || !p.allows(n.Kind) {
 			delete(d.incomingApprovals, k)
@@ -228,6 +231,7 @@ func (d *daemon) controlIncoming(w http.ResponseWriter, r *http.Request) {
 			rows = append(rows, v)
 		}
 		d.mu.Unlock()
+		rows = append(rows, d.localSendIncoming()...)
 		sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
 		emit(w, rows)
 	case "POST /v1/incoming/decision":
@@ -242,9 +246,15 @@ func (d *daemon) controlIncoming(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid incoming decision", 400)
 			return
 		}
+		if d.decideLocalSendIncoming(w, request.ID, request.Action) {
+			return
+		}
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		d.sweepIncomingApprovalsLocked(time.Now())
+		if d.guestDecideLocked(w, request.ID, request.Action) {
+			return
+		}
 		for key, n := range d.incomingApprovals {
 			if n.ID != request.ID || !d.requiresIncomingApprovalLocked(n.Peer, n.Fingerprint) {
 				continue

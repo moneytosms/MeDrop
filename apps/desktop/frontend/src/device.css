@@ -1,36 +1,21 @@
-.device-page{flex:1;display:flex;flex-direction:column;gap:20px;padding:16px clamp(16px,3vw,32px) 32px;max-width:1280px;width:100%;margin:0 auto}
-.device-page.wails-drop-target-active{outline:2px dashed var(--accent);outline-offset:-8px;border-radius:16px}
-.device-top{display:flex;align-items:center;min-height:36px}
-.back-btn{margin-left:-8px;padding:0 10px 0 6px;gap:4px;font-weight:500}
-.device-layout{flex:1;display:grid;grid-template-columns:minmax(0,1fr);gap:24px;align-items:start}
-@media(min-width:720px){
-  .device-layout{grid-template-columns:minmax(260px,36%) minmax(0,1fr);gap:clamp(28px,4vw,56px)}
-}
-.device-stage{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:clamp(28px,4vw,44px) 24px 28px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:28px;min-height:clamp(320px,58vh,560px)}
-.device-hero-wrap{width:100%;flex:1;display:flex;align-items:center;justify-content:center;min-height:220px}
-.device-pic-actions{display:flex;flex-direction:column;align-items:center;gap:8px}
-.device-pic-actions button{min-width:144px}
-.device-info{display:flex;flex-direction:column;gap:24px;min-width:0;padding-top:4px}
-.device-heading{display:flex;flex-direction:column;gap:4px}
-.device-title-row{display:flex;align-items:center;gap:8px;min-height:40px}
-.device-title-row h1{font-size:clamp(24px,3vw,32px);line-height:1.2;font-weight:500;cursor:text}
-.rename-btn{width:32px;height:32px;opacity:.7}
-.rename-btn:hover,.rename-btn:focus-visible{opacity:1}
-.device-rename{font-size:clamp(24px,3vw,32px);line-height:1.2;font-weight:500;height:42px;width:min(100%,360px)}
-.status-line{display:flex;align-items:center;gap:7px;font-size:13px;line-height:18px;color:var(--muted);min-height:18px}
+.device-page:focus{outline:none}
+.device-heading{display:flex;flex-direction:column;gap:2px}
+.device-title-row{display:flex;align-items:center;gap:6px;min-height:42px}
+.device-title-row h1{font-size:clamp(24px,2.6vw,32px);line-height:1.25;font-weight:600;letter-spacing:-.01em;cursor:text}
+.device-rename{font-size:clamp(22px,2.4vw,28px);line-height:1.2;height:42px;width:min(100%,360px)}
+.status-line{display:flex;align-items:center;gap:7px;font-size:14px;line-height:20px;color:var(--muted)}
 .status-line.error{color:var(--bad)}
 .device-actions{display:flex;flex-wrap:wrap;gap:8px}
-.device-actions button{height:38px;padding:0 16px;font-weight:500}
-.device-section{display:flex;flex-direction:column;gap:8px}
-.device-section h2{font-size:13px;line-height:20px;font-weight:500;color:var(--muted);margin:0;padding-bottom:8px;border-bottom:1px solid var(--line)}
-.device-rows{margin:0}
-.device-rows .row{min-height:52px}
-.device-rows .row>span:first-child{font-weight:500}
-.row-actions{display:flex;align-items:center;gap:12px;flex:none}
-.inline-segments{display:inline-grid;grid-template-columns:auto auto;gap:2px;padding:2px;margin:0;border-radius:10px;background:var(--canvas);border:1px solid var(--line)}
-.inline-segments button{height:32px;padding:0 12px;border-radius:7px;font-size:13px;border-color:transparent;background:none;color:var(--muted)}
-.inline-segments button[aria-pressed=true]{background:var(--surface);border-color:var(--line);color:var(--ink);font-weight:500}
-.device-rows .row>.link:last-child{margin-right:-8px}
-.remove-row{border-top:none!important;padding-top:4px}
-.remove-btn{font-weight:500;color:var(--ink);margin-left:-8px}
-.security-code code{margin:0;padding:12px;border-radius:10px;background:var(--canvas);border:1px solid var(--line);font:13px/22px ui-monospace,Menlo,Consolas,monospace;word-spacing:.25em;overflow-wrap:anywhere}
+.device-actions button{height:38px}
+.jobs{display:flex;flex-direction:column;gap:12px}
+.job{display:flex;align-items:center;gap:6px}
+.job-words{flex:1;min-width:0;padding-right:10px}
+.job-words .dev-line{display:block;width:100%;margin:6px 0 0}
+.job button{height:32px;padding:0 12px;font-size:13px}
+.device-section{display:flex;flex-direction:column}
+.device-section h2,.device-sync h2{font-size:13px;line-height:20px;font-weight:500;color:var(--muted);margin:0;padding-bottom:6px}
+.device-section>.row{min-height:52px;border-top:1px solid var(--line)}
+.device-section>.device-access{border-top:1px solid var(--line);gap:0}
+.device-page .access-row{min-height:52px;font-weight:400}
+.device-section .link{font-weight:500}
+.security-code code{display:block;padding:12px;border-radius:10px;background:var(--canvas);box-shadow:inset 0 0 0 1px var(--line);font:13px/22px ui-monospace,Menlo,Consolas,monospace;word-spacing:.25em;overflow-wrap:anywhere}

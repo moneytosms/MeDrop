@@ -5,16 +5,38 @@ set -euo pipefail
 
 EXPECTED_CERT_SHA256=c9cdf0dd14cd3e2ffba4b2021df4f843a978430559302a30228e88f4871d8366
 
-throwaway=false
-if [[ $# -eq 3 && $3 == "--throwaway-key" ]]; then
-  throwaway=true
-elif [[ $# -ne 2 ]]; then
-  echo "usage: $0 VERSION OUTPUT_DIR [--throwaway-key]" >&2
+usage() {
+  echo "usage: $0 VERSION OUTPUT_DIR [--throwaway-key] [--abis LIST]" >&2
   exit 2
-fi
+}
 
-version=$1
-out=$2
+throwaway=false
+abis="arm64-v8a,armeabi-v7a"
+version=""
+out=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --throwaway-key) throwaway=true ;;
+    --abis)
+      shift
+      [[ $# -gt 0 ]] || usage
+      abis=$1
+      ;;
+    -*) usage ;;
+    *)
+      if [[ -z "$version" ]]; then
+        version=$1
+      elif [[ -z "$out" ]]; then
+        out=$1
+      else
+        usage
+      fi
+      ;;
+  esac
+  shift
+done
+[[ -n "$version" && -n "$out" ]] || usage
+
 if [[ ! "$version" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
   echo "invalid version: $version (expected MAJOR.MINOR.PATCH)" >&2
   exit 2
@@ -60,12 +82,12 @@ fi
 
 ORG_GRADLE_PROJECT_deviceShareVersionCode="$version_code" \
 ORG_GRADLE_PROJECT_deviceShareVersionName="$version" \
-  "$root/mobile/build-android.sh" --release
+  "$root/mobile/build-android.sh" --release --abis "$abis"
 
 apk="$root/mobile/android/app/build/outputs/apk/release/app-release.apk"
 test -f "$apk"
 
-"$root/mobile/android/verify-apk.sh" "$apk"
+"$root/mobile/android/verify-apk.sh" --abis "$abis" "$apk"
 
 apksigner="$ANDROID_HOME/build-tools/${ANDROID_BUILD_TOOLS_VERSION:-35.0.0}/apksigner"
 cert_out=$("$apksigner" verify --print-certs "$apk")

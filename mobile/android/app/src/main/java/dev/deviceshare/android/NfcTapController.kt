@@ -1,0 +1,447 @@
+package dev.deviceshare.android
+
+import android.app.Activity
+import android.app.KeyguardManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.nfc.NdefMessage
+import android.nfc.NdefRecord
+import android.nfc.NfcAdapter
+import android.nfc.Tag
+import android.nfc.cardemulation.CardEmulation
+import android.nfc.tech.IsoDep
+import android.nfc.tech.Ndef
+import android.nfc.tech.NdefFormatable
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.provider.Settings
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+internal sealed class NfcAvailability {
+    data object Unavailable : NfcAvailability()
+    data object Disabled : NfcAvailability()
+    data object Enabled : NfcAvailability()
+}
+
+internal sealed class NfcStickerWriteOutcome {
+    data class Written(val stickerId: String) : NfcStickerWriteOutcome()
+    data object NeedsOverwriteConfirm : NfcStickerWriteOutcome()
+    data class Error(val message: String) : NfcStickerWriteOutcome()
+}
+
+internal object NfcTapController {
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val ioExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "medrop-nfc").apply { isDaemon = true }
+    }
+    private val hceSession = NfcHceSession()
+    private val replayCache = NfcReplayCache()
+
+    @Volatile
+    private var appUnlockedAndHome = false
+
+    @Volatile
+    private var currentRoleIsHce = false
+
+    @Volatile
+    private var ownFingerprintProvider: () -> String = { "" }
+
+    @Volatile
+    private var outgoingPayloadProvider: () -> ByteArray? = { null }
+
+    @Volatile
+    private var onPeerTapped: ((NfcTapProtocol.TapPayload) -> Unit)? = null
+
+    @Volatile
+    private var onStickerTapped: ((String) -> Unit)? = null
+
+    @Volatile
+    private var onTapFeedback: ((String?) -> Unit)? = null
+
+    private var activeActivity: Activity? = null
+    private var stickerWriteTarget: String? = null
+    private var stickerWriteAllowOverwrite = false
+    private var stickerWriteCallback: ((NfcStickerWriteOutcome) -> Unit)? = null
+    private val readerActive = AtomicBoolean(false)
+
+    private val roleSwapper = NfcRoleSwapper { role ->
+        mainHandler.post { applyRole(role) }
+    }
+
+    private val tickRunnable = object : Runnable {
+        override fun run() {
+            val nextDelay = roleSwapper.onTick(System.currentTimeMillis()) ?: return
+            mainHandler.postDelayed(this, nextDelay)
+        }
+    }
+
+    fun availability(context: Context): NfcAvailability {
+        val adapter = runCatching { NfcAdapter.getDefaultAdapter(context) }.getOrNull()
+            ?: return NfcAvailability.Unavailable
+        return if (runCatching { adapter.isEnabled }.getOrDefault(false)) {
+            NfcAvailability.Enabled
+        } else {
+            NfcAvailability.Disabled
+        }
+    }
+
+    fun openNfcSettings(context: Context) {
+        val primary = Intent(Settings.ACTION_NFC_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val fallback = Intent(Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(primary) }
+            .onFailure { runCatching { context.startActivity(fallback) } }
+    }
+
+    fun isHceServingAllowed(): Boolean = appUnlockedAndHome && currentRoleIsHce
+
+    fun onHceApduActivity() {
+        roleSwapper.holdForExchange(System.currentTimeMillis(), 3_000L)
+    }
+
+    fun onHceDeactivated() {
+        hceSession.reset()
+        roleSwapper.releaseExchange()
+    }
+
+    fun handleIncomingApdu(raw: ByteArray?, activeAndUnlocked: Boolean): ByteArray =
+        hceSession.handleApdu(
+            raw = raw,
+            isActiveAndUnlocked = activeAndUnlocked,
+            ownFingerprint = ownFingerprintProvider(),
+            outgoingPayloadProvider = outgoingPayloadProvider,
+            onPeerPayload = { payload ->
+                roleSwapper.releaseExchange()
+                mainHandler.post {
+                    onTapFeedback?.invoke(null)
+                    onPeerTapped?.invoke(payload)
+                }
+            },
+            onRejected = { _, detail ->
+                roleSwapper.releaseExchange()
+                mainHandler.post { onTapFeedback?.invoke(detail) }
+            },
+        )
+
+    fun configureSession(
+        ownFingerprint: () -> String,
+        outgoingPayload: () -> ByteArray?,
+        onPeer: (NfcTapProtocol.TapPayload) -> Unit,
+        onSticker: (String) -> Unit,
+        onFeedback: (String?) -> Unit,
+    ) {
+        ownFingerprintProvider = ownFingerprint
+        outgoingPayloadProvider = outgoingPayload
+        onPeerTapped = onPeer
+        onStickerTapped = onSticker
+        onTapFeedback = onFeedback
+    }
+
+    fun setForegroundEligible(activity: Activity, eligibleOnHome: Boolean) {
+        activeActivity = activity
+        val adapter = runCatching { NfcAdapter.getDefaultAdapter(activity) }.getOrNull()
+        val keyguard = activity.getSystemService(KeyguardManager::class.java)
+        val power = activity.getSystemService(PowerManager::class.java)
+        val unlocked = (keyguard == null || !keyguard.isKeyguardLocked) &&
+            (power == null || power.isInteractive)
+        val enabled = adapter != null && runCatching { adapter.isEnabled }.getOrDefault(false)
+        val canTap = eligibleOnHome && unlocked && enabled && stickerWriteTarget == null
+
+        appUnlockedAndHome = canTap
+
+        val cardEmulation = if (adapter != null) {
+            runCatching { CardEmulation.getInstance(adapter) }.getOrNull()
+        } else null
+
+        if (canTap) {
+            runCatching {
+                cardEmulation?.setPreferredService(activity, ComponentName(activity, NfcTapService::class.java))
+            }
+            if (!currentRoleIsHce && !readerActive.get()) {
+                val delay = roleSwapper.start(System.currentTimeMillis())
+                mainHandler.removeCallbacks(tickRunnable)
+                mainHandler.postDelayed(tickRunnable, delay)
+            }
+        } else {
+            mainHandler.removeCallbacks(tickRunnable)
+            roleSwapper.stop()
+            hceSession.reset()
+            currentRoleIsHce = false
+            runCatching { cardEmulation?.unsetPreferredService(activity) }
+            if (stickerWriteTarget == null) {
+                disableReader(activity, adapter)
+            }
+        }
+    }
+
+    fun startStickerWrite(
+        activity: Activity,
+        targetFingerprint: String,
+        allowOverwrite: Boolean,
+        callback: (NfcStickerWriteOutcome) -> Unit,
+    ) {
+        val adapter = runCatching { NfcAdapter.getDefaultAdapter(activity) }.getOrNull()
+        if (adapter == null || !runCatching { adapter.isEnabled }.getOrDefault(false)) {
+            callback(NfcStickerWriteOutcome.Error("Turn on NFC first"))
+            return
+        }
+        activeActivity = activity
+        stickerWriteTarget = targetFingerprint
+        stickerWriteAllowOverwrite = allowOverwrite
+        stickerWriteCallback = callback
+        appUnlockedAndHome = false
+        currentRoleIsHce = false
+        mainHandler.removeCallbacks(tickRunnable)
+        roleSwapper.stop()
+        hceSession.reset()
+        enableReader(activity, adapter, forStickerWrite = true)
+    }
+
+    fun stopStickerWrite(activity: Activity) {
+        stickerWriteTarget = null
+        stickerWriteAllowOverwrite = false
+        stickerWriteCallback = null
+        val adapter = runCatching { NfcAdapter.getDefaultAdapter(activity) }.getOrNull()
+        disableReader(activity, adapter)
+    }
+
+    fun onActivityPaused(activity: Activity) {
+        mainHandler.removeCallbacks(tickRunnable)
+        roleSwapper.stop()
+        hceSession.reset()
+        appUnlockedAndHome = false
+        currentRoleIsHce = false
+        stickerWriteTarget = null
+        stickerWriteAllowOverwrite = false
+        stickerWriteCallback = null
+        val adapter = runCatching { NfcAdapter.getDefaultAdapter(activity) }.getOrNull()
+        runCatching { CardEmulation.getInstance(adapter)?.unsetPreferredService(activity) }
+        disableReader(activity, adapter)
+        if (activeActivity === activity) activeActivity = null
+    }
+
+    fun extractStickerIdFromIntent(intent: Intent?): String? {
+        if (intent?.action != NfcAdapter.ACTION_NDEF_DISCOVERED) return null
+        return NfcTapProtocol.parseStickerUri(intent.dataString)
+    }
+
+    private fun applyRole(role: NfcRoleSwapper.Role) {
+        val activity = activeActivity ?: return
+        if (!appUnlockedAndHome || stickerWriteTarget != null) return
+        val adapter = runCatching { NfcAdapter.getDefaultAdapter(activity) }.getOrNull() ?: return
+        when (role) {
+            NfcRoleSwapper.Role.HCE -> {
+                disableReader(activity, adapter)
+                currentRoleIsHce = true
+            }
+            NfcRoleSwapper.Role.READER -> {
+                currentRoleIsHce = false
+                hceSession.reset()
+                enableReader(activity, adapter, forStickerWrite = false)
+            }
+        }
+    }
+
+    private fun enableReader(activity: Activity, adapter: NfcAdapter, forStickerWrite: Boolean) {
+        val flags = if (forStickerWrite) {
+            NfcAdapter.FLAG_READER_NFC_A or
+                NfcAdapter.FLAG_READER_NFC_B or
+                NfcAdapter.FLAG_READER_NFC_F or
+                NfcAdapter.FLAG_READER_NFC_V or
+                NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS
+        } else {
+            NfcAdapter.FLAG_READER_NFC_A or
+                NfcAdapter.FLAG_READER_NFC_B or
+                NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS
+        }
+        runCatching {
+            adapter.enableReaderMode(
+                activity,
+                { tag -> handleTagDiscovered(activity.applicationContext, tag) },
+                flags,
+                null,
+            )
+            readerActive.set(true)
+        }
+    }
+
+    private fun disableReader(activity: Activity, adapter: NfcAdapter?) {
+        if (!readerActive.getAndSet(false)) return
+        runCatching { adapter?.disableReaderMode(activity) }
+    }
+
+    private fun handleTagDiscovered(appContext: Context, tag: Tag) {
+        val writeTarget = stickerWriteTarget
+        if (writeTarget != null) {
+            val allowOverwrite = stickerWriteAllowOverwrite
+            val cb = stickerWriteCallback
+            ioExecutor.execute {
+                val result = writeStickerTag(appContext, tag, writeTarget, allowOverwrite)
+                mainHandler.post { cb?.invoke(result) }
+            }
+            return
+        }
+        roleSwapper.holdForExchange(System.currentTimeMillis(), 3_000L)
+        ioExecutor.execute {
+            try {
+                if (tryIsoDepExchange(tag)) return@execute
+                tryReadSticker(tag)
+            } finally {
+                roleSwapper.releaseExchange()
+            }
+        }
+    }
+
+    private fun tryIsoDepExchange(tag: Tag): Boolean {
+        val isoDep = IsoDep.get(tag) ?: return false
+        return try {
+            isoDep.connect()
+            isoDep.timeout = 2_500
+            val selectResp = isoDep.transceive(NfcTapProtocol.buildSelectApdu())
+            if (!NfcTapProtocol.parseSelectResponse(selectResp)) {
+                return false
+            }
+            // Read peer's chunked card payload.
+            val first = NfcTapProtocol.parseGetCardResponse(
+                isoDep.transceive(NfcTapProtocol.buildGetCardApdu(0)),
+                expectedIndex = 0,
+            ) ?: return true
+            val assembled = ByteArrayOutputStream(first.total * NfcTapProtocol.MAX_CHUNK_BYTES)
+            assembled.write(first.payload)
+            for (idx in 1 until first.total) {
+                val chunk = NfcTapProtocol.parseGetCardResponse(
+                    isoDep.transceive(NfcTapProtocol.buildGetCardApdu(idx)),
+                    expectedIndex = idx,
+                ) ?: return true
+                if (chunk.total != first.total) return true
+                assembled.write(chunk.payload)
+                if (assembled.size() > NfcTapProtocol.MAX_PAYLOAD_BYTES) return true
+            }
+            val nowSec = System.currentTimeMillis() / 1000L
+            val parsed = NfcTapProtocol.parsePayload(
+                bytes = assembled.toByteArray(),
+                nowSec = nowSec,
+                ownFingerprint = ownFingerprintProvider(),
+                replayCache = replayCache,
+            )
+            val peerPayload = when (parsed) {
+                is NfcTapProtocol.ParseResult.Ok -> parsed.value
+                is NfcTapProtocol.ParseResult.Err -> {
+                    mainHandler.post { onTapFeedback?.invoke(parsed.detail) }
+                    return true
+                }
+            }
+            // Send our own chunked payload so both phones learn each other in one tap.
+            val ownBytes = outgoingPayloadProvider()
+            if (ownBytes == null || ownBytes.isEmpty()) {
+                mainHandler.post { onTapFeedback?.invoke("Turn on receiving first") }
+                return true
+            }
+            val outChunks = NfcTapProtocol.chunkPayload(ownBytes)
+            for (i in outChunks.indices) {
+                val resp = isoDep.transceive(NfcTapProtocol.buildPutCardApdu(i, outChunks.size, outChunks[i]))
+                if (!NfcTapProtocol.hasStatusOk(resp)) {
+                    mainHandler.post { onTapFeedback?.invoke("Hold them together a moment longer") }
+                    return true
+                }
+            }
+            mainHandler.post {
+                onTapFeedback?.invoke(null)
+                onPeerTapped?.invoke(peerPayload)
+            }
+            true
+        } catch (_: Exception) {
+            mainHandler.post { onTapFeedback?.invoke("Hold them together a moment longer") }
+            true
+        } finally {
+            runCatching { isoDep.close() }
+        }
+    }
+
+    private fun tryReadSticker(tag: Tag) {
+        val ndef = Ndef.get(tag) ?: return
+        val stickerId = runCatching {
+            ndef.connect()
+            val msg = ndef.ndefMessage ?: return@runCatching null
+            extractStickerIdFromNdef(msg)
+        }.getOrNull() ?: run {
+            runCatching { ndef.close() }
+            return
+        }
+        runCatching { ndef.close() }
+        mainHandler.post { onStickerTapped?.invoke(stickerId) }
+    }
+
+    internal fun extractStickerIdFromNdef(message: NdefMessage?): String? {
+        if (message == null) return null
+        for (record in message.records) {
+            val uri = runCatching { record.toUri()?.toString() }.getOrNull() ?: continue
+            val id = NfcTapProtocol.parseStickerUri(uri)
+            if (id != null) return id
+        }
+        return null
+    }
+
+    private fun isBlankMessage(msg: NdefMessage?): Boolean {
+        if (msg == null) return true
+        return msg.records.isEmpty() || msg.records.all { it.tnf == NdefRecord.TNF_EMPTY }
+    }
+
+    private fun buildStickerMessage(stickerId: String): NdefMessage {
+        val uriRecord = NdefRecord.createUri(NfcTapProtocol.buildStickerUri(stickerId))
+        val aarRecord = NdefRecord.createApplicationRecord(NfcTapProtocol.APP_PACKAGE)
+        return NdefMessage(arrayOf(uriRecord, aarRecord))
+    }
+
+    private fun writeStickerTag(
+        appContext: Context,
+        tag: Tag,
+        targetFingerprint: String,
+        allowOverwrite: Boolean,
+    ): NfcStickerWriteOutcome {
+        val stickerId = NfcTapProtocol.generateStickerId()
+        val message = buildStickerMessage(stickerId)
+        val ndef = Ndef.get(tag)
+        if (ndef != null) {
+            return try {
+                ndef.connect()
+                if (!ndef.isWritable) {
+                    return NfcStickerWriteOutcome.Error("This sticker is locked")
+                }
+                val existing = runCatching { ndef.ndefMessage }.getOrNull() ?: ndef.cachedNdefMessage
+                if (!isBlankMessage(existing) && !allowOverwrite) {
+                    return NfcStickerWriteOutcome.NeedsOverwriteConfirm
+                }
+                if (message.byteArrayLength > ndef.maxSize) {
+                    return NfcStickerWriteOutcome.Error("Not enough room on this sticker")
+                }
+                ndef.writeNdefMessage(message)
+                if (!NfcTapStore.saveSticker(appContext, stickerId, targetFingerprint)) {
+                    return NfcStickerWriteOutcome.Error("Too many stickers saved on this phone")
+                }
+                NfcStickerWriteOutcome.Written(stickerId)
+            } catch (_: Exception) {
+                NfcStickerWriteOutcome.Error("Hold the sticker still and try again")
+            } finally {
+                runCatching { ndef.close() }
+            }
+        }
+        val formatable = NdefFormatable.get(tag)
+            ?: return NfcStickerWriteOutcome.Error("This sticker can’t be used")
+        return try {
+            formatable.connect()
+            formatable.format(message)
+            if (!NfcTapStore.saveSticker(appContext, stickerId, targetFingerprint)) {
+                return NfcStickerWriteOutcome.Error("Too many stickers saved on this phone")
+            }
+            NfcStickerWriteOutcome.Written(stickerId)
+        } catch (_: Exception) {
+            NfcStickerWriteOutcome.Error("Hold the sticker still and try again")
+        } finally {
+            runCatching { formatable.close() }
+        }
+    }
+}

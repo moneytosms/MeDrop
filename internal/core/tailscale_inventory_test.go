@@ -32,8 +32,12 @@ func TestTailscaleInventoryRefreshExpiresRatherThanReturningStaleHints(t *testin
 		if got := c.read(t.Context(), func() time.Time { return now }, lookup); !got.Available || len(got.Candidates) != 1 {
 			t.Fatalf("missing expected hint: %+v", got)
 		}
-		now = now.Add(8 * time.Second)
+		now = now.Add(2 * time.Second)
 	}
+	if calls != 1 {
+		t.Fatalf("tailscale CLI ran %d times within 5s window, want 1", calls)
+	}
+	now = now.Add(2 * time.Second) // 6s since first lookup
 	if got := c.read(t.Context(), func() time.Time { return now }, lookup); got.Available || got.Candidates == nil || len(got.Candidates) != 0 || calls != 2 {
 		t.Fatalf("disconnected snapshot retained data: %+v, lookups %d", got, calls)
 	}

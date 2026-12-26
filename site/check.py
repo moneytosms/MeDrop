@@ -25,11 +25,10 @@ RELEASE_FILES = {
 }
 INSTALL_SH = "curl -fsSL " + SITE + "/install.sh | sh"
 INSTALL_PS1 = "irm " + SITE + "/install.ps1 | iex"
-ALLOWED_COLORS = {
-    # tokens.css, light and dark, plus the logo
-    "#f4f4f3", "#ffffff", "#fff", "#1a1a19", "#65655f",
-    "#161615", "#222221", "#f0f0ee", "#9d9d98",
-}
+# The room is neutral and warm; colour comes from the pictures. Green means ready or sending.
+LIVE_COLORS = {"#2c8a57", "#5fc48c"}
+PICTURES = ("lake", "peak", "forest", "ridge", "pond", "print-ridge", "print-sun")
+FIRST_LOAD_LIMIT = 400 * 1000
 BANNED_WORDS = [
     r"preview", r"testing", r"test build", r"advanced\b", r"daemon", r"peers?\b", r"lan\b",
     r"debug", r"provenance", r"endpoint", r"loopback", r"synthetic", r"qualif",
@@ -72,6 +71,8 @@ class Page(HTMLParser):
         self.scripts = []
         self.visible = []
         self.skip = 0
+        self.inline = False
+        self.code = ""
 
     def handle_starttag(self, tag, attributes):
         attrs = dict(attributes)
@@ -91,23 +92,25 @@ class Page(HTMLParser):
         if tag == "img":
             check("alt" in attrs, f"image without alt: {attrs.get('src')}")
             check("width" in attrs and "height" in attrs, f"image without size: {attrs.get('src')}")
-            if attrs.get("src") in ("assets/home.webp", "assets/home-dark.webp"):
-                check(attrs.get("width") == "1000" and attrs.get("height") == "640",
-                      f"screenshot size is {attrs.get('width')}x{attrs.get('height')}, want 1000x640")
             self.images.append(attrs.get("src", ""))
             self.assets.append(attrs.get("src", ""))
         if tag == "script":
             self.scripts.append((attrs.get("src"), "defer" in attrs))
             self.assets.append(attrs.get("src", ""))
+            self.inline = "src" not in attrs
         if tag == "code":
             self.skip += 1
 
     def handle_endtag(self, tag):
+        if tag == "script":
+            self.inline = False
         if tag == "code" and self.skip:
             self.skip -= 1
 
     def handle_data(self, data):
-        if not self.skip and data.strip():
+        if self.inline:
+            self.code += data
+        elif not self.skip and data.strip():
             self.visible.append(data)
 
 
@@ -125,18 +128,18 @@ def check_site():
                 href == REPO or href.startswith((REPO + "/", REPO + "#", SITE + "/")),
                 f"link leaves the project: {href}",
             )
-    for name in ("assets/mark.svg", "assets/site.css", "assets/downloads.js",
-                 "assets/home.webp", "assets/home-dark.webp"):
-        check((ROOT / name).is_file(), f"missing {name}")
-    check(not (ROOT / "assets/demo.js").exists(), "old demo script still shipped")
+    names = ["mark.svg", "site.css", "site.js"] + [f"{name}.webp" for name in PICTURES]
+    shipped = sorted(path.name for path in (ROOT / "assets").iterdir())
+    check(shipped == sorted(names), f"site/assets holds {shipped}, want {sorted(names)}")
+    weight = sum(path.stat().st_size for path in (ROOT / "assets").iterdir()) + len(html.encode())
+    check(weight < FIRST_LOAD_LIMIT, f"the whole page weighs {weight} bytes, limit {FIRST_LOAD_LIMIT}")
     for ref in page.assets:
         if not ref:
             continue
         check(not ref.startswith(("http:", "https:", "//")), f"external asset {ref}")
         check((ROOT / ref.split(" ")[0]).is_file(), f"missing local asset {ref}")
-    check(page.scripts == [("assets/downloads.js", True)], "expected one deferred local script")
-    check(f'<source media="(prefers-color-scheme: dark)" srcset="assets/home-dark.webp">' in html,
-          "dark screenshot source missing")
+    check(page.scripts == [(None, False), ("assets/site.js", True), (None, False)],
+          "expected one deferred local script and the two small inline ones of the opening")
     check(INSTALL_SH in html and INSTALL_PS1 in html, "install commands missing or changed")
     check(f'data-command="{INSTALL_SH}"' in html and f'data-command="{INSTALL_PS1}"' in html,
           "install buttons do not carry the commands")
@@ -146,14 +149,21 @@ def check_site():
         if link.startswith(LATEST):
             check(link[len(LATEST):] in RELEASE_FILES, f"unknown release file in {link}")
     check_words("index.html", " ".join(page.visible))
+    check(not re.search(r"daemon|endpoint|relay|\bNAT\b|\bport\b", " ".join(page.visible), re.I), "index.html: technical word")
     css = (ROOT / "assets/site.css").read_text()
-    colors = {c.lower() for c in re.findall(r"#[0-9a-fA-F]{3,6}\b", css)}
-    check(colors <= ALLOWED_COLORS, f"colors outside tokens.css: {sorted(colors - ALLOWED_COLORS)}")
-    check(not re.search(r"gradient|box-shadow|@import|@font-face|url\(\s*['\"]?https?:", css),
-          "gradient, shadow, import or remote font in site.css")
-    check(not re.search(r"font-weight:\s*(300|600|700|800|900|bold)", css), "font weight other than 400 or 500")
-    js = (ROOT / "assets/downloads.js").read_text()
-    check(not re.search(r"fetch\(|XMLHttpRequest|sendBeacon|https?://", js), "downloads.js makes requests")
+    for color in {c.lower() for c in re.findall(r"#[0-9a-fA-F]{3,6}\b(?=[^{}]*[;}])", css)} - LIVE_COLORS:
+        digits = color[1:] if len(color) == 7 else "".join(c * 2 for c in color[1:])
+        red, green, blue = (int(digits[k:k + 2], 16) for k in (0, 2, 4))
+        check(max(red, green, blue) - min(red, green, blue) <= 48 and blue <= red + 8,
+              f"{color} is not a warm neutral: colour comes from the pictures")
+    check(not re.search(r"@import|@font-face|url\(", css), "site.css loads something")
+    check(not re.search(r"font-weight:\s*(300|700|800|900|bold)", css), "font weight other than 400 to 600")
+    for name, body in re.findall(r"@keyframes ([\w-]+) \{((?:[^{}]*\{[^{}]*\})*)[^{}]*\}", css):
+        moved = set(re.findall(r"([\w-]+):", body))
+        check(moved <= {"transform", "opacity"}, f"@keyframes {name} animates {sorted(moved)}, want transform and opacity only")
+    js = (ROOT / "assets/site.js").read_text() + page.code
+    check(not re.search(r"fetch\(|XMLHttpRequest|sendBeacon|WebSocket|EventSource|import\(|https?://|readText", js),
+          "a script makes requests or reads the clipboard")
     print(f"site: {len(page.links)} links, {len(page.ids)} ids, {len(page.images)} image(s), "
           f"{len(page.visible)} text runs checked")
 

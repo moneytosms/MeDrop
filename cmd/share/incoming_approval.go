@@ -43,7 +43,17 @@ func incomingPrompt(n client.IncomingNotice, action string) string {
 	if action == "approve" && n.ConflictPolicy == "replace" {
 		disposition += "\nConfigured replacement policy can overwrite an existing destination file."
 	}
-	return fmt.Sprintf("Request: %s\nPaired peer: %s\nFingerprint: %s\nTransfer key: %s\nName: %s\nRelative path: %s\nKind: %s\nBytes: %d\nSHA-256: %s\nDestination: %s\nConflict policy: %s\nPreserve time: %t (%s)\nPreserve mode: %t (%s)\nState: %s\nExpires: %s\n%s", n.ID, q(n.Peer), n.Fingerprint, q(n.TransferKey), q(n.Name), q(n.Relative), n.Kind, n.Size, n.Digest, dir, n.ConflictPolicy, n.PreserveTimes, q(n.Mtime), n.PreservePermissions, q(n.Mode), n.State, n.Expires.UTC().Format(time.RFC3339), disposition)
+	var b strings.Builder
+	fmt.Fprintf(&b, "Request: %s\nFrom: %s\n", n.ID, q(n.Peer))
+	if n.Fingerprint != "" {
+		fmt.Fprintf(&b, "Fingerprint: %s\n", n.Fingerprint)
+	}
+	fmt.Fprintf(&b, "Transfer key: %s\nName: %s\nRelative path: %s\nKind: %s\nBytes: %d\n", q(n.TransferKey), q(n.Name), q(n.Relative), n.Kind, n.Size)
+	if n.Digest != "" {
+		fmt.Fprintf(&b, "SHA-256: %s\n", n.Digest)
+	}
+	fmt.Fprintf(&b, "Destination: %s\nConflict policy: %s\nPreserve time: %t (%s)\nPreserve mode: %t (%s)\nState: %s\nExpires: %s\n%s", dir, n.ConflictPolicy, n.PreserveTimes, q(n.Mtime), n.PreservePermissions, q(n.Mode), n.State, n.Expires.UTC().Format(time.RFC3339), disposition)
+	return b.String()
 }
 
 func confirmIncoming(ctx context.Context, in io.Reader, out io.Writer, n client.IncomingNotice, action string) bool {

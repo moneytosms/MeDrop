@@ -17,26 +17,30 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.deviceshare.android.desk.DarkDeskPalette
+import dev.deviceshare.android.desk.DeskColors
+import dev.deviceshare.android.desk.LightDeskPalette
+import dev.deviceshare.android.desk.LocalDeskPalette
 
-// Approved neutral palette: all color comes from device pictures.
+// Desk palette from DESIGN.md: all color comes from device pictures and files.
 // Green is reserved solely for "ready" and "sending".
-private val LightCanvas = Color(0xFFF4F4F3)
-private val LightSurface = Color(0xFFFFFFFF)
-private val LightInk = Color(0xFF1A1A19)
-private val LightMuted = Color(0xFF65655F)
-private val LightLine = Color(0x141A1A19)
-private val LightWell = Color(0xFFEBEBE9)
-private val LightLive = Color(0xFF2C8A57)
-private val LightError = Color(0xFFB3261E)
+private val LightCanvas = Color(DeskColors.LIGHT_WALL_BOTTOM)
+private val LightSurface = Color(0xFFFBFBF8)
+private val LightInk = Color(DeskColors.LIGHT_TEXT)
+private val LightMuted = Color(DeskColors.LIGHT_MUTED)
+private val LightLine = Color(0x1C171715)
+private val LightWell = Color(0xFFE5E3DD)
+private val LightLive = Color(DeskColors.LIGHT_LIVE)
+private val LightError = Color(DeskColors.LIGHT_ERROR)
 
-private val DarkCanvas = Color(0xFF161615)
-private val DarkSurface = Color(0xFF222221)
-private val DarkInk = Color(0xFFF0F0EE)
-private val DarkMuted = Color(0xFF9D9D98)
-private val DarkLine = Color(0x1CF0F0EE)
-private val DarkWell = Color(0xFF2B2B29)
-private val DarkLive = Color(0xFF5FC48C)
-private val DarkError = Color(0xFFFFB3AD)
+private val DarkCanvas = Color(DeskColors.DARK_WALL_TOP)
+private val DarkSurface = Color(0xFF21201E)
+private val DarkInk = Color(DeskColors.DARK_TEXT)
+private val DarkMuted = Color(DeskColors.DARK_MUTED)
+private val DarkLine = Color(0x22F1F0EC)
+private val DarkWell = Color(0xFF2B2926)
+private val DarkLive = Color(DeskColors.DARK_LIVE)
+private val DarkError = Color(DeskColors.DARK_ERROR)
 
 internal val LocalLiveColor = staticCompositionLocalOf { LightLive }
 internal val LocalWellColor = staticCompositionLocalOf { LightWell }
@@ -103,6 +107,7 @@ internal fun DeviceShareTheme(darkTheme: Boolean = isSystemInDarkTheme(), conten
     CompositionLocalProvider(
         LocalLiveColor provides if (darkTheme) DarkLive else LightLive,
         LocalWellColor provides if (darkTheme) DarkWell else LightWell,
+        LocalDeskPalette provides if (darkTheme) DarkDeskPalette else LightDeskPalette,
     ) {
         MaterialTheme(
             colorScheme = colors,

@@ -134,6 +134,9 @@ type daemon struct {
 	runCtx                  context.Context
 	background              sync.WaitGroup
 	routePolicy             routepolicy.Policy
+	remote                  remoteState
+	guest                   guestState
+	localSend               localSendState
 	reachabilityMu          sync.Mutex
 	reachabilityGeneration  uint64
 	reachability            map[string]reachabilityCacheEntry
@@ -142,6 +145,7 @@ type daemon struct {
 	tailscaleShareGrants    map[string]tailscaleShareGrant
 	pairingOffers           pairingOffers
 	remotePairing           remotePairingControl
+	shared                  sharedClipboard
 	clipboardOffer          *clipboardOffer
 	clipboardFileRequest    *clipboardFileRequest
 	clipboardAutoGeneration uint64
@@ -376,6 +380,13 @@ func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInter
 			return
 		}
 		pin := fingerprint(r.TLS.PeerCertificates[0].Raw)
+		d.mu.Lock()
+		_, blocked := d.data.BlockedPeers[pin]
+		d.mu.Unlock()
+		if blocked {
+			http.Error(w, "not paired", http.StatusForbidden)
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, pairPathPrefix) {
 			d.receivePairing(w, r, pin)
 			return
@@ -392,6 +403,10 @@ func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInter
 			d.receiveProfilePicture(w, r, pin)
 			return
 		}
+		if r.URL.Path == peerRemotePath {
+			d.receiveRemoteSecret(w, r, pin)
+			return
+		}
 		if r.URL.Path == peerTailscaleHintsPath {
 			d.receiveTailscaleHints(w, r)
 			return
@@ -402,6 +417,10 @@ func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInter
 		}
 		if r.URL.Path == peerReachabilityPath {
 			d.receiveReachability(w, r)
+			return
+		}
+		if r.URL.Path == peerSharedClipboardPath {
+			d.receiveSharedClipboard(w, r, pin)
 			return
 		}
 		if r.URL.Path == peerClipboardFileRequestPath {
@@ -490,6 +509,8 @@ func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInter
 		go func() { defer close(autoDone); d.auto.run(ctx, d) }()
 	}
 	go func() { done <- control.Serve(cl) }()
+	d.loadRemote()
+	d.background.Go(func() { d.remoteLoop(ctx, newPeerServer) })
 	jobs := make(chan struct{})
 	watchDone := make(chan struct{})
 	networkRetryDone := make(chan struct{})
@@ -501,6 +522,7 @@ func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInter
 	createResultsDone := make(chan struct{})
 	go func() { defer close(createResultsDone); store.sweepSyncCreateResults(ctx) }()
 	go func() { defer close(watchDone); d.watchLoop(ctx) }()
+	d.background.Go(func() { d.runLocalSend(ctx) })
 	go func() { defer close(jobs); d.work(ctx) }()
 	select {
 	case <-ctx.Done():
@@ -616,6 +638,18 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 	case "/v1/listening":
 		d.controlListening(w, r)
 		return
+	case "/v1/visibility":
+		d.controlVisibility(w, r)
+		return
+	case "/v1/remote":
+		d.controlRemote(w, r)
+		return
+	case "/v1/guest":
+		d.controlGuest(w, r)
+		return
+	case "/v1/localsend/send":
+		d.controlLocalSend(w, r)
+		return
 	case "/v1/self/name":
 		d.controlSelfName(w, r)
 		return
@@ -654,6 +688,10 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 	}
 	if r.URL.Path == localClipboardPendingPath || r.URL.Path == localClipboardDeclinePendingPath {
 		d.controlClipboardPending(w, r)
+		return
+	}
+	if r.URL.Path == sharedClipboardPath || strings.HasPrefix(r.URL.Path, sharedClipboardPath+"/") {
+		d.controlSharedClipboard(w, r)
 		return
 	}
 	if r.URL.Path == clipboardSourceReceivePath {
@@ -832,6 +870,9 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 			http.Error(w, "peer changed; reload before editing", 409)
 			return
 		}
+		if revoking {
+			p.Fingerprint = old.Fingerprint // a request may name only the device
+		}
 		if r.URL.Path == "/v1/peers" && request.RequireExisting && p.Address == "" && len(p.Endpoints) == 0 {
 			p.Address, p.Endpoints = old.Address, old.Endpoints
 		}
@@ -942,6 +983,11 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		d.invalidateClipboardAutoLocked(oldClipboard)
 		d.invalidateReachabilityLocked(p.Name)
 		d.forgetRoute(p.Fingerprint)
+		if revoking {
+			d.forgetRemoteLocked(p.Fingerprint)
+		} else if !exists {
+			d.renewRemoteLocked(p)
+		}
 		if revoking || !exists || old.Fingerprint != p.Fingerprint {
 			delete(d.tailscaleShareGrants, p.Name)
 		}
@@ -997,6 +1043,9 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 			}
 		}
 		if index < 0 {
+			if d.queueLocalSend(w, req.ID, req.Action) {
+				return
+			}
 			http.NotFound(w, r)
 			return
 		}
@@ -1114,7 +1163,7 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 			return
 		}
 		j := req.Job
-		if req.IncludeHidden && len(j.Paths) == 0 || len(j.Paths) == 0 && j.Text == "" || len(j.Paths) > 128 || len(j.Text) > 1<<20 || len(j.Paths) > 0 && j.Text != "" {
+		if req.IncludeHidden && len(j.Paths) == 0 || len(j.Paths) == 0 && j.Text == "" || len(j.Paths) > maxJobFiles || len(j.Text) > 1<<20 || len(j.Paths) > 0 && j.Text != "" {
 			http.Error(w, "invalid sources", 400)
 			return
 		}
@@ -1177,7 +1226,7 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 					if f.IsDir() {
 						return nil
 					}
-					if len(j.Files) >= 10000 {
+					if len(j.Files) >= maxJobFiles {
 						return errors.New("too many files")
 					}
 					i, e := f.Info()
@@ -1360,7 +1409,7 @@ func (d *daemon) workLane(ctx context.Context, smallOnly bool) {
 		networkOnly := p.Address != ""
 		var outcomes []FileResult
 		if p.Address != "" {
-			for _, ep := range d.peerRoutes(p) {
+			for _, ep := range d.sendRoutes(runCtx, p) {
 				route := p
 				route.Address = ep
 				outcomes, e = d.send(runCtx, j, route, progress)
@@ -1397,7 +1446,7 @@ func (d *daemon) workLane(ctx context.Context, smallOnly bool) {
 			continue
 		}
 		if e == nil {
-			if current, ok := d.data.Peers[p.Name]; ok && current.Fingerprint == p.Fingerprint && current.Address == p.Address && success != current.Address {
+			if current, ok := d.data.Peers[p.Name]; ok && current.Fingerprint == p.Fingerprint && current.Address == p.Address && success != current.Address && success != remoteRoute(p.Fingerprint) {
 				fallback := []string{current.Address}
 				for _, ep := range current.Endpoints {
 					if ep != success && ep != current.Address {
@@ -1459,6 +1508,8 @@ func (d *daemon) workLane(ctx context.Context, smallOnly bool) {
 }
 
 const (
+	// Files in one job, chosen one by one or found inside folders.
+	maxJobFiles = 10000
 	// Files of one job sent at the same time.
 	sendStreams = 3
 	// Transfers accepted at once, enough for two busy senders plus a message.
@@ -1481,7 +1532,7 @@ func (d *daemon) send(ctx context.Context, j Job, p Peer, progress *transferProg
 		}
 		return nil
 	}}
-	t := &http.Transport{TLSClientConfig: cfg, DialContext: d.routePolicy.Dialer(4 * time.Second), TLSHandshakeTimeout: 6 * time.Second, ResponseHeaderTimeout: 30 * time.Second,
+	t := &http.Transport{TLSClientConfig: cfg, DialContext: d.dialRoute(p.Fingerprint, 4*time.Second), TLSHandshakeTimeout: 6 * time.Second, ResponseHeaderTimeout: 30 * time.Second,
 		// Drop idle connections before the receiver does, so a small body is
 		// never written to a connection the other side is closing.
 		MaxIdleConnsPerHost: sendStreams, IdleConnTimeout: 8 * time.Second}

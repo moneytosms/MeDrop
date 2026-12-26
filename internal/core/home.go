@@ -10,6 +10,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -25,21 +26,30 @@ import (
 // last revision back makes it wait until something is different, so clients
 // follow changes without asking over and over.
 const (
-	homeWait           = 10 * time.Second // below the client's own timeout
-	homeTick           = 400 * time.Millisecond
-	homeActiveTick     = 150 * time.Millisecond
-	homeBackgroundTick = 2 * time.Second
-	homeRefresh        = 10 * time.Second
-	homeReceived       = 50
-	homeFinished       = 8
-	homeProbes         = 8
-	homeMeshLimit      = 32
-	homeTailnetLimit   = 64
-	receivedStatTTL    = 2 * time.Second
-	receivedStatLimit  = 200
-	peekTimeout        = 800 * time.Millisecond
-	peekRetention      = time.Minute
-	peekRetry          = 5 * time.Minute // for devices where MeDrop did not answer
+	homeWait             = 10 * time.Second // below the client's own timeout
+	homeTick             = 400 * time.Millisecond
+	homeActiveTick       = 150 * time.Millisecond
+	homeBackgroundTick   = 2 * time.Second
+	homeRefresh          = 10 * time.Second
+	homeWindowTTL        = 12 * time.Second
+	tailnetCheckInterval = 5 * time.Second
+	tailnetTimeout       = time.Second
+	tailnetConnCooldown  = 4 * time.Second
+	tailnetHeardTTL      = 30 * time.Second
+	tailnetCheckedTTL    = time.Minute
+	tailnetMaxSeenMap    = 256
+	tailnetMaxHeardMap   = 64
+	announceWakeInterval = 50 * time.Millisecond
+	homeReceived         = 50
+	homeFinished         = 8
+	homeProbes           = 8
+	homeMeshLimit        = 32
+	homeTailnetLimit     = 64
+	receivedStatTTL      = 2 * time.Second
+	receivedStatLimit    = 200
+	peekTimeout          = 800 * time.Millisecond
+	peekRetention        = time.Minute
+	peekRetry            = 5 * time.Minute // for devices where MeDrop did not answer
 )
 
 type homeView struct {
@@ -54,7 +64,10 @@ type homeView struct {
 	SyncAsks  []homeSyncAsk    `json:"sync_asks"`
 	Sending   []homeSend       `json:"sending"`
 	Received  []Item           `json:"received"`
-	Folder    string           `json:"folder"` // empty means the private inbox
+	Folder    string           `json:"folder"`     // empty means the private inbox
+	Visible   string           `json:"visibility"` // everyone, mine or off
+	Remote    remoteView       `json:"remote"`
+	Guest     *guestView       `json:"guest,omitempty"`
 }
 type homeSelf struct {
 	Name          string `json:"name"`
@@ -72,14 +85,17 @@ type homePeer struct {
 	Picture       string `json:"picture,omitempty"`
 	PictureChosen bool   `json:"picture_chosen"`
 	Fingerprint   string `json:"fingerprint"`
-	Mine          bool   `json:"mine"`     // saves without asking
-	Presence      string `json:"presence"` // ready, away or unknown
+	Mine          bool   `json:"mine"`          // saves without asking
+	Presence      string `json:"presence"`      // ready, away or unknown
+	Via           string `json:"via,omitempty"` // lan, mesh or internet when ready
 }
 type homeNearby struct {
 	Name    string `json:"name"`
 	Address string `json:"address"`
 	Device  string `json:"device,omitempty"`
 	OS      string `json:"os,omitempty"`
+	App     string `json:"app,omitempty"` // localsend, or empty for MeDrop
+	ID      string `json:"id,omitempty"`  // what /v1/localsend/send takes
 }
 type homeTailnet struct {
 	Name   string `json:"name"`
@@ -105,6 +121,7 @@ type presence struct {
 	ready bool
 	known bool
 	route string // the address that answered
+	near  bool   // over a direct connection, but within the same network
 }
 type peekedPin struct {
 	pin   string
@@ -118,42 +135,607 @@ type statEntry struct {
 
 // liveState is in-memory only and refreshed only while a client is watching.
 type liveState struct {
-	mu             sync.Mutex
-	busy           bool
-	refreshed      time.Time
-	presence       map[string]presence  // by pinned identity
-	peeked         map[string]peekedPin // nearby address to the identity it claims
-	mesh           []discovery.TailscaleCandidate
-	tailnet        []discovery.TailscaleDevice
-	scanned        []discovery.Candidate
-	scanKey        string // the networks last scanned
-	scanAt         time.Time
-	fileStats      map[string]statEntry // path to cached Lstat existence check
-	profileAt      map[string]time.Time
-	profileBusy    map[string]bool
-	profileMissing map[string]bool   // older MeDrop returned 404
-	remotePicSeen  map[string]string // last advertised remote picture version
+	mu                sync.Mutex
+	busy              bool
+	refreshed         time.Time
+	notifyCh          chan struct{}
+	announceWakeAt    time.Time
+	announceWakeTimer *time.Timer
+	windowUntil       time.Time
+	presence          map[string]presence  // by pinned identity
+	peeked            map[string]peekedPin // nearby address to the identity it claims
+	mesh              []discovery.TailscaleCandidate
+	tailnet           []discovery.TailscaleDevice
+	tailnetBusy       bool
+	tailnetAt         time.Time
+	tailnetSeenAt     map[string]time.Time   // addr -> last inbound-triggered check
+	tailnetRetry      map[string]*time.Timer // addr -> trailing re-check after 4s cooldown
+	tailnetHeard      map[string]time.Time   // addr -> last inbound tailnet connect (cleared on failed peek)
+	tailnetChecked    map[string]time.Time   // addr -> last outbound tailnet check (for departure nudge)
+	scanned           []discovery.Candidate
+	scanKey           string // the networks last scanned
+	scanAt            time.Time
+	scanFound         bool
+	scanBusy          bool
+	peeking           map[string]bool
+	probing           map[string]bool
+	fileStats         map[string]statEntry // path to cached Lstat existence check
+	profileAt         map[string]time.Time
+	profileBusy       map[string]bool
+	profileMissing    map[string]bool   // older MeDrop returned 404
+	remotePicSeen     map[string]string // last advertised remote picture version
 }
 
-func (d *daemon) refreshLive() {
+func (d *daemon) wakeHome() {
 	l := &d.live
 	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.busy || time.Since(l.refreshed) < homeRefresh || d.runCtx.Err() != nil {
+	ch := l.notifyCh
+	l.notifyCh = make(chan struct{})
+	l.mu.Unlock()
+	if ch != nil {
+		close(ch)
+	}
+}
+
+// wakeHomeFromAnnounce coalesces announcement-driven wakeups to at most one per
+// announceWakeInterval (50 ms) while waking immediately on the first arrival.
+func (d *daemon) wakeHomeFromAnnounce() {
+	l := &d.live
+	l.mu.Lock()
+	now := time.Now()
+	if l.announceWakeAt.IsZero() || now.Sub(l.announceWakeAt) >= announceWakeInterval {
+		l.announceWakeAt = now
+		if l.announceWakeTimer != nil {
+			l.announceWakeTimer.Stop()
+			l.announceWakeTimer = nil
+		}
+		l.mu.Unlock()
+		d.wakeHome()
 		return
 	}
-	l.busy = true
+	if l.announceWakeTimer == nil {
+		wait := announceWakeInterval - now.Sub(l.announceWakeAt)
+		l.announceWakeTimer = time.AfterFunc(wait, func() {
+			l.mu.Lock()
+			l.announceWakeTimer = nil
+			l.announceWakeAt = time.Now()
+			l.mu.Unlock()
+			d.wakeHome()
+		})
+	}
+	l.mu.Unlock()
+}
+
+func (d *daemon) homeWaitCh() <-chan struct{} {
+	l := &d.live
+	l.mu.Lock()
+	if l.notifyCh == nil {
+		l.notifyCh = make(chan struct{})
+	}
+	ch := l.notifyCh
+	l.mu.Unlock()
+	return ch
+}
+
+func (d *daemon) noteHomeWindowOpen() bool {
+	now := time.Now()
+	l := &d.live
+	l.mu.Lock()
+	wasOpen := now.Before(l.windowUntil)
+	l.windowUntil = now.Add(homeWindowTTL)
+	l.mu.Unlock()
+	return !wasOpen
+}
+
+func (d *daemon) isHomeWindowOpen() bool {
+	l := &d.live
+	l.mu.Lock()
+	open := time.Now().Before(l.windowUntil)
+	l.mu.Unlock()
+	return open
+}
+
+func (d *daemon) refreshLive(force bool) {
+	if d.runCtx == nil || d.runCtx.Err() != nil {
+		return
+	}
+	l := &d.live
+	l.mu.Lock()
+	due := !l.busy && (force || time.Since(l.refreshed) >= homeRefresh)
+	if due {
+		l.busy = true
+	}
+	l.mu.Unlock()
+	if due {
+		d.background.Go(func() {
+			ctx, cancel := context.WithTimeout(d.runCtx, 8*time.Second)
+			defer cancel()
+			d.refreshPresence(ctx)
+			l.mu.Lock()
+			l.busy, l.refreshed = false, time.Now()
+			l.mu.Unlock()
+		})
+	}
+	if force {
+		d.refreshTailnetNow(true)
+	}
+	if d.auto != nil {
+		l.mu.Lock()
+		scanDue := !l.scanBusy && (force || l.scanAt.IsZero() || time.Since(l.scanAt) >= nearbyScanInterval(l.scanFound))
+		l.mu.Unlock()
+		if scanDue {
+			d.background.Go(func() {
+				scan, stop := context.WithTimeout(d.runCtx, 8*time.Second)
+				defer stop()
+				if force {
+					l.mu.Lock()
+					l.scanAt = time.Time{}
+					l.mu.Unlock()
+				}
+				d.scanNearby(scan)
+			})
+		}
+	}
+}
+
+// onAnnounceEvent reacts immediately to fast UDP announce arrivals, address
+// changes, goodbyes, and expiries. Announcements are untrusted hints only:
+// peekPin and aboutPeer still verify identity and display name.
+func (d *daemon) onAnnounceEvent(ev discovery.AnnounceEvent) {
+	if d.runCtx == nil || d.runCtx.Err() != nil {
+		return
+	}
+	windowOpen := d.isHomeWindowOpen()
+	if windowOpen {
+		d.wakeHomeFromAnnounce()
+	}
+	switch ev.Kind {
+	case discovery.AnnounceAdded, discovery.AnnounceUpdated:
+		addr := ev.Candidate.Address
+		if addr == "" {
+			return
+		}
+		// Immediately probe any paired device whose saved route matches this address,
+		// even when no home window is open.
+		var matchedPins []string
+		d.mu.Lock()
+		for _, p := range d.data.Peers {
+			if p.Address == addr || slices.Contains(p.Endpoints, addr) {
+				matchedPins = append(matchedPins, p.Fingerprint)
+			}
+		}
+		d.mu.Unlock()
+		for _, pin := range matchedPins {
+			d.probePeerNow(pin, addr)
+		}
+		if windowOpen {
+			d.peekAddressNow(addr, true)
+		}
+	case discovery.AnnounceRemoved:
+		addr := ev.Candidate.Address
+		var affectedPins []string
+		d.live.mu.Lock()
+		for pin, pr := range d.live.presence {
+			if pr.ready && pr.route == addr {
+				affectedPins = append(affectedPins, pin)
+			}
+		}
+		d.live.mu.Unlock()
+		for _, pin := range affectedPins {
+			d.probePeerNow(pin, "")
+		}
+	}
+}
+
+func (d *daemon) onNetworksChanged(mode string) {
+	d.live.mu.Lock()
+	d.live.scanKey = ""
+	d.live.scanAt = time.Time{}
+	d.live.mu.Unlock()
+	d.wakeHome()
+	if d.runCtx == nil || d.runCtx.Err() != nil {
+		return
+	}
+	// Check tailnet once on start / network change even with the window closed,
+	// so other tailnet devices hear the connect and discover us immediately.
+	// Only when everyone may see us.
+	if mode == visibilityEveryone || d.isHomeWindowOpen() {
+		d.refreshTailnetNow(true)
+	}
+	if !d.isHomeWindowOpen() {
+		return
+	}
+	d.probeAllPeersNow()
 	d.background.Go(func() {
-		ctx, cancel := context.WithTimeout(d.runCtx, 8*time.Second)
-		defer cancel()
-		d.refreshPresence(ctx)
 		scan, stop := context.WithTimeout(d.runCtx, 8*time.Second)
 		defer stop()
 		d.scanNearby(scan)
-		l.mu.Lock()
-		l.busy, l.refreshed = false, time.Now()
-		l.mu.Unlock()
 	})
+}
+
+// noteTailnetConnection reacts when a TCP connection arrives from a tailnet
+// address (pairingMeshRange). It never trusts the connection; while a home
+// window is open it triggers peekAddressNow on the default peer port at most
+// once per 4 s per address (scheduling one trailing check if an already-known
+// address hits the cooldown, e.g. when that peer just stopped and nudged us).
+func (d *daemon) noteTailnetConnection(ip netip.Addr) {
+	if d.runCtx == nil || d.runCtx.Err() != nil || !d.isHomeWindowOpen() {
+		return
+	}
+	ip = ip.Unmap()
+	if !ip.Is4() || !pairingMeshRange.Contains(ip) {
+		return
+	}
+	ipStr := ip.String()
+	for _, ep := range d.peerAddresses() {
+		if hostIP(ep) == ipStr {
+			return
+		}
+	}
+	addr := netip.AddrPortFrom(ip, discovery.DefaultTailscalePeerPort).String()
+	now := time.Now()
+	l := &d.live
+	l.mu.Lock()
+	if l.tailnetSeenAt == nil {
+		l.tailnetSeenAt = map[string]time.Time{}
+	}
+	if l.tailnetHeard == nil {
+		l.tailnetHeard = map[string]time.Time{}
+	}
+	if len(l.tailnetSeenAt) >= tailnetMaxSeenMap {
+		for k, at := range l.tailnetSeenAt {
+			if now.Sub(at) >= tailnetConnCooldown {
+				delete(l.tailnetSeenAt, k)
+			}
+		}
+	}
+	last, seen := l.tailnetSeenAt[addr]
+	if !seen && len(l.tailnetSeenAt) >= tailnetMaxSeenMap {
+		l.mu.Unlock()
+		return
+	}
+	if seen && now.Sub(last) < tailnetConnCooldown {
+		// If this address currently looks alive, schedule one trailing re-check
+		// when the 4s cooldown expires so a departure nudge still clears it promptly.
+		if l.peeked[addr].pin != "" {
+			if l.tailnetRetry == nil {
+				l.tailnetRetry = map[string]*time.Timer{}
+			}
+			if _, pending := l.tailnetRetry[addr]; !pending && len(l.tailnetRetry) < tailnetMaxSeenMap {
+				wait := tailnetConnCooldown - now.Sub(last)
+				l.tailnetRetry[addr] = time.AfterFunc(wait, func() {
+					l.mu.Lock()
+					delete(l.tailnetRetry, addr)
+					if d.runCtx == nil || d.runCtx.Err() != nil {
+						l.mu.Unlock()
+						return
+					}
+					l.tailnetSeenAt[addr] = time.Now()
+					l.mu.Unlock()
+					if d.isHomeWindowOpen() {
+						d.peekAddressNow(addr, true)
+					}
+				})
+			}
+		}
+		l.mu.Unlock()
+		return
+	}
+	l.tailnetSeenAt[addr] = now
+	if len(l.tailnetHeard) >= tailnetMaxHeardMap {
+		for k, at := range l.tailnetHeard {
+			if now.Sub(at) >= tailnetHeardTTL {
+				delete(l.tailnetHeard, k)
+			}
+		}
+	}
+	if len(l.tailnetHeard) < tailnetMaxHeardMap {
+		l.tailnetHeard[addr] = now
+	}
+	l.mu.Unlock()
+	d.peekAddressNow(addr, true)
+}
+
+// nudgeTailnetDeparture sends a best-effort empty TCP connect+close to tailnet
+// addresses checked in the last minute, after listeners are closed. Receivers
+// never trust it; they only re-check that address immediately.
+func (d *daemon) nudgeTailnetDeparture() {
+	now := time.Now()
+	l := &d.live
+	l.mu.Lock()
+	var targets []string
+	for addr, at := range l.tailnetChecked {
+		if now.Sub(at) <= tailnetCheckedTTL && len(targets) < homeMeshLimit {
+			targets = append(targets, addr)
+		}
+	}
+	l.mu.Unlock()
+	if len(targets) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	defer cancel()
+	slots := make(chan struct{}, min(homeProbes, len(targets)))
+	var wg sync.WaitGroup
+	dial := d.routePolicy.Dialer(200 * time.Millisecond)
+	for _, addr := range targets {
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			conn, err := dial(ctx, "tcp", addr)
+			if err == nil {
+				_ = conn.Close()
+			}
+		})
+	}
+	wg.Wait()
+}
+
+func (d *daemon) peekAddressNow(address string, force bool) {
+	if address == "" || d.runCtx == nil || d.runCtx.Err() != nil {
+		return
+	}
+	l := &d.live
+	l.mu.Lock()
+	if l.peeking == nil {
+		l.peeking = map[string]bool{}
+	}
+	if l.peeking[address] || len(l.peeking) >= homeProbes {
+		l.mu.Unlock()
+		return
+	}
+	if !force {
+		if old, ok := l.peeked[address]; ok {
+			keep := peekRetention
+			if old.pin == "" {
+				keep = peekRetry
+			}
+			if time.Since(old.at) < keep {
+				l.mu.Unlock()
+				return
+			}
+		}
+	}
+	l.peeking[address] = true
+	l.mu.Unlock()
+
+	d.background.Go(func() {
+		defer func() {
+			l.mu.Lock()
+			delete(l.peeking, address)
+			l.mu.Unlock()
+		}()
+		ctx, cancel := context.WithTimeout(d.runCtx, 3*time.Second)
+		defer cancel()
+		pin := d.peekPin(ctx, address)
+		about := nearbyAbout{}
+		if pin != "" {
+			about = d.aboutPeer(ctx, address, pin)
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		l.mu.Lock()
+		if l.peeked == nil {
+			l.peeked = map[string]peekedPin{}
+		}
+		old := l.peeked[address]
+		l.peeked[address] = peekedPin{pin, time.Now(), about}
+		if pin == "" {
+			delete(l.tailnetHeard, address)
+		}
+		changed := old.pin != pin || old.about != about
+		l.mu.Unlock()
+		if changed {
+			d.wakeHomeFromAnnounce()
+		}
+		if pin != "" {
+			if _, paired := d.peerByFingerprint(pin); paired {
+				d.probePeerNow(pin, address)
+			}
+		}
+	})
+}
+
+func (d *daemon) probePeerNow(pin, hintAddr string) {
+	if pin == "" || d.runCtx == nil || d.runCtx.Err() != nil {
+		return
+	}
+	l := &d.live
+	l.mu.Lock()
+	if l.probing == nil {
+		l.probing = map[string]bool{}
+	}
+	if l.probing[pin] {
+		l.mu.Unlock()
+		return
+	}
+	l.probing[pin] = true
+	l.mu.Unlock()
+
+	d.background.Go(func() {
+		defer func() {
+			l.mu.Lock()
+			delete(l.probing, pin)
+			l.mu.Unlock()
+		}()
+		p, ok := d.peerByFingerprint(pin)
+		if !ok {
+			return
+		}
+		routes := d.localRoutes(p)
+		if hintAddr != "" && !slices.Contains(routes, hintAddr) {
+			routes = append([]string{hintAddr}, routes...)
+		}
+		if len(routes) == 0 {
+			return
+		}
+		ctx, cancel := context.WithTimeout(d.runCtx, 3*time.Second)
+		defer cancel()
+		slots := make(chan struct{}, min(homeProbes, len(routes)))
+		var wg sync.WaitGroup
+		run := func(f func()) {
+			wg.Go(func() {
+				slots <- struct{}{}
+				defer func() { <-slots }()
+				f()
+			})
+		}
+		result := d.probePeer(ctx, routes, p.Fingerprint, run)
+		wg.Wait()
+		if !result.ready {
+			result = d.remotePresence(ctx, p.Fingerprint, result)
+		}
+		if ctx.Err() != nil && !result.ready {
+			return
+		}
+		d.setPresence(p.Fingerprint, result)
+	})
+}
+
+func (d *daemon) probeAllPeersNow() {
+	d.mu.Lock()
+	pins := make([]string, 0, len(d.data.Peers))
+	for _, p := range d.data.Peers {
+		pins = append(pins, p.Fingerprint)
+	}
+	d.mu.Unlock()
+	for _, pin := range pins {
+		d.probePeerNow(pin, "")
+	}
+}
+
+func tailscaleDevicesEqual(a, b []discovery.TailscaleDevice) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Name != b[i].Name || a[i].OS != b[i].OS || a[i].Online != b[i].Online || a[i].Address != b[i].Address || !slices.Equal(a[i].All, b[i].All) {
+			return false
+		}
+	}
+	return true
+}
+
+// refreshTailnetNow checks listed online Tailscale devices every 5s while a
+// home window is open (1s timeout each, bounded). The CLI itself is rate-limited
+// to once every 5s by tailscaleInventoryCache.
+func (d *daemon) refreshTailnetNow(force bool) {
+	if d.runCtx == nil || d.runCtx.Err() != nil {
+		return
+	}
+	l := &d.live
+	l.mu.Lock()
+	due := !l.tailnetBusy && (force || l.tailnetAt.IsZero() || time.Since(l.tailnetAt) >= tailnetCheckInterval)
+	if due {
+		l.tailnetBusy = true
+		l.tailnetAt = time.Now()
+	}
+	l.mu.Unlock()
+	if !due {
+		return
+	}
+	d.background.Go(func() {
+		defer func() {
+			l.mu.Lock()
+			l.tailnetBusy = false
+			l.mu.Unlock()
+		}()
+		ctx, cancel := context.WithTimeout(d.runCtx, 8*time.Second)
+		defer cancel()
+		snap := d.tailscaleInventory.readSnapshot(ctx, time.Now, discovery.TailscaleStatus)
+		mesh := snap.Candidates[:min(len(snap.Candidates), homeMeshLimit)]
+		l.mu.Lock()
+		changed := !tailscaleDevicesEqual(l.tailnet, snap.Devices)
+		l.mesh = mesh
+		l.tailnet = snap.Devices
+		l.mu.Unlock()
+		if d.peekTailnet(ctx, mesh) {
+			changed = true
+		}
+		if changed {
+			d.wakeHome()
+		}
+	})
+}
+
+// peekTailnet checks each online Tailscale device with a 1s timeout, bounded to
+// homeProbes concurrency. Silent devices are retried every 5s so a device
+// starting MeDrop appears quickly; responding devices re-verify reachability
+// every 5s without re-fetching their label until their pin changes.
+func (d *daemon) peekTailnet(ctx context.Context, mesh []discovery.TailscaleCandidate) bool {
+	if len(mesh) == 0 {
+		return false
+	}
+	l := &d.live
+	slots := make(chan struct{}, homeProbes)
+	var wg sync.WaitGroup
+	var changedMu sync.Mutex
+	changed := false
+	for _, c := range mesh {
+		addr := c.Address
+		l.mu.Lock()
+		old, ok := l.peeked[addr]
+		l.mu.Unlock()
+		if ok && time.Since(old.at) < 4*time.Second {
+			continue
+		}
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			pctx, cancel := context.WithTimeout(ctx, tailnetTimeout)
+			defer cancel()
+			pin := d.peekPin(pctx, addr)
+			about := nearbyAbout{}
+			if pin != "" {
+				if ok && old.pin == pin && old.about.name != "" {
+					about = old.about
+				} else {
+					about = d.aboutPeer(pctx, addr, pin)
+				}
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			l.mu.Lock()
+			if l.peeked == nil {
+				l.peeked = map[string]peekedPin{}
+			}
+			prev := l.peeked[addr]
+			now := time.Now()
+			l.peeked[addr] = peekedPin{pin, now, about}
+			if pin == "" {
+				delete(l.tailnetHeard, addr)
+			}
+			if l.tailnetChecked == nil {
+				l.tailnetChecked = map[string]time.Time{}
+			}
+			if len(l.tailnetChecked) >= homeMeshLimit {
+				for k, at := range l.tailnetChecked {
+					if now.Sub(at) > tailnetCheckedTTL {
+						delete(l.tailnetChecked, k)
+					}
+				}
+			}
+			if len(l.tailnetChecked) < homeMeshLimit {
+				l.tailnetChecked[addr] = now
+			}
+			diff := prev.pin != pin || prev.about != about
+			l.mu.Unlock()
+			if diff {
+				changedMu.Lock()
+				changed = true
+				changedMu.Unlock()
+			}
+			if pin != "" {
+				if _, paired := d.peerByFingerprint(pin); paired {
+					d.probePeerNow(pin, addr)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	return changed
 }
 
 func (d *daemon) refreshPresence(ctx context.Context) {
@@ -177,10 +759,9 @@ func (d *daemon) refreshPresence(ctx context.Context) {
 	l.tailnet = snap.Devices
 	l.mu.Unlock()
 	nearby := d.discoveryStatus().Candidates
-	for _, c := range mesh {
-		nearby = append(nearby, c.Candidate)
-	}
+	nearby = append(nearby, d.auto.fastCandidates()...)
 	d.peekNearby(ctx, nearby)
+	_ = d.peekTailnet(ctx, mesh)
 	d.mu.Lock()
 	peers := make([]Peer, 0, len(d.data.Peers))
 	for _, p := range d.data.Peers {
@@ -189,7 +770,10 @@ func (d *daemon) refreshPresence(ctx context.Context) {
 	d.mu.Unlock()
 	for _, p := range peers {
 		wg.Go(func() {
-			result := d.probePeer(ctx, d.peerRoutes(p), p.Fingerprint, limited)
+			result := d.probePeer(ctx, d.localRoutes(p), p.Fingerprint, limited)
+			if !result.ready {
+				result = d.remotePresence(ctx, p.Fingerprint, result)
+			}
 			if ctx.Err() != nil && !result.ready {
 				return
 			}
@@ -252,13 +836,18 @@ func (d *daemon) peekNearby(ctx context.Context, nearby []discovery.Candidate) {
 // setPresence must be called without d.mu held. A device that becomes ready
 // makes its queued retries due now, so a send waiting for it goes out at once.
 func (d *daemon) setPresence(pin string, v presence) {
+	v.near = v.route == remoteRoute(pin) && d.remoteNear(pin)
 	d.live.mu.Lock()
 	if d.live.presence == nil {
 		d.live.presence = map[string]presence{}
 	}
-	wasReady := d.live.presence[pin].ready
+	prev := d.live.presence[pin]
+	wasReady := prev.ready
 	d.live.presence[pin] = v
 	d.live.mu.Unlock()
+	if prev != v {
+		d.wakeHome()
+	}
 	if v.ready {
 		d.maybeFetchProfile(pin, v.route, !wasReady)
 	}
@@ -337,7 +926,9 @@ func (d *daemon) peerRoutes(p Peer) []string {
 	}
 	d.live.mu.Lock()
 	defer d.live.mu.Unlock()
-	if v := d.live.presence[p.Fingerprint]; v.ready {
+	away := remoteRoute(p.Fingerprint)
+	v := d.live.presence[p.Fingerprint]
+	if v.ready && v.route != away {
 		add(v.route)
 	}
 	add(p.Address)
@@ -348,6 +939,9 @@ func (d *daemon) peerRoutes(p Peer) []string {
 		if v.pin == p.Fingerprint && time.Since(v.at) < 2*peekRetention {
 			add(address)
 		}
+	}
+	if v.ready && v.route == away {
+		add(away) // last: any address nearby is better
 	}
 	return routes
 }
@@ -478,7 +1072,7 @@ func (d *daemon) homeViewWithAnnounced(name string, announced []discovery.Candid
 		mine := !d.requiresIncomingApprovalLocked(p.Name, p.Fingerprint)
 		row := homePeer{Name: p.Name, Label: peerDisplayLabel(p, mine), Device: p.Device, OS: p.OS, Picture: peerDisplayPicture(p), PictureChosen: p.CustomPicture != "", Fingerprint: p.Fingerprint, Mine: mine, Presence: "unknown"}
 		if seen := d.live.presence[p.Fingerprint]; seen.ready {
-			row.Presence = "ready"
+			row.Presence, row.Via = "ready", routeVia(p.Fingerprint, seen)
 		} else if seen.known {
 			row.Presence = "away"
 		}
@@ -487,8 +1081,12 @@ func (d *daemon) homeViewWithAnnounced(name string, announced []discovery.Candid
 	slices.SortFunc(v.People, func(a, b homePeer) int {
 		return strings.Compare(strings.ToLower(a.Name)+a.Fingerprint, strings.ToLower(b.Name)+b.Fingerprint)
 	})
-	nearbyAddrs := map[string]bool{}
-	nearbyIPs := map[string]bool{}
+	type nearbyEntry struct {
+		row      homeNearby
+		verified bool
+	}
+	var nearbyEntries []nearbyEntry
+	verifiedNames := map[string]bool{}
 	offer := func(c discovery.Candidate, needsAnswer bool) {
 		seen := d.live.peeked[c.Address]
 		pin := seen.pin
@@ -502,20 +1100,45 @@ func (d *daemon) homeViewWithAnnounced(name string, announced []discovery.Candid
 		if seen.about.name != "" {
 			name, device = seen.about.name, seen.about.device
 		}
-		v.Nearby = append(v.Nearby, homeNearby{Name: name, Address: c.Address, Device: device})
-		nearbyAddrs[c.Address] = true
-		if ip := hostIP(c.Address); ip != "" {
-			nearbyIPs[ip] = true
+		verified := pin != ""
+		if verified {
+			verifiedNames[strings.ToLower(strings.TrimSpace(name))] = true
 		}
+		nearbyEntries = append(nearbyEntries, nearbyEntry{
+			row:      homeNearby{Name: name, Address: c.Address, Device: device},
+			verified: verified,
+		})
 	}
 	for _, c := range announced {
 		offer(c, false)
 	}
+	for _, c := range d.auto.fastCandidates() {
+		offer(c, true)
+	}
 	for _, c := range d.live.mesh {
 		offer(c.Candidate, true)
 	}
+	for addr, at := range d.live.tailnetHeard {
+		if now.Sub(at) <= tailnetHeardTTL && d.live.peeked[addr].pin != "" {
+			offer(discovery.Candidate{Address: addr}, true)
+		}
+	}
 	for _, c := range d.live.scanned {
 		offer(c, true)
+	}
+	nearbyAddrs := map[string]bool{}
+	nearbyIPs := map[string]bool{}
+	for _, e := range nearbyEntries {
+		// One device, one row: drop an unverified hint when a verified row
+		// already has the same name. A verified row is never hidden.
+		if !e.verified && verifiedNames[strings.ToLower(strings.TrimSpace(e.row.Name))] {
+			continue
+		}
+		v.Nearby = append(v.Nearby, e.row)
+		nearbyAddrs[e.row.Address] = true
+		if ip := hostIP(e.row.Address); ip != "" {
+			nearbyIPs[ip] = true
+		}
 	}
 	seenTailnet := map[string]bool{}
 	for _, dev := range d.live.tailnet {
@@ -630,6 +1253,12 @@ func (d *daemon) homeViewWithAnnounced(name string, announced []discovery.Candid
 	d.live.mu.Unlock()
 	d.mu.Unlock()
 
+	v.Visible = d.visibility()
+	v.Remote = d.remoteView()
+	v.Guest = d.guestView()
+	v.Nearby = append(v.Nearby, d.localSendNearby()...)
+	v.Incoming = append(v.Incoming, d.localSendIncoming()...)
+	v.Sending = append(v.Sending, d.localSendSending()...)
 	v.Received = d.filterPresentReceived(candidates)
 	return v
 }
@@ -728,8 +1357,12 @@ func (d *daemon) controlHome(w http.ResponseWriter, r *http.Request) {
 	background := r.URL.Query().Get("background") == "1"
 	for deadline := time.Now().Add(homeWait); ; {
 		if !background {
-			d.refreshLive()
+			opened := d.noteHomeWindowOpen()
+			d.auto.noteWindowOpen()
+			d.refreshLive(opened)
+			d.localSendLook()
 		}
+		waitCh := d.homeWaitCh()
 		v := d.homeView(d.selfLabel())
 		raw, err := json.Marshal(v)
 		if err != nil {
@@ -748,10 +1381,14 @@ func (d *daemon) controlHome(w http.ResponseWriter, r *http.Request) {
 		if background {
 			tick = homeBackgroundTick
 		}
+		timer := time.NewTimer(tick)
 		select {
 		case <-r.Context().Done():
+			timer.Stop()
 			return
-		case <-time.After(tick):
+		case <-waitCh:
+			timer.Stop()
+		case <-timer.C:
 		}
 	}
 }
