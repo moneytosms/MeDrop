@@ -8,7 +8,7 @@ const fakeThumbs = {};
 const view = {
   self: {name: 'helios', fingerprint: pin('e'), address: '192.168.1.20:49821', picture: '', picture_shared: true},
   listening: {asked: false, on: false, reachable: false},
-  visibility: 'everyone', people: [], nearby: [], tailnet: [], incoming: [], sending: [], received: [], folder: '',
+  visibility: 'everyone', remote: {on: true, state: 'ready'}, people: [], nearby: [], tailnet: [], incoming: [], sending: [], received: [], folder: '',
 };
 let revision = 1, dropFiles, handOver, picked = ['/synthetic/report.pdf'], clipboardText = '', down = '', engineStarts = 0, guestFails = '', sendFails = '', answerFails = '';
 let choosePicVersion = 0;
@@ -290,6 +290,9 @@ addEventListener('load', async () => {
     sendFails = 'not a regular file';
     drop(await dev('pontus'), ['/synthetic/dev']);
     await text('Some of that can’t be sent');
+    sendFails = 'daemon rejected the request (HTTP 400): missing source';
+    drop(await dev('pontus'), ['/synthetic/gone']);
+    await text('That file was moved or deleted');
     sendFails = '';
     await click('Dismiss');
     // Files over the window: the device under them is the one that gets them.
@@ -307,20 +310,20 @@ addEventListener('load', async () => {
     await text('Choose who gets it');
     await text('2 files');
     (await dev('Asha')).click();
-    await until(() => called('Send').length === 3, 'held sent to first');
+    await until(() => called('Send').length === 4, 'held sent to first');
     await button('Done');
     (await dev('Asha')).click();
     await sleep(50);
-    check(called('Send').length === 3, 'second click sent twice');
+    check(called('Send').length === 4, 'second click sent twice');
     await carry(await thing('Waiting: 2 files'), middle(await dev('pontus')));
-    await until(() => called('Send').length === 4, 'carried to second');
-    check(called('Send')[3].join() === `pontus,${pin('b')},/synthetic/a.png,/synthetic/b.png,`, 'carried elsewhere');
+    await until(() => called('Send').length === 5, 'carried to second');
+    check(called('Send')[4].join() === `pontus,${pin('b')},/synthetic/a.png,/synthetic/b.png,`, 'carried elsewhere');
     await click('Done');
     await gone('Choose who gets it');
     // Files for a device that is not added yet: connect first, the files wait.
     drop(await dev('studio-pc'), ['/synthetic/late.pdf']);
     await text('Connecting');
-    check(called('PairWith').at(-1)[0] === 'studio-pc' && called('Send').length === 4, 'sent before connecting');
+    check(called('PairWith').at(-1)[0] === 'studio-pc' && called('Send').length === 5, 'sent before connecting');
     await click('Close');
     await until(() => !document.querySelector('dialog[open]'), 'sheet closed');
     await text('late.pdf');
@@ -362,7 +365,7 @@ addEventListener('load', async () => {
       {transfer_key: pin('d') + '-' + pin('3') + '-0', digest: digest('4'), name: 'note.txt', path: 'inbox/y', kind: 'text', size: 9, sender: 'Asha', received: at(20)},
       {transfer_key: 'localsend-9-0', digest: digest('5'), name: 'lease-signed.pdf', path: '/synthetic/Downloads/lease-signed.pdf', kind: 'file', size: 9, sender: 'Tim (LocalSend)', received: at(30)},
     ];
-    set({received, sending: [{...send, id: 's1', sent: 640, state: 'sending', files: 200}, {...send, id: 's2', peer: 'Asha', fingerprint: pin('d'), sent: 0, state: 'asking'}, {...send, id: 's9', peer: 'Tim', fingerprint: 'ls1', sent: 0, state: 'waiting'}]});
+    set({received, sending: [{...send, id: 's1', sent: 640, state: 'sending', files: 200}, {...send, id: 's2', peer: 'Asha', fingerprint: pin('d'), sent: 0, state: 'asking'}, {...send, id: 's9', peer: 'Tim', fingerprint: pin('9'), sent: 0, state: 'waiting'}]});
     await text('Sending 200 files, 64%');
     check(await status('Asha') === 'Waiting for a yes' && await status('Tim') === 'Waiting', 'wrong words while sending');
     check(!!(await dev('pontus')).querySelector('.dev-line'), 'missing progress line');
@@ -370,12 +373,24 @@ addEventListener('load', async () => {
     const phases = [
       [[{...send, id: 's1', sent: 500, state: 'sending'}, {...send, id: 's5', sent: 0, state: 'waiting'}, {...send, id: 's6', sent: 100, state: 'sending'}], 'Sending 3 things, 20%'],
       [[{...send, id: 's1', sent: 500, state: 'paused'}], 'Paused'],
-      [[{...send, id: 's1', sent: 0, state: 'waiting'}], 'Waiting'],
+      [[{...send, id: 's8', sent: 0, state: 'waiting'}], 'Waiting'],
+      [[{...send, id: 's8', sent: 0, state: 'waiting', error: 'receiver status 507'}], 'Can’t save there. Is it full?'],
+      [[{...send, id: 's8', sent: 0, state: 'waiting', error: 'open /synthetic/a.png: permission denied'}], 'Can’t read the file'],
+      [[{...send, id: 's8', sent: 0, state: 'waiting', error: 'lstat /synthetic/a.png: no such file or directory'}], 'The file changed or is gone'],
     ];
     for (const [sending, words] of phases) {
       set({sending});
       await until(() => [...document.querySelectorAll('.dev-hit')].find(d => d.dataset.pin === pin('b'))?.querySelector('.dev-status').textContent === words, words);
     }
+    set({sending: [{...send, id: 's3', sent: 600, state: 'sending'}]});
+    await text('Sending, 60%');
+    set({sending: [{...send, id: 's3', sent: 0, state: 'paused'}]}); // the engine stops counting while it is paused
+    await text('Paused');
+    await sleep(900);
+    check((await dev('pontus')).querySelector('.dev-line i').style.transform.includes('.6'), 'a pause lost the progress');
+    set({sending: [{...send, id: 's4', peer: 'Tim', fingerprint: pin('9'), sent: 1000, state: 'done'}]});
+    const tim = await dev('Tim');
+    await until(() => tim.querySelector('.dev-status').textContent === 'Sent', 'Sent on a LocalSend device');
     set({sending: [{...send, id: 's7', sent: 990, state: 'sending'}]});
     await text('Sending, 97%'); // never full before it is there
     set({sending: [{...send, id: 's7', sent: 1000, state: 'done', skipped: 2}]});
@@ -384,7 +399,7 @@ addEventListener('load', async () => {
 
     // What did not go comes back onto the desk with a plain reason and a way to try again.
     const bad = [
-      [{state: 'failed', error: 'dial tcp 10.0.0.1:1: refused'}, 'Can’t reach it'], [{state: 'failed', error: 'source changed'}, 'The file changed'],
+      [{state: 'failed', error: 'dial tcp 10.0.0.1:1: refused'}, 'Can’t reach it'], [{state: 'failed', error: 'source changed'}, 'The file changed or is gone'],
       [{state: 'failed', error: 'no answer'}, 'No answer'], [{state: 'failed', error: 'weird 10.0.0.1'}, 'Didn’t send'],
       [{state: 'declined'}, 'Declined'], [{state: 'expired'}, 'Took too long'],
     ];
@@ -566,6 +581,7 @@ addEventListener('load', async () => {
     // A draft survives a request on top of it.
     await click('Text');
     type(await until(() => document.querySelector('textarea'), 'text area'), 'keep draft');
+    check(document.activeElement?.tagName === 'TEXTAREA', 'typing needs a click first');
     set({incoming: [{...ask, id: 'q4'}]});
     await text('12 files');
     await sleep(550);
@@ -704,6 +720,10 @@ addEventListener('load', async () => {
     set({});
     await text('MeDrop was updated');
     await click('Finish updating');
+    await dev('Pixel');
+    set({remote: undefined}); // 1.0 answers, but knows less
+    await text('MeDrop was updated');
+    set({remote: {on: true, state: 'ready'}});
     await dev('Pixel');
 
     document.body.dataset.qa = 'pass';

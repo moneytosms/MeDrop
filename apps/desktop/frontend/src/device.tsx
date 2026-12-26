@@ -5,7 +5,7 @@ import {closeUp} from './desk/layout';
 import type {Status} from './desk/stander';
 import {DeviceAccess, DeviceSync} from './device-tools';
 import {deviceForm} from './picture';
-import {Icon, Segments, Sheet, active, api, clean, count, isTextField, personLabel, sendProblem, stopped, type Person, type Sending} from './ui';
+import {Icon, Segments, Sheet, active, api, clean, count, isTextField, personLabel, sendProblem, sendReason, stopped, type Person, type Sending} from './ui';
 
 const CHOSEN_PREFIX = 'medrop-chosen-pic:';
 
@@ -163,7 +163,7 @@ export function DevicePage({person, sending, rates, status, error, onClearError,
         {jobs.filter(active).map(s => <div className="job" key={s.id}>
           <span className="job-words">
             <strong className="cut"><bdi>{jobName(s)}</bdi></strong>
-            <small>{s.state === 'paused' ? 'Paused' : rates[s.id] || {asking: 'Waiting for a yes', waiting: person.presence === 'away' ? 'Sends when it’s back' : 'Waiting'}[s.state] || 'Sending'}</small>
+            <small>{s.state === 'paused' ? 'Paused' : rates[s.id] || {asking: 'Waiting for a yes', waiting: person.presence === 'away' ? 'Sends when it’s back' : sendReason(s.error) || 'Waiting'}[s.state] || 'Sending'}</small>
             <span className="dev-line" aria-hidden="true"><i style={{transform: `scaleX(${s.bytes ? Math.max(.02, Math.min(.97, s.sent / s.bytes)) : .02})`}}/></span>
           </span>
           {s.state === 'paused' ? <button type="button" onClick={() => run(() => api().QueueAction(s.id, 'resume'))}>Resume</button>
