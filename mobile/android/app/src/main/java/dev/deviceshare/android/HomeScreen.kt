@@ -809,12 +809,14 @@ private fun ReceivedRow(
     val well = LocalWellColor.current
     val context = androidx.compose.ui.platform.LocalContext.current
     var thumb by remember(item.rowKey, item.savedUri) { mutableStateOf<Bitmap?>(null) }
+    var firstLine by remember(item.rowKey) { mutableStateOf("") }
     var menuHide by remember(group.key) { mutableStateOf(false) }
 
     LaunchedEffect(item.rowKey, item.savedUri) {
         if (!isText && isMediaFilename(item.name)) {
             thumb = ReceivedFilesStore.loadThumbnail(context, item)
         }
+        if (isText) firstLine = ReceivedFilesStore.loadFirstLine(context, item)
     }
 
     val dismissState = rememberSwipeToDismissBoxState(
@@ -828,7 +830,7 @@ private fun ReceivedRow(
         },
     )
 
-    val title = receivedTitle(item)
+    val title = firstLine.ifEmpty { receivedTitle(item) }
     val extra = if (group.items.size > 1) "+${group.items.size - 1} · " else ""
     val whenLabel = formatRelativeTime(item.received)
     val subtitle = when {

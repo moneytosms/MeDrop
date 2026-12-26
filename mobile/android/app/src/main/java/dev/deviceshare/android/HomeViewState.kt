@@ -468,6 +468,10 @@ internal fun groupReceivedTransfers(items: List<HomeReceived>): List<ReceivedGro
     return groups.entries.map { (key, list) -> ReceivedGroup(key, list) }
 }
 
+/** The first line of received text that says something, safe to show in one row. */
+internal fun firstLineOf(text: String): String =
+    text.lineSequence().map { cleanUntrustedText(it.take(400)).trim() }.firstOrNull { it.isNotEmpty() }.orEmpty().take(200)
+
 internal fun receivedTitle(item: HomeReceived): String = when (item.kind) {
     "url" -> cleanUntrustedText(item.name).ifBlank { "Link" }
     "file" -> cleanUntrustedText(item.name).ifBlank { "File" }

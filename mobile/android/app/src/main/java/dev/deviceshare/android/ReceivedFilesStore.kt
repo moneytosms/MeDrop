@@ -591,6 +591,11 @@ internal object ReceivedFilesStore {
         }
     }
 
+    /** Empty when the text is no longer there. */
+    suspend fun loadFirstLine(context: Context, item: HomeReceived): String = withContext(Dispatchers.IO) {
+        runCatching { firstLineOf(readTextContent(context, item)) }.getOrDefault("")
+    }
+
     suspend fun loadThumbnail(context: Context, item: HomeReceived): Bitmap? {
         if (item.kind != "file" || !isMediaFilename(item.name)) return null
         val cacheKey = item.rowKey

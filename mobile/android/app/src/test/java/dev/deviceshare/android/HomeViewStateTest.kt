@@ -282,4 +282,11 @@ class HomeViewStateTest {
         assertTrue(incomingNotificationId(pin) >= 3000)
         assertTrue(receivedNotificationId("k-0") >= 10_000)
     }
+
+    @Test
+    fun firstLineSkipsBlankLinesAndHiddenCharacters() {
+        assertEquals("hello there", firstLineOf("\n  \n\u202E hello there \nsecond"))
+        assertEquals("", firstLineOf(" \n\t"))
+        assertEquals(200, firstLineOf("a".repeat(5000)).length)
+    }
 }

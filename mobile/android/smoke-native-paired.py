@@ -608,10 +608,11 @@ def exercise(adb, args):
                 # Go back to Home and capture Received state.
                 ui.tap("Back")
                 ui.find(INCOMING_FILE, "down")
+                ui.find(TO_GUEST.decode(), "down")
                 native.capture_ui(adb, "10-received-home")
 
                 # One-tap copy received text.
-                ui.tap("text.txt", "down")
+                ui.tap(TO_GUEST.decode(), "down")
                 host.eventually(lambda: native.find_control(ui.tree(), "Copied") is not None,
                                 "one-tap Copy confirmation missing", timeout=15)
                 args.proof["explicit_copy"] = True
