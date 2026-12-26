@@ -45,6 +45,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -113,10 +114,30 @@ internal fun HomeHost(
     val hiddenKeys by ReceivedFilesStore.hiddenKeys.collectAsState()
     val saveErrors by ReceivedFilesStore.errors.collectAsState()
 
-    var route by remember { mutableStateOf<AppRoute>(AppRoute.Home) }
-    var connectionReturnRoute by remember { mutableStateOf<AppRoute>(AppRoute.Home) }
+    var routeKey by rememberSaveable { mutableStateOf("home") }
+    val route = remember(routeKey) {
+        when {
+            routeKey == "settings" -> AppRoute.Settings
+            routeKey == "hidden" -> AppRoute.Hidden
+            routeKey == "connection" -> AppRoute.Connection
+            routeKey == "about" -> AppRoute.About
+            routeKey.startsWith("device:") -> AppRoute.Device(routeKey.removePrefix("device:"))
+            else -> AppRoute.Home
+        }
+    }
+    fun setRoute(next: AppRoute) {
+        routeKey = when (next) {
+            AppRoute.Home -> "home"
+            AppRoute.Settings -> "settings"
+            AppRoute.Hidden -> "hidden"
+            AppRoute.Connection -> "connection"
+            AppRoute.About -> "about"
+            is AppRoute.Device -> "device:${next.fingerprint}"
+        }
+    }
+    var connectionReturnKey by rememberSaveable { mutableStateOf("home") }
     var backProgress by remember { mutableFloatStateOf(0f) }
-    var addSheetOpen by remember { mutableStateOf(false) }
+    var addSheetOpen by rememberSaveable { mutableStateOf(false) }
     var home by remember { mutableStateOf<HomeView?>(null) }
     var engineDown by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
@@ -253,10 +274,10 @@ internal fun HomeHost(
     fun navigateBack() {
         error = ""
         backProgress = 0f
-        route = when (route) {
-            AppRoute.Hidden, AppRoute.About -> AppRoute.Settings
-            AppRoute.Connection -> connectionReturnRoute
-            else -> AppRoute.Home
+        routeKey = when (route) {
+            AppRoute.Hidden, AppRoute.About -> "settings"
+            AppRoute.Connection -> connectionReturnKey
+            else -> "home"
         }
     }
 
@@ -446,7 +467,7 @@ internal fun HomeHost(
             var bmp = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
                 ?: return@runCatching null
             try {
-                while (true) {
+                repeat(8) {
                     val out = ByteArrayOutputStream()
                     bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
                     val bytes = out.toByteArray()
@@ -458,6 +479,7 @@ internal fun HomeHost(
                     if (scaled !== bmp) bmp.recycle()
                     bmp = scaled
                 }
+                null
             } finally {
                 if (!bmp.isRecycled) bmp.recycle()
             }
@@ -915,8 +937,8 @@ internal fun HomeHost(
             },
             onRenameSelf = ::renameSelf,
             onOpenAdd = { error = ""; addSheetOpen = true },
-            onOpenSettings = { error = ""; route = AppRoute.Settings },
-            onOpenPerson = { person -> error = ""; route = AppRoute.Device(person.fingerprint) },
+            onOpenSettings = { error = ""; setRoute(AppRoute.Settings) },
+            onOpenPerson = { person -> error = ""; setRoute(AppRoute.Device(person.fingerprint)) },
             onPairNearby = { nearby ->
                 withLocalNetworkPermission(PendingLocalNetAction.PairNearby(nearby)) {
                     performPairNearby(nearby)
@@ -1083,7 +1105,7 @@ internal fun HomeHost(
                         is AppRoute.Device -> {
                             val person = home?.people?.find { it.fingerprint == current.fingerprint }
                             if (person == null) {
-                                LaunchedEffect(current.fingerprint) { route = AppRoute.Home }
+                                LaunchedEffect(current.fingerprint) { setRoute(AppRoute.Home) }
                             } else {
                                 DevicePage(
                                     person = person,
@@ -1169,7 +1191,7 @@ internal fun HomeHost(
                                                 .put("fingerprint", person.fingerprint)
                                                 .put("require_existing", true)
                                             withContext(Dispatchers.IO) { active.call("POST", "revoke", payload.toString()) }
-                                            route = AppRoute.Home
+                                            setRoute(AppRoute.Home)
                                         }
                                     },
                                 )
@@ -1270,7 +1292,7 @@ internal fun HomeHost(
                                 onAppearanceChange(mode)
                                 flashSettingsNotice("Saved")
                             },
-                            onOpenHidden = { route = AppRoute.Hidden },
+                            onOpenHidden = { setRoute(AppRoute.Hidden) },
                             onUnblockDevice = { device ->
                                 runAction { active ->
                                     val payload = JSONObject()
@@ -1353,8 +1375,8 @@ internal fun HomeHost(
             onOpenNotShowingUp = {
                 error = ""
                 addSheetOpen = false
-                connectionReturnRoute = AppRoute.Home
-                route = AppRoute.Connection
+                connectionReturnKey = "home"
+                setRoute(AppRoute.Connection)
             },
         )
     }

@@ -137,7 +137,7 @@ internal fun DevicePage(
     val frameSharedModifier = if (sharedScope != null && visibilityScope != null) {
         with(sharedScope) {
             Modifier.sharedElement(
-                state = rememberSharedContentState(key = "device-frame-${person.fingerprint}"),
+                sharedContentState = rememberSharedContentState(key = "device-frame-${person.fingerprint}"),
                 animatedVisibilityScope = visibilityScope,
             )
         }

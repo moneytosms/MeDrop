@@ -97,6 +97,23 @@ internal fun DeskRoomBackground(
     }
 }
 
+/** Smooth continuous wall background for scrolling form pages (no hard horizon bisecting cards). */
+@Composable
+internal fun DeskWallBackground(modifier: Modifier = Modifier) {
+    val palette = LocalDeskPalette.current
+    Canvas(modifier.fillMaxSize().clearAndSetSemantics {}) {
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(palette.wallTop, palette.wallBottom),
+                startY = 0f,
+                endY = size.height,
+            ),
+            topLeft = Offset.Zero,
+            size = size,
+        )
+    }
+}
+
 /**
  * Quiet, slightly raised pill matching DESIGN.md ("Controls are quiet and
  * slightly raised"). Zero neon, zero colored button fill.
@@ -295,18 +312,10 @@ internal fun DeskDeviceStand(
     }
     val effectiveGlow = (baseGlow * glowBloom.value).coerceIn(0f, 0.92f)
 
-    val statusDescription = buildString {
-        append(person.displayLabel)
-        if (person.mine) append(", your device")
-        val via = viaLabel(person.via)
-        if (via.isNotEmpty() && person.presence == "ready") append(", $via")
-        if (status.note.isNotEmpty()) append(", ${status.note}")
-    }
-
     val frameSharedModifier = if (sharedScope != null && visibilityScope != null) {
         with(sharedScope) {
             Modifier.sharedElement(
-                state = rememberSharedContentState(key = "device-frame-${person.fingerprint}"),
+                sharedContentState = rememberSharedContentState(key = "device-frame-${person.fingerprint}"),
                 animatedVisibilityScope = visibilityScope,
             )
         }
@@ -350,9 +359,7 @@ internal fun DeskDeviceStand(
                 role = Role.Button,
                 onClick = onTap,
             )
-            .semantics(mergeDescendants = true) {
-                contentDescription = statusDescription
-            }
+            .semantics(mergeDescendants = true) {}
             .padding(horizontal = 4.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

@@ -19,9 +19,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -207,9 +209,9 @@ internal fun HomeScreen(
         DeskScanBand(active = isSearching)
 
         Scaffold(
-            modifier = Modifier.fillMaxSize().safeDrawingPadding(),
+            modifier = Modifier.fillMaxSize().statusBarsPadding(),
             containerColor = Color.Transparent,
-            snackbarHost = { SnackbarHost(snackbarHostState) },
+            snackbarHost = { SnackbarHost(snackbarHostState, modifier = Modifier.navigationBarsPadding()) },
         ) { innerPadding ->
             Column(
                 Modifier
@@ -355,6 +357,7 @@ internal fun HomeScreen(
                             .weight(1f)
                             .fillMaxWidth()
                             .verticalScroll(rememberScrollState())
+                            .navigationBarsPadding()
                             .padding(bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
@@ -367,13 +370,15 @@ internal fun HomeScreen(
                         ) {
                             if (isReceivingOff) {
                                 QuietDeskNotice(
-                                    text = "Receiving is off. Nothing can arrive.",
+                                    title = "Receiving is off",
+                                    detail = "Nothing can arrive.",
                                     actionLabel = "Turn on",
                                     onAction = { callbacks.onSetVisibility("everyone") },
                                 )
                             } else if (isNoNetwork) {
                                 QuietDeskNotice(
-                                    text = "No network. Connect to Wi-Fi to reach devices nearby.",
+                                    title = "No network",
+                                    detail = "Connect to Wi-Fi to reach devices nearby.",
                                     actionLabel = null,
                                     onAction = null,
                                 )
@@ -415,7 +420,23 @@ internal fun HomeScreen(
                                 onRetryFailed = { jobId -> callbacks.onRetrySend(jobId) },
                             )
                         } else if (isSearching) {
-                            DeskEmptyStage(onOpenAdd = callbacks.onOpenAdd)
+                            DeskEmptyStage(
+                                title = "Looking for devices nearby",
+                                detail = "Open MeDrop on your other device, or add one with a code.",
+                                actionLabel = "Add a device",
+                                onAction = callbacks.onOpenAdd,
+                            )
+                        } else if (nearbyMerged.isEmpty() && home.tailnet.isEmpty()) {
+                            DeskEmptyStage(
+                                title = if (isReceivingOff) "Nothing can arrive right now" else "Waiting for a connection",
+                                detail = if (isReceivingOff) {
+                                    "Your devices can find this one once receiving is back on."
+                                } else {
+                                    "Connect to Wi-Fi or a hotspot to reach devices nearby."
+                                },
+                                actionLabel = null,
+                                onAction = null,
+                            )
                         }
 
                         // Share-sheet mode: held things lie prominently right in front of the devices.
@@ -598,7 +619,8 @@ internal fun HomeScreen(
 
 @Composable
 private fun QuietDeskNotice(
-    text: String,
+    title: String,
+    detail: String,
     actionLabel: String?,
     onAction: (() -> Unit)?,
 ) {
@@ -614,12 +636,19 @@ private fun QuietDeskNotice(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                text = text,
-                style = MaterialTheme.typography.bodySmall,
-                color = palette.ink,
-                modifier = Modifier.weight(1f),
-            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.ink,
+                )
+                Text(
+                    text = detail,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.muted,
+                )
+            }
             if (actionLabel != null && onAction != null) {
                 Text(
                     text = actionLabel,
@@ -630,7 +659,7 @@ private fun QuietDeskNotice(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .clickable(role = Role.Button, onClick = onAction)
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
                 )
             }
         }
@@ -776,7 +805,12 @@ private fun HeldShareDeskFront(
 }
 
 @Composable
-private fun DeskEmptyStage(onOpenAdd: () -> Unit) {
+private fun DeskEmptyStage(
+    title: String,
+    detail: String,
+    actionLabel: String?,
+    onAction: (() -> Unit)?,
+) {
     val palette = LocalDeskPalette.current
     Column(
         Modifier
@@ -788,29 +822,31 @@ private fun DeskEmptyStage(onOpenAdd: () -> Unit) {
         Image(
             painter = brandMarkPainter(),
             contentDescription = null,
-            modifier = Modifier.size(48.dp).alpha(0.85f),
+            modifier = Modifier.size(48.dp).alpha(0.88f),
         )
         Text(
-            text = "Looking for devices nearby",
+            text = title,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Medium,
             color = palette.ink,
             textAlign = TextAlign.Center,
         )
         Text(
-            text = "Open MeDrop on your other device, or add one with a code.",
+            text = detail,
             style = MaterialTheme.typography.bodySmall,
             color = palette.muted,
             textAlign = TextAlign.Center,
             modifier = Modifier.widthIn(max = 300.dp),
         )
-        DeskPillButton(onClick = onOpenAdd) {
-            Text(
-                "Add a device",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Medium,
-                color = palette.ink,
-            )
+        if (actionLabel != null && onAction != null) {
+            DeskPillButton(onClick = onAction) {
+                Text(
+                    actionLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.ink,
+                )
+            }
         }
     }
 }
@@ -991,23 +1027,12 @@ private fun DeskReceivedSection(
             }
         }
 
-        if (isWide) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                itemsContent()
-            }
-        } else {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                verticalAlignment = Alignment.Top,
-            ) {
-                itemsContent()
-            }
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(if (isWide) 18.dp else 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            itemsContent()
         }
     }
 }
@@ -1024,13 +1049,13 @@ internal fun HomeBlankView(
 ) {
     val palette = LocalDeskPalette.current
     Box(Modifier.fillMaxSize()) {
-        DeskRoomBackground(deskEdgeFraction = 0.65f)
+        DeskRoomBackground(deskEdgeFraction = 0.78f)
         DeskScanBand(active = title == null)
         Column(
             Modifier
                 .fillMaxSize()
                 .safeDrawingPadding()
-                .padding(32.dp),
+                .padding(horizontal = 32.dp, vertical = 40.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
@@ -1039,11 +1064,11 @@ internal fun HomeBlankView(
                 contentDescription = null,
                 modifier = Modifier.size(64.dp),
             )
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(18.dp))
             if (title != null) {
                 Text(
                     title,
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Medium,
                     color = palette.ink,
                     textAlign = TextAlign.Center,
@@ -1056,13 +1081,14 @@ internal fun HomeBlankView(
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.muted,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.widthIn(max = 320.dp),
+                    modifier = Modifier.widthIn(max = 310.dp),
                 )
             }
             if (primaryLabel != null) {
-                Spacer(Modifier.height(22.dp))
+                Spacer(Modifier.height(26.dp))
                 Column(
-                    Modifier.width(240.dp),
+                    Modifier.width(224.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Button(
@@ -1072,7 +1098,7 @@ internal fun HomeBlankView(
                             containerColor = palette.ink,
                             contentColor = if (palette.dark) Color(0xFF141413) else Color.White,
                         ),
-                        modifier = Modifier.fillMaxWidth().height(46.dp),
+                        modifier = Modifier.fillMaxWidth().height(44.dp),
                     ) {
                         Text(primaryLabel, fontWeight = FontWeight.Medium)
                     }

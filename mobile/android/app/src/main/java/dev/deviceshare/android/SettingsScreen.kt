@@ -16,8 +16,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -54,7 +55,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import bindings.Session
-import dev.deviceshare.android.desk.DeskRoomBackground
+import dev.deviceshare.android.desk.DeskWallBackground
 import dev.deviceshare.android.desk.LocalDeskPalette
 import dev.deviceshare.android.desk.VisibilityDrawing
 
@@ -149,12 +150,12 @@ internal fun SettingsScreen(
     )
 
     Box(Modifier.fillMaxSize()) {
-        DeskRoomBackground(deskEdgeFraction = 0.28f)
+        DeskWallBackground()
 
         Column(
             Modifier
                 .fillMaxSize()
-                .safeDrawingPadding(),
+                .statusBarsPadding(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Column(Modifier.widthIn(max = 700.dp).fillMaxSize()) {
@@ -476,7 +477,7 @@ internal fun SettingsScreen(
                     if (error.isNotBlank()) {
                         Text(error, color = palette.error, style = MaterialTheme.typography.bodySmall)
                     }
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.navigationBarsPadding().height(20.dp))
                 }
             }
         }

@@ -373,7 +373,7 @@ def private_card_claim_port(raw, expected_endpoint, expected_pin):
 
 def verify_home_receiving_toggle(adb, ui, pid):
     """Turning Receiving on from Home opens only assigned private addresses, never mobile data; off closes them."""
-    ui.find("Receiving is off. Nothing can arrive.")
+    ui.find("Receiving is off")
     ips = native.private_ipv4s(adb)
     require(bool(ips), "no assigned private IPv4 address on emulator")
     for ip in ips:
@@ -389,7 +389,7 @@ def verify_home_receiving_toggle(adb, ui, pid):
         ) and native.tcp_probe(adb, "127.0.0.1") == b"closed"
 
     host.eventually(only_local_open, "Home Receiving on did not open only assigned private addresses", timeout=20)
-    host.eventually(lambda: native.find_control(ui.tree(), "Receiving is off. Nothing can arrive.") is None,
+    host.eventually(lambda: native.find_control(ui.tree(), "Receiving is off") is None,
                     "Home UI did not reflect Receiving is on", timeout=10)
     native.capture_ui(adb, "06-home-receiving-on")
     ui.tap("Settings")

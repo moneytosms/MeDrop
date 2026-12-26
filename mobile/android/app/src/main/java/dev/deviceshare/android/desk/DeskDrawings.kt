@@ -42,22 +42,30 @@ internal fun VisibilityDrawing(
                 drawCircle(accent, 4.5f * s, center)
             }
             "mine" -> {
+                // Distinct phone beside a small laptop silhouette (no overlapping domino look).
                 drawRoundRect(
                     color = tint,
-                    topLeft = Offset(10f * s, 11f * s),
-                    size = Size(12f * s, 22f * s),
-                    cornerRadius = CornerRadius(3f * s),
-                    style = stroke,
-                )
-                drawRoundRect(
-                    color = tint,
-                    topLeft = Offset(21f * s, 14f * s),
-                    size = Size(14f * s, 16f * s),
+                    topLeft = Offset(7f * s, 13f * s),
+                    size = Size(10f * s, 18f * s),
                     cornerRadius = CornerRadius(2.5f * s),
                     style = stroke,
                 )
-                drawCircle(accent, 2.5f * s, Offset(16f * s, 22f * s))
-                drawCircle(accent, 2.5f * s, Offset(28f * s, 22f * s))
+                drawCircle(accent, 1.8f * s, Offset(12f * s, 27.5f * s))
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(20.5f * s, 16f * s),
+                    size = Size(15.5f * s, 11.5f * s),
+                    cornerRadius = CornerRadius(2f * s),
+                    style = stroke,
+                )
+                drawLine(
+                    color = tint,
+                    start = Offset(18.5f * s, 30.5f * s),
+                    end = Offset(38f * s, 30.5f * s),
+                    strokeWidth = 2f * s,
+                    cap = StrokeCap.Round,
+                )
+                drawCircle(accent, 1.8f * s, Offset(28.25f * s, 21.75f * s))
             }
             else -> {
                 drawCircle(tint.copy(alpha = 0.65f), 13f * s, center, style = stroke)

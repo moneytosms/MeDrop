@@ -142,8 +142,8 @@ internal fun DeskThingCard(
                     }
                 }
                 DeskThingKind.Sheet -> {
-                    Box(Modifier.fillMaxSize()) {
-                        Canvas(Modifier.fillMaxSize().clearAndSetSemantics {}) {
+                    Box(Modifier.fillMaxSize().clearAndSetSemantics {}) {
+                        Canvas(Modifier.fillMaxSize()) {
                             val fold = 14.dp.toPx()
                             val corner = Path().apply {
                                 moveTo(this@Canvas.size.width - fold, 0f)
@@ -154,63 +154,46 @@ internal fun DeskThingCard(
                             drawPath(corner, Color(0x18000000))
                         }
                         Column(
-                            Modifier.fillMaxSize().padding(10.dp),
+                            Modifier.fillMaxSize().padding(11.dp),
                             verticalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            HomeIcon(HomeIconKind.File, size = 18.dp, tint = Color(0xFF52514C))
-                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Box(Modifier.fillMaxWidth(0.75f).height(2.dp).background(Color(0x26000000)))
-                                Box(Modifier.fillMaxWidth(0.55f).height(2.dp).background(Color(0x1C000000)))
-                                Text(
-                                    text = title,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFF171715),
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                            HomeIcon(HomeIconKind.File, size = 19.dp, tint = Color(0xFF52514C))
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Box(Modifier.fillMaxWidth(0.82f).height(2.5.dp).background(Color(0x28000000)))
+                                Box(Modifier.fillMaxWidth(0.68f).height(2.5.dp).background(Color(0x20000000)))
+                                Box(Modifier.fillMaxWidth(0.50f).height(2.5.dp).background(Color(0x18000000)))
                             }
                         }
                     }
                 }
                 DeskThingKind.Note -> {
                     Column(
-                        Modifier.fillMaxSize().padding(10.dp),
+                        Modifier.fillMaxSize().padding(11.dp).clearAndSetSemantics {},
                         verticalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = title,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFF171715),
+                            text = "“",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = Color(0xFF6A665C),
                             fontWeight = FontWeight.Medium,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
                         )
-                        if (subtitle.isNotEmpty()) {
-                            Text(
-                                text = subtitle,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFF52514C),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Box(Modifier.fillMaxWidth(0.86f).height(2.5.dp).background(Color(0x26000000)))
+                            Box(Modifier.fillMaxWidth(0.72f).height(2.5.dp).background(Color(0x1E000000)))
+                            Box(Modifier.fillMaxWidth(0.45f).height(2.5.dp).background(Color(0x18000000)))
                         }
                     }
                 }
                 DeskThingKind.Link -> {
                     Column(
-                        Modifier.fillMaxSize().padding(10.dp),
+                        Modifier.fillMaxSize().padding(11.dp).clearAndSetSemantics {},
                         verticalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        HomeIcon(HomeIconKind.Link, size = 18.dp, tint = Color(0xFF52514C))
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFF171715),
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        HomeIcon(HomeIconKind.Link, size = 19.dp, tint = Color(0xFF52514C))
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Box(Modifier.fillMaxWidth(0.80f).height(2.5.dp).background(Color(0x24000000)))
+                            Box(Modifier.fillMaxWidth(0.52f).height(2.5.dp).background(Color(0x1A000000)))
+                        }
                     }
                 }
             }

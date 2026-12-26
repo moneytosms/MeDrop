@@ -32,7 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import bindings.Session
-import dev.deviceshare.android.desk.DeskRoomBackground
+import dev.deviceshare.android.desk.DeskWallBackground
 import dev.deviceshare.android.desk.LocalDeskPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -83,7 +83,7 @@ internal fun HiddenItemsScreen(
     }
 
     Box(Modifier.fillMaxSize()) {
-        DeskRoomBackground(deskEdgeFraction = 0.28f)
+        DeskWallBackground()
 
         Column(
             Modifier
