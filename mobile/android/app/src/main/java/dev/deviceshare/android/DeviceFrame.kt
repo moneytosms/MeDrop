@@ -50,8 +50,8 @@ internal fun DeviceFrame(
 
     when (form) {
         DeviceForm.Phone -> {
-            val bezelWidth = if (large) 5.dp else 3.dp
-            val screenCorner = if (large) 28.dp else 14.dp
+            val bezelWidth = if (large) 5.dp else 2.5.dp
+            val screenCorner = if (large) 20.dp else 9.dp
             val outerCorner = screenCorner + bezelWidth
             Box(
                 modifier = modifier

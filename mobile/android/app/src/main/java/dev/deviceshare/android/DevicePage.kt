@@ -134,7 +134,6 @@ internal fun DevicePage(
             ) {
                 HomeIcon(HomeIconKind.Back, size = 20.dp, tint = scheme.onSurface)
             }
-            Text("Back", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
         }
 
         Column(
