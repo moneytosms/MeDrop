@@ -169,7 +169,7 @@ export function DeviceAccess({person, run}: DeviceToolsProps) {
       <span>It can send</span>
       <span className="val">{permissionsSummary(perms)}</span>
     </button>
-    {showTailscale && <Switch label="Share Tailscale suggestions" on={tailscaleGrant.enabled} onChange={on => on ? setSheet('tailscale') : setTailscale(false)}/>}
+    {showTailscale && <Switch label="Let it see my Tailscale devices" on={tailscaleGrant.enabled} onChange={on => on ? setSheet('tailscale') : setTailscale(false)}/>}
 
     {sheet === 'folder' && <Sheet title="Save its files to" onClose={() => setSheet('')} error={error}>
       <p className="hint">{peerDir ? <bdi>{clean(peerDir)}</bdi> : 'Using your default folder'}</p>
@@ -188,8 +188,8 @@ export function DeviceAccess({person, run}: DeviceToolsProps) {
     </Sheet>}
 
     {sheet === 'tailscale' && <Confirm
-      title="Share Tailscale names?"
-      body={`Shares Tailscale device names and addresses with ${personDisplay(person)} for this session.`}
+      title="Share your Tailscale devices?"
+      body={`${personDisplay(person)} will see their names and addresses until MeDrop restarts.`}
       action="Share"
       onConfirm={() => setTailscale(true)}
       onCancel={() => setSheet('')}

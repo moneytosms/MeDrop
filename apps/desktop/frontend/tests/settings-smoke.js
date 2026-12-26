@@ -363,7 +363,7 @@ addEventListener('load', async () => {
     await text('Kept in sync');
     await text('Save its files to');
     await text('It can send');
-    await text('Share Tailscale suggestions');
+    await text('Let it see my Tailscale devices');
     assertCleanUI('device-tools', true);
     theme('dark');
     await shot('device-tools-dark', 680, 520);
@@ -371,9 +371,9 @@ addEventListener('load', async () => {
     await shot('device-tools-light', 680, 520);
 
     // Tailscale toggle uses in-app Confirm sheet.
-    const tsInput = [...document.querySelectorAll('label.row')].find(r => r.textContent.includes('Share Tailscale suggestions')).querySelector('input');
+    const tsInput = [...document.querySelectorAll('label.row')].find(r => r.textContent.includes('Let it see my Tailscale devices')).querySelector('input');
     tsInput.click();
-    await text('Share Tailscale names?');
+    await text('Share your Tailscale devices?');
     await click('Share');
     await until(() => called('SetTailscaleGrant').length === 1, 'Tailscale grant updated');
 
