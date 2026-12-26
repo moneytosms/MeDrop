@@ -103,3 +103,46 @@ func TestTailscaleWindowsProgramFilesFallback(t *testing.T) {
 		t.Fatalf("relative program files accepted: %v", got)
 	}
 }
+
+func TestParseTailscaleSnapshotIncludesOfflineAndOS(t *testing.T) {
+	raw := []byte(`{"BackendState":"Running","Peer":{
+		"z-off":{"HostName":"Old iPad","OS":"iOS","Online":false,"TailscaleIPs":["100.64.0.10"]},
+		"a-off":{"HostName":"Android Phone","OS":"android","Online":false,"TailscaleIPs":["100.64.0.11"]},
+		"b-on":{"HostName":"Work's MacBook","OS":"macOS","Online":true,"TailscaleIPs":["100.64.0.12","fd7a:115c:a1e0::12"]},
+		"a-on":{"HostName":"alpha","OS":"linux","Online":true,"TailscaleIPs":["100.64.0.13"]},
+		"bad-os":{"HostName":"weird","OS":"bad/os name!","Online":true,"TailscaleIPs":["100.64.0.14"]}
+	}}`)
+	snap, err := parseTailscaleSnapshot(raw, 49821)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Candidates) != 3 {
+		t.Fatalf("expected 3 online candidates, got %+v", snap.Candidates)
+	}
+	if len(snap.Devices) != 5 {
+		t.Fatalf("expected 5 devices including offline, got %+v", snap.Devices)
+	}
+	// Online first, then by lowercased name.
+	wantOrder := []struct {
+		name   string
+		os     string
+		online bool
+	}{
+		{"alpha", "linux", true},
+		{"weird", "", true},
+		{"Works MacBook", "macos", true},
+		{"Android Phone", "android", false},
+		{"Old iPad", "ios", false},
+	}
+	for i, w := range wantOrder {
+		d := snap.Devices[i]
+		if d.Name != w.name || d.OS != w.os || d.Online != w.online {
+			t.Fatalf("device[%d] = %+v, want %+v", i, d, w)
+		}
+	}
+	// Existing parseTailscaleDevices stays online-only.
+	onlyOnline, err := parseTailscaleDevices(raw, 49821)
+	if err != nil || len(onlyOnline) != 3 {
+		t.Fatalf("parseTailscaleDevices changed: %+v err=%v", onlyOnline, err)
+	}
+}
