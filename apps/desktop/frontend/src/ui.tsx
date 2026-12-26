@@ -1,5 +1,5 @@
 // Types, calls and small parts shared by every screen.
-import {useEffect, useRef, type CSSProperties, type ReactNode} from 'react';
+import {useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode} from 'react';
 import type {NativePairingCameraAPI} from './native-pair-camera';
 
 export type Person = {name: string, device?: string, fingerprint: string, mine: boolean, presence: 'ready' | 'away' | 'unknown', via?: 'lan' | 'mesh' | 'internet', label?: string, os?: string, picture?: string, picture_chosen?: boolean};
@@ -196,23 +196,54 @@ export const personLabel = (p: {name: string, label?: string}) => clean(p.label?
 export const deviceIcon = (device?: string) => device === 'phone' || device === 'tablet' ? device : 'computer';
 export const personIcon = (p: {mine?: boolean, device?: string}) => p.mine ? deviceIcon(p.device) : undefined;
 
-export function Sheet({title, onClose, error, pin, children}: {title: string, onClose?: () => void, error?: string, pin?: string, children: ReactNode}) {
+// A closed sheet leaves faster than it came: a dead copy of it fades while the page is already free.
+function farewell(dialog: HTMLDialogElement) {
+  const box = dialog.getBoundingClientRect();
+  if (!box.width || matchMedia('(prefers-reduced-motion:reduce)').matches) return;
+  const shade = document.createElement('div'), ghost = document.createElement('div');
+  shade.className = 'sheet-shade';
+  ghost.className = 'sheet-ghost';
+  ghost.inert = true;
+  ghost.setAttribute('aria-hidden', 'true');
+  Object.assign(ghost.style, {left: box.left + 'px', top: box.top + 'px', width: box.width + 'px', height: box.height + 'px'});
+  ghost.append(dialog.firstElementChild!.cloneNode(true));
+  document.body.append(shade, ghost);
+  shade.animate({opacity: [1, 0]}, {duration: 150, fill: 'forwards'});
+  ghost.animate({opacity: [1, 0], transform: ['none', 'translateY(8px) scale(.98)']}, {duration: 140, easing: 'ease-in', fill: 'forwards'}).finished.finally(() => { shade.remove(); ghost.remove(); });
+}
+export function Sheet({title, onClose, onBack, error, pin, className, children}: {title: string, onClose?: () => void, onBack?: () => void, error?: string, pin?: string, className?: string, children: ReactNode}) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const dialog = ref.current!;
     dialog.showModal();
     dialog.focus(); // no button is one stray Enter away
-    return () => { dialog.close(); if (opener?.isConnected) opener.focus(); };
+    return () => { farewell(dialog); dialog.close(); if (opener?.isConnected) opener.focus(); };
   }, []);
-  return <dialog ref={ref} tabIndex={-1} aria-label={title} data-pin={pin} onCancel={e => { e.preventDefault(); onClose?.(); }} onClick={e => { if (e.target === e.currentTarget) onClose?.(); }}>
+  return <dialog ref={ref} className={className} tabIndex={-1} aria-label={title} data-pin={pin} onCancel={e => { e.preventDefault(); (onBack || onClose)?.(); }} onClick={e => { if (e.target === e.currentTarget) onClose?.(); }}>
     <div className="sheet">
-      <div className="sheet-head"><h1><bdi>{title}</bdi></h1>{onClose && <button className="icon" aria-label="Close" onClick={onClose}><Icon name="close"/></button>}</div>
+      <div className="sheet-head">{onBack && <button className="icon" aria-label="Back" onClick={onBack}><Icon name="back"/></button>}<h1><bdi>{title}</bdi></h1>{onClose && <button className="icon" aria-label="Close" onClick={onClose}><Icon name="close"/></button>}</div>
       {children}
       {error && <p role="alert" className="error">{error}</p>}
     </div>
   </dialog>;
 }
-export function Switch({label, on, disabled, onChange}: {label: string, on: boolean, disabled?: boolean, onChange: (on: boolean) => void}) {
-  return <label className="row"><span>{label}</span><input type="checkbox" role="switch" checked={on} disabled={disabled} onChange={e => onChange(e.target.checked)}/></label>;
+export function Switch({label, hint, on, disabled, onChange}: {label: ReactNode, hint?: ReactNode, on: boolean, disabled?: boolean, onChange: (on: boolean) => void}) {
+  return <label className="row"><span className="row-label">{label}{hint && <small>{hint}</small>}</span><input type="checkbox" role="switch" checked={on} disabled={disabled} onChange={e => onChange(e.target.checked)}/></label>;
+}
+// One of a few short choices, side by side. The raised thumb slides to the chosen one.
+export function Segments<T extends string>({label, options, value, inline, onChange}: {label: string, options: readonly (readonly [T, ReactNode])[], value: T, inline?: boolean, onChange: (value: T) => void}) {
+  const at = options.findIndex(([id]) => id === value);
+  return <div className={inline ? 'inline-segments' : 'segments'} role="group" aria-label={label}>
+    {at >= 0 && <span className="thumb" aria-hidden="true" style={{'--of': options.length, '--at': at} as CSSProperties}/>}
+    {options.map(([id, text]) => <button key={id} type="button" aria-pressed={id === value} onClick={() => onChange(id)}>{text}</button>)}
+  </div>;
+}
+// Digits roll into place one after another; everything else just stands there.
+export function Roll({value, className = ''}: {value: string, className?: string}) {
+  const [shown, setShown] = useState(() => value.replace(/\d/g, '0'));
+  useEffect(() => { const id = setTimeout(() => setShown(value), 20); return () => clearTimeout(id); }, [value]);
+  return <span className={className}><span className="sr">{value}</span><span className="roll" aria-hidden="true">
+    {[...shown].map((c, i) => <span key={i}>{/\d/.test(c) ? <i style={{'--d': c, '--wait': i * 45 + 'ms'} as CSSProperties}>{[...'0123456789'].map(n => <b key={n}>{n}</b>)}</i> : c}</span>)}
+  </span></span>;
 }
