@@ -5,6 +5,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.log10
 import kotlin.math.min
@@ -18,6 +19,8 @@ internal data class HomeSelf(
     val name: String = "",
     val fingerprint: String = "",
     val address: String = "",
+    val picture: String = "",
+    val pictureShared: Boolean = true,
 )
 
 internal data class HomeListening(
@@ -27,17 +30,36 @@ internal data class HomeListening(
     val fixed: Boolean = false,
 )
 
+internal enum class DeviceForm { Phone, Tablet, Computer }
+
 internal data class HomePerson(
     val name: String,
+    val label: String = "",
     val device: String = "",
+    val os: String = "",
+    val picture: String = "",
     val fingerprint: String,
     val mine: Boolean = false,
     val presence: String = "unknown", // ready, away, unknown
-)
+) {
+    val displayLabel: String
+        get() = cleanUntrustedText(label.ifBlank { name }).ifBlank { "Device" }
+
+    val form: DeviceForm
+        get() = resolveDeviceForm(device, os)
+}
 
 internal data class HomeNearby(
     val name: String,
     val address: String,
+    val os: String = "",
+)
+
+internal data class HomeTailnet(
+    val name: String,
+    val device: String = "",
+    val os: String = "",
+    val online: Boolean = false,
 )
 
 internal data class HomePairing(
@@ -73,6 +95,7 @@ internal data class HomeSend(
     val sent: Long,
     val state: String, // waiting, asking, sending, paused, done, declined, failed, cancelled, expired
     val error: String = "",
+    val etaSeconds: Double? = null,
 )
 
 internal data class HomeReceived(
@@ -83,7 +106,15 @@ internal data class HomeReceived(
     val size: Long,
     val sender: String,
     val received: String,
-)
+    val digest: String = "",
+    val savedUri: String = "",
+    val saveError: String = "",
+) {
+    val rowKey: String
+        get() = if (transferKey.isNotEmpty() && digest.isNotEmpty()) "$transferKey|$digest"
+        else if (transferKey.isNotEmpty()) transferKey
+        else "$path|$received"
+}
 
 internal data class HomeView(
     val revision: String = "",
@@ -91,6 +122,7 @@ internal data class HomeView(
     val listening: HomeListening = HomeListening(),
     val people: List<HomePerson> = emptyList(),
     val nearby: List<HomeNearby> = emptyList(),
+    val tailnet: List<HomeTailnet> = emptyList(),
     val pairing: HomePairing? = null,
     val incoming: List<HomeAsk> = emptyList(),
     val sending: List<HomeSend> = emptyList(),
@@ -100,6 +132,7 @@ internal data class HomeView(
 
 internal data class DeviceStatus(
     val note: String = "",
+    val live: Boolean = false,
     val bad: Boolean = false,
     val progress: Float? = null,
 )
@@ -140,6 +173,48 @@ private val HEX_64 = Regex("^[0-9a-f]{64}$")
 private val TRAILING_INDEX = Regex("-\\d+$")
 private val SOURCE_ERROR = Regex("^(?:source|snapshotted|no such file|cannot find)")
 private val REACH_ERROR = Regex("dial|connect|timeout|unreachable|deadline", RegexOption.IGNORE_CASE)
+
+internal fun resolveDeviceForm(device: String, os: String): DeviceForm {
+    return when (device.lowercase(Locale.ROOT).trim()) {
+        "tablet" -> DeviceForm.Tablet
+        "phone" -> DeviceForm.Phone
+        "computer" -> DeviceForm.Computer
+        else -> when (os.lowercase(Locale.ROOT).trim()) {
+            "android", "ios" -> DeviceForm.Phone
+            else -> DeviceForm.Computer
+        }
+    }
+}
+
+internal fun isTabletDevice(smallestScreenWidthDp: Int, hasHingeSensor: Boolean): Boolean =
+    smallestScreenWidthDp >= 600 && !hasHingeSensor
+
+internal fun resolveDefaultDeviceName(settingsDeviceName: String?, buildModel: String?): String {
+    for (candidate in listOf(settingsDeviceName, buildModel)) {
+        val cleaned = cleanUntrustedText(candidate.orEmpty()).trim()
+        if (cleaned.isNotEmpty()) {
+            val capped = capUtf8Bytes(cleaned, 63).trim()
+            if (capped.isNotEmpty()) return capped
+        }
+    }
+    return "Android"
+}
+
+private fun capUtf8Bytes(text: String, maxBytes: Int): String {
+    val out = StringBuilder()
+    var bytes = 0
+    var i = 0
+    while (i < text.length) {
+        val cp = Character.codePointAt(text, i)
+        val charCount = Character.charCount(cp)
+        val cpBytes = String(Character.toChars(cp)).toByteArray(Charsets.UTF_8).size
+        if (bytes + cpBytes > maxBytes) break
+        out.appendCodePoint(cp)
+        bytes += cpBytes
+        i += charCount
+    }
+    return out.toString()
+}
 
 /**
  * Strips Unicode control (Cc), format (Cf), line/paragraph separators (Zl/Zp),
@@ -199,6 +274,15 @@ internal fun formatByteSize(bytes: Long): String {
     return "${fmt.format(value)} ${units[step]}"
 }
 
+internal fun formatEta(seconds: Double): String {
+    val rounded = ceil(seconds).toInt().coerceAtLeast(1)
+    return when {
+        rounded < 60 -> "$rounded s left"
+        rounded < 3600 -> "${(rounded + 59) / 60} min left"
+        else -> "${(rounded + 3599) / 3600} hr left"
+    }
+}
+
 internal fun formatRelativeTime(
     stamp: String,
     nowMillis: Long = System.currentTimeMillis(),
@@ -210,10 +294,11 @@ internal fun formatRelativeTime(
     if (minutes < 60L) return "$minutes min ago"
     val thenDate = at.atZone(zone).toLocalDate()
     val todayDate = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
-    return if (thenDate == todayDate) {
-        DateTimeFormatter.ofPattern("h:mm a", Locale.getDefault()).format(at.atZone(zone))
-    } else {
-        DateTimeFormatter.ofPattern("d MMM", Locale.getDefault()).format(at.atZone(zone))
+    val yesterdayDate = todayDate.minusDays(1)
+    return when (thenDate) {
+        todayDate -> DateTimeFormatter.ofPattern("H:mm", Locale.getDefault()).format(at.atZone(zone))
+        yesterdayDate -> "yesterday"
+        else -> DateTimeFormatter.ofPattern("d MMM", Locale.getDefault()).format(at.atZone(zone))
     }
 }
 
@@ -259,6 +344,8 @@ internal fun friendlyErrorText(raw: String): String = when {
         "That file was moved or deleted"
     raw.contains("did not confirm this send") ->
         "Check before sending that again"
+    raw.contains("status 404") ->
+        "Update MeDrop to use this"
     else ->
         "That didn’t work. Try again"
 }
@@ -275,18 +362,22 @@ internal fun deviceStatus(
         val done = active.sumOf { it.sent }
         val progress = if (total > 0L) min(done.toFloat() / total.toFloat(), 0.97f) else 0f
         return when {
-            active.any { it.state == "sending" } ->
-                DeviceStatus(
-                    note = if (done > 0L) "${(progress * 100f).toInt()}%" else "Starting",
-                    progress = progress,
-                )
+            active.any { it.state == "sending" } -> {
+                val eta = active.mapNotNull { it.etaSeconds }.filter { it.isFinite() && it > 0.0 && it <= 86400.0 }.maxOrNull()
+                val note = when {
+                    eta != null -> "Sending, ${formatEta(eta)}"
+                    done > 0L -> "Sending, ${(progress * 100f).toInt()}%"
+                    else -> "Sending"
+                }
+                DeviceStatus(note = note, live = true, progress = progress)
+            }
             active.any { it.state == "asking" } ->
                 DeviceStatus(note = "Waiting for a yes", progress = progress)
             active.all { it.state == "paused" } ->
                 DeviceStatus(note = "Paused", progress = progress)
             else ->
                 DeviceStatus(
-                    note = if (person.presence == "away") "Away, sends later" else "Waiting",
+                    note = if (person.presence == "away") "Away, sends when back" else "Waiting",
                     progress = progress,
                 )
         }
@@ -296,7 +387,72 @@ internal fun deviceStatus(
     if (latest != null && isStoppedSend(latest)) {
         return DeviceStatus(note = sendProblemText(latest), bad = true)
     }
-    return if (person.presence == "away") DeviceStatus(note = "Away") else DeviceStatus()
+    return when (person.presence) {
+        "ready" -> DeviceStatus(note = "Ready", live = true)
+        "away" -> DeviceStatus(note = "Away, sends when back")
+        else -> DeviceStatus()
+    }
+}
+
+internal enum class SavedExistence { EXISTS, GONE, UNKNOWN }
+
+/**
+ * Decision table for checking a SAF document URI.
+ * If the document itself answered with a row, it EXISTS.
+ * Otherwise, if the parent tree root is still accessible, the file is definitely GONE.
+ * If the tree root is inaccessible (card ejected, permission lost, provider missing), keep UNKNOWN.
+ */
+internal fun resolveDocumentExistence(
+    documentHasRow: Boolean,
+    treeRootAccessible: Boolean?,
+): SavedExistence = when {
+    documentHasRow -> SavedExistence.EXISTS
+    treeRootAccessible == true -> SavedExistence.GONE
+    else -> SavedExistence.UNKNOWN
+}
+
+/**
+ * Drops saved file rows only when [check] reports a definite GONE result.
+ * Security errors, missing providers, or unmounted storage (UNKNOWN) keep rows.
+ */
+internal fun pruneMissingSavedItems(
+    items: List<HomeReceived>,
+    check: (HomeReceived) -> SavedExistence,
+): Pair<List<HomeReceived>, Boolean> {
+    var removed = false
+    val kept = items.filter { item ->
+        if (item.kind != "file" || item.savedUri.isEmpty()) {
+            true
+        } else if (check(item) == SavedExistence.GONE) {
+            removed = true
+            false
+        } else {
+            true
+        }
+    }
+    return kept to removed
+}
+
+internal fun mergeReceivedItems(
+    engineItems: List<HomeReceived>,
+    savedItems: List<HomeReceived>,
+    hiddenKeys: Set<String>,
+): List<HomeReceived> {
+    val byKey = LinkedHashMap<String, HomeReceived>()
+    for (item in savedItems) {
+        if (item.rowKey in hiddenKeys) continue
+        byKey[item.rowKey] = item
+    }
+    for (item in engineItems) {
+        if (item.rowKey in hiddenKeys) continue
+        val existing = byKey[item.rowKey]
+        if (existing != null && existing.savedUri.isNotEmpty()) {
+            byKey[item.rowKey] = existing
+        } else {
+            byKey[item.rowKey] = item
+        }
+    }
+    return byKey.values.sortedByDescending { it.received }
 }
 
 internal fun groupReceivedTransfers(items: List<HomeReceived>): List<ReceivedGroup> {
@@ -305,7 +461,7 @@ internal fun groupReceivedTransfers(items: List<HomeReceived>): List<ReceivedGro
         val key = if (item.kind == "file" && item.transferKey.isNotEmpty()) {
             item.transferKey.replace(TRAILING_INDEX, "")
         } else {
-            item.path + item.received
+            item.rowKey
         }
         groups.getOrPut(key) { mutableListOf() }.add(item)
     }
@@ -313,10 +469,24 @@ internal fun groupReceivedTransfers(items: List<HomeReceived>): List<ReceivedGro
 }
 
 internal fun receivedTitle(item: HomeReceived): String = when (item.kind) {
-    "url" -> "Link"
+    "url" -> cleanUntrustedText(item.name).ifBlank { "Link" }
     "file" -> cleanUntrustedText(item.name).ifBlank { "File" }
-    else -> "Text"
+    else -> cleanUntrustedText(item.name).ifBlank { "Text" }
 }
+
+internal fun isMediaFilename(name: String): Boolean {
+    val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+    return ext in IMAGE_EXTS || ext in VIDEO_EXTS
+}
+
+internal fun isImageFilename(name: String): Boolean =
+    name.substringAfterLast('.', "").lowercase(Locale.ROOT) in IMAGE_EXTS
+
+internal fun isVideoFilename(name: String): Boolean =
+    name.substringAfterLast('.', "").lowercase(Locale.ROOT) in VIDEO_EXTS
+
+private val IMAGE_EXTS = setOf("jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "bmp")
+private val VIDEO_EXTS = setOf("mp4", "mov", "mkv", "webm", "m4v", "3gp")
 
 internal fun mergeNearbyDevices(
     engineNearby: List<HomeNearby>,
@@ -331,7 +501,7 @@ internal fun mergeNearbyDevices(
         val address = candidate.address.trim()
         if (address.isEmpty() || address in excluded || !seen.add(address)) continue
         val label = cleanUntrustedText(candidate.name).trim().ifBlank { "Nearby device" }
-        result.add(HomeNearby(name = label, address = address))
+        result.add(HomeNearby(name = label, address = address, os = candidate.os))
     }
     return result
 }
@@ -358,6 +528,9 @@ internal fun isSafeHexId(id: String?): Boolean =
 
 internal fun incomingNotificationId(requestId: String): Int =
     3000 + (requestId.hashCode() and 0x0fffffff)
+
+internal fun receivedNotificationId(rowKey: String): Int =
+    10_000 + (rowKey.hashCode() and 0x0fffffff)
 
 /**
  * Ensures sanitized filenames in one directory never collide or silently drop.

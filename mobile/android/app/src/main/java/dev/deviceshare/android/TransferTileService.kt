@@ -62,8 +62,11 @@ class TransferTileService : TileService() {
         val start = Intent(this, TransferService::class.java)
             .setAction(TransferService.START)
             .putExtra("listen", AppSettings.listen(this))
-            .putExtra("name", AppSettings.name(this))
             .putExtra("advertise", AppSettings.advertise(this))
+            .apply {
+                val chosen = AppSettings.chosenName(this@TransferTileService)
+                if (chosen.isNotEmpty()) putExtra("name", chosen)
+            }
         try {
             startForegroundService(start)
             if (Build.VERSION.SDK_INT >= 33 &&

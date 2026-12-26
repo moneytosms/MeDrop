@@ -11,6 +11,15 @@
     <uses-feature android:name="android.hardware.camera.any" android:required="false"/>
     <application android:label="@string/app_name" android:icon="@mipmap/ic_medrop_launcher"
         android:roundIcon="@mipmap/ic_medrop_launcher" android:allowBackup="false" android:usesCleartextTraffic="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="dev.deviceshare.android.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths"/>
+        </provider>
         <service android:name=".TransferService" android:exported="false" android:foregroundServiceType="dataSync"/>
         <service android:name=".TransferTileService" android:exported="true" android:label="@string/app_name"
             android:icon="@drawable/ic_medrop_status"
