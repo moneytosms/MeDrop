@@ -92,7 +92,7 @@ function ReceivedSheet({groups, words, undo, error, onOpen, onHide, onClear, onU
 }
 
 // Accept or Decline. Return and Escape work too, but not in the first moment, so nobody answers by accident.
-function AskCard({ask, onAnswer}: {ask: Ask, onAnswer: (accept: boolean) => Promise<unknown>}) {
+function AskCard({ask, stranger, onAnswer}: {ask: Ask, stranger?: boolean, onAnswer: (accept: boolean) => Promise<unknown>}) {
   const [answered, setAnswered] = useState(false);
   const answeredRef = useRef(false), readyAt = useRef(0);
   const files = ask.files || 1;
@@ -118,7 +118,8 @@ function AskCard({ask, onAnswer}: {ask: Ask, onAnswer: (accept: boolean) => Prom
     return () => removeEventListener('keydown', onKey);
   }, [ask.id]);
   return <>
-    <p className="ask-words" role="status"><span><bdi>{clean(ask.peer)}</bdi> wants to send</span><strong>{ask.kind !== 'file' ? 'A message' : files > 1 ? count(files, 'file') : <bdi>{clean(ask.name)}</bdi>}</strong><small>{size(ask.bytes || ask.size)}</small></p>
+    {stranger && <ThingFigure look={askLook(ask)} height={92}/>}
+    <p className="ask-words" role="status"><span>{stranger ? 'wants to send' : <><bdi>{clean(ask.peer)}</bdi> wants to send</>}</span><strong>{ask.kind !== 'file' ? 'A message' : files > 1 ? count(files, 'file') : <bdi>{clean(ask.name)}</bdi>}</strong><small>{size(ask.bytes || ask.size)}</small></p>
     <div className="pair">
       <button type="button" disabled={answered} onClick={() => answer(false)}>Decline</button>
       <button type="button" className="primary" disabled={answered} onClick={() => answer(true)}>Accept</button>
@@ -429,7 +430,7 @@ function Home() {
       awake: p.presence === 'ready' ? 1 : p.presence === 'away' ? 0 : .3, status: personStatus(p, sending, p.fingerprint in sent, rateSamples.current),
     });
     if (home.guest) add({
-      id: 'guest', kind: 'guest', name: 'Phone without MeDrop', form: 'phone', awake: 1,
+      id: 'guest', kind: 'guest', name: 'Guest phone', form: 'phone', awake: 1,
       status: home.guest.visited ? {text: 'Opened the page', tone: 'live'} : {text: home.guest.files.length ? 'Gets ' + count(home.guest.files.length, 'file') : 'Waiting for a scan'},
       screen: guestCode.png ? <img className="self-code" src={'data:image/png;base64,' + guestCode.png} alt=""/> : <span className="self-code"/>,
     });
@@ -443,7 +444,7 @@ function Home() {
     }
   }
   const standOf = (pin: string, name = '') => stands.find(s => s.pin === pin && s.kind === 'person') || stands.find(s => s.kind === 'app' && (s.id === 'n:' + pin || !pin && s.name === clean(name)));
-  const fromStand = (sender: string) => { const p = everyone.find(o => o.name === sender || personLabel(o) === clean(sender)); return p ? ids.person(p) : home?.guest ? 'guest' : undefined; };
+  const fromStand = ({sender, transfer_key}: Received) => { const p = transfer_key.startsWith('localsend-') ? undefined : everyone.find(o => o.name === sender); return p && ids.person(p); };
 
   // What lies in front: first what came back, then what arrived.
   const payloads = new Map<string, () => Promise<[string[], string]>>();
@@ -453,14 +454,14 @@ function Home() {
       const from = standOf(s.fingerprint, s.peer), who = from?.name || clean(s.peer);
       front.push({
         id: 's:' + s.id, look: {kind: s.kind, name: s.name, files: s.files, text: s.kind === 'file' ? undefined : 'Your message'}, from: from?.id, only: from?.id || '-', hint: 'Not sent:',
-        note: <><strong>{sendProblem(s)}</strong> <bdi>{who}</bdi></>,
+        note: <><strong>{sendProblem(s)}</strong><bdi>{who}</bdi></>,
         buttons: <><button type="button" onClick={() => run(() => api().QueueAction(s.id, 'retry'))}>Try again</button><button type="button" className="icon" aria-label="Clear" onClick={() => run(() => api().QueueAction(s.id, 'discard'))}><Icon name="close" size={14}/></button></>,
       });
     }
     for (const [key, items] of groups.slice(0, 6)) {
       const item = items[0]!, text = item.kind !== 'file';
       front.push({
-        id: 'r:' + key, look: {kind: item.kind, name: item.name, path: item.path, text: words(item.path), files: items.length}, from: fromStand(item.sender), hint: text ? 'Copy' : 'Show',
+        id: 'r:' + key, look: {kind: item.kind, name: item.name, path: item.path, text: words(item.path), files: items.length}, from: fromStand(item), hint: text ? 'Copy' : 'Show',
         note: <Note item={item} copied={copiedKey === key}/>,
         open: () => { void openReceived(item).then(() => { if (text) { setCopiedKey(key); setTimeout(() => setCopiedKey(''), 1500); } }).catch(() => {}); },
         giveOn: () => { void payloads.get('r:' + key)!().then(([paths, t]) => { if (t) holdText(t); else hold(paths); }).catch(e => setError(problem(e))); },
@@ -472,8 +473,8 @@ function Home() {
   const app = up && view.startsWith('app:') ? home.nearby.find(n => n.app && ids.near(n) === 'n:' + view.slice(4)) : undefined;
   const settings = up && view === 'settings';
   const {pairing, incoming = [], sync_asks: syncAsks} = (up ? home : {}) as Partial<HomeView>;
-  // A request is held out by the device it comes from, as long as that can be seen.
-  const ask = incoming[0], askStand = ask && !view && !pairing && !hasHeld ? standOf(ask.fingerprint, ask.peer) : undefined;
+  // A request is held out by the added device it comes from, as long as that can be seen. Everyone else is a stranger: only words.
+  const ask = incoming[0], askStand = ask?.fingerprint && !view && !pairing && !hasHeld ? stands.find(s => s.kind === 'person' && s.pin === ask.fingerprint) : undefined;
   const answer = (a: Ask) => (yes: boolean) => {
     if (yes) setAccepted(a.id);
     setError('');
@@ -508,8 +509,8 @@ function Home() {
           : down ? <><button type="button" className="primary" onClick={() => run(() => api().StartEngine())}>Start again</button><button type="button" onClick={() => run(() => api().RestartEngine())}>Restart MeDrop</button></>
           : up && !asked ? <><button type="button" onClick={() => run(() => api().SetReceiving(false))}>Not now</button><button type="button" className="primary" onClick={() => run(() => api().SetReceiving(true))}>Turn on</button></>
           : alone && seen === 'off' ? <button type="button" className="primary" onClick={() => run(() => api().SetReceiving(true))}>Turn on receiving</button>
-          : alone ? <button type="button" onClick={() => open('help')}>Get MeDrop on it</button>
-          : up ? home.people.length ? 'Drop files on a device' : 'Click a device to connect' : undefined}
+          : alone && reachable ? <button type="button" onClick={() => open('help')}>Get MeDrop on it</button>
+          : up && !alone ? home.people.length ? 'Drop files on a device' : 'Click a device to connect' : undefined}
         after={undoItems ? <button type="button" onClick={undoReceived}>Undo</button> : groups.length ? <button type="button" onClick={() => open('received')}>All received</button> : undefined}/>
       {up && asked && <Top home={home} hidden={!!person} run={run} onAdd={() => open('add')} onSettings={() => open('settings')} onEditing={setEditingSelf}/>}
       {up && asked && !alone && !person && (seen === 'off' ? <p className="quiet-line">Nothing can arrive<button type="button" onClick={() => run(() => api().SetReceiving(true))}>Turn on</button></p>
@@ -531,7 +532,7 @@ function Home() {
     </Sheet>}
     {app && appText !== undefined && <TextSheet title={clean(app.name)} text={appText} error={error} onChange={setAppText} onClose={() => { setAppText(undefined); close(); }} onSend={() => { give(stands.find(s => s.id === ids.near(app))!, [], appText); setAppText(undefined); close(); }}/>}
     {pairing ? <PairingSheet key={pairing.id} pairing={pairing} home={home!} error={error} run={run}/>
-      : ask && !askStand ? <Sheet key={ask.id} title={clean(ask.peer)} error={error}><AskCard ask={ask} onAnswer={answer(ask)}/></Sheet>
+      : ask && !askStand ? <Sheet key={ask.id} title={clean(ask.peer)} error={error}><AskCard ask={ask} stranger onAnswer={answer(ask)}/></Sheet>
       : !ask && syncAsk && view !== 'add' && view !== 'help' && view !== 'guest' && <SyncAskSheet key={syncAsk.id} ask={syncAsk} run={run} onClose={() => setLaterAsks(old => [...old, syncAsk.id])}/>}
   </div>;
 }

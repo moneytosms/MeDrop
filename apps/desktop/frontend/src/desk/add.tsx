@@ -2,7 +2,7 @@
 import {useCallback, useEffect, useEffectEvent, useState, type ReactNode} from 'react';
 import {NativePairCamera} from '../native-pair-camera';
 import {PairCamera} from '../pair-camera';
-import {deviceForm} from '../picture';
+import {deviceForm, useDevicePicture} from '../picture';
 import {Confirm} from '../sync';
 import {Icon, Roll, Segments, Sheet, api, baseName, clean, count, errorText, pairProblem, problem, type API, type HomeView, type Nearby, type Pairing, type Tailnet} from '../ui';
 import {Figure, type Form} from './figure';
@@ -246,7 +246,7 @@ export function PairingSheet({pairing, home, error, run}: {pairing: Pairing, hom
   const ended = state === 'failed' || state === 'declined';
   return <Sheet title={name} onClose={close} error={error}>
     <div className="center">
-      <Meet form={deviceForm(pairing.device)} mine={clean(home.self.name)} name={name} state={state}/>
+      <Meet form={deviceForm(pairing.device)} self={home.self} name={name} state={state}/>
       {pairing.code && (state === 'compare' || state === 'waiting') && <output><Roll className="code" value={pairing.code.slice(0, 3) + ' ' + pairing.code.slice(3)}/></output>}
       <p role="status">{{connecting: 'Connecting', compare: 'Same code on both?', waiting: 'Now say yes on the other one', done: 'Connected', declined: 'Not connected', failed: pairProblem(pairing.reason)}[state]}</p>
     </div>
@@ -258,9 +258,10 @@ export function PairingSheet({pairing, home, error, run}: {pairing: Pairing, hom
     {ended && <button type="button" onClick={close}>Close</button>}
   </Sheet>;
 }
-function Meet({form, mine, name, state}: {form: Form, mine: string, name: string, state: Pairing['state']}) {
+function Meet({form, self, name, state}: {form: Form, self: HomeView['self'], name: string, state: Pairing['state']}) {
+  const picture = useDevicePicture(self.fingerprint, self.picture);
   return <div className="meet" data-state={state} aria-hidden="true">
-    <Figure form="laptop" height={104} name={mine}/>
+    <Figure form="laptop" height={104} name={clean(self.name)} picture={picture}/>
     <span className="meet-way">{state === 'done' ? <Icon name="check" size={26}/> : state === 'failed' || state === 'declined' ? <Icon name="close" size={22}/> : <i/>}</span>
     <Figure form={form} height={104} name={name} off={state !== 'done'}/>
   </div>;

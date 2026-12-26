@@ -19,7 +19,7 @@ export function DeskThing({thing, place, start, wait, leaving, big, carry, onGon
 }) {
   const box = useRef<HTMLDivElement>(null), motion = useRef<Motion<'x' | 'y' | 's' | 'r' | 'o'>>(undefined), spot = useRef(place);
   const held = useRef<{id: number, x: number, y: number, moving: boolean} | undefined>(undefined);
-  const [lifted, setLifted] = useState(false);
+  const [lifted, setLifted] = useState(false), dragged = useRef(false); // the click that ends a drag means nothing
   const [busy, setBusy] = useState(false); // flying: nothing else may start
   const rest = tilt(thing.id);
   const done = useRef(onGone);
@@ -68,14 +68,14 @@ export function DeskThing({thing, place, start, wait, leaving, big, carry, onGon
   const name = lookTitle(thing.look);
   return <div className="thing" ref={box} data-lifted={lifted || undefined} data-big={big || undefined} style={{left: place.x, top: place.y, width: place.size, height: place.size}} inert={leaving}>
     <button type="button" className="thing-hit" aria-label={thing.hint + ' ' + name} disabled={busy}
-      onPointerDown={e => { if (e.button === 0 && !busy) { held.current = {id: e.pointerId, x: e.clientX, y: e.clientY, moving: false}; e.currentTarget.setPointerCapture(e.pointerId); } }}
+      onPointerDown={e => { if (e.button === 0 && !busy) { dragged.current = false; held.current = {id: e.pointerId, x: e.clientX, y: e.clientY, moving: false}; e.currentTarget.setPointerCapture(e.pointerId); } }}
       onPointerMove={e => {
         const h = held.current;
         if (!h || h.id !== e.pointerId) return;
         const dx = e.clientX - h.x, dy = e.clientY - h.y;
         if (!h.moving) {
           if (Math.hypot(dx, dy) < 5) return;
-          h.moving = true;
+          h.moving = dragged.current = true;
           setLifted(true);
           lift(box.current, true);
           motion.current!.to({s: 1.09, r: 0, o: 1}, feel.settle);
@@ -97,7 +97,7 @@ export function DeskThing({thing, place, start, wait, leaving, big, carry, onGon
         m.to({x: target.x - place.x, y: target.y - place.y, s: .12, r: 0}, lessMotion() ? feel.react : [190, 24]).to({o: 0}, [420, 40], 170);
         setTimeout(() => { m.jump({x: 0, y: 0, s: .9, r: rest, o: 0}); setBusy(false); m.to({s: 1, o: 1}, feel.settle).then(() => lift(box.current, false)); }, 460);
       }}
-      onClick={e => { if (e.detail === 0 || !lifted) thing.open?.(); }}>
+      onClick={e => { if (e.detail === 0 || !dragged.current) thing.open?.(); }}>
       <ThingFigure look={thing.look} height={place.size}/>
     </button>
     {!big && !thing.buttons && !lifted && <span className="thing-tip"><span className="thing-tip-text"><strong><bdi>{name}</bdi></strong><small>{thing.note}</small></span>

@@ -3,7 +3,7 @@
 import {useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref} from 'react';
 import './desk.css';
 import {DeskThing, Flyer, type Carry, type FrontThing, type Place} from './front';
-import {TOP, arrange, closeUp, type Spot} from './layout';
+import {arrange, closeUp, type Spot} from './layout';
 import {Motion, feel, lift} from './motion';
 import {Stander, type Stand, type StanderHandle} from './stander';
 import {ThingFigure, type Look} from './thing';
@@ -35,7 +35,7 @@ export function Scene({stands, focus, front, held, hint, after, searching, gloom
   searching: boolean, gloom: boolean, asking?: Asking,
   onStand: (stand: Stand) => void, onGive: (thing: FrontThing, stand: Stand) => void, ref: Ref<SceneHandle>,
 }) {
-  const root = useRef<HTMLDivElement>(null), room = useRef<HTMLDivElement>(null), scroller = useRef<HTMLDivElement>(null), plane = useRef<HTMLDivElement>(null);
+  const root = useRef<HTMLDivElement>(null), scroller = useRef<HTMLDivElement>(null), plane = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState(() => ({w: innerWidth, h: innerHeight}));
   useEffect(() => {
     const seen = new ResizeObserver(([e]) => { const {width, height} = e!.contentRect; if (width && height) setSize({w: Math.round(width), h: Math.round(height)}); });
@@ -139,11 +139,9 @@ export function Scene({stands, focus, front, held, hint, after, searching, gloom
 
   // The asking device comes into view by itself.
   const askSpot = asking && byId.get(asking.stand);
-  useEffect(() => {
-    if (!askSpot || most <= 0) return;
-    const el = scroller.current!;
-    if (askSpot.x - askSpot.slot / 2 < el.scrollLeft || askSpot.x + askSpot.slot / 2 > el.scrollLeft + size.w) glide(askSpot.x - size.w / 2);
-  }, [asking?.stand]);
+  const inView = (from: number) => !askSpot || askSpot.x - askSpot.slot / 2 >= from && askSpot.x + askSpot.slot / 2 <= from + size.w;
+  const askLeft = inView(left) ? left : Math.max(0, Math.min(most, askSpot!.x - size.w / 2));
+  useEffect(() => { if (most > 0 && !inView(scroller.current!.scrollLeft)) glide(askSpot!.x - size.w / 2); }, [asking?.stand]);
 
   // The front: things lie next to each other, in the middle.
   const things = held ? [] : front;
@@ -179,17 +177,17 @@ export function Scene({stands, focus, front, held, hint, after, searching, gloom
         const p = byId.get(next.dataset.stand!);
         if (p && most > 0) glide(p.x - size.w / 2);
       }}>
-      <div className="room" ref={room} style={{width: plan.wide}}>
+      <div className="room" style={{width: plan.wide}}>
         <div className="plane" ref={plane} style={{top: plan.horizon}} aria-hidden="true"/>
         {list.map(({item: s, leaving}, i) => {
           const spot = byId.get(s.id)!, asks = asking?.stand === s.id && !leaving ? asking : undefined;
           const past = zoom && s.id !== focus ? {x: Math.sign(spot.x - zoom.x || 1) * (120 + Math.abs(spot.x - zoom.x) * .5)} : undefined;
           return <Stander key={s.id} stand={s} spot={spot} lip={spot.feet - plan.horizon} leaving={leaving} away={past} focus={s.id === focus} hot={hot === s.id || !!asks} dim={carrying && hot !== '' && hot !== s.id || !!asking && !asks}
             wait={opening ? 80 + i * 70 : 0} handle={h => { if (h) handles.current.set(s.id, h); else handles.current.delete(s.id); }} onGone={() => { spots.current.delete(s.id); forget(s.id); }} onClick={() => onStand(s)}>
-            {asks && <AskThing asking={asks} height={spot.h}/>}
+            {asks && <AskThing asking={asks} spot={spot}/>}
           </Stander>;
         })}
-        {asking && askSpot && <div className="ask-card" style={{left: Math.max(left + 150, Math.min(left + size.w - 150, askSpot.x)), top: plan.feet + 10}}>{asking.card}</div>}
+        {asking && askSpot && <div className="ask-card" style={{left: Math.max(askLeft + 150, Math.min(askLeft + size.w - 150, askSpot.x)), top: plan.feet + 10}}>{asking.card}</div>}
       </div>
     </div>
     <div className="front" data-hidden={focused || asking || undefined} inert={!!focused || !!asking}>
@@ -211,9 +209,9 @@ export function Scene({stands, focus, front, held, hint, after, searching, gloom
 }
 
 // Someone else wants to send: their thing waits halfway out of their screen.
-function AskThing({asking, height}: {asking: Asking, height: number}) {
+function AskThing({asking, spot}: {asking: Asking, spot: Spot}) {
   const box = useRef<HTMLSpanElement>(null), motion = useRef<Motion<'y' | 'o'>>(undefined);
-  const size = Math.round(height * .4);
+  const size = Math.round(Math.min(spot.h * .4, spot.w * .78));
   useLayoutEffect(() => {
     lift(box.current, true);
     const m = motion.current = new Motion({y: 1.1, o: 1}, v => {
@@ -226,4 +224,3 @@ function AskThing({asking, height}: {asking: Asking, height: number}) {
   useEffect(() => { if (asking.out) motion.current!.to({y: -.5, o: 0}, [120, 20]); }, [asking.out]);
   return <span className="ask-slot"><span className="ask-window" style={{height: size * 1.05}}><span ref={box} style={{width: size, height: size}}><ThingFigure look={asking.look} height={size}/></span></span><span className="ask-lip"/></span>;
 }
-export {TOP};

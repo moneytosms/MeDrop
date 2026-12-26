@@ -3,7 +3,7 @@
 import {useEffect, useState} from 'react';
 
 export type Light = readonly [left: string, middle: string, right: string];
-export const WARM: Light = ['#d8cdbb', '#e3dac9', '#d8cdbb']; // a screen without a picture
+export const WARM: Light = ['#ebe4d6', '#f3eee4', '#ebe4d6']; // a screen without a picture
 const known = new Map<string, Light>();
 
 function vivid(r: number, g: number, b: number) {

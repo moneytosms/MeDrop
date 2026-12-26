@@ -64,7 +64,7 @@ export function Stander({stand, spot, lip, leaving, away, focus, hot, dim, wait,
     p.where = new Motion({x: 0, y: 0, s: 1, o: 1}, v => {
       const t = `translate3d(${v.x.toFixed(2)}px,${v.y.toFixed(2)}px,0) scale(${v.s.toFixed(4)})`;
       place.current!.style.transform = lamp.current!.style.transform = t;
-      place.current!.style.opacity = String(v.o);
+      place.current!.style.opacity = lamp.current!.style.opacity = String(v.o);
     });
     p.floor = new Motion({o: 0}, v => { ground.current!.style.opacity = words.current!.style.opacity = String(v.o); });
     p.glow = new Motion({light: 0, screen: 0, big: .8}, v => {
@@ -148,7 +148,7 @@ export function Stander({stand, spot, lip, leaving, away, focus, hot, dim, wait,
     <div className="lamp" ref={lamp} style={{left: spot.x, top: spot.feet}} aria-hidden="true">
       <div className="lamp-light" style={{...colors, width: lampSize, height: lampTall, left: -lampSize / 2, top: -spot.h * (stand.form === 'laptop' ? .46 : .54) - lampTall / 2}}/>
     </div>
-    <div className="dev" ref={place} data-kind={stand.kind} data-back={stand.back || undefined} data-focus={focus || undefined} data-leaving={leaving || undefined} inert={leaving || !!away} style={{left: spot.x, top: spot.feet, zIndex: focus ? 4 : stand.back ? 2 : 100 + Math.round(lip)}}>
+    <div className="dev" ref={place} data-kind={stand.kind} data-back={stand.back || undefined} data-focus={focus || undefined} data-leaving={leaving || undefined} data-asks={children ? '' : undefined} inert={leaving || !!away} style={{left: spot.x, top: spot.feet, zIndex: focus ? 4 : stand.back ? 2 : 100 + Math.round(lip)}}>
       <span className="ground" ref={ground} aria-hidden="true">
         <span className="shade-soft" style={{width: spot.w * 1.24, height: spot.h * .17, left: -spot.w * .62, top: -spot.h * .05}}/>
         <span className="shade-touch" style={{width: spot.w * 1.04, height: Math.max(7, spot.h * .035), left: -spot.w * .52, top: -Math.max(7, spot.h * .035) * .5}}/>
@@ -171,7 +171,7 @@ export function Stander({stand, spot, lip, leaving, away, focus, hot, dim, wait,
         <span className="dev-words" ref={words}>
           <strong><bdi>{clean(stand.name)}</bdi></strong>
           <span className="dev-status" data-tone={status.tone}>{status.tone === 'live' && <span className="live-dot" aria-hidden="true"/>}<span className="cut">{status.text}</span></span>
-          {progress !== undefined && <span className="dev-line" aria-hidden="true"><i style={{transform: `scaleX(${Math.max(.02, progress).toFixed(3)})`}}/></span>}
+          {progress !== undefined && <span className="dev-line" aria-hidden="true"><i style={{transform: `scaleX(${progress && Math.max(.03, progress).toFixed(3)})`}}/></span>}
         </span>
       </button>}
     </div>
