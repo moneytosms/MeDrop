@@ -55,6 +55,12 @@ func newFakeHomeServer(t *testing.T, view homeView) *fakeHomeServer {
 			"POST /v1/pair/nearby/confirm",
 			"POST /v1/pair/nearby/cancel",
 			"POST /v1/incoming/decision",
+			"POST /v1/self/name",
+			"POST /v1/peers/label",
+			"POST /v1/inbox/dismiss",
+			"POST /v1/inbox/restore",
+			"POST /v1/inbox/clear",
+			"POST /v1/sync/answer",
 			"POST /v1/send":
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"ok":true}`))
@@ -85,6 +91,12 @@ func (f *fakeHomeServer) lastRequest() recordedRequest {
 	return f.requests[len(f.requests)-1]
 }
 
+func (f *fakeHomeServer) all() []recordedRequest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]recordedRequest(nil), f.requests...)
+}
+
 func (f *fakeHomeServer) assertNoUnknown(t *testing.T) {
 	t.Helper()
 	f.mu.Lock()
@@ -110,6 +122,35 @@ func execAction(t *testing.T, m homeModel, cmd tea.Cmd) homeModel {
 	msg := cmd()
 	next, _ := m.Update(msg)
 	return next.(homeModel)
+}
+
+// execBatchActions runs a command the way Bubble Tea would. Batches run in order,
+// and a member still running after 300ms (an undo timer) is left alone.
+func execBatchActions(t *testing.T, m homeModel, cmd tea.Cmd) homeModel {
+	t.Helper()
+	if cmd == nil {
+		return m
+	}
+	msg := cmd()
+	batch, ok := msg.(tea.BatchMsg)
+	if !ok {
+		next, _ := m.Update(msg)
+		return next.(homeModel)
+	}
+	for _, c := range batch {
+		if c == nil {
+			continue
+		}
+		done := make(chan tea.Msg, 1)
+		go func(c tea.Cmd) { done <- c() }(c)
+		select {
+		case msg := <-done:
+			next, _ := m.Update(msg)
+			m = next.(homeModel)
+		case <-time.After(300 * time.Millisecond):
+		}
+	}
+	return m
 }
 
 func runeKey(r rune) tea.KeyMsg {
@@ -765,5 +806,334 @@ func TestHomeErrorTextSaysWhatHappened(t *testing.T) {
 		if got := homeErrorText(fmt.Errorf("%s", raw)); got != want {
 			t.Errorf("homeErrorText(%q) = %q, want %q", raw, got, want)
 		}
+	}
+}
+
+func TestHomeShowsLabelAndFallsBackToName(t *testing.T) {
+	v := testHomeView()
+	v.People = []homePeer{
+		{Name: "pontus-mac", Label: "Office Mac", Fingerprint: strings.Repeat("a", 64), Mine: true},
+		{Name: "guest-pc", Label: "", Fingerprint: strings.Repeat("b", 64)},
+	}
+	m := newHomeModel(context.Background(), t.TempDir(), false)
+	m.hasView = true
+	m.applyView(v)
+	view := m.View()
+	if !strings.Contains(view, "Office Mac") || strings.Contains(view, "pontus-mac") {
+		t.Fatalf("labelled device should show its label only:\n%s", view)
+	}
+	if !strings.Contains(view, "guest-pc") {
+		t.Fatalf("device without label should show its name:\n%s", view)
+	}
+}
+
+func TestHomeRenameDeviceSendsLabel(t *testing.T) {
+	fp := strings.Repeat("a", 64)
+	v := testHomeView()
+	v.People = []homePeer{{Name: "pontus-mac", Label: "Office Mac", Fingerprint: fp, Mine: true}}
+	srv := newFakeHomeServer(t, v)
+	m := newHomeModel(context.Background(), srv.state, false)
+	m.hasView = true
+	m.applyView(v)
+
+	next, cmd := m.Update(runeKey('e'))
+	m = next.(homeModel)
+	if cmd != nil || m.prompt != promptRename || m.input != "Office Mac" {
+		t.Fatalf("e should open rename with current label, got prompt=%d input=%q", m.prompt, m.input)
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlU})
+	m = next.(homeModel)
+	for _, r := range "Den" {
+		next, _ = m.Update(runeKey(r))
+		m = next.(homeModel)
+	}
+	next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = execBatchActions(t, next.(homeModel), cmd)
+	got := srv.lastRequest()
+	if got.Path != "/v1/peers/label" || got.Body["peer"] != "pontus-mac" || got.Body["fingerprint"] != fp || got.Body["label"] != "Den" {
+		t.Fatalf("unexpected label request: %+v", got)
+	}
+
+	// Saving the unchanged label is a no-op, and Esc cancels without a request.
+	next, _ = m.Update(runeKey('e'))
+	m = next.(homeModel)
+	next, cmd = next.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd != nil {
+		t.Fatal("unchanged label should not send a request")
+	}
+	m = next.(homeModel)
+	next, _ = m.Update(runeKey('e'))
+	next, _ = next.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if next.(homeModel).prompt != promptNone {
+		t.Fatal("Esc should cancel rename")
+	}
+
+	// An empty name goes back to the device's own name.
+	next, _ = m.Update(runeKey('e'))
+	m = next.(homeModel)
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlU})
+	m = next.(homeModel)
+	next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = execBatchActions(t, next.(homeModel), cmd)
+	if got := srv.lastRequest(); got.Path != "/v1/peers/label" || got.Body["label"] != "" {
+		t.Fatalf("empty name should clear the label, got %+v", got)
+	}
+	srv.assertNoUnknown(t)
+}
+
+func TestHomeRenameThisDeviceSendsName(t *testing.T) {
+	v := testHomeView()
+	v.People = []homePeer{{Name: "pontus-mac", Fingerprint: strings.Repeat("a", 64), Mine: true}}
+	srv := newFakeHomeServer(t, v)
+	m := newHomeModel(context.Background(), srv.state, false)
+	m.hasView = true
+	m.applyView(v)
+
+	// E works with a device selected too, and opens this device's name.
+	next, _ := m.Update(runeKey('E'))
+	m = next.(homeModel)
+	if m.prompt != promptRename || !m.renameSelf || m.input != "Desk" {
+		t.Fatalf("E should rename this device, got prompt=%d self=%v input=%q", m.prompt, m.renameSelf, m.input)
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlU})
+	m = next.(homeModel)
+	for _, r := range "Studio" {
+		next, _ = m.Update(runeKey(r))
+		m = next.(homeModel)
+	}
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = execBatchActions(t, next.(homeModel), cmd)
+	if got := srv.lastRequest(); got.Path != "/v1/self/name" || got.Body["name"] != "Studio" {
+		t.Fatalf("unexpected self name request: %+v", got)
+	}
+	srv.assertNoUnknown(t)
+}
+
+func TestHomeHideClearAndUndoReceived(t *testing.T) {
+	now := time.Unix(5000, 0)
+	v := testHomeView()
+	v.Received = []homeReceived{
+		{TransferKey: "k-1-0", Digest: "d0", Name: "a.txt", Kind: "file", Size: 10, Sender: "Pontus", Received: "2026-12-26T10:00:00Z"},
+		{TransferKey: "k-1-1", Digest: "d1", Name: "b.txt", Kind: "file", Size: 10, Sender: "Pontus", Received: "2026-12-26T10:00:00Z"},
+		{TransferKey: "t-9", Digest: "dt", Kind: "text", Size: 5, Sender: "Pontus", Received: "2026-12-26T11:00:00Z"},
+	}
+	srv := newFakeHomeServer(t, v)
+	m := newHomeModel(context.Background(), srv.state, false)
+	m.now = func() time.Time { return now }
+	m.hasView = true
+	m.applyView(v)
+
+	// d hides every file of the selected transfer, one call per file.
+	next, cmd := m.Update(runeKey('d'))
+	m = execBatchActions(t, next.(homeModel), cmd)
+	dismissed := map[string]string{}
+	for _, r := range srv.all() {
+		if r.Path == "/v1/inbox/dismiss" {
+			dismissed[r.Body["transfer_key"].(string)] = r.Body["expected_digest"].(string)
+		}
+	}
+	if len(dismissed) != 2 || dismissed["k-1-0"] != "d0" || dismissed["k-1-1"] != "d1" {
+		t.Fatalf("expected one dismiss per file of the transfer, got %v", dismissed)
+	}
+
+	// u within six seconds brings each item back.
+	now = now.Add(2 * time.Second)
+	next, cmd = m.Update(runeKey('u'))
+	m = execBatchActions(t, next.(homeModel), cmd)
+	restored := 0
+	for _, r := range srv.all() {
+		if r.Path == "/v1/inbox/restore" {
+			restored++
+		}
+	}
+	if restored != 2 {
+		t.Fatalf("expected two restore calls, got %d", restored)
+	}
+
+	// D clears the whole list in one call and leaves the files alone.
+	next, cmd = m.Update(runeKey('D'))
+	m = execBatchActions(t, next.(homeModel), cmd)
+	clears := 0
+	for _, r := range srv.all() {
+		if r.Path == "/v1/inbox/clear" {
+			clears++
+		}
+	}
+	if clears != 1 {
+		t.Fatalf("expected one clear call, got %d", clears)
+	}
+
+	// After six seconds u does nothing, and the key line stops offering it.
+	now = now.Add(7 * time.Second)
+	if m.canUndo() || strings.Contains(m.View(), "u Undo") {
+		t.Fatalf("undo should expire after six seconds:\n%s", m.View())
+	}
+	next, cmd = m.Update(runeKey('u'))
+	if cmd != nil {
+		t.Fatal("u after six seconds should not restore anything")
+	}
+	srv.assertNoUnknown(t)
+}
+
+func TestHomeFolderRequestYesAndNo(t *testing.T) {
+	now := time.Unix(6000, 0)
+	fp := strings.Repeat("c", 64)
+	v := testHomeView()
+	v.SyncAsks = []homeSyncAsk{{ID: "ask-1", Peer: "pontus-mac", Label: "Office Mac", Fingerprint: fp, Name: "photos"}}
+	srv := newFakeHomeServer(t, v)
+	m := newHomeModel(context.Background(), srv.state, false)
+	m.now = func() time.Time { return now }
+	m.hasView = true
+	m.applyView(v)
+
+	if view := m.View(); !strings.Contains(view, "Office Mac wants to keep 'photos' in sync here") || !strings.Contains(view, "n Not now") {
+		t.Fatalf("folder request not shown:\n%s", view)
+	}
+	// Enter never answers, and keys inside the guard are ignored.
+	if _, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter}); cmd != nil {
+		t.Fatal("Enter answered a folder request")
+	}
+	if next, cmd := m.Update(runeKey('y')); cmd != nil || next.(homeModel).prompt == promptFolder {
+		t.Fatal("answered or asked for a folder inside the guard")
+	}
+	now = now.Add(600 * time.Millisecond)
+
+	// y asks for a folder, then accept sends the root.
+	next, _ := m.Update(runeKey('y'))
+	m = next.(homeModel)
+	if m.prompt != promptFolder || !strings.Contains(m.View(), "Which folder for 'photos'?") || strings.Contains(m.View(), "Someone is asking") {
+		t.Fatalf("y should ask for a folder:\n%s", m.View())
+	}
+	root := t.TempDir()
+	for _, r := range root {
+		next, _ = m.Update(runeKey(r))
+		m = next.(homeModel)
+	}
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = execBatchActions(t, next.(homeModel), cmd)
+	got := srv.lastRequest()
+	if got.Path != "/v1/sync/answer" || got.Body["id"] != "ask-1" || got.Body["accept"] != true || got.Body["root"] != root {
+		t.Fatalf("unexpected accept request: %+v", got)
+	}
+	if len(m.view.SyncAsks) != 0 || m.prompt != promptNone {
+		t.Fatalf("accepted request should leave the screen, prompt=%d", m.prompt)
+	}
+
+	// n declines with accept false and no root.
+	v.SyncAsks = []homeSyncAsk{{ID: "ask-2", Peer: "pontus-mac", Fingerprint: fp, Name: "music"}}
+	m.applyView(v)
+	now = now.Add(600 * time.Millisecond)
+	next, cmd = m.Update(runeKey('n'))
+	m = execBatchActions(t, next.(homeModel), cmd)
+	got = srv.lastRequest()
+	if _, hasRoot := got.Body["root"]; got.Path != "/v1/sync/answer" || got.Body["id"] != "ask-2" || got.Body["accept"] != false || hasRoot {
+		t.Fatalf("unexpected decline request: %+v", got)
+	}
+	srv.assertNoUnknown(t)
+}
+
+func TestHomeTailnetNeedsMeDropDimmedAndInstall(t *testing.T) {
+	v := testHomeView()
+	v.Tailnet = []homeTailnet{
+		{Name: "win-rig", Device: "computer", OS: "windows", Online: true},
+		{Name: "offline-box", Device: "computer", OS: "linux", Online: false},
+		{Name: "pixel", Device: "phone", OS: "android", Online: true},
+	}
+	srv := newFakeHomeServer(t, v)
+	m := newHomeModel(context.Background(), srv.state, true)
+	m.hasView = true
+	m.applyView(v)
+
+	view := m.View()
+	if !strings.Contains(view, "win-rig, needs MeDrop") || !strings.Contains(view, "pixel, needs MeDrop") {
+		t.Fatalf("online tailnet devices should be listed:\n%s", view)
+	}
+	if strings.Contains(view, "offline-box") {
+		t.Fatalf("offline tailnet device should not be listed:\n%s", view)
+	}
+	if !strings.Contains(view, "\x1b[2m") {
+		t.Fatal("tailnet devices should be dimmed")
+	}
+
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = next.(homeModel)
+	if want := "irm https://moneytosms.github.io/MeDrop/install.ps1 | iex"; !strings.Contains(m.View(), want) {
+		t.Fatalf("Windows device should get the PowerShell command:\n%s", m.View())
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = next.(homeModel)
+	next, _ = m.Update(runeKey('j'))
+	m = next.(homeModel)
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = next.(homeModel)
+	if !strings.Contains(m.View(), "moneytosms.github.io/MeDrop") || strings.Contains(m.View(), "install.sh") {
+		t.Fatalf("phone should get the web address:\n%s", m.View())
+	}
+	if len(srv.all()) != 0 {
+		t.Fatalf("install screens should not call the engine: %+v", srv.all())
+	}
+}
+
+func TestHomeHostileLabelsPrintSafely(t *testing.T) {
+	v := testHomeView()
+	v.People = []homePeer{{Name: "pontus\x1b[31m", Label: "Off\x1b]0;x\x07ice\u202e Mac", Fingerprint: strings.Repeat("a", 64)}}
+	v.Tailnet = []homeTailnet{{Name: "rig\x1b[2J", Device: "computer", OS: "linux", Online: true}}
+	v.SyncAsks = []homeSyncAsk{{ID: "s", Label: "Bo\x1b[0mb", Name: "pho\x1b[31mtos"}}
+	asksOnly := v.SyncAsks
+	v.SyncAsks = nil
+	m := newHomeModel(context.Background(), t.TempDir(), false)
+	m.hasView = true
+	m.applyView(v)
+	view := m.View()
+	if strings.Contains(view, "\x1b") || strings.Contains(view, "\u202e") || strings.Contains(view, "\x07") {
+		t.Fatalf("escape or control text leaked:\n%q", view)
+	}
+	if !strings.Contains(view, "Office Mac") || !strings.Contains(view, "rig, needs MeDrop") {
+		t.Fatalf("cleaned names missing:\n%s", view)
+	}
+
+	// The folder request covers the list, so check its text on its own.
+	asks := newHomeModel(context.Background(), t.TempDir(), false)
+	asks.hasView = true
+	asks.applyView(homeView{Revision: "rev-2", Listening: homeListening{Asked: true, On: true, Reachable: true}, SyncAsks: asksOnly})
+	sync := asks.View()
+	if strings.Contains(sync, "\x1b") {
+		t.Fatalf("folder request leaked escapes:\n%q", sync)
+	}
+	if !strings.Contains(sync, "Bob wants to keep 'photos' in sync here") {
+		t.Fatalf("folder request not cleaned:\n%s", sync)
+	}
+}
+
+func TestHomeFooterOnlyOffersKeysThatWork(t *testing.T) {
+	now := time.Unix(7000, 0)
+	v := testHomeView()
+	m := newHomeModel(context.Background(), t.TempDir(), false)
+	m.now = func() time.Time { return now }
+	m.hasView = true
+	m.applyView(v)
+	if view := m.View(); strings.Contains(view, "D Clear") || strings.Contains(view, "e Rename") || strings.Contains(view, "u Undo") {
+		t.Fatalf("footer offers keys that do nothing:\n%s", view)
+	}
+
+	v.People = []homePeer{{Name: "pontus", Fingerprint: strings.Repeat("a", 64), Mine: true}}
+	v.Received = []homeReceived{{TransferKey: "t-1", Digest: "d", Kind: "text", Size: 3, Received: "2026-12-26T10:00:00Z"}}
+	m.applyView(v)
+	if view := m.View(); !strings.Contains(view, "e Rename") || !strings.Contains(view, "D Clear list") {
+		t.Fatalf("footer should offer rename and clear:\n%s", view)
+	}
+	m.cursor = len(m.rows) - 1
+	m.selectedKey = m.rows[m.cursor].key
+	if view := m.View(); !strings.Contains(view, "d Hide") || strings.Contains(view, "e Rename") {
+		t.Fatalf("footer should offer hide on a received row:\n%s", view)
+	}
+	next, cmd := m.Update(runeKey('d'))
+	m = next.(homeModel)
+	if cmd == nil || !strings.Contains(m.View(), "u Undo") {
+		t.Fatalf("footer should offer undo right after hiding:\n%s", m.View())
+	}
+	for _, sz := range []struct{ w, h int }{{80, 24}, {120, 40}} {
+		m.width, m.height = sz.w, sz.h
+		assertHomeFits(t, m.View(), sz.w, sz.h)
 	}
 }
