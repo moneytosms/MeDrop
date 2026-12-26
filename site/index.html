@@ -15,9 +15,11 @@
       root.dataset.os = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? 'ios'
         : /Android/.test(ua) ? 'android' : /Windows/.test(ua) ? 'windows' : /Macintosh/.test(ua) ? 'mac'
         : /Linux/.test(ua) && !/CrOS/.test(ua) ? (/aarch64|arm64/.test(ua) ? 'linux-arm' : 'linux') : '';
-      var seen = false;
+      var seen = false, entry = performance.getEntriesByType('navigation')[0], reload = !!entry && entry.type === 'reload';
       try { seen = sessionStorage.opened; sessionStorage.opened = 1; } catch (e) {}
-      if (!seen && !location.hash && !document.hidden && !matchMedia('(prefers-reduced-motion: reduce)').matches) root.classList.add('opening');
+      // A reload starts over from the top, where the opening is.
+      if (reload) { history.scrollRestoration = 'manual'; history.replaceState(history.state, '', location.pathname + location.search); }
+      if ((reload || !seen && !location.hash) && !document.hidden && !matchMedia('(prefers-reduced-motion: reduce)').matches) root.classList.add('opening');
     })(document.documentElement);
   </script>
   <link rel="stylesheet" href="assets/site.css">

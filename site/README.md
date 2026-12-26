@@ -34,7 +34,7 @@ node site/check-motion.mjs /path/to/chrome
   light and dark: overflow, layout shift, install sheet, copy button, the main
   button for each system, dragging and the keyboard on the desk, no JavaScript.
   Set `SITE_SCREENSHOT_DIR` to a folder to save screenshots.
-- `check-motion.mjs` checks the opening (first visit only, ends on input,
+- `check-motion.mjs` checks the opening (first visit and reloads, ends on input,
   headline never waits), that every scene finishes, that the page comes to
   rest, feedback time and reduced motion.
 

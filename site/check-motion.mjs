@@ -80,6 +80,12 @@ try {
   // It is skipped when coming back, for a link to a section, and with reduced motion.
   await browser.open(1280);
   expect(!await browser.js('window.__opening'), 'the opening plays again in the same visit');
+  // A reload plays it again from the top, also when scrolled down on a link to a section.
+  await browser.open(1280, { hash: '#private' });
+  await browser.js('window.__before = true; scrollTo(0, 1200)');
+  await browser.call('Page.reload');
+  await browser.until(() => browser.js(`!window.__before && document.readyState === 'complete'`), 'the reload never finished');
+  expect(await browser.js(`window.__opening && scrollY === 0 && !location.hash`), 'a reload does not play the opening from the top');
   await browser.open(1280, { opening: true, hash: '#private' });
   expect(!await browser.js('window.__opening'), 'the opening plays on a link to a section');
   await browser.open(1280, { opening: true, reducedMotion: true });
