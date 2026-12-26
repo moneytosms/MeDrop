@@ -4,7 +4,8 @@ Install MeDrop from the [README](../README.md#install) or the [download page](DO
 
 ## Start
 
-1. Open MeDrop. Its name is at the top. Click it to change it.
+1. Open MeDrop. The name you gave this device is at the top. Click it to use
+   another one in MeDrop.
 2. Leave **Receiving** on. It lets your other devices find this one.
 3. Do the same on your other devices.
 
@@ -21,12 +22,12 @@ addresses. Turn it off and no device can reach this one.
 Your own devices save files without asking. Someone else's device asks
 every time.
 
-If nothing is nearby, the home screen shows a code on the left. Scan it with
-MeDrop on your other device. On the right, **Get MeDrop on it** gives the step
-for that device. Pick **Phone**, **Mac or Linux**, or **Windows**. A phone gets
-a web address to open in its browser. A computer gets a command to paste into
-Terminal or PowerShell. **Copy** copies it. If receiving is off, the code is
-replaced by **Turn on receiving**.
+With no devices yet, the home screen lists what is nearby and shows a code to
+scan with MeDrop on your other device. **Get MeDrop on it** gives the step for
+a device without MeDrop. Pick **Android**, **Mac or Linux**, or **Windows**.
+Android gets a web address to open in its browser. A computer gets a command to
+paste into Terminal or PowerShell. **Copy** copies it. If receiving is off, the
+code is replaced by **Turn on receiving**.
 
 **Tailscale.** Devices on your Tailscale network show under **Nearby and on
 Tailscale**. A device without MeDrop shows as "needs MeDrop". Click it to see

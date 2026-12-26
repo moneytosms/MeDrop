@@ -1,20 +1,26 @@
 <div align="center">
 
-<img src="site/assets/mark.svg" width="72" height="72" alt="MeDrop logo">
+<img src="site/assets/mark.svg" width="88" height="88" alt="MeDrop logo">
 
 # MeDrop
 
-Send files between your own devices and people you trust, directly.
-No account and no cloud.
+**Drop a file on your phone, tablet or computer. It lands there.**<br>
+Straight from device to device. No account, no cloud, no size limit.
 
-[Website](https://moneytosms.github.io/MeDrop/) · [Guide](docs/USAGE.md) · [Downloads](docs/DOWNLOADS.md) · [Security](SECURITY.md)
+[![Release](https://img.shields.io/github/v/release/moneytosms/MeDrop?style=flat-square&label=release&color=2c8a57&labelColor=1a1a19)](https://github.com/moneytosms/MeDrop/releases/latest)
+![Mac, Windows, Linux, Android](https://img.shields.io/badge/Mac_·_Windows_·_Linux_·_Android-1a1a19?style=flat-square)
+[![MIT license](https://img.shields.io/badge/license-MIT-1a1a19?style=flat-square)](LICENSE)
 
-</div>
+[Install](#install) · [How it works](#how-it-works) · [Guide](docs/USAGE.md) · [Website](https://moneytosms.github.io/MeDrop/)
+
+<br>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="site/assets/home-dark.webp">
-  <img src="site/assets/home.webp" alt="The MeDrop home screen: your devices with their pictures, nearby devices, and received files">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/home-dark.webp">
+  <img src="assets/readme/home.webp" width="100%" alt="The MeDrop home screen on a computer: a phone, a PC and a tablet, each with its own wallpaper, next to the files just received">
 </picture>
+
+</div>
 
 ## Install
 
@@ -24,77 +30,111 @@ No account and no cloud.
 curl -fsSL https://moneytosms.github.io/MeDrop/install.sh | sh
 ```
 
-**Windows** (PowerShell)
+**Windows**, in PowerShell
 
 ```powershell
 irm https://moneytosms.github.io/MeDrop/install.ps1 | iex
 ```
 
-**Server, terminal only** (Mac or Linux)
+**Android**: get [MeDrop-android.apk](https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-android.apk) on your phone or tablet and open it.
+
+**Server without a screen**
 
 ```sh
 curl -fsSL https://moneytosms.github.io/MeDrop/install.sh | sh -s -- --cli
 ```
 
-### Or download
+### Or download it
 
-| Platform | File |
+| For | Download |
 | --- | --- |
-| Mac, Apple silicon | [MeDrop-mac-arm64.dmg](https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-mac-arm64.dmg) |
-| Mac, Intel | [MeDrop-mac-intel.dmg](https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-mac-intel.dmg) |
-| Windows | [MeDrop-windows-x64-setup.exe](https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-windows-x64-setup.exe) |
-| Linux, x64 | [MeDrop-linux-x64.AppImage](https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-linux-x64.AppImage) |
-| Linux, arm64 | [MeDrop-linux-arm64.AppImage](https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-linux-arm64.AppImage) |
-| Android | [MeDrop-android.apk](https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-android.apk) |
+| **Mac** | [Apple silicon](https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-mac-arm64.dmg) · [Intel](https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-mac-intel.dmg) |
+| **Windows** | [Installer, 64-bit](https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-windows-x64-setup.exe) |
+| **Linux** | [AppImage, x64](https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-linux-x64.AppImage) · [AppImage, arm64](https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-linux-arm64.AppImage) |
+| **Android** | [APK, Android 8 or newer](https://github.com/moneytosms/MeDrop/releases/latest/download/MeDrop-android.apk) |
 
-The Mac app is not notarized by Apple. The first time you open it, choose
-System Settings > Privacy & Security > Open Anyway. The install command does not
-need this. Windows may show a SmartScreen warning: choose More info, then Run anyway.
+> [!NOTE]
+> The apps are not signed by Apple or Microsoft. If you download the Mac app by hand, open it once and then
+> choose System Settings > Privacy & Security > Open Anyway. If Windows shows a warning, choose More info > Run anyway.
 
-## Use it
+Updating, uninstalling, checksums and terminal-only files: [Downloads](docs/DOWNLOADS.md).
 
-1. Open MeDrop on both devices.
-2. Click the other device. Check that both show the same code.
-3. Drop files on it.
+## How it works
 
-Files from your own devices save by themselves. Files from other people wait
-until you accept them.
+<table>
+<tr>
+<td width="33%" valign="top">
+<picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/step-1-dark.webp"><img src="assets/readme/step-1.webp" alt="Nearby devices listed by name, above a code to scan"></picture>
+</td>
+<td width="33%" valign="top">
+<picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/step-2-dark.webp"><img src="assets/readme/step-2.webp" alt="The code 482 913 with the question: Same code on both?"></picture>
+</td>
+<td width="33%" valign="top">
+<picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/step-3-dark.webp"><img src="assets/readme/step-3.webp" alt="A file being sent to the phone, 64 percent done"></picture>
+</td>
+</tr>
+<tr>
+<td valign="top"><b>1. Click your other device</b><br>It shows up under its own name. Or scan the code.</td>
+<td valign="top"><b>2. Check the code</b><br>Both screens show the same one. You do this once.</td>
+<td valign="top"><b>3. Drop files on it</b><br>That is all, from now on.</td>
+</tr>
+</table>
 
-## What it does
+## What you get
 
-- Your own devices save files by themselves. Other people are asked first.
-- Works on the same Wi-Fi, and over Tailscale.
-- Keeps sending when a device comes back. Files wait until it is reachable.
-- Send files from your file manager.
-- Keeps folders the same between two computers, one way.
-- Has a terminal app for servers and keyboard use.
+- **Your devices look like your devices.** Each one shows its own name and wallpaper. Rename it or pick another picture.
+- **Yours is automatic, others ask.** Files from your own devices save by themselves. Anyone else waits for your yes.
+- **Nothing gets lost.** If a device is away, files wait and go when it is back. An interrupted file carries on where it stopped.
+- **At home and away.** Works on the same Wi-Fi. With [Tailscale](https://tailscale.com) it works from anywhere.
+- **From where you are.** Drag, paste, right-click in your file manager, or share from any Android app.
+- **Folders in sync.** Keep a folder on one computer the same as on another.
+- **A tidy list.** Hide what you have seen, or clear it all. Your files stay. Delete a file and its row goes too.
 
-## Private by design
+## In the terminal
 
-Files go straight from one of your devices to another, over TLS 1.3. Nothing goes
-through a server, and there is no account and no telemetry. Two devices trust each
-other only after you check that both show the same code. MeDrop listens only on
-your private networks, and only while Receiving is on. See [SECURITY.md](SECURITY.md).
+The same app for servers and keyboard people.
 
-## From the terminal
+<img src="assets/readme/terminal.svg" width="100%" alt="The MeDrop terminal app listing devices, nearby devices and received files">
 
 ```sh
 share daemon start              # start MeDrop
-share devices                   # list your devices
-share send laptop ./report.pdf  # send a file
-share text laptop "on my way"   # send text
-share tui                       # open the terminal app
+share tui                       # open the app above
+share send Pixel ./report.pdf   # send a file
+share text Pixel "on my way"    # send text
 ```
 
-Every command is in the [terminal reference](docs/CLI-REFERENCE.md).
+Every command: [terminal reference](docs/CLI-REFERENCE.md).
 
-## Build from source
+## Private by design
 
-The terminal app needs Go 1.25 or newer: `go build -o share ./cmd/share`.
-The desktop app needs Go 1.26, Node.js 24 and Wails; see
-[apps/desktop/README.md](apps/desktop/README.md). Before a change, run
-`./scripts/check.sh`.
+- **Direct.** Files travel from one of your devices to the other over TLS 1.3. There is no server in between.
+- **Checked.** Two devices trust each other only after you confirm the same code on both.
+- **Quiet.** It listens only on your private networks, and only while Receiving is on.
+- **Nobody watches.** No account, no telemetry.
+
+How it is built and how to report a problem: [Security](SECURITY.md).
+
+## Questions
+
+**Does it work when I am not at home?** Yes, when both devices are on the same Tailscale network. MeDrop has no relay of its own.
+
+**Is there an iPhone app?** Not yet.
+
+**Where do files go?** To your Downloads folder. On Android, to Downloads/MeDrop. You can change it in Settings.
+
+**What does Linux need?** WebKitGTK 4.1, which most desktops already have. [Package names](docs/DOWNLOADS.md#linux) if yours does not.
+
+## Build it yourself
+
+```sh
+git clone https://github.com/moneytosms/MeDrop && cd MeDrop
+go build -o share ./cmd/share && go build -o shared ./cmd/shared
+./scripts/check.sh
+```
+
+This builds the terminal app with Go 1.25 or newer. For the others, see [desktop](apps/desktop/README.md) and
+[Android](mobile/README.md). Ideas and bugs are welcome in [Issues](https://github.com/moneytosms/MeDrop/issues).
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+[MIT](LICENSE)
