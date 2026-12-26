@@ -39,6 +39,13 @@ func startApart(t *testing.T, modes ...string) (*testNetwork, *testDaemon, *test
 	t.Helper()
 	n := &testNetwork{near: true, relay: remotetest.NewRelay(t), nodes: map[string]*daemon{}}
 	stun := remotetest.NewSTUN(t, false)
+	a, b := n.start(t, remote.Options{Relays: []string{n.relay.URL}, STUN: []string{stun},
+		Test: remote.TestOptions{Loopback: true, HTTP: n.relay.HTTP, WrapUDP: n.cable.Wrap}}, append(modes, "automatic")[0])
+	return n, a, b
+}
+
+func (n *testNetwork) start(t *testing.T, opts remote.Options, mode string) (a, b *testDaemon) {
+	t.Helper()
 	oldNetworks, oldOptions := localNetworks, remoteOptions
 	localNetworks = func() ([]localNetwork, error) {
 		n.mu.Lock()
@@ -52,20 +59,20 @@ func startApart(t *testing.T, modes ...string) (*testNetwork, *testDaemon, *test
 		n.mu.Lock()
 		n.nodes[d.ownPin()] = d
 		n.mu.Unlock()
-		return remote.Options{Relays: []string{n.relay.URL}, STUN: []string{stun}, Test: remote.TestOptions{Loopback: true, HTTP: n.relay.HTTP, WrapUDP: n.cable.Wrap}}, true
+		return opts, true
 	}
 	t.Cleanup(func() { localNetworks, remoteOptions = oldNetworks, oldOptions }) // after the engines have stopped
-	a, b := startAlone(t, "A", ListenAuto), startAlone(t, "B", ListenAuto)
+	a, b = startAlone(t, "A", ListenAuto), startAlone(t, "B", ListenAuto)
 	for _, d := range []*testDaemon{a, b} {
 		post(t, d, "/v1/listening", map[string]bool{"on": true}, 200)
 		waitFor(t, "an address", func() bool { d.status = getStatus(t, d); return !strings.HasSuffix(d.status.Address, ":0") })
 	}
-	pairApart(t, a, b, append(modes, "automatic")[0])
+	pairApart(t, a, b, mode)
 	n.set(false)
 	for _, d := range []*testDaemon{a, b} {
 		waitFor(t, "the local network to go", func() bool { return strings.HasSuffix(getStatus(t, d).Address, ":0") })
 	}
-	return n, a, b
+	return a, b
 }
 
 func pairApart(t *testing.T, a, b *testDaemon, mode string) {
@@ -208,6 +215,36 @@ func TestSendsOverTheInternetWhenApart(t *testing.T) {
 		p := controlJSON[homeView](t, a, "/v1/home").People[0]
 		return p.Presence == "ready" && p.Via != "internet"
 	})
+}
+
+// This one uses the real public servers, so it only runs when asked for:
+// DEVICE_SHARE_PUBLIC_TEST=public offers only the address the internet sees,
+// DEVICE_SHARE_PUBLIC_TEST=wifi also this computer's own.
+func TestThroughPublicServers(t *testing.T) {
+	kind := os.Getenv("DEVICE_SHARE_PUBLIC_TEST")
+	if kind == "" {
+		t.Skip("contacts public servers")
+	}
+	var hosts []netip.Prefix
+	if kind == "wifi" {
+		hosts = remoteHosts()
+	}
+	n := &testNetwork{near: true, nodes: map[string]*daemon{}}
+	a, b := n.start(t, remote.Options{Hosts: func() []netip.Prefix { return hosts }}, "automatic")
+	start := time.Now()
+	src := canonicalTempDir(t)
+	small, big := randomFile(t, src, "one.bin", 3000), randomFile(t, src, "big.bin", 50<<20)
+	for name, data := range map[string][]byte{"one.bin": small, "big.bin": big} {
+		id := sendPaths(t, a, "B", filepath.Join(src, name))
+		waitLong(t, name, 50*time.Second, func() bool { return sendState(t, a, id).State == "done" })
+		t.Logf("%s after %v", name, time.Since(start))
+		if got, err := os.ReadFile(filepath.Join(b.dir, inboxOf(t, b)[name].Path)); err != nil || !bytes.Equal(got, data) {
+			t.Fatalf("damaged: %v", err)
+		}
+	}
+	for _, d := range []*testDaemon{a, b} {
+		t.Logf("%+v", controlJSON[remoteView](t, d, "/v1/remote"))
+	}
 }
 
 func TestApprovalWorksOverTheInternet(t *testing.T) {
