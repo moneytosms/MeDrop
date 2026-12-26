@@ -460,6 +460,7 @@ func (d *daemon) trustPeer(p Peer, mode string) error {
 	}
 	d.invalidateIncomingApprovalsLocked()
 	d.invalidateReachabilityLocked(p.Name)
+	d.renewRemoteLocked(p)
 	d.signalQueueLocked()
 	return nil
 }

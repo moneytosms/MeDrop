@@ -351,6 +351,7 @@ func TestEndToEndAnnounceToHomeAndSpoofRejected(t *testing.T) {
 	defer cancel()
 	a := &daemon{
 		label:        "Alpha",
+		dir:          t.TempDir(),
 		fixedAddress: "127.0.0.1:0",
 		auto:         &autoListener{open: map[string]*openListener{}},
 		runCtx:       ctx,

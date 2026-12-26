@@ -39,6 +39,16 @@ type systemClipboard interface {
 	close()
 }
 
+// clipboardReady tells why the clipboard cannot be shared on this computer.
+// Tests replace it.
+var clipboardReady = func() error {
+	clip, err := newSystemClipboard()
+	if err == nil {
+		clip.close()
+	}
+	return err
+}
+
 type sharedIncoming struct {
 	On      bool   `json:"on"`
 	N       int64  `json:"n"`

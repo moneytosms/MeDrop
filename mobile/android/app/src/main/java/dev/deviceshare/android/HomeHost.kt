@@ -1,6 +1,7 @@
 package dev.deviceshare.android
 
 import android.Manifest
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
@@ -32,15 +33,19 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -91,16 +96,20 @@ private sealed class PendingLocalNetAction {
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 internal fun HomeHost(
+    activity: Activity,
     foreground: Boolean,
+    resumed: Boolean,
     sharedUris: List<Uri>,
     sharedText: String,
     startedFromShare: Boolean,
     directSharePin: String?,
     pendingOpenReceivedKey: String?,
+    pendingStickerId: String?,
     appearance: String,
     onAppearanceChange: (String) -> Unit,
     onClearHeldShare: () -> Unit,
     onConsumeOpenReceived: () -> Unit,
+    onConsumeSticker: () -> Unit,
     onShareSent: () -> Unit,
     stageDocuments: (List<Uri>) -> List<String>,
 ) {
@@ -149,11 +158,20 @@ internal fun HomeHost(
     var peerPerms by remember { mutableStateOf<Map<String, PeerPermissions>>(emptyMap()) }
     var localNetDenied by remember { mutableStateOf(false) }
     var pendingNetAction by remember { mutableStateOf<PendingLocalNetAction?>(null) }
-    var notificationsEnabled by remember { mutableStateOf(AppSettings.notifications(context)) }
-    var bootStartEnabled by remember { mutableStateOf(AppSettings.bootStart(context)) }
-    var bootError by remember { mutableStateOf(AppSettings.bootError(context)) }
-    var saveTreeUri by remember { mutableStateOf(AppSettings.saveTreeUri(context)) }
-    var saveTreeLabel by remember { mutableStateOf(AppSettings.saveTreeLabel(context)) }
+    var notificationsEnabled by remember { mutableStateOf(true) }
+    var bootStartEnabled by remember { mutableStateOf(false) }
+    var bootError by remember { mutableStateOf("") }
+    var saveTreeUri by remember { mutableStateOf("") }
+    var saveTreeLabel by remember { mutableStateOf("") }
+    var nfcAvailability by remember { mutableStateOf<NfcAvailability>(NfcAvailability.Unavailable) }
+    var cachedPairCard by remember { mutableStateOf("") }
+    var cachedPairAddrs by remember { mutableStateOf<List<String>>(emptyList()) }
+    var tapRingTrigger by remember { mutableLongStateOf(0L) }
+    var stickerWritePerson by remember { mutableStateOf<HomePerson?>(null) }
+    var stickerOverwriteConfirm by remember { mutableStateOf(false) }
+    var stickerAllowOverwrite by remember { mutableStateOf(false) }
+    var stickerMessage by remember { mutableStateOf("") }
+    var stickerVersion by remember { mutableLongStateOf(0L) }
     var pendingSendTarget by remember { mutableStateOf<HomePerson?>(null) }
     var pendingLocalSendTarget by remember { mutableStateOf<HomeNearby?>(null) }
     var pendingGuestPick by remember { mutableStateOf(false) }
@@ -186,15 +204,13 @@ internal fun HomeHost(
         settingsNotice = ""
     }
 
-    fun startEngine(listen: String = AppSettings.listen(context)) {
+    fun startEngine(listen: String? = null) {
         engineDown = false
         error = ""
         val intent = Intent(context, TransferService::class.java)
             .setAction(TransferService.START)
-            .putExtra("listen", listen)
             .apply {
-                val chosen = AppSettings.chosenName(context)
-                if (chosen.isNotEmpty()) putExtra("name", chosen)
+                if (listen != null) putExtra("listen", listen)
             }
         runCatching { context.startForegroundService(intent) }
             .onFailure {
@@ -431,13 +447,27 @@ internal fun HomeHost(
         }
     }
 
-    // Start engine once when opening app.
+    // Start engine and load preferences/ledger off the main thread.
     LaunchedEffect(Unit) {
-        ReceivedFilesStore.ensureLoaded(context)
         if (!startAttempted && session == null) {
             startAttempted = true
             startEngine()
         }
+        val (notifs, boot, bErr, treeUri, treeLabel) = withContext(Dispatchers.IO) {
+            ReceivedFilesStore.ensureLoaded(context)
+            listOf(
+                AppSettings.notifications(context),
+                AppSettings.bootStart(context),
+                AppSettings.bootError(context),
+                AppSettings.saveTreeUri(context),
+                AppSettings.saveTreeLabel(context),
+            )
+        }
+        notificationsEnabled = notifs as Boolean
+        bootStartEnabled = boot as Boolean
+        bootError = bErr as String
+        saveTreeUri = treeUri as String
+        saveTreeLabel = treeLabel as String
     }
 
     fun isClipSensitive(desc: ClipDescription?): Boolean {
@@ -615,10 +645,24 @@ internal fun HomeHost(
 
     LaunchedEffect(foreground) {
         if (foreground) {
-            bootError = AppSettings.bootError(context)
-            bootStartEnabled = AppSettings.bootStart(context)
+            val (bErr, bOn, nfc) = withContext(Dispatchers.IO) {
+                ReceivedFilesStore.pruneMissing(context, force = true)
+                Triple(
+                    AppSettings.bootError(context),
+                    AppSettings.bootStart(context),
+                    NfcTapController.availability(context),
+                )
+            }
+            bootError = bErr
+            bootStartEnabled = bOn
+            nfcAvailability = nfc
             if (LocalNetworkPermission.isGranted(context)) localNetDenied = false
-            withContext(Dispatchers.IO) { ReceivedFilesStore.pruneMissing(context, force = true) }
+        }
+    }
+
+    LaunchedEffect(resumed) {
+        if (resumed) {
+            nfcAvailability = withContext(Dispatchers.IO) { NfcTapController.availability(context) }
         }
     }
 
@@ -746,16 +790,40 @@ internal fun HomeHost(
     var selfAddresses by remember { mutableStateOf<Set<String>>(emptySet()) }
     LaunchedEffect(home?.self?.address) {
         val currentAddr = home?.self?.address.orEmpty()
-        selfAddresses = withContext(Dispatchers.IO) {
+        val (addrs, pairAddrs) = withContext(Dispatchers.IO) {
             val list = mutableSetOf<String>()
-            if (currentAddr.isNotBlank()) list.add(currentAddr)
+            val candidates = mutableListOf<String>()
+            if (currentAddr.isNotBlank()) {
+                list.add(currentAddr)
+                if (isPrivatePairEndpoint(currentAddr)) candidates.add(currentAddr)
+            }
             val port = parseEndpointPort(currentAddr)
             if (port != null) {
                 for (net in runCatching { AndroidLocalNetworks.collect(context) }.getOrDefault(emptyList())) {
-                    list.add("${net.address}:$port")
+                    val ep = "${net.address}:$port"
+                    list.add(ep)
+                    if (isPrivatePairEndpoint(ep)) candidates.add(ep)
                 }
             }
-            list
+            list to candidates.distinct().take(NfcTapProtocol.MAX_ADDR_CANDIDATES)
+        }
+        selfAddresses = addrs
+        cachedPairAddrs = pairAddrs
+    }
+
+    // Keep the current v1 pairing card cached off-thread so NFC HCE answers immediately.
+    LaunchedEffect(session, home?.self?.address, home?.listening?.on, home?.listening?.reachable) {
+        val active = session
+        val ready = home?.let { (it.listening.on || it.listening.fixed) && it.listening.reachable } ?: false
+        if (active == null || !ready) {
+            cachedPairCard = ""
+            return@LaunchedEffect
+        }
+        cachedPairCard = withContext(Dispatchers.IO) {
+            runCatching {
+                val raw = active.pairNearbyCard()
+                JSONObject(raw).optString("card")
+            }.getOrDefault("")
         }
     }
 
@@ -1052,6 +1120,122 @@ internal fun HomeHost(
         )
     }
 
+    val currentHome by rememberUpdatedState(home)
+    val currentCachedCard by rememberUpdatedState(cachedPairCard)
+    val currentCachedAddrs by rememberUpdatedState(cachedPairAddrs)
+    val currentCallbacks by rememberUpdatedState(homeCallbacks)
+
+    fun handleResolvedSticker(stickerId: String, fromLiveScan: Boolean) {
+        val pin = NfcTapStore.fingerprintForSticker(context, stickerId)
+        val person = if (pin != null) currentHome?.people?.firstOrNull { it.fingerprint == pin } else null
+        if (person == null) {
+            if (fromLiveScan) showMessage("Unknown sticker")
+            return
+        }
+        tapRingTrigger++
+        val held = currentSharedUris.size + if (currentSharedText.isNotBlank()) 1 else 0
+        if (held > 0) {
+            currentCallbacks.onSendHeld(person)
+        } else {
+            error = ""
+            setRoute(AppRoute.Device(person.fingerprint))
+        }
+    }
+
+    LaunchedEffect(pendingStickerId, home?.people) {
+        val id = pendingStickerId ?: return@LaunchedEffect
+        if (home == null) return@LaunchedEffect
+        onConsumeSticker()
+        handleResolvedSticker(id, fromLiveScan = false)
+    }
+
+    LaunchedEffect(Unit) {
+        NfcTapController.configureSession(
+            ownFingerprint = { currentHome?.self?.fingerprint.orEmpty() },
+            outgoingPayload = {
+                val card = currentCachedCard
+                if (card.isEmpty()) null
+                else runCatching {
+                    NfcTapProtocol.encodePayload(
+                        cardRaw = card,
+                        candidates = currentCachedAddrs,
+                        nonceHex = NfcTapProtocol.generateNonceHex(),
+                        timestampSec = System.currentTimeMillis() / 1000L,
+                    )
+                }.getOrNull()
+            },
+            onPeer = { payload ->
+                tapRingTrigger++
+                val peerPin = payload.card.fingerprint
+                val existing = currentHome?.people?.firstOrNull { it.fingerprint == peerPin }
+                if (existing != null) {
+                    val held = currentSharedUris.size + if (currentSharedText.isNotBlank()) 1 else 0
+                    if (held > 0) {
+                        currentCallbacks.onSendHeld(existing)
+                    } else {
+                        error = ""
+                        setRoute(AppRoute.Device(existing.fingerprint))
+                    }
+                } else {
+                    val myPin = currentHome?.self?.fingerprint.orEmpty()
+                    if (NfcTapProtocol.shouldInitiatePair(myPin, peerPin)) {
+                        runAction { active ->
+                            withContext(Dispatchers.IO) {
+                                active.pairNearbyStart("", "", payload.card.raw)
+                            }
+                        }
+                    }
+                }
+            },
+            onSticker = { stickerId -> handleResolvedSticker(stickerId, fromLiveScan = true) },
+            onFeedback = { message ->
+                if (!message.isNullOrBlank()) showMessage(message)
+            },
+        )
+    }
+
+    val eligibleForTap = resumed &&
+        route is AppRoute.Home &&
+        stickerWritePerson == null &&
+        !addSheetOpen &&
+        nfcAvailability == NfcAvailability.Enabled
+
+    LaunchedEffect(eligibleForTap, activity) {
+        NfcTapController.setForegroundEligible(activity, eligibleForTap)
+    }
+
+    LaunchedEffect(stickerWritePerson, stickerOverwriteConfirm, stickerAllowOverwrite, activity) {
+        val target = stickerWritePerson
+        if (target == null || stickerOverwriteConfirm) {
+            NfcTapController.stopStickerWrite(activity)
+            return@LaunchedEffect
+        }
+        NfcTapController.startStickerWrite(
+            activity = activity,
+            targetFingerprint = target.fingerprint,
+            allowOverwrite = stickerAllowOverwrite,
+        ) { outcome ->
+            when (outcome) {
+                is NfcStickerWriteOutcome.Written -> {
+                    tapRingTrigger++
+                    stickerVersion++
+                    stickerWritePerson = null
+                    stickerOverwriteConfirm = false
+                    stickerAllowOverwrite = false
+                    stickerMessage = ""
+                    showMessage("Sticker ready")
+                }
+                NfcStickerWriteOutcome.NeedsOverwriteConfirm -> {
+                    stickerOverwriteConfirm = true
+                }
+                is NfcStickerWriteOutcome.Error -> {
+                    stickerMessage = outcome.message
+                }
+            }
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
     SharedTransitionLayout(Modifier.fillMaxSize()) {
         AnimatedContent(
             targetState = route,
@@ -1190,8 +1374,26 @@ internal fun HomeHost(
                                                 .put("name", person.name)
                                                 .put("fingerprint", person.fingerprint)
                                                 .put("require_existing", true)
-                                            withContext(Dispatchers.IO) { active.call("POST", "revoke", payload.toString()) }
+                                            withContext(Dispatchers.IO) {
+                                                active.call("POST", "revoke", payload.toString())
+                                                NfcTapStore.removeStickersFor(context, person.fingerprint)
+                                            }
+                                            stickerVersion++
                                             setRoute(AppRoute.Home)
+                                        }
+                                    },
+                                    showTapSticker = nfcAvailability != NfcAvailability.Unavailable && person.form == DeviceForm.Computer,
+                                    hasTapSticker = remember(person.fingerprint, stickerVersion) {
+                                        NfcTapStore.hasStickerFor(context, person.fingerprint)
+                                    },
+                                    onSetupTapSticker = {
+                                        if (nfcAvailability == NfcAvailability.Disabled) {
+                                            NfcTapController.openNfcSettings(context)
+                                        } else {
+                                            stickerMessage = ""
+                                            stickerOverwriteConfirm = false
+                                            stickerAllowOverwrite = false
+                                            stickerWritePerson = person
                                         }
                                     },
                                 )
@@ -1331,6 +1533,7 @@ internal fun HomeHost(
             nearby = nearbyMerged,
             guest = guestOverride ?: home?.guest,
             localNetworkDenied = localNetDenied,
+            nfcDisabled = nfcAvailability == NfcAvailability.Disabled,
             error = error,
             onDismiss = { error = ""; addSheetOpen = false },
             onPairNearby = homeCallbacks.onPairNearby,
@@ -1372,6 +1575,7 @@ internal fun HomeHost(
             },
             onTurnOnReceiving = { homeCallbacks.onSetVisibility("everyone") },
             onOpenAppSettings = { LocalNetworkPermission.openAppSettings(context) },
+            onOpenNfcSettings = { NfcTapController.openNfcSettings(context) },
             onOpenNotShowingUp = {
                 error = ""
                 addSheetOpen = false
@@ -1409,6 +1613,49 @@ internal fun HomeHost(
                 }
             },
         )
+    }
+
+    stickerWritePerson?.let { target ->
+        AlertDialog(
+            onDismissRequest = {
+                stickerWritePerson = null
+                stickerOverwriteConfirm = false
+                stickerAllowOverwrite = false
+                stickerMessage = ""
+            },
+            title = {
+                Text(if (stickerOverwriteConfirm) "Replace sticker?" else "Set up a tap sticker")
+            },
+            text = {
+                Text(
+                    when {
+                        stickerOverwriteConfirm ->
+                            "This sticker already has something on it. Replace it with ${target.displayLabel}?"
+                        stickerMessage.isNotBlank() -> stickerMessage
+                        else -> "Hold a blank sticker to the back of your phone."
+                    },
+                )
+            },
+            confirmButton = {
+                if (stickerOverwriteConfirm) {
+                    TextButton(onClick = {
+                        stickerOverwriteConfirm = false
+                        stickerAllowOverwrite = true
+                        stickerMessage = "Hold the sticker to the back of your phone again."
+                    }) { Text("Replace") }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    stickerWritePerson = null
+                    stickerOverwriteConfirm = false
+                    stickerAllowOverwrite = false
+                    stickerMessage = ""
+                }) { Text("Cancel") }
+            },
+        )
+    }
+    TapRingOverlay(triggerId = tapRingTrigger)
     }
 }
 

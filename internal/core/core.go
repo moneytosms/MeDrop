@@ -396,6 +396,10 @@ func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInter
 			d.receiveProfilePicture(w, r, pin)
 			return
 		}
+		if r.URL.Path == peerRemotePath {
+			d.receiveRemoteSecret(w, r, pin)
+			return
+		}
 		if r.URL.Path == peerTailscaleHintsPath {
 			d.receiveTailscaleHints(w, r)
 			return
@@ -498,6 +502,8 @@ func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInter
 		go func() { defer close(autoDone); d.auto.run(ctx, d) }()
 	}
 	go func() { done <- control.Serve(cl) }()
+	d.loadRemote()
+	d.background.Go(func() { d.remoteLoop(ctx, newPeerServer) })
 	jobs := make(chan struct{})
 	watchDone := make(chan struct{})
 	networkRetryDone := make(chan struct{})
@@ -967,6 +973,11 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		d.invalidateClipboardAutoLocked(oldClipboard)
 		d.invalidateReachabilityLocked(p.Name)
 		d.forgetRoute(p.Fingerprint)
+		if revoking {
+			d.forgetRemoteLocked(p.Fingerprint)
+		} else if !exists {
+			d.renewRemoteLocked(p)
+		}
 		if revoking || !exists || old.Fingerprint != p.Fingerprint {
 			delete(d.tailscaleShareGrants, p.Name)
 		}
@@ -1388,7 +1399,7 @@ func (d *daemon) workLane(ctx context.Context, smallOnly bool) {
 		networkOnly := p.Address != ""
 		var outcomes []FileResult
 		if p.Address != "" {
-			for _, ep := range d.peerRoutes(p) {
+			for _, ep := range d.sendRoutes(runCtx, p) {
 				route := p
 				route.Address = ep
 				outcomes, e = d.send(runCtx, j, route, progress)
@@ -1425,7 +1436,7 @@ func (d *daemon) workLane(ctx context.Context, smallOnly bool) {
 			continue
 		}
 		if e == nil {
-			if current, ok := d.data.Peers[p.Name]; ok && current.Fingerprint == p.Fingerprint && current.Address == p.Address && success != current.Address {
+			if current, ok := d.data.Peers[p.Name]; ok && current.Fingerprint == p.Fingerprint && current.Address == p.Address && success != current.Address && success != remoteRoute(p.Fingerprint) {
 				fallback := []string{current.Address}
 				for _, ep := range current.Endpoints {
 					if ep != success && ep != current.Address {
@@ -1509,7 +1520,7 @@ func (d *daemon) send(ctx context.Context, j Job, p Peer, progress *transferProg
 		}
 		return nil
 	}}
-	t := &http.Transport{TLSClientConfig: cfg, DialContext: d.routePolicy.Dialer(4 * time.Second), TLSHandshakeTimeout: 6 * time.Second, ResponseHeaderTimeout: 30 * time.Second,
+	t := &http.Transport{TLSClientConfig: cfg, DialContext: d.dialRoute(p.Fingerprint, 4*time.Second), TLSHandshakeTimeout: 6 * time.Second, ResponseHeaderTimeout: 30 * time.Second,
 		// Drop idle connections before the receiver does, so a small body is
 		// never written to a connection the other side is closing.
 		MaxIdleConnsPerHost: sendStreams, IdleConnTimeout: 8 * time.Second}

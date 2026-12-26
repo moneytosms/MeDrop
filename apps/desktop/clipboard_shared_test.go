@@ -289,6 +289,7 @@ func TestSharedClipboardLive(t *testing.T) {
 				}
 			}
 		}
+		clipboardReady = func() error { return nil } // never the real clipboard
 		if err := d.app.SetSharedClipboard(true); err != nil {
 			t.Fatal(err)
 		}

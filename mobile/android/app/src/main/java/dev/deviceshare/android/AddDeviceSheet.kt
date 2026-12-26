@@ -63,6 +63,7 @@ internal fun AddDeviceSheet(
     nearby: List<HomeNearby>,
     guest: HomeGuest?,
     localNetworkDenied: Boolean,
+    nfcDisabled: Boolean = false,
     error: String,
     onDismiss: () -> Unit,
     onPairNearby: (HomeNearby) -> Unit,
@@ -73,6 +74,7 @@ internal fun AddDeviceSheet(
     onCloseGuest: () -> Unit,
     onTurnOnReceiving: () -> Unit,
     onOpenAppSettings: () -> Unit,
+    onOpenNfcSettings: () -> Unit = {},
     onOpenNotShowingUp: () -> Unit,
 ) {
     val palette = LocalDeskPalette.current
@@ -169,6 +171,37 @@ internal fun AddDeviceSheet(
 
                     if (localNetworkDenied) {
                         LocalNetworkDeniedCard(onOpenSettings = onOpenAppSettings)
+                    }
+
+                    if (nfcDisabled) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = palette.well,
+                            border = BorderStroke(1.dp, palette.hairline),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(role = Role.Button, onClick = onOpenNfcSettings),
+                        ) {
+                            Row(
+                                Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    "NFC is off for tap to send",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.muted,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    "Turn on",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = palette.ink,
+                                )
+                            }
+                        }
                     }
 
                     // 2. Show my code

@@ -4,116 +4,109 @@ Install MeDrop from the [README](../README.md#install) or the [download page](DO
 
 ## Start
 
-1. Open MeDrop. The name you gave this device is at the top. Click it to use
-   another one in MeDrop.
-2. Leave **Receiving** on. It lets your other devices find this one.
-3. Do the same on your other devices.
+1. Open MeDrop. It asks **Receive files here?** Choose **Turn on**.
+2. Do the same on your other device.
+3. It stands on your desk within a moment. Click it.
+4. Both screens show the same six-digit code. Check that they match, then choose
+   **Yes, it's mine** or **Yes, it's someone else's**.
 
-Receiving only listens on your private Wi-Fi, Ethernet and Tailscale
-addresses. Turn it off and no device can reach this one.
+You do this once. Your own devices save files without asking. Someone else's device
+asks every time.
 
-## Connect two devices
+Nothing there? Your screen shows a code. Scan it with MeDrop on the other device.
+**Get MeDrop on it** shows how to install it there.
 
-1. Click **Add device**. Nearby devices show up here.
-2. Click the device you want. If nothing is nearby, scan its code with the other device.
-3. Both screens show the same six-digit code. Check that they match.
-4. Pick **Mine** for your own device, or **Someone else's**.
+## Who can send to me
 
-Your own devices save files without asking. Someone else's device asks
-every time.
+Click the choice at the top of the window:
 
-With no devices yet, the home screen lists what is nearby and shows a code to
-scan with MeDrop on your other device. **Get MeDrop on it** gives the step for
-a device without MeDrop. Pick **Android**, **Mac or Linux**, or **Windows**.
-Android gets a web address to open in its browser. A computer gets a command to
-paste into Terminal or PowerShell. **Copy** copies it. If receiving is off, the
-code is replaced by **Turn on receiving**.
+- **Everyone nearby**: people nearby see this device. You accept each time.
+- **My devices**: only devices you added can see it.
+- **Off**: nothing can arrive.
 
-**Tailscale.** Devices on your Tailscale network show under **Nearby and on
-Tailscale**. A device without MeDrop shows as "needs MeDrop". Click it to see
-the install command for it.
+You can still send in all three.
 
-## Send files
-
-On the home screen:
+## Send
 
 - Drag files onto a device.
-- Click a device, then **Files**, **Folder** or **Text** on its page.
-- Press Ctrl+V (Cmd+V on a Mac) to send copied text or files, or Ctrl+O (Cmd+O)
-  to pick files. Then choose who gets them.
-- On Linux, right-click a file in your file manager and choose **Send with MeDrop**.
-  On Windows, right-click the file, choose **Send to**, then **MeDrop**. On a
-  Mac, use the Services menu. Turn the menu on or off under **Settings > General**,
-  **Right-click menu**.
+- Drop them on the empty desk, or paste with Ctrl+V (Cmd+V on a Mac), then click who
+  gets them. Ctrl+O (Cmd+O) picks files.
+- Click a device for **Send files**, **Folder**, **Text** and **Clipboard**.
+- From your file manager: right-click and **Send with MeDrop** on Linux, **Send to** >
+  **MeDrop** on Windows, the Services menu on a Mac.
 
-When you have held files, press Enter on a device to send. Press Escape to let
-go of them.
+**Away, sends when back** means the device is off or out of reach. The files wait and
+go when it returns. If something could not be sent, it comes back to your desk with the
+reason and **Try again**.
 
-A card shows what is happening: **Ready**, **Sending, 12 s left**, **Sent**,
-or the problem in red. **Away, sends when back** means the device is off or
-out of reach. MeDrop keeps the files and sends them when it returns.
+## Receive
 
-A send in progress can be cancelled on the device page. A failed send there
-shows **Try again**.
+What arrives lies on your desk. Click it to see it in its folder. Drag it onto another
+device to send it on. **All received** has the whole list. Hiding a row there keeps the
+file.
 
-## Receive files
+Files from someone else wait for **Accept** or **Decline**.
 
-Files from your own devices save to your Downloads folder by themselves.
-Files from other people wait for you to accept them.
+Files save to your Downloads folder. Change that under **Settings**, **When something
+arrives**.
 
-The **Received** column lists what came in:
+## When you are not on the same Wi-Fi
 
-- Click a row to open the file. Text copies when you click it.
-- Hover over a row and click the x to hide it. Hiding never deletes the file.
-- Click **Clear** to hide every row.
-- After you hide rows, **Undo** brings them back for six seconds.
+Devices you added find each other over the internet too. The device then says **Ready,
+over the internet**. Files go straight from one to the other.
 
-A row disappears when its file has been moved or deleted.
+- Both devices need MeDrop 1.1, and must have been on the same Wi-Fi once since
+  installing it.
+- Some networks, often at work or on mobile data, do not allow direct connections. Then
+  the files wait until the devices are on the same network.
+- To help devices find each other, MeDrop asks free public servers. They never get your
+  files, but they see your internet address. [What they see](../SECURITY.md#sending-over-the-internet).
+- Turn it off under **Settings**, **My devices, together**, **Send over the internet**.
 
-To change where files go, or what happens when a file already exists, open
-**Settings > Receiving**.
+With [Tailscale](https://tailscale.com) on both devices it works from anywhere, too.
 
-## Device page
+## A phone or tablet without MeDrop
 
-Open a device's page from its card. Press Escape to go back.
+This works for iPhones and iPads, and for a friend's phone.
 
-- **Change picture** sets the picture on the device's screen.
-  **Use my wallpaper** goes back to your computer's wallpaper. It only shows
-  when you have chosen a picture.
-- Click the name to rename the device on this computer. Renaming changes only
-  what you see here. The device keeps its own name.
-- **Send files**, **Folder**, **Text** and **Clipboard**. Clipboard sends
-  whatever you copied last.
-- **Whose is it** says if the device is yours or someone else's.
+1. Choose **Add device**, then **A phone without MeDrop**.
+2. Scan the code with the phone's camera. The phone has to be on the same Wi-Fi.
+3. Download the files you chose there, or send files back.
+
+The page closes after 10 minutes without use. An iPhone or iPad can download up to
+500 MB per file this way.
+
+**LocalSend.** A device that runs the LocalSend app also stands on your desk, marked
+**LocalSend**. Send to it like to any other. It always has to be accepted, on both sides.
+
+## Copy here, paste there
+
+Turn on **Shared clipboard** under **Settings**, **My devices, together**, on each device
+you want in it. Text, links and pictures you copy on one can then be pasted on the others.
+Only your own devices take part.
+
+- It is off until you turn it on. Passwords that your password manager marks as private
+  are left out. Any other password you copy is shared.
+- On Android, open MeDrop and tap to take what was copied. Android does not let apps read
+  the clipboard in the background.
+- Linux needs `wl-clipboard` or `xclip`. It does not work on GNOME with Wayland.
+
+## A device's page
+
+Click a device. Press Escape to go back.
+
+- Click the name to change what it is called on this computer.
+- **Change picture** sets the picture on its screen.
+- **Whose is it** says whether it is yours or someone else's.
+- **Kept in sync** lists folders kept the same with it.
 - **Security code** shows the code to compare on both devices.
-- **Remove** forgets the device. It asks once more before it does.
-
-Drop files on the page to send them to that device.
-
-## Settings
-
-Settings is one page with these sections:
-
-- **General**: this device's name and picture, Receiving, where files go,
-  whether your devices see your wallpaper, notifications, starting at login,
-  the right-click menu, and appearance (system, light or dark).
-- **Receiving**: what to do when a file already exists (keep both, skip or
-  replace), and hidden items. Hidden items come back with **Restore**.
-- **Sync folders**: folders kept the same on two computers. See below.
-- **Connection**: the list of Wi-Fi, Tailscale and Receiving with their status.
-  Use **Check again** after you change a network. Below it are the address
-  (automatic or one you choose), this device's security code, and
-  **Restart MeDrop**.
-- **About**: the version, the website, the licence and **Quit**.
-
-Clipboard has no section. Use the **Clipboard** button on a device's page to
-send what you copied. Received text copies with one click.
+- **Remove** forgets the device. It asks once more first.
 
 ## Sync a folder
 
 Use this to keep one folder the same on two computers. Changes go one way.
 
-1. Open **Settings > Sync folders**, then **Sync a folder**.
+1. Open **Settings**, **Folders kept the same**, then **Sync a folder**.
 2. Choose **Send to** a device to send a folder from this computer. Choose
    **Save here** to keep a folder from another computer here.
 3. Pick the device and the folder. Pick **Keep in sync** or **Sync once**, then
@@ -164,18 +157,19 @@ share daemon start   # start MeDrop
 share tui            # open the terminal app
 ```
 
-The terminal app pairs, sends and receives with the same devices. The
-clipboard tools (offer, pull, history and file requests) live only in the
-terminal app.
+The terminal app adds devices, sends and receives like the desktop app. Press S for
+settings, and g for the code for a phone without MeDrop.
 
 ## When something is wrong
 
-- **A device does not show up.** Check that both devices are on the same
-  Wi-Fi, or both on Tailscale. Check that Receiving is on on both.
-  Open **Settings > Connection** and press **Check again**.
-- **Sending waits.** The other device is off or out of reach. The send
-  continues when it is back. Nothing is lost.
-- **Two devices show different codes.** Do not pair. Check that both are on
-  the same network and start pairing again.
+- **A device does not show up.** Open **Add device**, then **It isn't showing up?** It
+  says what is connected and what to do. Both devices need the same Wi-Fi, or both need
+  Tailscale. The other one must be set to **Everyone nearby**.
+- **Still nothing on Linux.** Its firewall may block MeDrop. The other device can add it
+  from its own side, or allow TCP port 49821 and UDP port 49822 on your home network.
+- **Sending waits.** The other device is off or out of reach. The files go when it is
+  back.
+- **Two devices show different codes.** Choose **No**. Check that both are on the same
+  network and start again.
 
 More detail is in [SECURITY.md](../SECURITY.md).

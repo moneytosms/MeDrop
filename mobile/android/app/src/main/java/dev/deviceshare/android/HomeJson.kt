@@ -215,13 +215,13 @@ internal fun parseBlockedDevices(raw: String): List<BlockedDevice> {
 internal fun encodeLocalNetworksJson(entries: List<LocalNetEntry>): String {
     val arr = JSONArray()
     for (entry in entries) {
-        arr.put(
-            JSONObject()
-                .put("kind", entry.kind)
-                .put("interface", entry.iface)
-                .put("address", entry.address)
-                .put("prefix", entry.prefix),
-        )
+        val obj = JSONObject()
+            .put("kind", entry.kind)
+            .put("interface", entry.iface)
+            .put("address", entry.address)
+            .put("prefix", entry.prefix)
+        if (entry.index > 0) obj.put("index", entry.index)
+        arr.put(obj)
     }
     return arr.toString()
 }
