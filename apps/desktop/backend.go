@@ -82,6 +82,7 @@ type App struct {
 	notificationPermissionAsked bool
 	notificationsDenied         bool
 	startedEngine               atomic.Bool
+	wallpaper                   wallpaperState
 }
 type Overview struct {
 	Status json.RawMessage `json:"status"`
