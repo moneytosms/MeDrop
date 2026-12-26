@@ -216,7 +216,7 @@ function Home() {
           since = '';
           if (!live) return;
           if (/HTTP 404/.test(errorText(e))) setDown('old');
-          else if (misses++ > 0) setDown('stopped');
+          else if (misses++ > 3) setDown('stopped'); // an engine that is still closing refuses a new one for a few seconds
           else { try { await api().StartEngine(); continue; } catch { setDown('stopped'); } }
           await new Promise(resolve => setTimeout(resolve, 1500));
         }
