@@ -35,7 +35,7 @@ export function DeskThing({thing, place, start, wait, leaving, big, carry, onGon
     if (start) m.jump({x: start.x - place.x, y: start.y - place.y, s: .16, o: 0, r: 0}).to({o: 1}, feel.react, wait).to({x: 0, y: 0, s: 1, r: rest}, [120, 16], wait);
     else m.jump({y: 26, o: 0, s: .94}).to({y: 0, o: 1, s: 1}, feel.settle, wait);
     m.then(() => lift(box.current, false));
-    return () => m.stop();
+    return () => m.end();
   }, []);
   useLayoutEffect(() => {
     const old = spot.current, m = motion.current!;
@@ -117,7 +117,7 @@ export function Flyer({look, from, to, size, onLand}: {look: Look, from: {x: num
     });
     m.to({o: 1, s: 1, r: 0}, feel.react).to({x: to.x, y: to.y}, [150, 22], 90).to({s: .12}, [150, 22], 150).to({o: 0}, [420, 40], 400);
     const timer = setTimeout(() => land.current(), 460);
-    return () => { clearTimeout(timer); m.stop(); };
+    return () => { clearTimeout(timer); m.end(); };
   }, []);
   return <div className="thing flyer" ref={box} style={{width: size, height: size}} data-lifted aria-hidden="true"><ThingFigure look={look} height={size}/></div>;
 }

@@ -97,7 +97,7 @@
 .dev-hit:focus-visible{outline-offset:0}
 .dev-words strong{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px;line-height:20px;font-weight:600}
 .dev-status{display:flex!important;align-items:center;justify-content:center;gap:6px;min-height:18px;font-size:13px;line-height:18px;color:var(--muted)}
-.dev-status .cut{flex:0 1 auto}
+.dev-status .cut{flex:0 1 auto;white-space:normal;display:-webkit-box!important;-webkit-box-orient:vertical;-webkit-line-clamp:2}
 .dev-status[data-tone=bad]{color:var(--bad)}
 .dev[data-back] strong{font-size:13px;line-height:18px;font-weight:500}
 .dev[data-back] .dev-status{font-size:12px;line-height:16px;min-height:16px}
@@ -217,11 +217,11 @@
 .self-code{width:100%;height:100%;object-fit:contain;background:#fff;image-rendering:pixelated;padding:.5em}
 .dev[data-kind=self] .dev-words strong{white-space:normal;font-size:19px;line-height:26px}
 .dev[data-kind=self] .dev-status{font-size:14px;line-height:20px;margin-top:2px}
-.dev[data-kind=self] .dev-status .cut{white-space:normal}
 .dev[data-kind=self] .dev-words{margin:0 -120px}
 .front-hint{display:flex;justify-content:center;gap:10px;translate:0 -50%}
 .front-hint button:not(.primary){color:var(--ink)}
 .desk[data-asking] .dev:not([data-asks]) .dev-hit{opacity:.25}
+.ask-card:focus{outline:none}
 .sheet>.thing-fig{margin:-4px auto -10px}
 .ask-words{display:flex;flex-direction:column;gap:1px;text-align:center}
 .ask-words span{color:var(--muted)}

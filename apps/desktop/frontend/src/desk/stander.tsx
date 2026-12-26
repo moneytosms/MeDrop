@@ -84,7 +84,7 @@ export function Stander({stand, spot, lip, leaving, away, focus, hot, dim, wait,
       } else if (p.phase === 'stepping' && v.y <= -size.current.lip) sink();
     });
     if (lessMotion()) { p.where.jump({o: 0}); p.where.to({o: 1}, feel.fade); }
-    return () => { p.where.stop(); p.pose.stop(); p.glow.stop(); p.floor.stop(); };
+    return () => { for (const m of [p.where, p.pose, p.glow, p.floor]) m.end(); };
   }, []);
 
   useLayoutEffect(() => { if (leaving) hide(); else show(); }, [leaving]);

@@ -20,7 +20,7 @@ let frame = 0, last = 0;
 function tick(now: number) {
   const dt = Math.min(now - last, 40) / 1000;
   last = now;
-  for (const m of [...moving]) if (!m.step(now, dt)) moving.delete(m);
+  for (const m of [...moving]) if (moving.has(m) && !m.step(now, dt)) moving.delete(m);
   frame = moving.size ? requestAnimationFrame(tick) : 0;
 }
 document.addEventListener('visibilitychange', () => { if (document.hidden) for (const m of [...moving]) { m.finish(); moving.delete(m); } });
@@ -34,6 +34,7 @@ export class Motion<K extends string> {
   private rest: (() => void)[] = [];
   private draw: (v: Record<K, number>, speed: Record<K, number>) => void;
   private keys: K[];
+  private over = false;
 
   constructor(start: Record<K, number>, draw: (v: Record<K, number>, speed: Record<K, number>) => void) {
     this.keys = Object.keys(start) as K[];
@@ -58,7 +59,7 @@ export class Motion<K extends string> {
   jump(values: Partial<Record<K, number>>) {
     for (const l of this.later) for (const k in values) delete l.goal[k as K];
     for (const k in values) { this.now[k as K] = this.goal[k as K] = values[k as K]!; this.speed[k as K] = 0; }
-    this.draw(this.now, this.speed);
+    if (!this.over) this.draw(this.now, this.speed);
     return this;
   }
   kick(speeds: Partial<Record<K, number>>) {
@@ -69,11 +70,13 @@ export class Motion<K extends string> {
   }
   then(done: () => void) { this.rest.push(done); this.wake(); return this; }
   stop() { moving.delete(this); this.later = []; this.rest = []; }
+  end() { this.stop(); this.over = true; } // what it draws is gone
 
   private aim(goal: Partial<Record<K, number>>, how: Feel) {
     for (const k in goal) { this.goal[k as K] = goal[k as K]!; this.how[k as K] = how; }
   }
   private wake() {
+    if (this.over) return;
     if (document.hidden) { this.finish(); return; }
     moving.add(this);
     if (!frame) { last = performance.now(); frame = requestAnimationFrame(tick); }

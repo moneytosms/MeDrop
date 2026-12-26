@@ -7,6 +7,7 @@ import {arrange, closeUp, type Spot} from './layout';
 import {Motion, feel, lift} from './motion';
 import {Stander, type Stand, type StanderHandle} from './stander';
 import {ThingFigure, type Look} from './thing';
+import {isTextField} from '../ui';
 
 export type SceneHandle = {
   at(x: number, y: number): Stand | undefined; // the device at a point of the window
@@ -63,7 +64,7 @@ export function Scene({stands, focus, front, held, hint, after, searching, gloom
   const camera = useRef<Motion<'y'>>(undefined);
   useLayoutEffect(() => {
     const m = camera.current = new Motion({y: 0}, v => { plane.current!.style.transform = `translate3d(0,${v.y.toFixed(2)}px,0)`; });
-    return () => m.stop();
+    return () => m.end();
   }, []);
   const lower = zoom ? zoom.feet - 26 - plan.horizon : 0;
   useLayoutEffect(() => {
@@ -75,7 +76,7 @@ export function Scene({stands, focus, front, held, hint, after, searching, gloom
   const pan = useRef<Motion<'x'>>(undefined);
   useLayoutEffect(() => {
     const m = pan.current = new Motion({x: 0}, v => { const s = scroller.current; if (s) s.scrollLeft = v.x; });
-    return () => m.stop();
+    return () => m.end();
   }, []);
   const most = plan.wide - size.w;
   const glide = (x: number) => { const p = pan.current!; if (p.now.x === p.goal.x) p.jump({x: scroller.current!.scrollLeft}); p.to({x: Math.max(0, Math.min(most, x))}, feel.heavy); };
@@ -187,7 +188,7 @@ export function Scene({stands, focus, front, held, hint, after, searching, gloom
             {asks && <AskThing asking={asks} spot={spot}/>}
           </Stander>;
         })}
-        {asking && askSpot && <div className="ask-card" style={{left: Math.max(askLeft + 150, Math.min(askLeft + size.w - 150, askSpot.x)), top: plan.feet + 10}}>{asking.card}</div>}
+        {asking && askSpot && <AskBox key={asking.stand} x={Math.max(askLeft + 150, Math.min(askLeft + size.w - 150, askSpot.x))} y={plan.feet + 10}>{asking.card}</AskBox>}
       </div>
     </div>
     <div className="front" data-hidden={focused || asking || undefined} inert={!!focused || !!asking}>
@@ -208,6 +209,18 @@ export function Scene({stands, focus, front, held, hint, after, searching, gloom
   </div>;
 }
 
+// Takes the keyboard like a sheet does, unless somebody is typing, and gives it back afterwards.
+function AskBox({x, y, children}: {x: number, y: number, children: ReactNode}) {
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const before = document.activeElement;
+    if (isTextField(before)) return;
+    box.current!.focus({preventScroll: true});
+    return () => { if (before instanceof HTMLElement && before.isConnected) before.focus({preventScroll: true}); };
+  }, []);
+  return <div className="ask-card" ref={box} tabIndex={-1} role="group" aria-label="Request" style={{left: x, top: y}}>{children}</div>;
+}
+
 // Someone else wants to send: their thing waits halfway out of their screen.
 function AskThing({asking, spot}: {asking: Asking, spot: Spot}) {
   const box = useRef<HTMLSpanElement>(null), motion = useRef<Motion<'y' | 'o'>>(undefined);
@@ -219,7 +232,7 @@ function AskThing({asking, spot}: {asking: Asking, spot: Spot}) {
       box.current!.style.opacity = String(v.o);
     });
     m.to({y: .42}, [120, 13], 160);
-    return () => m.stop();
+    return () => m.end();
   }, []);
   useEffect(() => { if (asking.out) motion.current!.to({y: -.5, o: 0}, [120, 20]); }, [asking.out]);
   return <span className="ask-slot"><span className="ask-window" style={{height: size * 1.05}}><span ref={box} style={{width: size, height: size}}><ThingFigure look={asking.look} height={size}/></span></span><span className="ask-lip"/></span>;

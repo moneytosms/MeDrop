@@ -19,7 +19,7 @@ export function arrange(width: number, height: number, items: {form: Form, back:
   // When it gets crowded, neighbours may stand a little in front of each other.
   const measure = (h: number, tight: number) => {
     const gap = roomy * (.45 + .55 * h / tallest);
-    const slots = items.map(i => i.back ? Math.max(tall(i, h) * WIDE[i.form] * tight, 96) : Math.max(tall(i, h) * WIDE[i.form] * tight, 124));
+    const slots = items.map(i => i.back ? Math.max(tall(i, h) * WIDE[i.form] * tight, 96) : Math.max(tall(i, h) * WIDE[i.form] * tight, 138));
     return {gap, slots, sum: slots.reduce((a, b) => a + b, 0) + gap * Math.max(0, n - 1)};
   };
   let h = tallest, tight = 1;
