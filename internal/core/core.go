@@ -145,6 +145,7 @@ type daemon struct {
 	tailscaleShareGrants    map[string]tailscaleShareGrant
 	pairingOffers           pairingOffers
 	remotePairing           remotePairingControl
+	shared                  sharedClipboard
 	clipboardOffer          *clipboardOffer
 	clipboardFileRequest    *clipboardFileRequest
 	clipboardAutoGeneration uint64
@@ -409,6 +410,10 @@ func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInter
 		}
 		if r.URL.Path == peerReachabilityPath {
 			d.receiveReachability(w, r)
+			return
+		}
+		if r.URL.Path == peerSharedClipboardPath {
+			d.receiveSharedClipboard(w, r, pin)
 			return
 		}
 		if r.URL.Path == peerClipboardFileRequestPath {
@@ -676,6 +681,10 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 	}
 	if r.URL.Path == localClipboardPendingPath || r.URL.Path == localClipboardDeclinePendingPath {
 		d.controlClipboardPending(w, r)
+		return
+	}
+	if r.URL.Path == sharedClipboardPath || strings.HasPrefix(r.URL.Path, sharedClipboardPath+"/") {
+		d.controlSharedClipboard(w, r)
 		return
 	}
 	if r.URL.Path == clipboardSourceReceivePath {
