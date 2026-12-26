@@ -82,7 +82,6 @@ internal fun SettingsScreen(
     onOpenAbout: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val liveColor = LocalLiveColor.current
     val context = LocalContext.current
 
     var renameOpen by remember { mutableStateOf(false) }
@@ -98,11 +97,11 @@ internal fun SettingsScreen(
     }
 
     val switchColors = SwitchDefaults.colors(
-        checkedThumbColor = Color.White,
-        checkedTrackColor = liveColor,
-        uncheckedThumbColor = Color.White,
-        uncheckedTrackColor = scheme.onSurfaceVariant.copy(alpha = 0.35f),
-        uncheckedBorderColor = Color.Transparent,
+        checkedThumbColor = scheme.onPrimary,
+        checkedTrackColor = scheme.primary,
+        uncheckedThumbColor = scheme.surface,
+        uncheckedTrackColor = LocalWellColor.current,
+        uncheckedBorderColor = scheme.outlineVariant,
         checkedBorderColor = Color.Transparent,
     )
 
@@ -255,9 +254,13 @@ internal fun SettingsScreen(
                             .heightIn(min = 52.dp)
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Text("Appearance", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Appearance",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f),
+                        )
                         Row(
                             Modifier
                                 .clip(RoundedCornerShape(10.dp))
@@ -270,7 +273,7 @@ internal fun SettingsScreen(
                                     label = label,
                                     selected = appearance == key,
                                     onClick = { onSetAppearance(key) },
-                                    modifier = Modifier.widthIn(min = 58.dp),
+                                    modifier = Modifier.widthIn(min = 48.dp),
                                 )
                             }
                         }
@@ -436,7 +439,7 @@ private fun SettingsSegment(
         color = if (selected) scheme.surface else Color.Transparent,
         border = if (selected) BorderStroke(1.dp, scheme.outlineVariant) else null,
     ) {
-        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
             Text(
                 label,
                 style = MaterialTheme.typography.labelSmall,

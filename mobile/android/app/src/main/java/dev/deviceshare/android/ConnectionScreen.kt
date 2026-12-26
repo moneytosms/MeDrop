@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,6 +27,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -139,8 +141,9 @@ internal fun ConnectionScreen(
                             },
                             shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(1.dp, if (listenMode == "auto") scheme.primary else scheme.outlineVariant),
-                            modifier = Modifier.weight(1f),
-                        ) { Text("Automatic", color = scheme.onSurface) }
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier.weight(1f).height(44.dp),
+                        ) { Text("Automatic", color = scheme.onSurface, maxLines = 1) }
                         OutlinedButton(
                             onClick = {
                                 listenMode = "127.0.0.1:49821"
@@ -149,8 +152,9 @@ internal fun ConnectionScreen(
                             },
                             shape = RoundedCornerShape(10.dp),
                             border = BorderStroke(1.dp, if (listenMode == "127.0.0.1:49821") scheme.primary else scheme.outlineVariant),
-                            modifier = Modifier.weight(1f),
-                        ) { Text("This phone only", color = scheme.onSurface) }
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier.weight(1f).height(44.dp),
+                        ) { Text("This phone only", color = scheme.onSurface, maxLines = 1) }
                     }
                     for (ep in localEndpoints) {
                         OutlinedButton(
@@ -171,7 +175,17 @@ internal fun ConnectionScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text("Share address nearby", style = MaterialTheme.typography.bodyMedium)
-                            Switch(checked = advertise, onCheckedChange = { want ->
+                            Switch(
+                                checked = advertise,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = scheme.onPrimary,
+                                    checkedTrackColor = scheme.primary,
+                                    uncheckedThumbColor = scheme.surface,
+                                    uncheckedTrackColor = LocalWellColor.current,
+                                    uncheckedBorderColor = scheme.outlineVariant,
+                                    checkedBorderColor = androidx.compose.ui.graphics.Color.Transparent,
+                                ),
+                                onCheckedChange = { want ->
                                 advertise = want
                                 AppSettings.setAdvertise(context, want)
                                 context.startService(

@@ -482,7 +482,7 @@ def exercise(adb, args):
                 ui.enter("Address and port", host_endpoint)
                 ui.enter("Security code", host_pin)
                 ui.disabled("Add device", "down")
-                ui.tap("I checked this code on the other device", "up")
+                ui.tap("I checked this code on the other device", "down")
                 ui.tap("Add device", "down")
                 ui.find("Added", "down")
                 ui.tap("Back")

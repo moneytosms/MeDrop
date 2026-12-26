@@ -236,7 +236,7 @@ class EmulatorSmokeTests(unittest.TestCase):
             "Settings", "Receiving", "Connection", "Connection",
             "This phone only", "This phone only", "127.0.0.1:49821",
             "__need_down__", code_a,
-            "Stop", "Check connection", "Automatic", "This phone only",
+            "Check connection", "Stop", "Automatic", "This phone only",
             code_a, "Automatic", "Back", "Settings", "Back", "Settings",
         ]
         for changed in (False, True):
