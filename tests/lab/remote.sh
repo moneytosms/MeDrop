@@ -181,7 +181,10 @@ build_apk() {
     ./mobile/build-android.sh
     cp mobile/android/app/build/outputs/apk/debug/app-debug.apk "$out/"
     gradle -p mobile/android --no-daemon :app:testDebugUnitTest
-    ./mobile/android/verify-apk.sh "$out/app-debug.apk"
+    local abis=()
+    # Newer sources check the published ABIs by default; a debug build has the emulator's too.
+    if [[ -f packaging/android.sh ]]; then abis=(--abis "arm64-v8a,armeabi-v7a,x86_64"); fi
+    ./mobile/android/verify-apk.sh ${abis[@]+"${abis[@]}"} "$out/app-debug.apk"
     exec 5>&-
     say "build took $((SECONDS - start))s"
 }
