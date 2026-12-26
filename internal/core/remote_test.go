@@ -298,9 +298,10 @@ func midway(t *testing.T, a *testDaemon) (id string, data []byte) {
 
 func partialBytes(t *testing.T, d *testDaemon) (total int64) {
 	t.Helper()
-	_ = filepath.WalkDir(filepath.Join(d.dir, ".partial"), func(_ string, e os.DirEntry, err error) error {
+	_ = filepath.WalkDir(filepath.Join(d.dir, ".partial"), func(path string, e os.DirEntry, err error) error {
 		if err == nil && !e.IsDir() {
-			if i, err := e.Info(); err == nil {
+			// Not e.Info: Windows lists an open file with an old size.
+			if i, err := os.Stat(path); err == nil {
 				total += i.Size()
 			}
 		}
