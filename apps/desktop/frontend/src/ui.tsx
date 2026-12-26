@@ -11,7 +11,7 @@ export type SyncAsk = {id: string, peer: string, label: string, fingerprint: str
 export type Sending = {id: string, peer: string, fingerprint: string, kind: string, name: string, files: number, bytes: number, sent: number, state: string, error?: string, skipped?: number};
 export type Received = {transfer_key: string, digest: string, name: string, path: string, kind: string, size: number, sender: string, received: string};
 export type HomeView = {
-  revision: string, self: {name: string, fingerprint: string, picture?: string, picture_shared?: boolean, picture_chosen?: boolean}, listening: {asked: boolean, on: boolean, reachable: boolean, fixed?: boolean},
+  revision: string, self: {name: string, fingerprint: string, address?: string, picture?: string, picture_shared?: boolean, picture_chosen?: boolean}, listening: {asked: boolean, on: boolean, reachable: boolean, fixed?: boolean},
   people: Person[], nearby: Nearby[], pairing?: Pairing, incoming: Ask[], sync_asks?: SyncAsk[], sending: Sending[], received: Received[], folder: string, tailnet?: Tailnet[],
   visibility?: Visibility, remote?: {on: boolean, state: 'off' | 'connecting' | 'ready' | 'blocked'}, guest?: Guest,
 };
@@ -37,6 +37,7 @@ export type API = NativePairingCameraAPI & {
   RestoreReceived?(keys: {transfer_key: string, digest: string}[]): Promise<void>;
   SetVisibility(mode: Visibility): Promise<void>; SetRemote(on: boolean): Promise<void>; GetSharedClipboard(): Promise<SharedClipboard>; SetSharedClipboard(on: boolean): Promise<void>;
   OpenGuest(paths: string[]): Promise<Guest>; CloseGuest(): Promise<void>; SendNearby(id: string, paths: string[], text: string): Promise<void>;
+  QRCode(text: string): Promise<string>;
   GetShareMenu?(): Promise<{supported: boolean, installed: boolean}>; SetShareMenu?(on: boolean): Promise<void>;
 };
 export type Runtime = {OnFileDrop?(fn: (x: number, y: number, paths: string[]) => void, targetOnly: boolean): void, OnFileDropOff?(): void, EventsOn?(name: string, fn: (files: string[]) => void): () => void};
@@ -170,6 +171,7 @@ export const paths: Record<string, ReactNode> = {
   settings: <><path d="M4 8h9M17 8h3M4 16h3M11 16h9"/><circle cx="15" cy="8" r="2"/><circle cx="9" cy="16" r="2"/></>,
   pencil: <><path d="M16.5 4.5a2.1 2.1 0 0 1 3 3L8 19l-4 1 1-4Z"/></>,
   back: <path d="M15 6l-6 6 6 6"/>,
+  next: <path d="m9 6 6 6-6 6"/>,
   plus: <path d="M12 5v14M5 12h14"/>,
   close: <path d="m7 7 10 10M17 7 7 17"/>,
   check: <path d="m6 12.5 4 4 8-9"/>,
@@ -181,20 +183,8 @@ export function Mark({size = 28}: {size?: number}) {
 export function Icon({name, size = 18}: {name: string, size?: number}) {
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
 }
-// The ring closes only when the other device has checked and kept everything.
-export function Avatar({icon, badge, name, progress, size = 48}: {icon?: string, badge?: string, name: string, progress?: number, size?: number}) {
-  const r = size / 2 - 1.5, around = 2 * Math.PI * r;
-  return <span className="avatar" style={{width: size, height: size}} data-done={progress === 1 || undefined}>
-    {progress === 1 ? <Icon name="check" size={size / 2}/> : icon ? <Icon name={icon} size={size / 2}/> : <span style={{fontSize: size * .4}}>{[...clean(name).trim()][0]?.toUpperCase() || '?'}</span>}
-    {badge && <span className="badge"><Icon name={badge} size={12}/></span>}
-    {progress !== undefined && <svg className="ring" width={size} height={size} aria-hidden="true">
-      <circle cx={size / 2} cy={size / 2} r={r} strokeDasharray={around} strokeDashoffset={around * (1 - progress)}/>
-    </svg>}
-  </span>;
-}
 export const personLabel = (p: {name: string, label?: string}) => clean(p.label?.trim() || p.name);
 export const deviceIcon = (device?: string) => device === 'phone' || device === 'tablet' ? device : 'computer';
-export const personIcon = (p: {mine?: boolean, device?: string}) => p.mine ? deviceIcon(p.device) : undefined;
 
 // A closed sheet leaves faster than it came: a dead copy of it fades while the page is already free.
 function farewell(dialog: HTMLDialogElement) {
@@ -202,7 +192,7 @@ function farewell(dialog: HTMLDialogElement) {
   if (!box.width || matchMedia('(prefers-reduced-motion:reduce)').matches) return;
   const shade = document.createElement('div'), ghost = document.createElement('div');
   shade.className = 'sheet-shade';
-  ghost.className = 'sheet-ghost';
+  ghost.className = 'sheet-ghost ' + dialog.className;
   ghost.inert = true;
   ghost.setAttribute('aria-hidden', 'true');
   Object.assign(ghost.style, {left: box.left + 'px', top: box.top + 'px', width: box.width + 'px', height: box.height + 'px'});

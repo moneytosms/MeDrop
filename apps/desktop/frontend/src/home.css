@@ -90,6 +90,7 @@ p.center{color:var(--muted)}
 .code{font-size:44px;line-height:52px;font-weight:600;letter-spacing:.03em}
 
 dialog,.sheet-ghost{width:min(400px,calc(100vw - 32px));max-height:calc(100vh - 32px);padding:0;border:0;border-radius:20px;background:var(--surface);color:inherit;box-shadow:var(--float);overflow:auto}
+dialog.wide,.sheet-ghost.wide{width:min(520px,calc(100vw - 32px))}
 dialog{animation:rise .42s var(--spring)}
 dialog:focus{outline:none}
 dialog::backdrop,.sheet-shade{background:var(--shade)}
@@ -108,7 +109,6 @@ video{display:block;width:100%;border-radius:12px;margin-top:12px}
 .install-box{display:flex;flex-direction:column;gap:8px}
 .install-box>p:first-child{color:var(--muted);font-size:13px}
 .install-cmd{padding:12px;border-radius:10px;background:var(--canvas);box-shadow:inset 0 0 0 1px var(--line);font:12px/18px ui-monospace,Menlo,Consolas,monospace;overflow-wrap:anywhere;user-select:all}
-.avatar{position:relative;flex:none;display:grid;place-items:center;border-radius:50%;background:var(--canvas);box-shadow:inset 0 0 0 1px var(--line)}
 @media(prefers-reduced-motion:reduce){
   *,::before,::after{transition-property:opacity!important;transition-duration:.12s!important;transition-delay:0s!important;animation-duration:.01ms!important;animation-iteration-count:1!important}
   dialog{animation:show .12s!important}
