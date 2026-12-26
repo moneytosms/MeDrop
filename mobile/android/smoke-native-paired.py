@@ -93,8 +93,8 @@ require = native.require
 PACKAGE = native.PACKAGE
 DATA_ROOT = f"/data/data/{PACKAGE}"
 TO_HOST = b"MeDrop synthetic guest-to-host 7f31"
-TO_GUEST = b"MeDrop synthetic host-to-guest c209"
-INCOMING_FILE = "medrop-ci-inbound.bin"
+TO_GUEST = b"Dinner at 7, table for four"
+INCOMING_FILE = "tickets.pdf"
 OUTGOING_FILE = "medrop-ci-outbound.bin"
 INCOMING_BYTES = bytes(range(256)) * 16 + b"\x00\xff\x18"
 OUTGOING_BYTES = bytes(reversed(range(256))) * 8 + b"\x00\xc4"
@@ -622,9 +622,11 @@ def exercise(adb, args):
                 native.capture_ui(adb, "10-received-home")
 
                 # One-tap copy received text.
-                ui.tap(TO_GUEST.decode(), "down")
-                host.eventually(lambda: native.find_control(ui.tree(), "Copied") is not None,
-                                "one-tap Copy confirmation missing", timeout=15)
+                # The confirmation is brief and a screen dump can be slower, so tap again if missed.
+                def copied():
+                    ui.tap(TO_GUEST.decode(), "down")
+                    return native.find_control(ui.tree(), "Copied") is not None
+                host.eventually(copied, "one-tap Copy confirmation missing", timeout=60)
                 args.proof["explicit_copy"] = True
                 args.proof["clipboard_paste_no_submission"] = True
 
@@ -670,7 +672,7 @@ def exercise(adb, args):
                         ui.tap("Back")
                         ui.find("Studio", "up")
                         expected_peers = 2
-                        time.sleep(2.5)  # allow peer pictures to exchange and render
+                        time.sleep(30)  # both pictures arrive with the next profile refresh
                         orig_mode = adb("shell", "cmd", "uimode", "night").decode().strip()
                         m = re.search(r"Night mode:\s*(yes|no|auto|custom)\b", orig_mode)
                         try:
@@ -783,7 +785,8 @@ def exercise(adb, args):
                         adb("shell", "rm", "-f", "--", remote)
 
                 # Stop via Connection > Stop and inspect stopped SQLite snapshot.
-                ui.tap("Back")
+                if native.find_control(ui.tree(), "Back") is not None:
+                    ui.tap("Back")
                 ui.tap("Settings")
                 ui.tap("Connection", "down")
                 ui.tap("Stop", "up")

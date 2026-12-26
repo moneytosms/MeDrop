@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, urlsplit
 
 PACKAGE = "dev.deviceshare.android"
 DOWNLOADS = "/sdcard/Download"
-HOST_PEER = "Emulator Smoke Host"
+HOST_PEER = "MacBook"
 ANDROID_PEER = "Emulator Smoke Guest"
 
 

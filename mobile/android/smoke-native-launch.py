@@ -304,6 +304,7 @@ def run(args):
     packages = adb("shell", "pm", "list", "packages", PACKAGE).splitlines()
     require(("package:" + PACKAGE).encode() not in packages, "fresh installation required")
     require(b"Success" in adb("install", str(args.apk), timeout=180 if slow else 90), "APK install failed")
+    adb("shell", "settings", "put", "global", "device_name", "Pixel")  # name shown in captures
     adb("logcat", "-b", "crash", "-c")
     adb("shell", "wm", "dismiss-keyguard")
     print("Native smoke stage: cold activity launch", flush=True)

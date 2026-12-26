@@ -321,7 +321,7 @@ internal fun HomeHost(
 
     LaunchedEffect(copiedKey) {
         if (copiedKey == null) return@LaunchedEffect
-        delay(1500)
+        delay(3000)
         copiedKey = null
     }
 

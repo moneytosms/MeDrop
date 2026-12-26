@@ -83,6 +83,7 @@ internal fun SettingsScreen(
 ) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
+    val formWord = if (detectIsTablet(context)) "tablet" else "phone"
 
     var renameOpen by remember { mutableStateOf(false) }
     var bootConfirm by remember { mutableStateOf(false) }
@@ -171,7 +172,7 @@ internal fun SettingsScreen(
                             HomeIcon(HomeIconKind.Edit, size = 14.dp, tint = scheme.onSurfaceVariant)
                         }
                         Text(
-                            if (detectIsTablet(context)) "How others see this tablet" else "How others see this phone",
+                            "How others see this $formWord",
                             style = MaterialTheme.typography.labelSmall,
                             color = scheme.onSurfaceVariant,
                         )
@@ -234,7 +235,7 @@ internal fun SettingsScreen(
                     )
                     GroupDivider()
                     SettingsSwitchRow(
-                        label = "Start when the phone starts",
+                        label = "Start when the $formWord starts",
                         checked = bootStartEnabled,
                         enabled = true,
                         colors = switchColors,
@@ -322,7 +323,7 @@ internal fun SettingsScreen(
     if (bootConfirm) {
         AlertDialog(
             onDismissRequest = { bootConfirm = false },
-            title = { Text("Start when the phone starts?") },
+            title = { Text("Start when the $formWord starts?") },
             text = { Text("Android may pause background sharing after a time limit.") },
             confirmButton = {
                 TextButton(onClick = { bootConfirm = false; onToggleBootStart(true) }) { Text("Turn on") }
