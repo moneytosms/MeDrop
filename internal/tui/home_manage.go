@@ -343,8 +343,8 @@ func (m homeModel) renderTailnetRow(t homeTailnet, selected bool, width int) str
 func (m homeModel) renderInstallBody(width int) []string {
 	t := m.targetTailnet
 	lines := []string{"", m.accent(truncateWidth(cleanText(t.Name)+", needs MeDrop", width)), ""}
-	if t.Device == "phone" {
-		lines = append(lines, truncateWidth("Open this on the phone:", width))
+	if t.Device == "phone" || t.Device == "tablet" {
+		lines = append(lines, truncateWidth("Open this in its browser:", width))
 		return append(lines, wrapWidth(medropPhoneURL, width)...)
 	}
 	cmd := medropInstallUnix
