@@ -1,0 +1,412 @@
+package core
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/hex"
+	"encoding/json"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"deviceshare/internal/discovery"
+	"deviceshare/internal/localsend"
+)
+
+func startLocalSendCoreTestDaemon(t *testing.T, name string) (*daemon, func()) {
+	t.Helper()
+	dir := t.TempDir()
+	st, err := openStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := st.load()
+	if err != nil {
+		st.Close()
+		t.Fatal(err)
+	}
+	normalizeLoadedDB(&data)
+	for _, sub := range []string{"inbox", ".partial"} {
+		if err := os.MkdirAll(filepath.Join(dir, sub), 0700); err != nil {
+			st.Close()
+			t.Fatal(err)
+		}
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		st.Close()
+		t.Fatal(err)
+	}
+	cert, err := identity(dir)
+	if err != nil {
+		root.Close()
+		st.Close()
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	d := &daemon{
+		defaultLabel: name,
+		label:        name,
+		dir:          dir,
+		store:        st,
+		data:         data,
+		cert:         cert,
+		root:         root,
+		runCtx:       ctx,
+		inbound:      make(chan struct{}, inboundSlots),
+		active:       map[string]struct{}{},
+		jobCancels:   map[string]context.CancelFunc{},
+		outbound:     map[string]*transferProgress{},
+	}
+	d.localSend.svc = localsend.NewService(localsend.ServiceConfig{
+		Cert:          cert,
+		AllowLoopback: true,
+		Hooks: localsend.Hooks{
+			CanAnnounce:        func() bool { return true },
+			SelfInfo:           d.ownLocalSendInfo,
+			CheckSpace:         d.checkLocalSendSpace,
+			RequestApproval:    d.requestLocalSendApproval,
+			StoreFile:          d.storeLocalSendFile,
+			OnSessionCancelled: d.cancelLocalSendIncomingBySession,
+		},
+	})
+	d.localSend.svc.Start(ctx)
+	return d, func() {
+		cancel()
+		d.localSend.svc.Stop()
+		d.localSend.wg.Wait()
+		_ = root.Close()
+		_ = st.Close()
+	}
+}
+
+func TestCoreLocalSendReceiveApprovalInboxAndSafety(t *testing.T) {
+	d, cleanup := startLocalSendCoreTestDaemon(t, "MyMac")
+	defer cleanup()
+
+	// Set an external receiving directory to confirm text STILL stays in private inbox.
+	extDir := t.TempDir()
+	d.mu.Lock()
+	d.data.Config.Receiving.DefaultDir = extDir
+	d.data.Config.Receiving.ConflictPolicy = "replace" // LocalSend must NEVER overwrite.
+	d.mu.Unlock()
+
+	srv := localsend.NewServer(localsend.ServerConfig{
+		AllowLoopback: true,
+		Hooks: localsend.Hooks{
+			CanAnnounce:        func() bool { return true },
+			SelfInfo:           d.ownLocalSendInfo,
+			CheckSpace:         d.checkLocalSendSpace,
+			RequestApproval:    d.requestLocalSendApproval,
+			StoreFile:          d.storeLocalSendFile,
+			OnSessionCancelled: d.cancelLocalSendIncomingBySession,
+		},
+	})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs := &http.Server{Handler: srv, TLSConfig: localsend.TLSConfig(d.cert)}
+	go func() { _ = hs.ServeTLS(ln, "", "") }()
+	defer hs.Close()
+	ta := ln.Addr().(*net.TCPAddr)
+	dev := localsend.Device{
+		Alias:       "MyMac",
+		Address:     localsend.FormatHostPort(netip.MustParseAddr("127.0.0.1"), ta.Port),
+		Addr:        netip.MustParseAddr("127.0.0.1"),
+		Port:        ta.Port,
+		Protocol:    "https",
+		Fingerprint: strings.ToLower(localsend.CertFingerprint(d.cert.Certificate[0])),
+	}
+
+	// Send two files with the same basename; must ask for approval and never overwrite.
+	src := t.TempDir()
+	f1 := filepath.Join(src, "note.txt")
+	if err := os.WriteFile(f1, []byte("first copy"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	sender := localsend.NewClient(localsend.ClientConfig{
+		AllowLoopback: true,
+		SelfInfo: func() localsend.DeviceInfo {
+			return localsend.DeviceInfo{Alias: "Alice Phone", Version: "2.1", Protocol: "https", Fingerprint: strings.Repeat("c", 64)}
+		},
+	})
+
+	// Helper to send and approve via existing incoming notice + decision API.
+	sendAndApprove := func(req localsend.SendRequest) error {
+		done := make(chan error, 1)
+		go func() { done <- sender.Send(context.Background(), dev, req, nil) }()
+		var notice incomingNotice
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			rows := d.localSendIncoming()
+			if len(rows) > 0 {
+				notice = rows[0]
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		if notice.ID == "" {
+			t.Fatal("expected pending incoming notice")
+		}
+		if !validReceivingFingerprint(notice.ID) {
+			t.Fatalf("incoming notice ID must be 64 lowercase hex for /v1/incoming/decision, got %q", notice.ID)
+		}
+		if !strings.Contains(notice.Peer, "Alice Phone") {
+			t.Fatalf("unexpected notice peer: %q", notice.Peer)
+		}
+		rec := newTestRecorder()
+		if !d.decideLocalSendIncoming(rec, notice.ID, "approve") || rec.code != 200 {
+			t.Fatalf("approve failed: code=%d body=%s", rec.code, rec.body.String())
+		}
+		return <-done
+	}
+
+	if err := sendAndApprove(localsend.SendRequest{Paths: []string{f1}}); err != nil {
+		t.Fatalf("first send failed: %v", err)
+	}
+	if err := os.WriteFile(f1, []byte("second copy"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := sendAndApprove(localsend.SendRequest{Paths: []string{f1}}); err != nil {
+		t.Fatalf("second send failed: %v", err)
+	}
+
+	// Text must stay in private inbox (NOT in extDir).
+	if err := sendAndApprove(localsend.SendRequest{Text: "secret note"}); err != nil {
+		t.Fatalf("text send failed: %v", err)
+	}
+
+	// Verify never paired / never in d.data.Peers.
+	d.mu.Lock()
+	peers := len(d.data.Peers)
+	inbox := append([]Item(nil), d.data.Inbox...)
+	d.mu.Unlock()
+	if peers != 0 {
+		t.Fatalf("LocalSend identity must never be paired, got %d peers", peers)
+	}
+	if len(inbox) != 3 {
+		t.Fatalf("expected 3 received items, got %d: %+v", len(inbox), inbox)
+	}
+	if inbox[0].Sender != "Alice Phone (LocalSend)" || inbox[2].Kind != "text" {
+		t.Fatalf("unexpected inbox items: %+v", inbox)
+	}
+	if strings.HasPrefix(inbox[2].Path, extDir) {
+		t.Fatalf("text message must stay in private inbox, got %s", inbox[2].Path)
+	}
+	if !strings.HasPrefix(inbox[0].Path, extDir) || !strings.HasPrefix(inbox[1].Path, extDir) {
+		t.Fatalf("regular .txt files should go to configured receiving dir %s, got %s and %s", extDir, inbox[0].Path, inbox[1].Path)
+	}
+	// Both files saved safely without overwriting.
+	b1, err := os.ReadFile(inbox[0].Path)
+	if err != nil || string(b1) != "first copy" {
+		t.Fatalf("first copy overwritten or missing: %q %v", b1, err)
+	}
+	b2, err := os.ReadFile(inbox[1].Path)
+	if err != nil || string(b2) != "second copy" {
+		t.Fatalf("second copy missing: %q %v", b2, err)
+	}
+	b3, err := os.ReadFile(filepath.Join(d.dir, inbox[2].Path))
+	if err != nil || string(b3) != "secret note" {
+		t.Fatalf("text message missing: %q %v", b3, err)
+	}
+
+	// Verify .partial has no leftover localsend-* temp files.
+	entries, _ := os.ReadDir(filepath.Join(d.dir, ".partial"))
+	for _, ent := range entries {
+		if strings.HasPrefix(ent.Name(), "localsend-") {
+			t.Fatalf("leftover partial file: %s", ent.Name())
+		}
+	}
+
+	// Disk full check blocks prepare-upload with 507.
+	oldSpace := localSendFreeSpace
+	localSendFreeSpace = func(string) (uint64, error) { return 1024, nil }
+	defer func() { localSendFreeSpace = oldSpace }()
+	if err := d.checkLocalSendSpace(100); err == nil {
+		t.Fatal("expected ErrInsufficientSpace when disk is full")
+	}
+	localSendFreeSpace = oldSpace
+
+	// Verify partial file is removed when sender lies about SHA-256.
+	badData := []byte("bad payload")
+	badSum := sha256.Sum256([]byte("different"))
+	hc := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
+	prepBody, _ := json.Marshal(localsend.PrepareUploadRequest{
+		Info: localsend.DeviceInfo{Alias: "Liar", Version: "2.1", Protocol: "https", Fingerprint: strings.Repeat("d", 64)},
+		Files: map[string]localsend.FileMeta{
+			"x": {ID: "x", FileName: "liar.txt", Size: int64(len(badData)), FileType: "text/plain", SHA256: hex.EncodeToString(badSum[:])},
+		},
+	})
+	respCh := make(chan *http.Response, 1)
+	go func() {
+		r, _ := hc.Post("https://"+dev.Address+localsend.PathPrepareUpload, "application/json", bytes.NewReader(prepBody))
+		respCh <- r
+	}()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		rows := d.localSendIncoming()
+		if len(rows) > 0 {
+			rec := newTestRecorder()
+			d.decideLocalSendIncoming(rec, rows[0].ID, "approve")
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	pr := <-respCh
+	var prepResp localsend.PrepareUploadResponse
+	_ = json.NewDecoder(pr.Body).Decode(&prepResp)
+	pr.Body.Close()
+	upResp, err := hc.Post("https://"+dev.Address+localsend.PathUpload+"?sessionId="+prepResp.SessionID+"&fileId=x&token="+prepResp.Files["x"], "application/octet-stream", bytes.NewReader(badData))
+	if err != nil {
+		t.Fatal(err)
+	}
+	upResp.Body.Close()
+	if upResp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("bad sha256: want 422, got %d", upResp.StatusCode)
+	}
+	entries, _ = os.ReadDir(filepath.Join(d.dir, ".partial"))
+	for _, ent := range entries {
+		if strings.HasPrefix(ent.Name(), "localsend-") {
+			t.Fatalf("leftover partial file after checksum failure: %s", ent.Name())
+		}
+	}
+}
+
+func TestCoreLocalSendNearbyHidesMeDropAndControlSend(t *testing.T) {
+	d, cleanup := startLocalSendCoreTestDaemon(t, "Host")
+	defer cleanup()
+
+	// Start a fake LocalSend peer.
+	peerCert := d.cert
+	peerFP := strings.ToLower(localsend.CertFingerprint(peerCert.Certificate[0]))
+	peerSrv := localsend.NewServer(localsend.ServerConfig{
+		AllowLoopback: true,
+		Hooks: localsend.Hooks{
+			CanAnnounce: func() bool { return true },
+			SelfInfo:    func() localsend.DeviceInfo { return localsend.DeviceInfo{Alias: "RemoteLS", Fingerprint: peerFP, Protocol: "https"} },
+			RequestApproval: func(_ context.Context, _ localsend.IncomingRequest) (bool, error) {
+				return true, nil
+			},
+			StoreFile: func(_ context.Context, _ localsend.IncomingRequest, f localsend.IncomingFile, r *localsend.LimitedHashReader) (localsend.StoredFileResult, error) {
+				_, _ = os.ReadFile(os.DevNull)
+				buf := make([]byte, 4096)
+				for {
+					_, err := r.Read(buf)
+					if err != nil {
+						break
+					}
+				}
+				return localsend.StoredFileResult{StoredName: f.Name}, nil
+			},
+		},
+	})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs := &http.Server{Handler: peerSrv, TLSConfig: localsend.TLSConfig(peerCert)}
+	go func() { _ = hs.ServeTLS(ln, "", "") }()
+	defer hs.Close()
+	port := ln.Addr().(*net.TCPAddr).Port
+
+	dev := localsend.Device{
+		ID:          "ls_testpeer",
+		Alias:       "RemoteLS",
+		Address:     localsend.FormatHostPort(netip.MustParseAddr("127.0.0.1"), port),
+		Addr:        netip.MustParseAddr("127.0.0.1"),
+		Port:        port,
+		Protocol:    "https",
+		DeviceType:  "phone",
+		OS:          "ios",
+		Fingerprint: peerFP,
+	}
+	d.localSend.svc.RecordDevice(dev)
+
+	// Shown in localSendNearby when no MeDrop device has the same IP.
+	rows := d.localSendNearby()
+	if len(rows) != 1 || rows[0].App != "localsend" || rows[0].ID != "ls_testpeer" {
+		t.Fatalf("expected LocalSend nearby row, got %+v", rows)
+	}
+
+	// Hidden when a paired MeDrop peer has the same IP.
+	d.mu.Lock()
+	d.data.Peers["SameIP"] = Peer{Name: "SameIP", Address: "127.0.0.1:49821", Fingerprint: strings.Repeat("e", 64)}
+	d.mu.Unlock()
+	if got := d.localSendNearby(); len(got) != 0 {
+		t.Fatalf("expected LocalSend device hidden when MeDrop peer shares IP, got %+v", got)
+	}
+	d.mu.Lock()
+	delete(d.data.Peers, "SameIP")
+	d.mu.Unlock()
+
+	// Hidden when a MeDrop nearby scanned device has the same IP.
+	d.live.mu.Lock()
+	d.live.scanned = []discovery.Candidate{{Name: "MeDropBox", Address: "127.0.0.1:49821"}}
+	d.live.peeked = map[string]peekedPin{"127.0.0.1:49821": {pin: strings.Repeat("f", 64)}}
+	d.live.mu.Unlock()
+	if got := d.localSendNearby(); len(got) != 0 {
+		t.Fatalf("expected LocalSend device hidden when MeDrop nearby shares IP, got %+v", got)
+	}
+	d.live.mu.Lock()
+	d.live.scanned = nil
+	d.live.peeked = nil
+	d.live.mu.Unlock()
+
+	// POST /v1/localsend/send returns 202 with {"id"} and reaches "done" in home.sending.
+	body, _ := json.Marshal(map[string]any{"id": "ls_testpeer", "text": "hello home sending"})
+	req, _ := http.NewRequest(http.MethodPost, "http://127.0.0.1/v1/localsend/send", bytes.NewReader(body))
+	rec := newTestRecorder()
+	d.controlLocalSend(rec, req)
+	if rec.code != http.StatusAccepted {
+		t.Fatalf("controlLocalSend: want 202, got %d (%s)", rec.code, rec.body.String())
+	}
+	var started struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.body.Bytes(), &started); err != nil || started.ID == "" {
+		t.Fatalf("bad response: %s", rec.body.String())
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		sending := d.localSendSending()
+		if len(sending) == 1 && sending[0].ID == started.ID && sending[0].State == "done" {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	sending := d.localSendSending()
+	if len(sending) != 1 || sending[0].State != "done" || sending[0].Kind != "text" {
+		t.Fatalf("unexpected home.sending: %+v", sending)
+	}
+
+	// Discard via queueLocalSend removes the finished entry.
+	discRec := newTestRecorder()
+	if !d.queueLocalSend(discRec, started.ID, "discard") || discRec.code != 200 {
+		t.Fatalf("discard failed: %d %s", discRec.code, discRec.body.String())
+	}
+	if len(d.localSendSending()) != 0 {
+		t.Fatalf("expected empty sending after discard")
+	}
+}
+
+type testRecorder struct {
+	header http.Header
+	body   bytes.Buffer
+	code   int
+}
+
+func newTestRecorder() *testRecorder {
+	return &testRecorder{header: make(http.Header), code: 200}
+}
+
+func (r *testRecorder) Header() http.Header         { return r.header }
+func (r *testRecorder) Write(b []byte) (int, error) { return r.body.Write(b) }
+func (r *testRecorder) WriteHeader(statusCode int)  { r.code = statusCode }
