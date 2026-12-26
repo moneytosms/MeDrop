@@ -11,9 +11,11 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -406,4 +408,202 @@ func TestSyncWallpaperRespectsSharingAndChange(t *testing.T) {
 		t.Fatalf("uploaded directory: %d", uploads)
 	}
 	mu.Unlock()
+}
+
+// TestLiveHomePicturesAndInbox verifies desktop Go bindings against two real
+// isolated engines built from this checkout. Run with DEVICE_SHARE_TEST_DAEMON.
+func TestLiveHomePicturesAndInbox(t *testing.T) {
+	daemon := os.Getenv("DEVICE_SHARE_TEST_DAEMON")
+	if daemon == "" {
+		t.Skip("provide DEVICE_SHARE_TEST_DAEMON to run the two-engine picture check")
+	}
+	t.Setenv("DEVICE_SHARE_IDENTITY_BACKEND", "file")
+	start := func(name string) *App {
+		t.Helper()
+		state := filepath.Join(t.TempDir(), "state")
+		ln, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		addr := ln.Addr().String()
+		_ = ln.Close()
+		cmd := exec.Command(daemon, "--state", state, "--listen", addr, "--name", name)
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+		a := &App{state: state}
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if _, err := a.Snapshot(); err == nil {
+				return a
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		t.Fatalf("daemon did not start: %s", name)
+		return nil
+	}
+	left, right := start("left"), start("right")
+	type homeResp struct {
+		Self struct {
+			Name          string `json:"name"`
+			Fingerprint   string `json:"fingerprint"`
+			Picture       string `json:"picture"`
+			PictureShared bool   `json:"picture_shared"`
+		} `json:"self"`
+		People []struct {
+			Name        string `json:"name"`
+			Label       string `json:"label"`
+			Fingerprint string `json:"fingerprint"`
+			Picture     string `json:"picture"`
+		} `json:"people"`
+		Received []struct {
+			TransferKey string `json:"transfer_key"`
+			Digest      string `json:"digest"`
+			Path        string `json:"path"`
+		} `json:"received"`
+	}
+	readHome := func(a *App) homeResp {
+		t.Helper()
+		raw, err := a.Home("", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var h homeResp
+		if err := json.Unmarshal(raw, &h); err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	// Self name + reset.
+	if err := left.SetMyName("Desk Mac"); err != nil {
+		t.Fatalf("SetMyName: %v", err)
+	}
+	if got := readHome(left).Self.Name; got != "Desk Mac" {
+		t.Fatalf("self name got %q, want Desk Mac", got)
+	}
+	if err := left.SetMyName(""); err != nil {
+		t.Fatalf("SetMyName reset: %v", err)
+	}
+	if got := readHome(left).Self.Name; got != "left" {
+		t.Fatalf("self name reset got %q, want left", got)
+	}
+	// Self picture sharing + picture upload/fetch/reset.
+	if err := left.SetWallpaperSharing(false); err != nil {
+		t.Fatalf("SetWallpaperSharing(false): %v", err)
+	}
+	if readHome(left).Self.PictureShared {
+		t.Fatal("expected picture_shared=false")
+	}
+	if err := left.SetWallpaperSharing(true); err != nil {
+		t.Fatalf("SetWallpaperSharing(true): %v", err)
+	}
+	if !readHome(left).Self.PictureShared {
+		t.Fatal("expected picture_shared=true")
+	}
+	picFile := filepath.Join(t.TempDir(), "wall.png")
+	if err := os.WriteFile(picFile, makeTestPNG(t, 320, 200), 0600); err != nil {
+		t.Fatal(err)
+	}
+	oldDialog := choosePictureDialog
+	defer func() { choosePictureDialog = oldDialog }()
+	choosePictureDialog = func(_ context.Context, _ string) (string, error) { return picFile, nil }
+	if err := left.ChooseMyPicture(); err != nil {
+		t.Fatalf("ChooseMyPicture: %v", err)
+	}
+	hLeft := readHome(left)
+	if hLeft.Self.Picture == "" {
+		t.Fatal("expected self.picture version after ChooseMyPicture")
+	}
+	if dataURL, err := left.Picture(hLeft.Self.Fingerprint, hLeft.Self.Picture); err != nil || !strings.HasPrefix(dataURL, "data:image/jpeg;base64,") {
+		t.Fatalf("Picture(self) got err=%v prefix=%.32q", err, dataURL)
+	}
+	if err := left.ResetMyPicture(); err != nil {
+		t.Fatalf("ResetMyPicture: %v", err)
+	}
+	// Pair left & right directly via loopback endpoints.
+	leftSnap, err := left.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rightSnap, err := right.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lStat, rStat struct{ Name, Address, Fingerprint string }
+	_ = json.Unmarshal(leftSnap.Status, &lStat)
+	_ = json.Unmarshal(rightSnap.Status, &rStat)
+	if err := left.Pair(rStat.Name, rStat.Address, rStat.Fingerprint); err != nil {
+		t.Fatal(err)
+	}
+	if err := right.Pair(lStat.Name, lStat.Address, lStat.Fingerprint); err != nil {
+		t.Fatal(err)
+	}
+	// Set label + chosen picture + reset on paired peer.
+	if err := left.SetLabel(rStat.Name, rStat.Fingerprint, "Pocket"); err != nil {
+		t.Fatalf("SetLabel: %v", err)
+	}
+	if people := readHome(left).People; len(people) != 1 || people[0].Label != "Pocket" {
+		t.Fatalf("unexpected people after SetLabel: %+v", people)
+	}
+	if err := left.ChoosePicture(rStat.Name, rStat.Fingerprint); err != nil {
+		t.Fatalf("ChoosePicture: %v", err)
+	}
+	p := readHome(left).People[0]
+	if p.Picture == "" {
+		t.Fatal("expected peer picture version after ChoosePicture")
+	}
+	if dataURL, err := left.Picture(rStat.Fingerprint, p.Picture); err != nil || !strings.HasPrefix(dataURL, "data:image/jpeg;base64,") {
+		t.Fatalf("Picture(peer) got err=%v prefix=%.32q", err, dataURL)
+	}
+	if err := left.ResetPicture(rStat.Name, rStat.Fingerprint); err != nil {
+		t.Fatalf("ResetPicture: %v", err)
+	}
+	// Send an image file left -> right, verify Thumbnail, DismissReceived, RestoreReceived, ClearReceived.
+	recvDir := t.TempDir()
+	if err := right.saveFolder(recvDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := right.SetMine(lStat.Name, lStat.Fingerprint, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := left.Send(rStat.Name, rStat.Fingerprint, []string{picFile}, ""); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	deadline := time.Now().Add(8 * time.Second)
+	var rec homeResp
+	for time.Now().Before(deadline) {
+		rec = readHome(right)
+		if len(rec.Received) > 0 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if len(rec.Received) != 1 {
+		t.Fatalf("expected 1 received item, got %d", len(rec.Received))
+	}
+	item := rec.Received[0]
+	thumb, err := right.Thumbnail(item.Path)
+	if err != nil || !strings.HasPrefix(thumb, "data:image/jpeg;base64,") {
+		t.Fatalf("Thumbnail(%s) got err=%v prefix=%.32q", item.Path, err, thumb)
+	}
+	keys := []ReceivedKey{{TransferKey: item.TransferKey, Digest: item.Digest}}
+	if err := right.DismissReceived(keys); err != nil {
+		t.Fatalf("DismissReceived: %v", err)
+	}
+	if len(readHome(right).Received) != 0 {
+		t.Fatal("expected 0 received after dismiss")
+	}
+	if err := right.RestoreReceived(keys); err != nil {
+		t.Fatalf("RestoreReceived: %v", err)
+	}
+	if len(readHome(right).Received) != 1 {
+		t.Fatal("expected 1 received after restore")
+	}
+	if err := right.ClearReceived(); err != nil {
+		t.Fatalf("ClearReceived: %v", err)
+	}
+	if len(readHome(right).Received) != 0 {
+		t.Fatal("expected 0 received after clear")
+	}
 }
