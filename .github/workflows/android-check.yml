@@ -7,6 +7,7 @@ on:
       - 'internal/**'
       - 'go.mod'
       - 'go.sum'
+      - 'packaging/android.sh'
       - '.github/workflows/android-check.yml'
   push:
     branches: [main]
@@ -16,11 +17,16 @@ on:
       - 'internal/**'
       - 'go.mod'
       - 'go.sum'
+      - 'packaging/android.sh'
       - '.github/workflows/android-check.yml'
   workflow_dispatch:
     inputs:
       native_launch:
-        description: 'Run native launch and blank-pairing acceptance on a fresh emulator'
+        description: 'Run native launch and paired smoke on a fresh emulator using an x86_64 R8 release build'
+        type: boolean
+        default: false
+      measure_v100_baseline:
+        description: 'Also measure cold start time of the published v1.0.0 APK for comparison'
         type: boolean
         default: false
 
@@ -63,6 +69,7 @@ jobs:
           SMOKE_CLI="$bin/share" SMOKE_DAEMON="$bin/shared" PYTHONDONTWRITEBYTECODE=1 \
             python3 -m unittest discover -v -s mobile/android -p 'test_smoke_emulator.py'
           PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -v -s mobile/android -p 'test_smoke_native_paired.py'
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -v -s mobile/android -p 'test_branding.py'
 
       - name: Select build toolchains
         shell: bash
@@ -132,13 +139,22 @@ jobs:
           path: ~/.gradle/caches/modules-2
           key: android-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ env.GRADLE_REV }}-${{ hashFiles('mobile/android/**/*.gradle.kts', 'mobile/android/gradle.properties', 'mobile/android/gradle/**/*.toml') }}
 
-      - name: Build and verify a local debug APK
+      - name: Build published-ABI release APK (arm64-v8a, armeabi-v7a) and verify size
         shell: bash
         run: |
           set -euo pipefail
-          ./mobile/build-android.sh
-          gradle -p mobile/android --no-daemon :app:testDebugUnitTest
-          ./mobile/android/verify-apk.sh mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          ./packaging/android.sh 1.1.0 "$RUNNER_TEMP/release-out" --throwaway-key --abis arm64-v8a,armeabi-v7a
+
+      - name: Build x86_64 R8 release APK for emulator runtime verification and run unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Hosted Linux runners only emulate x86_64, so runtime emulator checks
+          # run an x86_64 APK built with the exact same R8, resource shrinking,
+          # native symbol stripping, compression, and baseline profile setup as
+          # the published arm64-v8a/armeabi-v7a APK.
+          ./packaging/android.sh 1.1.0 "$RUNNER_TEMP/emu-out" --throwaway-key --abis x86_64
+          gradle -p mobile/android --no-daemon -PdeviceShareAbis=x86_64 :app:testDebugUnitTest
 
       - name: Verify Android QR host decoder with legacy and private cards
         shell: bash
@@ -157,21 +173,26 @@ jobs:
           key: ${{ steps.android-dependencies.outputs.cache-primary-key }}
 
       # On ordinary PR/main builds, real launch and paired transfer smoke are mandatory.
-      - name: Require native Android launch and paired transfer smoke
+      # The emulator runs an x86_64 build with the same R8 setup as the published APK;
+      # the published arm64-v8a/armeabi-v7a binary is artifact-verified above, not emulated here.
+      - name: Require emulator launch and paired transfer smoke (x86_64 R8 release build)
         if: inputs.native_launch || github.event_name == 'pull_request' || github.event_name == 'push'
         timeout-minutes: 45
         shell: bash
         run: |
           set -euo pipefail
-          apk=mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          apk="$RUNNER_TEMP/emu-out/MeDrop-android.apk"
           sha=$(sha256sum "$apk" | cut -d' ' -f1)
           # Synthetic screenshots are CI inspection artifacts, never published
           # release assets. Record the exact source and APK associated with
           # those captures even if the native smoke subsequently fails.
           export MEDROP_UI_SCREENSHOTS="$RUNNER_TEMP/medrop-ui"
           mkdir -p -- "$MEDROP_UI_SCREENSHOTS"
-          printf '{"source_commit":"%s","apk_sha256":"%s","synthetic":true}\n' "$GITHUB_SHA" "$sha" > "$MEDROP_UI_SCREENSHOTS/source.json"
-          bash mobile/android/ci-native-paired.sh "$apk" "$sha" "$RUNNER_TEMP/paired-evidence.json"
+          printf '{"source_commit":"%s","apk_sha256":"%s","abi":"x86_64","r8":true,"synthetic":true}\n' "$GITHUB_SHA" "$sha" > "$MEDROP_UI_SCREENSHOTS/source.json"
+          if [[ "${{ inputs.measure_v100_baseline }}" == "true" ]]; then
+            echo "v1.0.0 cold-start baseline is running in the v100-cold-start job."
+          fi
+          bash mobile/android/ci-native-paired.sh "$apk" "$sha" "$RUNNER_TEMP/paired-evidence.json" --saf --outbound-file
 
       - name: Retain synthetic Android UI inspection captures
         if: always()
@@ -181,3 +202,51 @@ jobs:
           path: ${{ runner.temp }}/medrop-ui/
           if-no-files-found: ignore
           retention-days: 7
+
+  v100-cold-start:
+    if: github.event_name == 'workflow_dispatch' && inputs.measure_v100_baseline
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Measure v1.0.0 APK cold start on emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${ANDROID_HOME:?Runner must provide an Android SDK}"
+          export ANDROID_AVD_HOME
+          ANDROID_AVD_HOME=$(mktemp -d "${RUNNER_TEMP:?}/v100-avd.XXXXXX")
+          export ANDROID_USER_HOME="$ANDROID_AVD_HOME/user"
+          mkdir -p "$ANDROID_USER_HOME"
+          trap 'if [[ -n "${emu_pid:-}" ]]; then kill "$emu_pid" 2>/dev/null || true; fi; rm -rf -- "$ANDROID_AVD_HOME"' EXIT
+          apk="$ANDROID_AVD_HOME/v1.0.0.apk"
+          curl --fail --silent --show-error --location -o "$apk" \
+            https://github.com/moneytosms/MeDrop/releases/download/v1.0.0/MeDrop-android.apk
+          ls -lh "$apk"
+          if [[ -c /dev/kvm && ( ! -r /dev/kvm || ! -w /dev/kvm ) ]]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+            sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm && sudo udevadm settle --timeout=10
+          fi
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          avd="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
+          adb="$ANDROID_HOME/platform-tools/adb"
+          emulator="$ANDROID_HOME/emulator/emulator"
+          image='system-images;android-35;google_apis;x86_64'
+          "$sdk" --sdk_root="$ANDROID_HOME" --install emulator platform-tools "$image" </dev/null
+          printf 'no\n' | "$avd" create avd -n v100-bench -k "$image"
+          "$emulator" -avd v100-bench -port 5556 -no-window -noaudio -no-boot-anim -no-snapshot -wipe-data -gpu swiftshader_indirect -accel on -cores 2 -memory 2048 >"$ANDROID_AVD_HOME/emu.log" 2>&1 &
+          emu_pid=$!
+          "$adb" -s emulator-5556 wait-for-device
+          for _ in $(seq 1 180); do
+            [[ "$("$adb" -s emulator-5556 shell getprop sys.boot_completed | tr -d '\r')" == "1" ]] && break
+            sleep 1
+          done
+          "$adb" -s emulator-5556 install "$apk"
+          "$adb" -s emulator-5556 shell wm dismiss-keyguard
+          echo "=== v1.0.0 cold start sample 0 (fresh) ==="
+          "$adb" -s emulator-5556 shell am start -W -n dev.deviceshare.android/.MainActivity
+          for i in 1 2 3; do
+            "$adb" -s emulator-5556 shell am force-stop dev.deviceshare.android
+            sleep 0.5
+            echo "=== v1.0.0 cold start sample $i ==="
+            "$adb" -s emulator-5556 shell am start -W -n dev.deviceshare.android/.MainActivity
+          done

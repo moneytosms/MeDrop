@@ -9,6 +9,7 @@ third-party packages.
 |---|---|---|
 | Terminal | Bubble Tea v1.3.10 (MIT) | https://github.com/charmbracelet/bubbletea/tree/v1.3.10 |
 | Local discovery | HashiCorp mDNS v1.0.7 (MIT) | https://github.com/hashicorp/mdns/tree/v1.0.7 |
+| Sending between networks | pion/ice v4.4.10 and pion/stun v4.0.1 (MIT), quic-go v0.67.0 (MIT), coder/websocket v1.8.17 (ISC), btcec v2.4.0 (ISC) | https://github.com/pion/ice, https://github.com/quic-go/quic-go, https://github.com/coder/websocket and https://github.com/btcsuite/btcd |
 | Desktop | Wails v2.17.4 (MIT), React 19.2.3 (MIT) | https://github.com/wailsapp/wails/tree/v2.17.4 |
 | Android | Kotlin, Compose, Android SDK/NDK and Go Mobile | https://developer.android.com/develop and https://pkg.go.dev/golang.org/x/mobile/cmd/gomobile |
 | Compatibility | Optional OpenSSH client and rsync already installed on the user’s machine | https://www.openssh.com/ and https://rsync.samba.org/ |

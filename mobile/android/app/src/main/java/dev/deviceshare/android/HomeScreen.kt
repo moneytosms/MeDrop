@@ -90,6 +90,7 @@ internal data class HomeScreenCallbacks(
     val onHideReceived: (List<HomeReceived>) -> Unit,
     val onClearReceived: (List<HomeReceived>) -> Unit,
     val onOpenAppSettings: () -> Unit,
+    val onOpenNfcSettings: () -> Unit = {},
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -106,6 +107,7 @@ internal fun HomeScreen(
     nearbyMerged: List<HomeNearby>,
     receivedItems: List<HomeReceived>,
     localNetworkDenied: Boolean,
+    nfcDisabled: Boolean = false,
     copiedKey: String?,
     snackbarHostState: SnackbarHostState,
     callbacks: HomeScreenCallbacks,
@@ -260,6 +262,18 @@ internal fun HomeScreen(
                 }
                 if (localNetworkDenied) {
                     LocalNetworkDeniedCard(onOpenSettings = callbacks.onOpenAppSettings)
+                }
+                if (nfcDisabled) {
+                    Text(
+                        text = "NFC is off. Turn on",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
+                        textDecoration = TextDecoration.Underline,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(role = Role.Button, onClick = callbacks.onOpenNfcSettings)
+                            .padding(horizontal = 2.dp, vertical = 2.dp),
+                    )
                 }
                 if (mine.isNotEmpty()) {
                     DeviceCardGrid(
