@@ -362,6 +362,59 @@ func TestCoreLocalSendNearbyHidesMeDropAndControlSend(t *testing.T) {
 	d.live.peeked = nil
 	d.live.mu.Unlock()
 
+	// Hidden when a MeDrop fast-announced candidate has the same IP.
+	fastTr := newOneShotAnnounceTransport("FastMeDrop", netip.MustParseAddrPort("127.0.0.1:49821"))
+	ann, err := discovery.StartAnnouncer(d.runCtx, discovery.AnnounceOptions{
+		Transport:     fastTr,
+		AllowLoopback: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ann.SetInterfaces([]discovery.AnnounceInterface{{
+		Index:  1,
+		Name:   "lo0",
+		Addr:   netip.MustParseAddr("127.0.0.1"),
+		Prefix: netip.MustParsePrefix("127.0.0.0/24"),
+	}})
+	ann.SetState(discovery.AnnounceState{Advertise: true, Name: "Host", Port: 49821})
+	deadlineFast := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadlineFast) && len(ann.Candidates()) == 0 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(ann.Candidates()) == 0 {
+		t.Fatal("fast announcer did not record loopback candidate")
+	}
+	d.auto = &autoListener{open: map[string]*openListener{}, announcer: ann}
+	d.live.mu.Lock()
+	d.live.peeked = map[string]peekedPin{"127.0.0.1:49821": {pin: strings.Repeat("9", 64)}}
+	d.live.mu.Unlock()
+	if got := d.localSendNearby(); len(got) != 0 {
+		t.Fatalf("expected LocalSend device hidden when fastCandidates shares IP, got %+v", got)
+	}
+	ann.Stop()
+	d.auto = nil
+	d.live.mu.Lock()
+	d.live.peeked = nil
+	d.live.mu.Unlock()
+
+	// wakeHome fires when a LocalSend device appears via OnDevicesChanged.
+	d.localSend.svc = localsend.NewService(localsend.ServiceConfig{
+		Cert:          d.cert,
+		AllowLoopback: true,
+		Hooks: localsend.Hooks{
+			CanAnnounce:      func() bool { return true },
+			OnDevicesChanged: d.wakeHome,
+		},
+	})
+	woke := d.homeWaitCh()
+	d.localSend.svc.RecordDevice(dev)
+	select {
+	case <-woke:
+	case <-time.After(time.Second):
+		t.Fatal("expected wakeHome when LocalSend device appeared")
+	}
+
 	// POST /v1/localsend/send returns 202 with {"id"} and reaches "done" in home.sending.
 	body, _ := json.Marshal(map[string]any{"id": "ls_testpeer", "text": "hello home sending"})
 	req, _ := http.NewRequest(http.MethodPost, "http://127.0.0.1/v1/localsend/send", bytes.NewReader(body))
@@ -525,3 +578,43 @@ func newTestRecorder() *testRecorder {
 func (r *testRecorder) Header() http.Header         { return r.header }
 func (r *testRecorder) Write(b []byte) (int, error) { return r.body.Write(b) }
 func (r *testRecorder) WriteHeader(statusCode int)  { r.code = statusCode }
+
+type oneShotAnnounceTransport struct {
+	pkt    []byte
+	from   netip.AddrPort
+	sent   bool
+	closed chan struct{}
+}
+
+func newOneShotAnnounceTransport(name string, from netip.AddrPort) *oneShotAnnounceTransport {
+	raw, _ := discovery.EncodeAnnounce(discovery.AnnouncePacket{
+		Version: 1,
+		Kind:    2, // announceKindHere
+		ID:      [16]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16},
+		Port:    from.Port(),
+		Name:    name,
+	})
+	return &oneShotAnnounceTransport{pkt: raw, from: from, closed: make(chan struct{})}
+}
+
+func (t *oneShotAnnounceTransport) ReadFrom(buf []byte) (int, netip.AddrPort, discovery.AnnouncePacketMeta, error) {
+	if !t.sent {
+		t.sent = true
+		n := copy(buf, t.pkt)
+		return n, t.from, discovery.AnnouncePacketMeta{IfIndex: 1, TTL: 255, Dst: netip.MustParseAddr("127.0.0.1"), HasMeta: true}, nil
+	}
+	<-t.closed
+	return 0, netip.AddrPort{}, discovery.AnnouncePacketMeta{}, net.ErrClosed
+}
+
+func (t *oneShotAnnounceTransport) WriteTo([]byte, netip.AddrPort, int, netip.Addr) error { return nil }
+func (t *oneShotAnnounceTransport) JoinGroup(int, string, netip.Addr) error               { return nil }
+func (t *oneShotAnnounceTransport) LeaveGroup(int, string, netip.Addr) error              { return nil }
+func (t *oneShotAnnounceTransport) Close() error {
+	select {
+	case <-t.closed:
+	default:
+		close(t.closed)
+	}
+	return nil
+}

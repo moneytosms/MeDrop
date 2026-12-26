@@ -175,6 +175,7 @@ func (d *daemon) newLocalSendService() *localsend.Service {
 			RequestApproval:    d.requestLocalSendApproval,
 			StoreFile:          d.storeLocalSendFile,
 			OnSessionCancelled: d.cancelLocalSendIncomingBySession,
+			OnDevicesChanged:   d.wakeHome,
 		},
 		ScanHosts: func(prefix netip.Prefix, self netip.Addr) []netip.Addr {
 			return discovery.IPv4ScanHosts(prefix, self)
@@ -343,6 +344,9 @@ func (d *daemon) localSendNearby() []homeNearby {
 	for _, c := range announced {
 		mark(c, false)
 	}
+	for _, c := range d.auto.fastCandidates() {
+		mark(c, true)
+	}
 	for _, c := range d.live.mesh {
 		mark(c.Candidate, true)
 	}
@@ -411,6 +415,7 @@ func (d *daemon) requestLocalSendApproval(ctx context.Context, req localsend.Inc
 	ls.incoming[id] = pending
 	ls.incomingBySession[req.SessionID] = id
 	ls.mu.Unlock()
+	d.wakeHome()
 
 	defer func() {
 		ls.mu.Lock()
@@ -419,6 +424,7 @@ func (d *daemon) requestLocalSendApproval(ctx context.Context, req localsend.Inc
 			delete(ls.incomingBySession, req.SessionID)
 		}
 		ls.mu.Unlock()
+		d.wakeHome()
 	}()
 
 	select {
@@ -445,6 +451,9 @@ func (d *daemon) cancelLocalSendIncomingBySession(sessionID string) {
 		delete(ls.incomingBySession, sessionID)
 	}
 	ls.mu.Unlock()
+	if ok {
+		d.wakeHome()
+	}
 }
 
 func (d *daemon) localSendIncoming() []incomingNotice {
@@ -500,6 +509,7 @@ func (d *daemon) decideLocalSendIncoming(w http.ResponseWriter, id, action strin
 	default:
 	}
 	ls.mu.Unlock()
+	d.wakeHome()
 	emit(w, struct {
 		ID    string `json:"id"`
 		State string `json:"state"`
