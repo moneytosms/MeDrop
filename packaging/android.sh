@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Build and verify MeDrop-android.apk (release build type).
+# Never prints signing secrets; deletes any temporary keystore on exit.
+set -euo pipefail
+
+EXPECTED_CERT_SHA256=c9cdf0dd14cd3e2ffba4b2021df4f843a978430559302a30228e88f4871d8366
+
+throwaway=false
+if [[ $# -eq 3 && $3 == "--throwaway-key" ]]; then
+  throwaway=true
+elif [[ $# -ne 2 ]]; then
+  echo "usage: $0 VERSION OUTPUT_DIR [--throwaway-key]" >&2
+  exit 2
+fi
+
+version=$1
+out=$2
+if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+  echo "invalid version: $version" >&2
+  exit 2
+fi
+
+: "${ANDROID_HOME:?Set ANDROID_HOME to the Android SDK}"
+root=$(cd "$(dirname "$0")/.." && pwd -P)
+mkdir -p -- "$out"
+out=$(cd -- "$out" && pwd -P)
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/medrop-android.XXXXXX")
+cleanup() {
+  rm -rf -- "$tmp"
+}
+trap cleanup EXIT
+
+if [[ "$throwaway" == true ]]; then
+  ks="$tmp/throwaway.p12"
+  pw=$(openssl rand -hex 24)
+  keytool -genkeypair -noprompt \
+    -storetype PKCS12 -keystore "$ks" -storepass "$pw" \
+    -alias medrop -keypass "$pw" \
+    -keyalg RSA -keysize 2048 -validity 30 \
+    -dname "CN=MeDrop CI Throwaway"
+  export ANDROID_KEYSTORE_FILE="$ks"
+  export ANDROID_KEYSTORE_PASSWORD="$pw"
+else
+  : "${ANDROID_KEYSTORE_FILE:?Set ANDROID_KEYSTORE_FILE}"
+  : "${ANDROID_KEYSTORE_PASSWORD:?Set ANDROID_KEYSTORE_PASSWORD}"
+  test -f "$ANDROID_KEYSTORE_FILE"
+fi
+
+ORG_GRADLE_PROJECT_deviceShareVersionCode=100 \
+ORG_GRADLE_PROJECT_deviceShareVersionName="$version" \
+  "$root/mobile/build-android.sh" --release
+
+apk="$root/mobile/android/app/build/outputs/apk/release/app-release.apk"
+test -f "$apk"
+
+"$root/mobile/android/verify-apk.sh" "$apk"
+
+apksigner="$ANDROID_HOME/build-tools/${ANDROID_BUILD_TOOLS_VERSION:-35.0.0}/apksigner"
+cert_out=$("$apksigner" verify --print-certs "$apk")
+cert_sha=$(printf '%s\n' "$cert_out" | awk '/certificate SHA-256 digest:/ { print tolower($NF); exit }')
+test -n "$cert_sha"
+if [[ "$throwaway" == false ]]; then
+  if [[ "$cert_sha" != "$EXPECTED_CERT_SHA256" ]]; then
+    echo "Android signing certificate SHA-256 mismatch: got $cert_sha, want $EXPECTED_CERT_SHA256" >&2
+    exit 1
+  fi
+  echo "Verified permanent Android release certificate SHA-256."
+else
+  echo "Verified throwaway CI Android signing certificate ($cert_sha)."
+fi
+
+cp -- "$apk" "$out/MeDrop-android.apk"
+echo "Built: $out/MeDrop-android.apk"
