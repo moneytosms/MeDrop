@@ -52,8 +52,12 @@ const state = {
     {transfer_key: '1'.repeat(64) + '-' + '2'.repeat(64) + '-0', digest: '3'.repeat(64), name: 'old-report.pdf', kind: 'file', sender: 'Pixel', size_bytes: '48200', received: nowIso},
     {transfer_key: '4'.repeat(64) + '-' + '5'.repeat(64) + '-0', digest: '6'.repeat(64), name: 'receipt.png', kind: 'file', sender: 'pontus', size_bytes: '124500', received: nowIso},
   ],
+  blocked: [
+    {name: 'Old tablet', fingerprint: pin('9'), revision: pin('8'), blocked_at: nowIso},
+  ],
   login: {supported: true, installed: true},
   menu: {supported: true, installed: false},
+  sharedClipboard: {on: false},
   perms: {
     Pixel: {files: true, text: true, clipboard: true},
     pontus: {files: true, text: false, clipboard: false},
@@ -64,13 +68,23 @@ const state = {
   ],
   pickedFolder: '/synthetic/Projects',
   canQuit: true,
+  failVisibility: '',
+  failRemote: '',
+  failClipboard: '',
+  failConfig: '',
+  failUnblock: '',
+  failAnswerSync: false,
+  cancelPicture: false,
+  cancelFolder: false,
 };
 
 window.__settingsFixture = {
   home: {
     revision: '1',
     self: {name: 'sms’s MacBook', fingerprint: pin('e'), picture: 'v1', picture_chosen: true, picture_shared: true},
-    listening: {asked: true, on: true, reachable: true},
+    listening: {asked: true, on: true, reachable: true, fixed: false},
+    visibility: 'everyone',
+    remote: {on: true, state: 'ready'},
     people: [
       {name: 'Pixel', device: 'phone', fingerprint: pin('a'), mine: true, presence: 'ready', os: 'android'},
       {name: 'pontus', device: 'computer', fingerprint: pin('b'), mine: true, presence: 'ready', os: 'linux'},
@@ -93,6 +107,7 @@ window.go = {main: {App: {
   Picture: async (_pin, ver) => ver ? samplePic : '',
   SetMyName: log('SetMyName', name => { window.__settingsFixture.home.self.name = name || 'sms’s MacBook'; window.__settingsFixture.rerender(); }),
   ChooseMyPicture: log('ChooseMyPicture', () => {
+    if (state.cancelPicture) return;
     window.__settingsFixture.home.self.picture = 'v2';
     window.__settingsFixture.home.self.picture_chosen = true;
     window.__settingsFixture.rerender();
@@ -104,7 +119,30 @@ window.go = {main: {App: {
   }),
   SetWallpaperSharing: log('SetWallpaperSharing', on => { window.__settingsFixture.home.self.picture_shared = on; window.__settingsFixture.rerender(); }),
   SetReceiving: log('SetReceiving', on => { window.__settingsFixture.home.listening.on = on; window.__settingsFixture.rerender(); }),
-  ChooseSaveFolder: log('ChooseSaveFolder', () => { window.__settingsFixture.home.folder = '/synthetic/Picked'; window.__settingsFixture.rerender(); }),
+  SetVisibility: log('SetVisibility', mode => {
+    if (state.failVisibility) throw Error(state.failVisibility);
+    window.__settingsFixture.home.visibility = mode;
+    window.__settingsFixture.home.listening.on = mode !== 'off';
+    window.__settingsFixture.rerender();
+  }),
+  SetRemote: log('SetRemote', on => {
+    if (state.failRemote) throw Error(state.failRemote);
+    window.__settingsFixture.home.remote = {on, state: on ? 'ready' : 'off'};
+    window.__settingsFixture.rerender();
+  }),
+  GetSharedClipboard: async () => {
+    if (state.failClipboard) throw Error(state.failClipboard);
+    return {...state.sharedClipboard};
+  },
+  SetSharedClipboard: log('SetSharedClipboard', on => {
+    if (state.failClipboard) throw Error(state.failClipboard);
+    state.sharedClipboard = {on};
+  }),
+  ChooseSaveFolder: log('ChooseSaveFolder', () => {
+    if (state.cancelFolder) return;
+    window.__settingsFixture.home.folder = '/synthetic/Picked';
+    window.__settingsFixture.rerender();
+  }),
   GetAutostart: async () => ({...state.login}),
   InstallAutostart: log('InstallAutostart', () => { state.login.installed = true; }),
   RemoveAutostart: log('RemoveAutostart', () => { state.login.installed = false; }),
@@ -112,6 +150,7 @@ window.go = {main: {App: {
   SetShareMenu: log('SetShareMenu', on => { state.menu.installed = on; }),
   GetConfig: async () => JSON.parse(JSON.stringify(state.config)),
   UpdateConfig: log('UpdateConfig', raw => {
+    if (state.failConfig) throw Error(state.failConfig);
     const patch = JSON.parse(raw);
     if (patch.receiving) Object.assign(state.config.receiving, patch.receiving);
     if (patch.per_peer) for (const [k, v] of Object.entries(patch.per_peer)) state.config.per_peer[k] = v;
@@ -120,6 +159,13 @@ window.go = {main: {App: {
   RestoreInboxReceipt: log('RestoreInboxReceipt', key => {
     state.archived = state.archived.filter(r => r.transfer_key !== key);
     return true;
+  }),
+  BlockedPeers: async () => JSON.parse(JSON.stringify(state.blocked)),
+  UnblockPeer: log('UnblockPeer', (fingerprint, revision) => {
+    if (state.failUnblock) throw Error(state.failUnblock);
+    const idx = state.blocked.findIndex(b => b.fingerprint === fingerprint && b.revision === revision);
+    if (idx < 0) throw Error('409 blocked identity changed; reload before unblocking');
+    state.blocked.splice(idx, 1);
   }),
   SyncGrants: async () => JSON.parse(JSON.stringify(state.grants)),
   AddSyncGrant: log('AddSyncGrant', (name, peer, root) => {
@@ -150,6 +196,7 @@ window.go = {main: {App: {
     return {state: askSyncCount === 1 ? 'waiting' : 'allowed'};
   }),
   AnswerSync: log('AnswerSync', id => {
+    if (state.failAnswerSync) throw Error('500 failed to answer sync ask');
     window.__settingsFixture.home.sync_asks = window.__settingsFixture.home.sync_asks.filter(a => a.id !== id);
     window.__settingsFixture.rerender();
   }),
@@ -167,16 +214,13 @@ window.go = {main: {App: {
     if (i >= 0) state.tsGrants[i] = g; else state.tsGrants.push(g);
     return g;
   }),
-  PrivateInterfaces: async () => [
-    {name: 'en0', address: '192.168.1.42', vpn: false},
-    {name: 'utun4', address: '100.64.2.15', vpn: true},
-  ],
+  PrivateInterfaces: async () => [{name: 'en0', address: '192.168.1.42', vpn: false}],
   CanStartDaemon: async () => true,
   StartLocalDaemon: log('StartLocalDaemon'),
   StartPrivateDaemon: log('StartPrivateDaemon', () => true),
   RestartEngine: log('RestartEngine'),
   OpenWebsite: log('OpenWebsite'),
-  Diagnostics: async () => ({app_version: '1.0.0', daemon_reachable: true, daemon_version: '1.0.0'}),
+  Diagnostics: async () => ({app_version: '1.1.0-rc1', daemon_reachable: true, daemon_version: '1.1.0-rc1'}),
   CanQuit: async () => state.canQuit,
   Quit: log('Quit'),
 }}};
@@ -187,7 +231,7 @@ async function until(fn, label) {
     if (value) return value;
     await new Promise(r => setTimeout(r, 20));
   }
-  throw Error('not found: ' + label + ' in: ' + document.body.innerText.slice(0, 300));
+  throw Error('not found: ' + label + ' in: ' + document.body.innerText.slice(0, 400));
 }
 const text = s => until(() => document.body.innerText.includes(s), s);
 const scope = () => [...document.querySelectorAll('dialog[open]')].at(-1) || document;
@@ -195,118 +239,274 @@ const button = name => until(() => [...scope().querySelectorAll('button')].find(
 const click = async name => (await button(name)).click();
 const check = (ok, msg) => { if (!ok) throw Error(msg); };
 const theme = t => { document.documentElement.dataset.theme = t; };
-const forbidden = /\b(advanced|daemon|peers?|fingerprint|grants?|endpoints?|LAN|dry[- ]run|shared name|last synced|next check|revision|refresh|keep file permissions|clipboard)\b/i;
+const forbidden = /\b(advanced|daemon|peers?|fingerprint|grants?|endpoints?|LAN|NAT|relay|mDNS|IP|port|dry[- ]run|shared name|last synced|next check|revision|refresh|keep file permissions|conflict policy)\b/i;
 
-function assertCleanUI(where, allowClipboard = false) {
+function assertCleanUI(where) {
   check(!document.querySelector('details'), `found <details> in ${where}`);
-  const visible = allowClipboard ? document.body.innerText.replace(/clipboard/gi, '') : document.body.innerText;
-  const hit = visible.match(forbidden);
+  const hit = document.body.innerText.match(forbidden);
   check(!hit, `forbidden word "${hit?.[0]}" in ${where}`);
 }
 
-async function shot(name, width = 980, height = 620) {
+async function shot(name, width = 980, height = 680) {
   document.body.dataset.qa = `shot:${name}:${width}:${height}`;
   await until(() => !document.body.dataset.qa, 'screenshot ' + name);
 }
 
+const waitFrames = (n = 3) => new Promise(resolve => {
+  const step = i => i <= 0 ? resolve() : requestAnimationFrame(() => step(i - 1));
+  step(n);
+});
+
 addEventListener('load', async () => {
   try {
-    // General.
     await text('sms’s MacBook');
-    await text('Use my wallpaper');
-    assertCleanUI('general');
-    theme('light');
-    await shot('general-light', 980, 620);
-    theme('dark');
-    await shot('general-dark', 980, 620);
-    theme('light');
-    await shot('general-420', 420, 740);
+    await text('Who can send to me');
+    await text('When something arrives');
+    await text('My devices, together');
+    await text('Folders kept the same');
+    await text('This app');
+    await text('Hidden and blocked');
+    await text('About');
+    await text('old-report.pdf');
+    await text('Old tablet');
+    assertCleanUI('settings-initial');
 
-    // Inline rename + Escape must cancel rename, not leave Settings.
+    // Verify exact section order from SETTINGS.md.
+    const headings = [...document.querySelectorAll('.s-section > .s-section-head > h2')].map(h => h.textContent.trim());
+    const expectedHeadings = [
+      'This device',
+      'Who can send to me',
+      'When something arrives',
+      'My devices, together',
+      'Folders kept the same',
+      'This app',
+      'Hidden and blocked',
+      'About',
+    ];
+    check(JSON.stringify(headings) === JSON.stringify(expectedHeadings), `section order mismatch: ${JSON.stringify(headings)}`);
+
+    // Verify no side tabs exist.
+    check(!document.querySelector('.s-nav'), 'side navigation should be removed');
+
+    // Verify About has only Version, Website, Licence.
+    const aboutSection = [...document.querySelectorAll('.s-section')].find(s => s.textContent.includes('About'));
+    const aboutLabels = [...aboutSection.querySelectorAll('.s-row-title')].map(el => el.textContent.trim());
+    check(JSON.stringify(aboutLabels) === JSON.stringify(['Version', 'Website', 'Licence']), `unexpected About rows: ${JSON.stringify(aboutLabels)}`);
+
+    // Verify exact visibility card copy.
+    const radios = () => [...document.querySelectorAll('.s-vis-card[role="radio"]')];
+    check(radios().length === 3, 'expected 3 visibility radio cards');
+    check(radios()[0].textContent.includes('Everyone nearby') && radios()[0].textContent.includes('People nearby see this device. You accept each time.'), 'everyone copy mismatch');
+    check(radios()[1].textContent.includes('My devices') && radios()[1].textContent.includes('Only devices you added can see it.'), 'mine copy mismatch');
+    check(radios()[2].textContent.includes('Off') && radios()[2].textContent.includes('Nothing can arrive.'), 'off copy mismatch');
+
+    // Capture full responsive & theme matrix at top and bottom.
+    window.scrollTo(0, 0);
+    await waitFrames();
+    theme('light');
+    await shot('top-720x480-light', 720, 480);
+    theme('dark');
+    await shot('top-720x480-dark', 720, 480);
+    theme('light');
+    await shot('top-980x680-light', 980, 680);
+    theme('dark');
+    await shot('top-980x680-dark', 980, 680);
+    theme('light');
+    await shot('top-1280x800-light', 1280, 800);
+    theme('dark');
+    await shot('top-1280x800-dark', 1280, 800);
+    theme('light');
+    await shot('top-1920x1080-light', 1920, 1080);
+    theme('dark');
+    await shot('top-1920x1080-dark', 1920, 1080);
+    theme('light');
+    await shot('top-420x740-light', 420, 740);
+
+    // Scroll to middle section (Folders kept the same + This app) and capture.
+    window.scrollTo(0, Math.round(document.documentElement.scrollHeight * 0.45));
+    await waitFrames();
+    theme('light');
+    await shot('mid-980x680-light', 980, 680);
+    theme('dark');
+    await shot('mid-980x680-dark', 980, 680);
+
+    // Scroll to bottom half and capture lower sections.
+    window.scrollTo(0, document.documentElement.scrollHeight);
+    await waitFrames();
+    theme('light');
+    await shot('bottom-980x680-light', 980, 680);
+    theme('dark');
+    await shot('bottom-980x680-dark', 980, 680);
+    window.scrollTo(0, 0);
+    theme('light');
+    await waitFrames();
+
+    // 1. This device: inline rename + Escape cancels rename, not Settings.
     const backBefore = window.__settingsFixture.backCount;
     await click('Rename this device');
-    const input = await until(() => document.querySelector('.s-rename input'), 'rename input');
-    input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
-    await until(() => !document.querySelector('.s-rename'), 'rename closed');
+    const renameInput = await until(() => document.querySelector('.s-rename-form input'), 'rename input');
+    renameInput.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
+    await until(() => !document.querySelector('.s-rename-form'), 'rename closed');
     check(window.__settingsFixture.backCount === backBefore, 'Escape inside rename called onBack');
 
-    // Use my wallpaper only shows when picture_chosen is true.
+    // Save a new device name.
+    await click('Rename this device');
+    const nameInput2 = await until(() => document.querySelector('.s-rename-form input'), 'rename input 2');
+    const nativeSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    nativeSetter.call(nameInput2, 'Desk Mac');
+    nameInput2.dispatchEvent(new Event('input', {bubbles: true}));
+    await click('Save');
+    await until(() => called('SetMyName').some(c => c[0] === 'Desk Mac'), 'SetMyName saved');
+    await until(() => !!document.querySelector('.s-saved-badge[data-show]'), 'Saved flashed after rename');
+
+    // Change picture: cancelled chooser must NOT flash Saved.
+    await until(() => !document.querySelector('.s-saved-badge[data-show]'), 'saved badge hidden before picture cancel');
+    state.cancelPicture = true;
+    await click('Change picture');
+    await until(() => called('ChooseMyPicture').length === 1, 'ChooseMyPicture cancelled');
+    await new Promise(r => setTimeout(r, 150));
+    check(!document.querySelector('.s-saved-badge[data-show]'), 'Saved flashed when picture chooser was cancelled');
+    state.cancelPicture = false;
+
+    // Change picture (real change) & Use my wallpaper.
+    await click('Change picture');
+    await until(() => called('ChooseMyPicture').length === 2, 'ChooseMyPicture saved');
+    await until(() => !!document.querySelector('.s-saved-badge[data-show]'), 'Saved flashed after picture change');
     await click('Use my wallpaper');
-    await until(() => called('ResetMyPicture').length === 1, 'reset picture');
+    await until(() => called('ResetMyPicture').length === 1, 'ResetMyPicture');
     await until(() => !document.body.innerText.includes('Use my wallpaper'), 'Use my wallpaper hidden');
 
-    // Appearance 3-part control.
-    await click('Dark');
-    check(document.documentElement.dataset.theme === 'dark', 'dark theme not applied');
-    await click('Light');
-    check(document.documentElement.dataset.theme === 'light', 'light theme not applied');
-    await click('System');
-    theme('light');
+    // 2. Who can send to me: keyboard-only arrow navigation across radiogroup.
+    radios()[0].focus();
+    radios()[0].dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true, cancelable: true}));
+    await until(() => radios()[1].getAttribute('aria-checked') === 'true', 'mine checked via ArrowRight');
+    check(document.activeElement === radios()[1], 'focus did not move to My devices');
+    await shot('vis-mine-980x680-light', 980, 680);
 
-    // Open at login uses in-app Confirm sheet (never window.confirm).
-    const loginSwitch = document.querySelector('input[role=switch]');
-    const loginRow = [...document.querySelectorAll('label.row')].find(r => r.textContent.includes('Open at login')).querySelector('input');
-    check(!!loginSwitch && !!loginRow, 'login switch missing');
-    loginRow.click();
-    await text('Stop opening at login?');
-    await click('Turn off');
-    await until(() => called('RemoveAutostart').length === 1, 'autostart removed');
-
-    // Receiving.
-    await click('Receiving');
-    await text('If a file already exists');
-    await text('Keep file dates');
-    await text('old-report.pdf');
-    assertCleanUI('receiving');
-    await shot('receiving-light', 980, 620);
+    radios()[1].dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', bubbles: true, cancelable: true}));
+    await until(() => radios()[2].getAttribute('aria-checked') === 'true', 'off checked via ArrowRight');
+    check(document.activeElement === radios()[2], 'focus did not move to Off');
     theme('dark');
-    await shot('receiving-dark', 980, 620);
+    await shot('vis-off-980x680-dark', 980, 680);
     theme('light');
-    await shot('receiving-420', 420, 700);
-    const policySel = document.querySelector('#conflict-policy');
+
+    radios()[2].dispatchEvent(new KeyboardEvent('keydown', {key: 'Home', bubbles: true, cancelable: true}));
+    await until(() => radios()[0].getAttribute('aria-checked') === 'true', 'everyone checked via Home');
+
+    // Failure path: SetVisibility returns "not available yet" -> reverts & shows plain words.
+    state.failVisibility = 'not available yet';
+    radios()[1].click();
+    await text('This isn’t available in this version of MeDrop yet.');
+    check(radios()[0].getAttribute('aria-checked') === 'true', 'visibility did not roll back on error');
+    state.failVisibility = '';
+    assertCleanUI('visibility-error');
+
+    // Fixed state shows plain reason why choices are locked.
+    window.__settingsFixture.home.listening.fixed = true;
+    window.__settingsFixture.rerender();
+    await text('Managed by how MeDrop was started, so this can’t be changed here.');
+    window.__settingsFixture.home.listening.fixed = false;
+    window.__settingsFixture.rerender();
+
+    // 3. When something arrives: Save to (cancelled chooser must NOT flash Saved), conflict policy, Keep the original dates of files, Notify me.
+    await until(() => !document.querySelector('.s-saved-badge[data-show]'), 'saved badge hidden before folder cancel');
+    state.cancelFolder = true;
+    await click('Change');
+    await until(() => called('ChooseSaveFolder').length === 1, 'ChooseSaveFolder cancelled');
+    await new Promise(r => setTimeout(r, 150));
+    check(!document.querySelector('.s-saved-badge[data-show]'), 'Saved flashed when folder chooser was cancelled');
+    state.cancelFolder = false;
+
+    await click('Change');
+    await until(() => called('ChooseSaveFolder').length === 2, 'ChooseSaveFolder saved');
+    await text('Picked');
+    await until(() => !!document.querySelector('.s-saved-badge[data-show]'), 'Saved flashed after folder change');
+
+    const switchByLabel = label => [...document.querySelectorAll('label.row')].find(r => r.textContent.includes(label))?.querySelector('input[role="switch"]');
+
+    const policySel = await until(() => document.querySelector('#conflict-policy'), 'conflict policy select');
+    const policyOptions = [...policySel.options].map(o => o.textContent.trim());
+    check(JSON.stringify(policyOptions) === JSON.stringify(['Keep both', 'Replace', 'Skip']), `unexpected policy options: ${JSON.stringify(policyOptions)}`);
     policySel.value = 'skip';
     policySel.dispatchEvent(new Event('change', {bubbles: true}));
     await until(() => called('UpdateConfig').some(c => c[0].includes('"skip"')), 'policy updated');
-    await click('Restore');
-    await until(() => called('RestoreInboxReceipt').length === 1, 'restore hidden item');
 
-    // Sync folders (including waiting request from AskSync).
-    await click('Sync folders');
-    await text('Waiting requests');
-    await text('Backups');
-    await text('Camera');
-    await text('Can’t reach the other device right now');
-    assertCleanUI('sync');
-    await shot('sync-light', 980, 680);
-    theme('dark');
-    await shot('sync-dark', 980, 680);
-    theme('light');
-    await shot('sync-420', 420, 760);
+    const datesSwitch = await until(() => {
+      const el = switchByLabel('Keep the original dates of files');
+      return el && !el.disabled ? el : null;
+    }, 'keep dates enabled');
+    check(datesSwitch.checked === true, 'keep dates should start checked');
+    datesSwitch.click();
+    await until(() => called('UpdateConfig').some(c => c[0].includes('"preserve_times":false')), 'preserve_times updated');
 
-    // Answer incoming sync ask (SyncAskSheet).
-    (await until(() => [...document.querySelectorAll('.folder-row')].find(b => b.textContent.includes('Backups')), 'Backups ask')).click();
+    // Failure path: UpdateConfig fails -> rolls back & shows plain error.
+    await until(() => !datesSwitch.disabled, 'keep dates ready for failure test');
+    state.failConfig = 'boom';
+    datesSwitch.click();
+    await text('Couldn’t save that change. Try again.');
+    state.failConfig = '';
+
+    const notifySwitch = switchByLabel('Notify me');
+    notifySwitch.click();
+    check(window.__settingsFixture.notifications === false, 'onNotificationsChange not called');
+    notifySwitch.click();
+    check(window.__settingsFixture.notifications === true, 'onNotificationsChange not restored');
+
+    // 4. My devices, together: Send over the internet live states + failure rollback.
+    await text('Ready');
+    window.__settingsFixture.home.remote = {on: true, state: 'connecting'};
+    window.__settingsFixture.rerender();
+    await text('Connecting');
+    window.__settingsFixture.home.remote = {on: true, state: 'blocked'};
+    window.__settingsFixture.rerender();
+    await text('This network does not allow it');
+    window.__settingsFixture.home.remote = {on: true, state: 'ready'};
+    window.__settingsFixture.rerender();
+    await text('Ready');
+
+    const remoteSwitch = switchByLabel('Send over the internet');
+    state.failRemote = 'not available yet';
+    remoteSwitch.click();
+    await until(() => called('SetRemote').length === 1, 'SetRemote attempted');
+    await until(() => remoteSwitch.checked === true, 'remote switch rolled back');
+    await text('This isn’t available in this version of MeDrop yet.');
+    state.failRemote = '';
+    remoteSwitch.click();
+    await until(() => remoteSwitch.checked === false, 'remote turned off');
+    await text('Off');
+
+    // Shared clipboard happy + failure path.
+    const clipSwitch = switchByLabel('Shared clipboard');
+    check(clipSwitch && clipSwitch.checked === false, 'shared clipboard should start off');
+    clipSwitch.click();
+    await until(() => called('SetSharedClipboard').some(c => c[0] === true), 'shared clipboard enabled');
+    state.failClipboard = 'not available yet';
+    clipSwitch.click();
+    await until(() => clipSwitch.checked === true, 'shared clipboard rolled back on error');
+    state.failClipboard = '';
+
+    // Wallpaper sharing.
+    switchByLabel('Show my wallpaper on my other devices').click();
+    await until(() => called('SetWallpaperSharing').length === 1, 'wallpaper sharing toggled');
+
+    // 5. Folders kept the same: waiting ask error path, then success, detail sheet, Add folder flow.
+    (await until(() => [...document.querySelectorAll('.s-folder-btn')].find(b => b.textContent.includes('Backups')), 'Backups ask')).click();
     await text('Wants to keep ‘Backups’ in sync here');
-    await shot('sync-ask-light', 980, 620);
+    await shot('sync-ask-980x620-light', 980, 620);
     await click('Choose');
-    await until(() => scope().body ? false : scope().textContent.includes('Projects'), 'folder picked');
+    await until(() => scope().textContent.includes('Projects'), 'folder picked');
+    state.failAnswerSync = true;
     await click('Allow');
-    await until(() => called('AnswerSync').length === 1, 'answered sync ask');
+    await until(() => document.body.innerText.includes('Couldn’t finish that folder request. Try again.'), 'plain sync action error shown');
+    state.failAnswerSync = false;
+    await click('Allow');
+    await until(() => called('AnswerSync').length === 2, 'answered sync ask after retry');
 
-    // Folder detail sheet: only Device, Folder, Status, Checks.
-    (await until(() => [...document.querySelectorAll('.folder-row')].find(b => b.textContent.includes('Camera')), 'Camera row')).click();
-    await text('Checks');
+    (await until(() => [...document.querySelectorAll('.s-folder-btn')].find(b => b.textContent.includes('Camera')), 'Camera row')).click();
     await text('Every 5 minutes');
-    assertCleanUI('sync-detail');
-    await shot('sync-detail-light', 980, 620);
-    await click('Sync now');
-    await text('Sync now?');
-    await shot('sync-confirm-light', 980, 620);
-    await click('Sync now');
-    await until(() => called('RunSync').some(c => c[3] === false), 'sync applied');
     await click('Close');
 
-    // Guided one-sided Sync a folder flow with AskSync polling (waiting -> allowed).
-    await click('Sync a folder');
+    await click('Add folder');
     await text('Step 1 of 4');
     (await until(() => [...scope().querySelectorAll('.sync-pick')].find(b => b.textContent.includes('Pixel')), 'Pixel pick')).click();
     await text('Step 2 of 4');
@@ -316,41 +516,50 @@ addEventListener('load', async () => {
     await text('Step 3 of 4');
     await click('Next');
     await text('Step 4 of 4');
-    assertCleanUI('sync-flow');
-    await shot('sync-flow-light', 980, 640);
     await click('Start');
     await text('Start syncing?');
     await click('Start syncing');
     await text('Say yes on Pixel');
-    await shot('sync-waiting-light', 980, 620);
     await until(() => called('AddSyncWatch').length === 1, 'watch added after allowed');
 
-    // Connection: single status list, no address/port when healthy.
-    await click('Connection');
-    await text('Wi-Fi');
-    await text('Tailscale');
-    await text('Receiving');
-    check(!document.body.innerText.includes('192.168.1.42:49821'), 'address/port leaked in healthy connection view');
-    assertCleanUI('connection');
-    await shot('connection-light', 980, 720);
-    theme('dark');
-    await shot('connection-dark', 980, 720);
-    theme('light');
-    await shot('connection-420', 420, 780);
-    await click('Check again');
-    await click('Copy');
-    await until(() => called('CopyText').length === 1, 'copy security code');
+    // 6. This app: Open when I log in (uses in-app Confirm), Right-click menu, Appearance, Quit MeDrop.
+    const loginSwitch = switchByLabel('Open when I log in');
+    loginSwitch.click();
+    await text('Stop opening when you log in?');
+    await click('Turn off');
+    await until(() => called('RemoveAutostart').length === 1, 'autostart removed');
 
-    // About: Website uses OpenWebsite.
-    await click('About');
-    await text('1.0.0');
-    await text('MIT');
-    assertCleanUI('about');
-    await shot('about-light', 980, 620);
-    theme('dark');
-    await shot('about-dark', 980, 620);
+    await text('Send files straight from their right-click menu.');
+    const menuSwitch = switchByLabel('Right-click menu');
+    menuSwitch.click();
+    await until(() => called('SetShareMenu').some(c => c[0] === true), 'share menu toggled');
+
+    await click('Dark');
+    check(document.documentElement.dataset.theme === 'dark', 'dark theme not applied');
+    await click('Light');
+    check(document.documentElement.dataset.theme === 'light', 'light theme not applied');
+    await click('System');
     theme('light');
-    await shot('about-420', 420, 680);
+
+    await click('Quit');
+    await until(() => called('Quit').length === 1, 'Quit called');
+
+    // 7. Hidden and blocked: restore hidden items, handle 409 unblock error, then unblock and confirm section disappears!
+    await click('Restore');
+    await until(() => called('RestoreInboxReceipt').length === 1, 'restored first hidden item');
+    await click('Restore');
+    await until(() => called('RestoreInboxReceipt').length === 2, 'restored second hidden item');
+
+    // 409 error path on Unblock.
+    state.failUnblock = '409 blocked identity changed';
+    await click('Unblock');
+    await text('That list changed. Check the device again before unblocking.');
+    state.failUnblock = '';
+    await click('Unblock');
+    await until(() => called('UnblockPeer').length === 2, 'unblocked device');
+    await until(() => !document.body.innerText.includes('Hidden and blocked'), 'Hidden and blocked hidden when empty');
+
+    // 8. About: Website opens.
     await click('moneytosms.github.io/MeDrop');
     await until(() => called('OpenWebsite').length === 1, 'OpenWebsite called');
 
@@ -358,13 +567,14 @@ addEventListener('load', async () => {
     window.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true, cancelable: true}));
     check(window.__settingsFixture.backCount === backBefore + 1, 'Escape did not call onBack');
 
-    // Device tools (DeviceSync + DeviceAccess).
+    // Capture device tools (DeviceSync + DeviceAccess).
     window.__settingsFixture.showDeviceTools();
     await text('Kept in sync');
+    await text('Add folder');
     await text('Save its files to');
     await text('It can send');
     await text('Let it see my Tailscale devices');
-    assertCleanUI('device-tools', true);
+    assertCleanUI('device-tools');
     theme('dark');
     await shot('device-tools-dark', 680, 520);
     theme('light');
