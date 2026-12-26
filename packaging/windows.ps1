@@ -104,25 +104,26 @@ try {
     }
     if (-not $Makensis) {
         $NsisVersion = '3.11'
+        # Verified independently from two sources:
+        # - Official SourceForge release archive nsis-3.11.zip (2361546 bytes,
+        #   sha1 ef7ff767e5cbd9edd22add3a32c9b8f4500bb10d)
+        # - ScoopInstaller/Extras commit 3c03a9d0 (bucket/nsis.json for 3.11,
+        #   sha1 ef7ff767e5cbd9edd22add3a32c9b8f4500bb10d)
         $NsisSha256 = 'c7d27f780ddb6cffb4730138cd1591e841f4b7edb155856901cdf5f214394fa1'
         $NsisZip = Join-Path $Tmp "nsis-$NsisVersion.zip"
         $NsisUrl = "https://downloads.sourceforge.net/project/nsis/NSIS%203/$NsisVersion/nsis-$NsisVersion.zip"
-        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-        $downloaded = $false
-        for ($attempt = 1; $attempt -le 3; $attempt++) {
-            try {
-                Invoke-WebRequest -UseBasicParsing -Uri $NsisUrl -OutFile $NsisZip
-                $downloaded = $true
-                break
-            } catch {
-                if ($attempt -eq 3) { throw }
-                Start-Sleep -Seconds 2
-            }
+        # Use curl.exe so SourceForge mirror redirects return the ZIP archive
+        # rather than an HTML interstitial page.
+        & curl.exe -fsSL --retry 3 --retry-delay 2 -o $NsisZip $NsisUrl
+        if ($LASTEXITCODE -ne 0) { throw "Failed to download NSIS $NsisVersion (curl exit $LASTEXITCODE)" }
+        $bytes = [System.IO.File]::ReadAllBytes($NsisZip)
+        if ($bytes.Length -lt 4 -or $bytes[0] -ne 0x50 -or $bytes[1] -ne 0x4B) {
+            $preview = [System.Text.Encoding]::ASCII.GetString($bytes, 0, [Math]::Min(120, $bytes.Length))
+            throw "Downloaded NSIS file ($($bytes.Length) bytes) is not a ZIP archive: $preview"
         }
-        if (-not $downloaded) { throw 'Failed to download NSIS' }
         $ActualSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $NsisZip).Hash.ToLowerInvariant()
         if ($ActualSha -ne $NsisSha256) {
-            throw "NSIS SHA-256 mismatch: got $ActualSha, want $NsisSha256"
+            throw "NSIS SHA-256 mismatch ($($bytes.Length) bytes): got $ActualSha, want $NsisSha256"
         }
         $NsisDir = Join-Path $Tmp 'nsis'
         Expand-Archive -LiteralPath $NsisZip -DestinationPath $NsisDir -Force
