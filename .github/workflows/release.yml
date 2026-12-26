@@ -172,8 +172,7 @@ jobs:
           GO
           (
             cd apps/desktop
-            files=($(ls *.go | grep -Ev '^(main|wails|native_camera_linux.*)\.go$'))
-            MEDROP_VERIFY_APP="$copy/MeDrop.app" go test -v -run '^TestVerifyMountedBundleHelpers$' "${files[@]}"
+            MEDROP_VERIFY_APP="$copy/MeDrop.app" go test -v -run '^TestVerifyMountedBundleHelpers$' .
           )
           rm -f "$tmp_test"
 
