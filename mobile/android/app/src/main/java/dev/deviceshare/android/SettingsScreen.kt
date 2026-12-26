@@ -206,6 +206,7 @@ internal fun SettingsScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     modifier = Modifier
+                                        .heightIn(min = 48.dp)
                                         .clip(RoundedCornerShape(6.dp))
                                         .clickable(role = Role.Button) { renameOpen = true }
                                         .padding(vertical = 2.dp),
@@ -232,15 +233,15 @@ internal fun SettingsScreen(
                                         shape = RoundedCornerShape(10.dp),
                                         border = BorderStroke(1.dp, palette.hairline),
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                        modifier = Modifier.height(34.dp),
+                                        modifier = Modifier.heightIn(min = 48.dp),
                                     ) {
                                         Text("Change picture", style = MaterialTheme.typography.labelSmall, color = palette.ink)
                                     }
                                     if (self.picture.isNotEmpty()) {
                                         TextButton(
                                             onClick = onResetMyPicture,
-                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
-                                            modifier = Modifier.height(34.dp),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                            modifier = Modifier.heightIn(min = 48.dp),
                                         ) {
                                             Text("Wallpaper", style = MaterialTheme.typography.labelSmall, color = palette.muted)
                                         }
@@ -732,7 +733,7 @@ private fun SettingsSegment(
     val palette = LocalDeskPalette.current
     Surface(
         modifier = modifier
-            .heightIn(min = 34.dp)
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(8.dp))
             .clickable(role = Role.RadioButton, onClick = onClick),
         shape = RoundedCornerShape(8.dp),

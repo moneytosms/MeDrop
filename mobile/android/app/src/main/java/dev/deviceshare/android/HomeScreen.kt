@@ -253,6 +253,7 @@ internal fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier
                                 .weight(1f)
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(10.dp))
                                 .clickable(role = Role.Button) { renameOpen = true }
                                 .padding(horizontal = 4.dp, vertical = 6.dp),
@@ -349,10 +350,9 @@ internal fun HomeScreen(
 
                         DeskPillButton(
                             onClick = callbacks.onOpenSettings,
-                            contentPadding = PaddingValues(8.dp),
-                            modifier = Modifier
-                                .size(36.dp)
-                                .semantics { contentDescription = "Settings" },
+                            contentPadding = PaddingValues(9.dp),
+                            visualModifier = Modifier.size(36.dp),
+                            modifier = Modifier.semantics { contentDescription = "Settings" },
                         ) {
                             HomeIcon(HomeIconKind.Settings, size = 17.dp, tint = palette.ink)
                         }
@@ -660,17 +660,23 @@ private fun QuietDeskNotice(
                 )
             }
             if (actionLabel != null && onAction != null) {
-                Text(
-                    text = actionLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = palette.ink,
-                    textDecoration = TextDecoration.Underline,
-                    modifier = Modifier
+                Box(
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .widthIn(min = 48.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .clickable(role = Role.Button, onClick = onAction)
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                )
+                        .padding(horizontal = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = actionLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.ink,
+                        textDecoration = TextDecoration.Underline,
+                    )
+                }
             }
         }
     }
@@ -964,8 +970,8 @@ private fun DeskReceivedSection(
             )
             TextButton(
                 onClick = onClearAll,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                modifier = Modifier.height(32.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp),
             ) {
                 Text(
                     "Clear",
@@ -1157,8 +1163,8 @@ internal fun LocalNetworkDeniedCard(onOpenSettings: () -> Unit) {
                 onClick = onOpenSettings,
                 shape = CircleShape,
                 border = BorderStroke(1.dp, palette.hairline),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                modifier = Modifier.height(34.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                modifier = Modifier.heightIn(min = 48.dp),
             ) {
                 Text("Open", color = palette.ink, style = MaterialTheme.typography.labelMedium)
             }

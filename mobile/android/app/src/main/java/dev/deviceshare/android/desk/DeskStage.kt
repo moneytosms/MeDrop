@@ -20,9 +20,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -124,31 +126,38 @@ internal fun DeskWallBackground(modifier: Modifier = Modifier) {
 internal fun DeskPillButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    visualModifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
     content: @Composable () -> Unit,
 ) {
     val palette = LocalDeskPalette.current
     val interaction = remember { MutableInteractionSource() }
-    Surface(
+    // Keep at least a 48dp touch target while keeping the raised pill visually sleek.
+    Box(
         modifier = modifier
-            .deskPressScale(interaction)
-            .clip(CircleShape)
+            .heightIn(min = 48.dp)
+            .widthIn(min = 48.dp)
             .clickable(
                 interactionSource = interaction,
                 indication = null,
                 role = Role.Button,
                 onClick = onClick,
             ),
-        shape = CircleShape,
-        color = palette.pillBg,
-        border = BorderStroke(1.dp, palette.pillEdge),
-        shadowElevation = if (palette.dark) 2.dp else 4.dp,
+        contentAlignment = Alignment.Center,
     ) {
-        Box(
-            modifier = Modifier.padding(contentPadding),
-            contentAlignment = Alignment.Center,
+        Surface(
+            modifier = visualModifier.deskPressScale(interaction),
+            shape = CircleShape,
+            color = palette.pillBg,
+            border = BorderStroke(1.dp, palette.pillEdge),
+            shadowElevation = if (palette.dark) 2.dp else 4.dp,
         ) {
-            content()
+            Box(
+                modifier = Modifier.padding(contentPadding),
+                contentAlignment = Alignment.Center,
+            ) {
+                content()
+            }
         }
     }
 }
@@ -514,16 +523,22 @@ internal fun DeskDeviceStand(
                         )
                     }
                     if (status.bad && onRetryFailed != null) {
-                        Text(
-                            text = "Try again",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Medium,
-                            color = palette.ink,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
+                        Box(
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .widthIn(min = 48.dp)
+                                .clip(RoundedCornerShape(8.dp))
                                 .clickable(role = Role.Button, onClick = onRetryFailed)
-                                .padding(horizontal = 6.dp, vertical = 1.dp),
-                        )
+                                .padding(horizontal = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "Try again",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = palette.ink,
+                            )
+                        }
                     } else if (viaText.isNotEmpty() && viaText != "Nearby") {
                         Text(
                             text = viaText,

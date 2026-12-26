@@ -301,7 +301,10 @@ internal fun AddDeviceSheet(
 
                     // 5. Quiet "It isn't showing up?" link
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        TextButton(onClick = onOpenNotShowingUp) {
+                        TextButton(
+                            onClick = onOpenNotShowingUp,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
                             Text(
                                 "It isn’t showing up?",
                                 style = MaterialTheme.typography.labelMedium,
@@ -437,7 +440,7 @@ internal fun SheetHeader(title: String, onClose: (() -> Unit)?) {
         if (onClose != null) {
             IconButton(
                 onClick = onClose,
-                modifier = Modifier.size(36.dp).semantics { contentDescription = "Close" },
+                modifier = Modifier.size(48.dp).semantics { contentDescription = "Close" },
             ) {
                 HomeIcon(HomeIconKind.Close, size = 18.dp, tint = palette.muted)
             }
