@@ -209,6 +209,7 @@ export function SettingsPage({home, error, onBack, onNotificationsChange}: Setti
   // 3. When something arrives
   const [config, setConfig] = useState<ReceivingConfig>();
   const [configError, setConfigError] = useState('');
+  const [datesError, setDatesError] = useState('');
   const [configBusy, setConfigBusy] = useState(false);
   const [folderError, setFolderError] = useState('');
   const [notify, setNotify] = useState(store.get(NOTIFY) !== '0');
@@ -508,14 +509,15 @@ export function SettingsPage({home, error, onBack, onNotificationsChange}: Setti
     const prev = config;
     setConfig({...config, receiving: {...config.receiving, ...patch}});
     setConfigBusy(true);
-    setConfigError('');
+    const setFailed = 'preserve_times' in patch ? setDatesError : setConfigError;
+    setFailed('');
     try {
       await extraApi().UpdateConfig(JSON.stringify({receiving: patch}));
       setConfig(await extraApi().GetConfig());
       flashSaved();
     } catch (e) {
       setConfig(prev);
-      setConfigError(friendlyError(e, 'Couldn’t save that change. Try again.'));
+      setFailed(friendlyError(e, 'Couldn’t save that change. Try again.'));
     } finally {
       setConfigBusy(false);
     }
@@ -830,6 +832,7 @@ export function SettingsPage({home, error, onBack, onNotificationsChange}: Setti
             </SettingRow>
             <Switch
               label="Keep the original dates of files"
+              hint={datesError ? <span role="alert" className="s-row-error">{datesError}</span> : undefined}
               on={!!config?.receiving.preserve_times}
               disabled={!config || configBusy}
               onChange={on => void updateReceiving({preserve_times: on})}

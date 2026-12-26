@@ -444,6 +444,7 @@ addEventListener('load', async () => {
     state.failConfig = 'boom';
     datesSwitch.click();
     await text('Couldn’t save that change. Try again.');
+    check(!document.querySelector('#conflict-policy').closest('.row').querySelector('[role=alert]'), 'the error stands at another setting');
     state.failConfig = '';
 
     const notifySwitch = switchByLabel('Notify me');
