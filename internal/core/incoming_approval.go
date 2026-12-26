@@ -95,6 +95,9 @@ func (d *daemon) invalidateIncomingApprovalsLocked() {
 
 func (d *daemon) sweepIncomingApprovalsLocked(now time.Time) {
 	for k, n := range d.incomingApprovals {
+		if d.guestOwnsNoticeLocked(k, now) {
+			continue
+		}
 		p, ok := d.data.Peers[n.Peer]
 		if !now.Before(n.Expires) || !ok || p.Fingerprint != n.Fingerprint || !p.allows(n.Kind) {
 			delete(d.incomingApprovals, k)
@@ -249,6 +252,9 @@ func (d *daemon) controlIncoming(w http.ResponseWriter, r *http.Request) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
 		d.sweepIncomingApprovalsLocked(time.Now())
+		if d.guestDecideLocked(w, request.ID, request.Action) {
+			return
+		}
 		for key, n := range d.incomingApprovals {
 			if n.ID != request.ID || !d.requiresIncomingApprovalLocked(n.Peer, n.Fingerprint) {
 				continue

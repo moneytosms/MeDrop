@@ -132,12 +132,12 @@ func serve(ctx context.Context, path, bindAddr, cert, key, uploadDir string, lim
 	remaining.Store(limit)
 	if preview != nil {
 		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-			shareHeaders(w)
+			ShareHeaders(w)
 			http.Error(w, "Share unavailable. This link may be invalid or expired. Ask the sender for a new link.", http.StatusNotFound)
 		})
 	}
 	mux.HandleFunc(token, func(w http.ResponseWriter, r *http.Request) {
-		shareHeaders(w)
+		ShareHeaders(w)
 		if r.Host != l.Addr().String() {
 			http.Error(w, "wrong host", http.StatusForbidden)
 			return
@@ -211,7 +211,8 @@ func serve(ctx context.Context, path, bindAddr, cert, key, uploadDir string, lim
 	return e
 }
 
-func shareHeaders(w http.ResponseWriter) {
+// ShareHeaders sets what every temporary page answers with.
+func ShareHeaders(w http.ResponseWriter) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
