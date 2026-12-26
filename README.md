@@ -82,6 +82,8 @@ Updating, uninstalling, checksums and terminal-only files: [Downloads](docs/DOWN
 
 ## What you get
 
+<picture><source media="(prefers-color-scheme: dark)" srcset="assets/readme/phone-dark.webp"><img src="assets/readme/phone.webp" align="right" width="250" hspace="16" alt="MeDrop on a phone: two computers with their wallpapers, and a photo, a PDF and a text just received"></picture>
+
 - **Your devices look like your devices.** Each one shows its own name and wallpaper. Rename it or pick another picture.
 - **Yours is automatic, others ask.** Files from your own devices save by themselves. Anyone else waits for your yes.
 - **Nothing gets lost.** If a device is away, files wait and go when it is back. An interrupted file carries on where it stopped.
@@ -89,6 +91,8 @@ Updating, uninstalling, checksums and terminal-only files: [Downloads](docs/DOWN
 - **From where you are.** Drag, paste, right-click in your file manager, or share from any Android app.
 - **Folders in sync.** Keep a folder on one computer the same as on another.
 - **A tidy list.** Hide what you have seen, or clear it all. Your files stay. Delete a file and its row goes too.
+
+<br clear="right">
 
 ## In the terminal
 
