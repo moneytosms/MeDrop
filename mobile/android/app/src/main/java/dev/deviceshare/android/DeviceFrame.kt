@@ -38,7 +38,7 @@ private val BezelBrush = Brush.linearGradient(
 )
 private val BezelEdge = Color(0x36FFFFFF)
 private val LaptopBaseBrush = Brush.verticalGradient(
-    colors = listOf(Color(0xFFDCDAD6), Color(0xFF8F8E8A)),
+    colors = listOf(Color(0xFFE6E4DF), Color(0xFF9C9A95), Color(0xFF7D7B77)),
 )
 private val ScreenOffColor = Color(0xFF111110)
 

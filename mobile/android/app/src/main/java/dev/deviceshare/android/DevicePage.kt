@@ -45,7 +45,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -61,6 +65,7 @@ import dev.deviceshare.android.desk.LocalAnimatedVisibilityScope
 import dev.deviceshare.android.desk.LocalDeskPalette
 import dev.deviceshare.android.desk.LocalSharedTransitionScope
 import dev.deviceshare.android.desk.WallGlowCache
+import dev.deviceshare.android.desk.clipBelowBottomEdge
 import dev.deviceshare.android.desk.deskPressScale
 
 internal data class PeerPermissions(
@@ -155,8 +160,15 @@ internal fun DevicePage(
         }
     } else Modifier
 
-    Box(Modifier.fillMaxSize()) {
-        DeskRoomBackground(deskEdgeFraction = 0.42f)
+    var measuredDeskEdgeY by remember { mutableStateOf<Float?>(null) }
+    var rootTopY by remember { mutableStateOf(0f) }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { coords -> rootTopY = coords.boundsInRoot().top },
+    ) {
+        DeskRoomBackground(deskEdgeFraction = 0.42f, deskEdgeYPx = measuredDeskEdgeY)
 
         Box(
             Modifier
@@ -173,34 +185,65 @@ internal fun DevicePage(
                     verticalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
                     Spacer(Modifier.height(52.dp))
-                    // Hero device standing on the desk with its own ambient wall glow.
+                    // Hero device standing flush on the desk edge with glow ending at the edge.
                     Column(
                         Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
+                        val heroHeight = when (person.form) {
+                            DeviceForm.Phone -> 200.dp
+                            DeviceForm.Tablet -> 182.dp
+                            DeviceForm.Computer -> 140.dp
+                        }
                         Box(
                             Modifier
                                 .fillMaxWidth()
-                                .height(220.dp),
-                            contentAlignment = Alignment.Center,
+                                .height(220.dp)
+                                .onGloballyPositioned { coords ->
+                                    measuredDeskEdgeY = coords.boundsInRoot().bottom - rootTopY
+                                },
+                            contentAlignment = Alignment.BottomCenter,
                         ) {
-                            DeviceWallGlow(
-                                glowColor = glowColor,
-                                intensity = if (person.presence == "away") palette.glowAlphaBase * 0.55f else palette.glowAlphaActive,
-                                modifier = Modifier
-                                    .size(216.dp)
-                                    .then(glowSharedModifier),
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .clipBelowBottomEdge(),
+                                contentAlignment = Alignment.BottomCenter,
+                            ) {
+                                DeviceWallGlow(
+                                    glowColor = glowColor,
+                                    intensity = if (person.presence == "away") palette.glowAlphaBase * 0.55f else palette.glowAlphaActive,
+                                    modifier = Modifier
+                                        .size(216.dp)
+                                        .then(glowSharedModifier),
+                                )
+                            }
+                            // Grounding contact shadow directly along the bottom seam of the base.
+                            Box(
+                                Modifier
+                                    .width(
+                                        when (person.form) {
+                                            DeviceForm.Computer -> heroHeight * 1.48f
+                                            DeviceForm.Tablet -> heroHeight * 0.72f
+                                            DeviceForm.Phone -> heroHeight * 0.46f
+                                        },
+                                    )
+                                    .height(7.dp)
+                                    .graphicsLayer {
+                                        alpha = if (palette.dark) 0.52f else 0.24f
+                                        translationY = 2.dp.toPx()
+                                    }
+                                    .background(
+                                        Brush.radialGradient(listOf(Color.Black, Color.Transparent)),
+                                        shape = CircleShape,
+                                    ),
                             )
                             DeviceFrame(
                                 name = person.displayLabel,
                                 form = person.form,
                                 picture = picture,
-                                height = when (person.form) {
-                                    DeviceForm.Phone -> 200.dp
-                                    DeviceForm.Tablet -> 182.dp
-                                    DeviceForm.Computer -> 140.dp
-                                },
+                                height = heroHeight,
                                 large = true,
                                 modifier = frameSharedModifier,
                             )

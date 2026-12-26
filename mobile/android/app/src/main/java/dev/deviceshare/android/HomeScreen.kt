@@ -425,8 +425,8 @@ internal fun HomeScreen(
                                     }
                                 },
                                 onRetryFailed = { jobId -> callbacks.onRetrySend(jobId) },
-                                onRowBottomY = { bottomY ->
-                                    measuredDeskEdgeY = (bottomY - rootTopY - captionHeightPx).coerceAtLeast(0f)
+                                onRowBottomY = { wallBottomY ->
+                                    measuredDeskEdgeY = (wallBottomY - rootTopY).coerceAtLeast(0f)
                                 },
                             )
                         } else if (isSearching) {
@@ -726,6 +726,7 @@ private fun DeskDevicesRow(
             sentRecently = person.fingerprint in sentRecently,
             onTap = { onTap(person) },
             onRetryFailed = latestFailed?.let { job -> { onRetryFailed(job.id) } },
+            onWallBottomY = if (person == people.lastOrNull()) onRowBottomY else null,
             modifier = Modifier.onGloballyPositioned { coords ->
                 val b = coords.boundsInRoot()
                 onBoundsChanged(person.fingerprint, DeskRect(b.left, b.top, b.right, b.bottom))
@@ -737,7 +738,6 @@ private fun DeskDevicesRow(
         Row(
             Modifier
                 .fillMaxWidth()
-                .onGloballyPositioned { coords -> onRowBottomY(coords.boundsInRoot().bottom) }
                 .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -751,7 +751,6 @@ private fun DeskDevicesRow(
         Column(
             Modifier
                 .fillMaxWidth()
-                .onGloballyPositioned { coords -> onRowBottomY(coords.boundsInRoot().bottom) }
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -955,8 +954,8 @@ private fun DeskReceivedSection(
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 28.dp, bottom = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(
             Modifier.fillMaxWidth(),
