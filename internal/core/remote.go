@@ -156,7 +156,7 @@ func (d *daemon) remoteLoop(ctx context.Context, newServer func() *http.Server) 
 	var server *http.Server
 	var network string
 	var looked time.Time
-	var shown remoteView
+	shown := d.remoteView()
 	tick := time.NewTicker(remoteTick)
 	defer tick.Stop()
 	for {
