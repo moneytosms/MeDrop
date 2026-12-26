@@ -494,6 +494,11 @@ func TestEndToEndAnnounceToHomeAndSpoofRejected(t *testing.T) {
 	cancel()
 	a.background.Wait()
 	pairedA.background.Wait()
+	for _, d := range []*daemon{a, pairedA} { // Windows cannot remove an open database
+		if d.store != nil {
+			_ = d.store.Close()
+		}
+	}
 }
 
 func TestAnnounceFloodLimitsDialsCandidatesWakeupsAndAllowsHonestDevice(t *testing.T) {

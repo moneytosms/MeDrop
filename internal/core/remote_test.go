@@ -439,9 +439,8 @@ func TestPairingAgainMakesANewSecret(t *testing.T) {
 		x, y := secretsOf(t, a)[b.status.Fingerprint], secretsOf(t, b)[a.status.Fingerprint]
 		return x != "" && x == y && x != old
 	})
-	if info, err := os.Stat(filepath.Join(a.dir, remoteFileName)); err != nil || info.Mode().Perm() != 0600 {
-		t.Fatalf("%v %v", info.Mode(), err)
-	}
+	ownerOnly(t, filepath.Join(a.dir, remoteFileName))
+	ownerOnly(t, filepath.Join(a.dir, identityKeyFile))
 }
 
 func TestSecretExchangeIsForPairedDevicesNearby(t *testing.T) {

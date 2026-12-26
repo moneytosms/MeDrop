@@ -259,7 +259,7 @@ func TestSharedClipboardLeavesNoTrace(t *testing.T) {
 	waitText(t, b, secret)
 	for _, d := range []*testDaemon{a, b} {
 		err := filepath.WalkDir(d.dir, func(path string, e fs.DirEntry, err error) error {
-			if err != nil || !e.Type().IsRegular() {
+			if err != nil || !e.Type().IsRegular() || e.Name() == "running.lock" { // Windows does not let anyone read a locked file
 				return err
 			}
 			raw, err := os.ReadFile(path)
