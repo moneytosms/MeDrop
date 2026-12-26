@@ -383,6 +383,14 @@ func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInter
 			http.Error(w, "not paired", http.StatusForbidden)
 			return
 		}
+		if r.URL.Path == peerProfilePath {
+			d.receiveProfile(w, r, pin)
+			return
+		}
+		if r.URL.Path == peerProfilePicturePath {
+			d.receiveProfilePicture(w, r, pin)
+			return
+		}
 		if r.URL.Path == peerTailscaleHintsPath {
 			d.receiveTailscaleHints(w, r)
 			return
@@ -606,8 +614,20 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 	case "/v1/self/name":
 		d.controlSelfName(w, r)
 		return
+	case "/v1/self/picture":
+		d.controlSelfPicture(w, r)
+		return
+	case "/v1/self/picture-sharing":
+		d.controlSelfPictureSharing(w, r)
+		return
 	case "/v1/peers/label":
 		d.controlPeerLabel(w, r)
+		return
+	case "/v1/peers/picture":
+		d.controlPeerPicture(w, r)
+		return
+	case "/v1/picture":
+		d.controlPicture(w, r)
 		return
 	case "/v1/pair/nearby/start", "/v1/pair/nearby/confirm", "/v1/pair/nearby/cancel", "/v1/pair/nearby/card":
 		d.controlNearbyPairing(w, r)
@@ -917,6 +937,12 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		}
 		d.clipboardFileRequestLocked(time.Now()) // Never revive a ticket after revocation or permission loss.
 		if revoking && exists {
+			d.removePeerPictureFiles(old.Fingerprint)
+			d.live.mu.Lock()
+			delete(d.live.profileAt, old.Fingerprint)
+			delete(d.live.profileMissing, old.Fingerprint)
+			delete(d.live.remotePicSeen, old.Fingerprint)
+			d.live.mu.Unlock()
 			if d.clipboardOffer != nil && d.clipboardOffer.pin == old.Fingerprint {
 				d.clearClipboardOffer()
 			}

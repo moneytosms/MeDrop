@@ -38,6 +38,8 @@ type DaemonConfig struct {
 	IncomingPeerPolicies map[string]IncomingPeerPolicy `json:"incoming_peer_policies,omitempty"`
 	Listening            ListeningSettings             `json:"listening,omitzero"`
 	SelfName             string                        `json:"self_name,omitempty"`
+	PictureSharingOff    bool                          `json:"picture_sharing_off,omitempty"`
+	SelfPictures         selfPictures                  `json:"self_pictures,omitzero"`
 }
 
 func defaultDaemonConfig() DaemonConfig {
@@ -145,6 +147,12 @@ func validateStoredConfig(c DaemonConfig) error {
 		if _, err := validateSelfName(c.SelfName); err != nil {
 			return errors.New("invalid stored self name")
 		}
+	}
+	if c.SelfPictures.Wallpaper != "" && !validPictureVersion(c.SelfPictures.Wallpaper) {
+		return errors.New("invalid stored wallpaper version")
+	}
+	if c.SelfPictures.Chosen != "" && !validPictureVersion(c.SelfPictures.Chosen) {
+		return errors.New("invalid stored picture version")
 	}
 	return validateClipboardConfig(c.Clipboard)
 }
@@ -318,11 +326,19 @@ func (d *daemon) controlConfig(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		d.data.Config = next
+		var droppedPictures map[string]Peer
+		if old.Receiving.RequireApproval != next.Receiving.RequireApproval {
+			droppedPictures = d.clearUnownedRemotePicturesLocked()
+		}
 		if err := d.save(); err != nil {
 			d.data.Config = old
+			for name, p := range droppedPictures {
+				d.data.Peers[name] = p
+			}
 			http.Error(w, "could not save config", http.StatusInternalServerError)
 			return
 		}
+		d.finishDroppedRemotePictures(droppedPictures)
 		d.invalidateClipboardAutoLocked(old.Clipboard)
 		if old.Receiving != next.Receiving || !maps.Equal(old.PerPeer, next.PerPeer) {
 			d.invalidateIncomingApprovalsLocked()
