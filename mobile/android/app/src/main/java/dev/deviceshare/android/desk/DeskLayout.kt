@@ -157,9 +157,10 @@ internal fun computeDeskMetrics(
         else -> 88f
     }
     val deskEdgeRatio = when {
-        shareMode -> 0.56f
-        isLandscape -> 0.64f
-        else -> 0.62f
+        shareMode -> 0.42f
+        count == 0 -> 0.62f
+        isLandscape -> 0.56f
+        else -> 0.48f
     }
 
     return DeskMetrics(

@@ -278,7 +278,14 @@ internal fun DraggableDeskThing(
 
     Column(
         modifier = modifier
-            .width(size + 8.dp)
+            .width(size + 24.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = onTap,
+            )
             .semantics {
                 contentDescription = desc
                 customActions = customA11yActions
@@ -294,12 +301,6 @@ internal fun DraggableDeskThing(
                 }
                 .graphicsLayer { alpha = if (isDragging) 0.28f else 1f }
                 .deskPressScale(interaction)
-                .clickable(
-                    interactionSource = interaction,
-                    indication = null,
-                    role = Role.Button,
-                    onClick = onTap,
-                )
                 .then(
                     if (canForward) {
                         Modifier.pointerInput(itemKey) {
@@ -342,8 +343,9 @@ internal fun DraggableDeskThing(
             style = MaterialTheme.typography.labelSmall,
             color = palette.ink,
             fontWeight = FontWeight.Medium,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
         if (errorText.isNotEmpty()) {
             Text(

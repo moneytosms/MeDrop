@@ -182,6 +182,7 @@ internal fun HomeScreen(
     val shareMode = heldCount > 0
     val visibility = home.visibility
     val isReceivingOff = visibility == "off" && !home.listening.fixed
+    val isFixedOn = home.listening.fixed && (home.listening.on || home.listening.reachable)
     val isNoNetwork = !isReceivingOff && home.listening.on && !home.listening.reachable && !home.listening.fixed
     val isSearching = !isReceivingOff && !isNoNetwork && orderedPeople.isEmpty() && nearbyMerged.isEmpty() && home.tailnet.isEmpty()
 
@@ -225,22 +226,22 @@ internal fun HomeScreen(
                         .fillMaxSize(),
                 ) {
                     // Top bar: mark, device name (tap to rename), visibility pill, Add pill, Settings icon pill.
-                    Row(
+                        Row(
                         Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 60.dp)
-                            .padding(start = 16.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
+                            .heightIn(min = 58.dp)
+                            .padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Image(
                             painter = brandMarkPainter(),
                             contentDescription = null,
-                            modifier = Modifier.size(30.dp),
+                            modifier = Modifier.size(28.dp),
                         )
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(10.dp))
@@ -262,31 +263,28 @@ internal fun HomeScreen(
                         Box {
                             DeskPillButton(
                                 onClick = { visibilityMenuOpen = true },
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp),
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 ) {
+                                    val dotActive = isFixedOn || (!isReceivingOff && !isNoNetwork)
                                     Box(
                                         Modifier
                                             .size(7.dp)
                                             .clip(CircleShape)
                                             .background(
-                                                when {
-                                                    isReceivingOff || isNoNetwork -> palette.muted.copy(alpha = 0.55f)
-                                                    else -> palette.live
-                                                },
+                                                if (dotActive) palette.live
+                                                else palette.muted.copy(alpha = 0.55f),
                                             ),
                                     )
-                                    val pillText = if (metrics.isWide) {
-                                        visibilityLabel(visibility)
-                                    } else {
-                                        when (visibility) {
-                                            "everyone" -> "Everyone"
-                                            "mine" -> "Mine"
-                                            else -> "Off"
-                                        }
+                                    val pillText = when {
+                                        isFixedOn && visibility == "off" -> if (metrics.isWide) "Private address" else "On"
+                                        metrics.isWide -> visibilityLabel(visibility)
+                                        visibility == "everyone" -> "All"
+                                        visibility == "mine" -> "Mine"
+                                        else -> "Off"
                                     }
                                     Text(
                                         text = pillText,
@@ -329,7 +327,7 @@ internal fun HomeScreen(
 
                         DeskPillButton(
                             onClick = callbacks.onOpenAdd,
-                            contentPadding = PaddingValues(horizontal = 13.dp, vertical = 8.dp),
+                            contentPadding = PaddingValues(horizontal = 11.dp, vertical = 7.dp),
                         ) {
                             Text(
                                 "Add",
@@ -936,7 +934,7 @@ private fun DeskReceivedSection(
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 28.dp, bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Row(
