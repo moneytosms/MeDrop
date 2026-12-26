@@ -493,7 +493,7 @@ func TestProfileOldPeer404NoRetryStorm(t *testing.T) {
 	// Simpler: test the maybeFetchProfile rate-limit state machine directly.
 	d := &daemon{runCtx: context.Background()}
 	d.live.profileMissing = map[string]bool{pin: true}
-	d.live.profileAt = map[string]time.Time{pin: time.Now()}
+	d.live.profileAt = map[string]time.Time{pin: time.Now().Add(-time.Minute)}
 	d.maybeFetchProfile(pin, srv.Listener.Addr().String(), true)
 	d.background.Wait()
 	if hits != 0 {

@@ -20,7 +20,7 @@ const (
 	maxDeviceLabelBytes    = 63
 	peerProfilePath        = "/peer/v1/profile"
 	peerProfilePicturePath = "/peer/v1/profile/picture"
-	profileRefreshInterval = 5 * time.Minute
+	profileRefreshInterval = 15 * time.Second
 	profileMaxBodyBytes    = 4 << 10
 )
 
@@ -159,7 +159,11 @@ func (d *daemon) maybeFetchProfile(pin, route string, becameReady bool) {
 	}
 	lastAt := d.live.profileAt[pin]
 	missing := d.live.profileMissing[pin]
-	if !lastAt.IsZero() && now.Sub(lastAt) < profileRefreshInterval && (!becameReady || missing) {
+	wait := profileRefreshInterval
+	if missing {
+		wait = peekRetry
+	}
+	if !lastAt.IsZero() && now.Sub(lastAt) < wait && (!becameReady || missing) {
 		d.live.mu.Unlock()
 		return
 	}
@@ -209,7 +213,7 @@ func (d *daemon) fetchPeerProfile(ctx context.Context, pin, route string) {
 	}
 	defer res.Body.Close()
 	if res.StatusCode == http.StatusNotFound {
-		// Older MeDrop: remember not to retry for profileRefreshInterval.
+		// Older MeDrop: remember not to retry for peekRetry.
 		d.live.mu.Lock()
 		if d.live.profileMissing == nil {
 			d.live.profileMissing = map[string]bool{}
