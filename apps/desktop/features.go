@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -22,6 +24,19 @@ type SharedClipboard struct {
 		At   time.Time `json:"at"`
 		Kind string    `json:"kind"`
 	} `json:"last,omitempty"`
+}
+
+// BlockedPeer is a device that was blocked locally. It must be unblocked
+// before it can be added again.
+type BlockedPeer struct {
+	Name        string    `json:"name"`
+	Fingerprint string    `json:"fingerprint"`
+	Revision    string    `json:"revision"`
+	BlockedAt   time.Time `json:"blocked_at"`
+}
+
+func validBlockedHex(s string) bool {
+	return len(s) == 64 && strings.ToLower(s) == s && validBookPin(s)
 }
 
 // SetVisibility chooses who can see this device: everyone, mine or off.
@@ -66,4 +81,32 @@ func (a *App) GetSharedClipboard() (SharedClipboard, error) {
 
 func (a *App) SetSharedClipboard(on bool) error {
 	return a.request(context.Background(), http.MethodPost, "clipboard/shared", map[string]bool{"on": on}, nil)
+}
+
+// BlockedPeers lists devices that are currently blocked on this computer.
+func (a *App) BlockedPeers() ([]BlockedPeer, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var out []BlockedPeer
+	if err := a.request(ctx, http.MethodGet, "peers/blocked", nil, &out); err != nil {
+		return nil, err
+	}
+	if out == nil {
+		return []BlockedPeer{}, nil
+	}
+	return out, nil
+}
+
+// UnblockPeer removes a blocked device entry matching both fingerprint and
+// revision. It never re-pairs or resumes transfers automatically.
+func (a *App) UnblockPeer(fingerprint, revision string) error {
+	if !validBlockedHex(fingerprint) || !validBlockedHex(revision) {
+		return errors.New("invalid blocked device entry")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return a.request(ctx, http.MethodPost, "peers/unblock", map[string]string{
+		"fingerprint": fingerprint,
+		"revision":    revision,
+	}, nil)
 }
