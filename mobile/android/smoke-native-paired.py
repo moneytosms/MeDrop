@@ -331,6 +331,10 @@ class UI:
             time.sleep(0.4)
         if optional:
             return None
+        shown = [(n.get("package"), n.get("text") or n.get("content-desc")) for n in self.tree().iter("node")
+                 if n.get("text") or n.get("content-desc")]
+        print("On screen instead of the file picker:", shown[:25], flush=True)
+        print(self.adb("shell", "dumpsys activity activities | grep ResumedActivity").decode(), flush=True)
         raise RuntimeError("expected system document picker control unavailable")
 
     def saf_downloads(self):
