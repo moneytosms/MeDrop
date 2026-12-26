@@ -294,6 +294,7 @@ type AnnounceOptions struct {
 	Multicast     *bool
 	Now           func() time.Time
 	Jitter        func() time.Duration
+	Neighbors     func(AnnounceInterface) []netip.Addr // optional override; defaults to Linux /proc/net/arp
 	OnEvent       func(AnnounceEvent)
 }
 
@@ -336,6 +337,7 @@ type Announcer struct {
 	allowLoopback bool
 	now           func() time.Time
 	jitter        func() time.Duration
+	neighbors     func(AnnounceInterface) []netip.Addr
 	onEvent       func(AnnounceEvent)
 	id            [announceIDLen]byte
 
@@ -398,6 +400,10 @@ func StartAnnouncer(ctx context.Context, opts AnnounceOptions) (*Announcer, erro
 	if opts.Multicast != nil {
 		mcOn = *opts.Multicast
 	}
+	neighborsFn := opts.Neighbors
+	if neighborsFn == nil {
+		neighborsFn = systemARPNeighbors
+	}
 	tr := opts.Transport
 	if tr == nil {
 		var err error
@@ -417,6 +423,7 @@ func StartAnnouncer(ctx context.Context, opts AnnounceOptions) (*Announcer, erro
 		allowLoopback: opts.AllowLoopback,
 		now:           nowFn,
 		jitter:        jitterFn,
+		neighbors:     neighborsFn,
 		onEvent:       opts.OnEvent,
 		id:            id,
 		multicastOn:   mcOn,
@@ -894,6 +901,27 @@ func (a *Announcer) sendToInterfaces(payload []byte, ifaces []AnnounceInterface,
 		}
 		if bcast, ok := iface.broadcastAddr(); ok {
 			_ = a.transport.WriteTo(payload, netip.AddrPortFrom(bcast, uint16(a.port)), iface.Index, iface.Addr)
+		}
+		// On Linux, also unicast hello/bye from the same socket to known ARP
+		// neighbors so stateful hotspot firewalls let the reply back in.
+		if a.neighbors != nil {
+			seen := map[netip.Addr]bool{}
+			sent := 0
+			for _, ip := range a.neighbors(iface) {
+				if a.ctx.Err() != nil {
+					return
+				}
+				ip = ip.Unmap()
+				if !ip.Is4() || !ip.IsPrivate() || ip == iface.Addr || !iface.Prefix.Contains(ip) || iface.isNetworkOrBroadcast(ip) || seen[ip] {
+					continue
+				}
+				seen[ip] = true
+				_ = a.transport.WriteTo(payload, netip.AddrPortFrom(ip, uint16(a.port)), iface.Index, iface.Addr)
+				sent++
+				if sent >= announceMaxARPNeighbors {
+					break
+				}
+			}
 		}
 	}
 }

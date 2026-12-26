@@ -158,6 +158,24 @@ type openListener struct {
 	discovery *discovery.ScopedDiscovery
 }
 
+type tailnetNotifyListener struct {
+	net.Listener
+	onConn func(netip.Addr)
+}
+
+func (l tailnetNotifyListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err == nil && l.onConn != nil {
+		if ap, perr := netip.ParseAddrPort(conn.RemoteAddr().String()); perr == nil {
+			ip := ap.Addr().Unmap()
+			if pairingMeshRange.Contains(ip) {
+				l.onConn(ip)
+			}
+		}
+	}
+	return conn, err
+}
+
 // autoListener keeps one peer listener open per assigned private address.
 type autoListener struct {
 	followMu         sync.Mutex // serialize settings and interface snapshots
@@ -165,6 +183,7 @@ type autoListener struct {
 	open             map[string]*openListener // by IP address
 	label            string
 	serve            func() *http.Server
+	onTailnetConn    func(netip.Addr)
 	announcer        *discovery.Announcer
 	announcerRetryAt time.Time
 	lastNetworks     []localNetwork
@@ -245,6 +264,7 @@ func (a *autoListener) run(ctx context.Context, d *daemon) {
 	if a.wakeCh == nil {
 		a.wakeCh = make(chan struct{}, 1)
 	}
+	a.onTailnetConn = d.noteTailnetConnection
 	wakeCh := a.wakeCh
 	a.mu.Unlock()
 
@@ -264,11 +284,15 @@ func (a *autoListener) run(ctx context.Context, d *daemon) {
 		a.mu.Lock()
 		ann := a.announcer
 		a.announcer = nil
+		wasListening := a.lastMode != "" && a.lastMode != visibilityOff
 		a.mu.Unlock()
 		if ann != nil {
 			ann.Stop()
 		}
 		a.reconcile(ctx, nil, false)
+		if wasListening {
+			d.nudgeTailnetDeparture()
+		}
 	}()
 
 	tick := time.NewTicker(listenRecheck)
@@ -391,8 +415,13 @@ func (a *autoListener) follow(ctx context.Context, d *daemon) {
 	if changed || modeChanged {
 		d.wakeHome()
 	}
+	if modeChanged && mode == visibilityOff && running {
+		d.nudgeTailnetDeparture()
+	}
 	if netsChanged {
 		d.onNetworksChanged(mode)
+	} else if modeChanged && mode != visibilityOff && running {
+		d.refreshTailnetNow(true)
 	}
 }
 
@@ -457,7 +486,11 @@ func (a *autoListener) reconcile(ctx context.Context, want []localNetwork, adver
 			}
 			l = &openListener{network: n, address: ln.Addr().String(), server: a.serve()}
 			a.open[n.Address] = l
-			go l.server.ServeTLS(ln, "", "")
+			serveLn := ln
+			if a.onTailnetConn != nil {
+				serveLn = tailnetNotifyListener{Listener: ln, onConn: a.onTailnetConn}
+			}
+			go l.server.ServeTLS(serveLn, "", "")
 			changed = true
 		}
 		if !advertiseDNS {
