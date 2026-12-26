@@ -4,6 +4,7 @@ and whether sends arrive. Run by two-machines.sh."""
 import argparse
 import ipaddress
 import json
+import os
 from pathlib import Path
 import secrets
 import subprocess
@@ -31,7 +32,10 @@ class Machine:
             self.process.stdin.flush()
 
     def beat(self):
+        script = os.getppid()
         while self.process.poll() is None:
+            if os.getppid() != script:
+                os._exit(130)  # the script was killed; closed pipes stop both agents
             try:
                 self.write("")
             except (OSError, ValueError):
