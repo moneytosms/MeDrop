@@ -332,6 +332,85 @@ func TestThumbnailRestrictions(t *testing.T) {
 	}
 }
 
+func TestVideoThumbnailRestrictions(t *testing.T) {
+	dir := t.TempDir()
+	stateDir := t.TempDir()
+	inboxDir := filepath.Join(stateDir, "inbox")
+	if err := os.MkdirAll(inboxDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	mp4Path := filepath.Join(dir, "clip.mp4")
+	movPath := filepath.Join(dir, "clip.MOV")
+	relPath := "inbox/clip.webm"
+	absRelPath := filepath.Join(stateDir, "inbox", "clip.webm")
+	aviPath := filepath.Join(dir, "clip.avi")
+	unlistedPath := filepath.Join(dir, "secret.mp4")
+	linkPath := filepath.Join(dir, "link.mp4")
+	for _, p := range []string{mp4Path, movPath, absRelPath, aviPath, unlistedPath} {
+		if err := os.WriteFile(p, []byte("fake video"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = os.Symlink(unlistedPath, linkPath)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode([]map[string]any{
+			{"path": mp4Path},
+			{"path": movPath},
+			{"path": relPath},
+			{"path": aviPath},
+			{"path": linkPath},
+		})
+	}))
+	defer server.Close()
+	a := daemonFixture(t, strings.TrimPrefix(server.URL, "http://"))
+	a.state = stateDir
+
+	pngBytes := makeTestPNG(t, 320, 160)
+	var mu sync.Mutex
+	var seen []string
+	oldFn := platformVideoThumbnail
+	defer func() { platformVideoThumbnail = oldFn }()
+	platformVideoThumbnail = func(_ context.Context, path, ext string, _ os.FileInfo) ([]byte, error) {
+		mu.Lock()
+		seen = append(seen, path+"|"+ext)
+		mu.Unlock()
+		return pngBytes, nil
+	}
+
+	for _, okPath := range []string{mp4Path, movPath, relPath} {
+		got, err := a.Thumbnail(okPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const prefix = "data:image/jpeg;base64,"
+		if !strings.HasPrefix(got, prefix) {
+			t.Fatalf("%s: expected jpeg data url, got %.40q", okPath, got)
+		}
+		raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(got, prefix))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, format, err := image.DecodeConfig(bytes.NewReader(raw))
+		if err != nil || format != "jpeg" || cfg.Width != 160 || cfg.Height != 80 {
+			t.Fatalf("%s: got %dx%d %s err=%v", okPath, cfg.Width, cfg.Height, format, err)
+		}
+	}
+	for _, bad := range []string{aviPath, unlistedPath, linkPath, filepath.Join(dir, "gone.mp4")} {
+		if got, err := a.Thumbnail(bad); err != nil || got != "" {
+			t.Fatalf("%s: expected empty, got %q err=%v", bad, got, err)
+		}
+	}
+	mu.Lock()
+	if len(seen) != 3 {
+		t.Fatalf("expected 3 video thumbnail calls, got %v", seen)
+	}
+	if seen[2] != absRelPath+"|.webm" {
+		t.Fatalf("unexpected relative resolution: %q", seen[2])
+	}
+	mu.Unlock()
+}
+
 func TestSyncWallpaperRespectsSharingAndChange(t *testing.T) {
 	dir := t.TempDir()
 	wp := filepath.Join(dir, "wall.jpg")

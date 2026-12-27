@@ -28,6 +28,7 @@ const (
 	maxPictureReplyBytes  = 4 << 20
 	maxThumbnailPixels    = 40_000_000
 	thumbnailMaxSide      = 160
+	videoThumbnailTimeout = 5 * time.Second
 	wallpaperInterval     = 10 * time.Minute
 	pictureCacheLimit     = 64
 )
@@ -48,8 +49,11 @@ type wallpaperState struct {
 }
 
 var (
-	platformWallpaperPath = func() string { return "" }
-	convertImageToJPEG    = func(path string) ([]byte, error) { return nil, errors.New("image conversion unavailable") }
+	platformWallpaperPath  = func() string { return "" }
+	convertImageToJPEG     = func(path string) ([]byte, error) { return nil, errors.New("image conversion unavailable") }
+	platformVideoThumbnail = func(context.Context, string, string, os.FileInfo) ([]byte, error) {
+		return nil, errors.New("video thumbnails unavailable")
+	}
 	choosePictureDialog   = func(ctx context.Context, title string) (string, error) {
 		return runtime.OpenFileDialog(ctx, runtime.OpenDialogOptions{
 			Title:   title,
@@ -218,7 +222,8 @@ func (a *App) RestoreReceived(keys []ReceivedKey) error {
 	return firstErr
 }
 
-// Thumbnail returns a 160px max JPEG data URL for JPEG/PNG/GIF files in the received list.
+// Thumbnail returns a 160px max JPEG data URL for JPEG/PNG/GIF files in the received list,
+// and on macOS for supported video files (mp4, mov, m4v, mkv, webm).
 // Anything else returns an empty string with no error.
 func (a *App) Thumbnail(path string) (string, error) {
 	if path == "" {
@@ -243,29 +248,75 @@ func (a *App) Thumbnail(path string) (string, error) {
 		return "", nil
 	}
 	defer f.Close()
-	cfg, format, err := image.DecodeConfig(f)
+	if ext := videoThumbnailExt(path); ext != "" {
+		return a.videoThumbnailDataURL(path, f, ext), nil
+	}
+	return encodeThumbnail(f), nil
+}
+
+func videoThumbnailExt(path string) string {
+	ext := strings.ToLower(filepath.Ext(path))
+	switch ext {
+	case ".mp4", ".mov", ".m4v", ".mkv", ".webm":
+		return ext
+	default:
+		return ""
+	}
+}
+
+func (a *App) videoThumbnailDataURL(path string, f *os.File, ext string) string {
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	realPath := path
+	if !filepath.IsAbs(path) {
+		rel, err := filepath.Rel("inbox", filepath.FromSlash(path))
+		if err != nil || !filepath.IsLocal(rel) || rel == "." {
+			return ""
+		}
+		realPath = filepath.Join(a.state, "inbox", rel)
+	}
+	if strings.ContainsRune(realPath, 0) {
+		return ""
+	}
+	cur, err := os.Lstat(realPath)
+	if err != nil || !cur.Mode().IsRegular() || !os.SameFile(info, cur) {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), videoThumbnailTimeout)
+	defer cancel()
+	pngBytes, err := platformVideoThumbnail(ctx, realPath, ext, info)
+	if err != nil || len(pngBytes) == 0 {
+		return ""
+	}
+	return encodeThumbnail(bytes.NewReader(pngBytes))
+}
+
+func encodeThumbnail(r io.ReadSeeker) string {
+	cfg, format, err := image.DecodeConfig(r)
 	if err != nil {
-		return "", nil
+		return ""
 	}
 	if format != "jpeg" && format != "png" && format != "gif" {
-		return "", nil
+		return ""
 	}
 	if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > maxThumbnailPixels {
-		return "", nil
+		return ""
 	}
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return "", nil
+	if _, err := r.Seek(0, io.SeekStart); err != nil {
+		return ""
 	}
-	src, _, err := image.Decode(f)
+	src, _, err := image.Decode(r)
 	if err != nil {
-		return "", nil
+		return ""
 	}
 	dst := scaleDown(src, thumbnailMaxSide)
 	var buf bytes.Buffer
 	if err := jpeg.Encode(&buf, dst, &jpeg.Options{Quality: 82}); err != nil {
-		return "", nil
+		return ""
 	}
-	return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(buf.Bytes()), nil
+	return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())
 }
 
 func (a *App) openListedFile(path string) (*os.File, error) {

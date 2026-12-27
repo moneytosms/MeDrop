@@ -110,6 +110,8 @@ func (d *daemon) sweepIncomingApprovalsLocked(now time.Time) {
 type incomingGate struct {
 	generation uint64
 	approvedID string
+	job        string
+	attempt    string
 }
 
 func (d *daemon) incomingGateLocked(w http.ResponseWriter, r *http.Request, n incomingNotice, settings receiveSettings) (incomingGate, bool) {
@@ -309,6 +311,9 @@ type approvedIncomingReader struct {
 func (r approvedIncomingReader) allowed() bool {
 	r.d.mu.Lock()
 	defer r.d.mu.Unlock()
+	if r.d.isTransferCancelledLocked(r.notice.Fingerprint, r.gate.job, r.gate.attempt) {
+		return false
+	}
 	p, ok := r.d.data.Peers[r.notice.Peer]
 	return ok && p.Fingerprint == r.notice.Fingerprint && p.allows(r.notice.Kind) && r.d.incomingGateStillValidLocked(r.gate, r.notice)
 }

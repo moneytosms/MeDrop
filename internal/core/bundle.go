@@ -99,7 +99,7 @@ func sendBundle(ctx context.Context, c *http.Client, p Peer, j Job, files []int,
 		}
 		payload += x.Size
 	}
-	stream := progress.streaming(&body, payload, 0, time.Now())
+	stream := progress.streaming(contextReader{ctx: ctx, Reader: &body}, payload, 0, time.Now())
 	defer progress.discard(stream)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, peerURL(p.Address, peerBundlePath), stream)
 	if err != nil {
