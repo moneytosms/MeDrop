@@ -4,7 +4,7 @@ import {NativePairCamera} from '../native-pair-camera';
 import {PairCamera} from '../pair-camera';
 import {deviceForm, useDevicePicture} from '../picture';
 import {Confirm} from '../sync';
-import {Icon, Roll, Segments, Sheet, api, baseName, clean, count, errorText, pairProblem, problem, type API, type HomeView, type Nearby, type Pairing, type Tailnet} from '../ui';
+import {Icon, Roll, Segments, Sheet, api, baseName, clean, count, errorText, pairProblem, problem, type API, type GuestNetwork, type HomeView, type Nearby, type Pairing, type Tailnet} from '../ui';
 import {Figure, type Form} from './figure';
 
 const INSTALL_SH = 'curl -fsSL https://moneytosms.github.io/MeDrop/install.sh | sh';
@@ -109,15 +109,30 @@ function FoundDevice({device, line, plus, onClick}: {device: Nearby | Tailnet, l
   </button>;
 }
 
+const GUEST_NETWORKS: readonly (readonly [GuestNetwork, string])[] = [['lan', 'Same Wi-Fi'], ['mesh', 'Tailscale']];
+
 // A page any phone can open: it takes the offered files and can send some back.
 function GuestSheet({home, offer, onClose, onBack, error}: {home: HomeView, offer: string[], onClose: () => void, onBack?: () => void, error?: string}) {
   const {guest} = home;
   const [state, setState] = useState<'opening' | 'open' | 'closed' | 'failed'>(guest ? 'open' : 'opening');
   const [trouble, setTrouble] = useState('');
-  const open = (paths: string[]) => {
+  const network: GuestNetwork = guest?.network === 'mesh' ? 'mesh' : 'lan';
+  const bothNetworks = !!guest?.networks?.includes('lan') && !!guest?.networks?.includes('mesh');
+  const guestError = (e: unknown) => {
+    const msg = errorText(e);
+    return /not available yet/.test(msg) ? 'Not ready in this version yet' : /tailscale/i.test(msg) ? 'Connect to Tailscale first' : /network|wi-?fi/i.test(msg) ? 'Connect to Wi-Fi first' : problem(e);
+  };
+  const open = (paths: string[], chosen?: GuestNetwork) => {
     setTrouble('');
     setState('opening');
-    api().OpenGuest(paths).then(() => setState('open')).catch(e => { setTrouble(/not available yet/.test(errorText(e)) ? 'Not ready in this version yet' : /network|wi-?fi/i.test(errorText(e)) ? 'Connect to Wi-Fi first' : problem(e)); setState('failed'); });
+    const req = chosen && api().OpenGuestOn ? api().OpenGuestOn!(paths, chosen) : api().OpenGuest(paths);
+    req.then(() => setState('open')).catch(e => { setTrouble(guestError(e)); setState('failed'); });
+  };
+  const switchNetwork = (next: GuestNetwork) => {
+    if (!guest || next === network) return;
+    setTrouble('');
+    const req = api().SetGuestNetwork ? api().SetGuestNetwork!(next) : api().OpenGuest(offer);
+    req.catch(e => setTrouble(guestError(e)));
   };
   const first = useEffectEvent(() => { if (!guest) open(offer); });
   useEffect(() => { first(); }, []);
@@ -132,7 +147,8 @@ function GuestSheet({home, offer, onClose, onBack, error}: {home: HomeView, offe
       <div className="scan-words">
         {url ? <>
           <strong>Scan this with the phone’s camera</strong>
-          <p className="hint">{files.length ? <>It gets {files.length > 1 ? count(files.length, 'file') : <bdi>{clean(baseName(files[0]!))}</bdi>} and can send files back.</> : 'It can send files to this device.'} It has to be on the same Wi-Fi.</p>
+          {bothNetworks && <Segments label="Network" options={GUEST_NETWORKS} value={network} onChange={switchNetwork}/>}
+          <p className="hint">{files.length ? <>It gets {files.length > 1 ? count(files.length, 'file') : <bdi>{clean(baseName(files[0]!))}</bdi>} and can send files back.</> : 'It can send files to this device.'} {network === 'mesh' ? 'It has to be on Tailscale.' : 'It has to be on the same Wi-Fi.'}</p>
           <p className="guest-state" role="status">{guest!.visited ? <><span className="live-dot" aria-hidden="true"/>A phone opened the page</> : 'Nobody opened it yet'}</p>
           {until && !Number.isNaN(until.getTime()) && <small>Open until {until.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})}</small>}
         </> : <strong>{state === 'opening' ? 'Opening the page' : state === 'closed' ? 'The page is closed' : 'The page didn’t open'}</strong>}
@@ -140,7 +156,7 @@ function GuestSheet({home, offer, onClose, onBack, error}: {home: HomeView, offe
     </div>
     <div className="pair">
       {url ? <>
-        <button type="button" onClick={() => void api().ChooseFiles().then(p => { if (p?.length) open(p); }).catch(e => setTrouble(problem(e)))}>{files.length ? 'Choose other files' : 'Choose files to give'}</button>
+        <button type="button" onClick={() => void api().ChooseFiles().then(p => { if (p?.length) open(p, guest?.network); }).catch(e => setTrouble(problem(e)))}>{files.length ? 'Choose other files' : 'Choose files to give'}</button>
         <button type="button" onClick={() => void api().CloseGuest().then(onClose).catch(e => setTrouble(problem(e)))}>Close the page</button>
       </> : <button type="button" className="primary" disabled={state === 'opening'} onClick={() => open(offer)}>{state === 'closed' ? 'Open it again' : 'Try again'}</button>}
     </div>

@@ -1,13 +1,13 @@
 # The page for a phone without MeDrop
 
-One temporary page, opened by `POST /v1/guest` and shown as a QR code. `internal/core/guest.go` picks the address, asks for Accept and publishes uploads; this package only serves.
+One temporary page, opened by `POST /v1/guest` and shown as a QR code. `internal/core/guest.go` picks the address (Wi-Fi/LAN by default, or Tailscale `mesh` in `100.64.0.0/10` when chosen with `"network": "mesh"` or when there is no LAN address; the response includes `"network"` and available `"networks"`), asks for Accept and publishes uploads; this package only serves.
 
 ## What plain HTTP means
 
 A self-signed certificate makes a phone show a frightening warning, so the page is plain HTTP on purpose. Say so wherever its safety is described:
 
 - File contents and names are encrypted and authenticated (AES-128-GCM) with a key that is only in the part of the link after `#`, which browsers never send. Somebody on the same Wi-Fi who only listens cannot read or change them. They can see that a transfer happens, its size and the two addresses.
-- Somebody who can actively intercept the Wi-Fi (rogue hotspot, ARP spoofing) can swap the page for their own before it loads, and that page can read the key. Nothing served over plain HTTP prevents this. Do not call this end-to-end encrypted or safe on hostile networks.
+- Somebody who can actively intercept plain HTTP (rogue hotspot, ARP spoofing) can swap the page for their own before it loads, and that page can read the key. Nothing served over plain HTTP prevents this. Do not call this end-to-end encrypted or safe on hostile networks.
 - Never add an unencrypted fallback.
 
 ## Rules
