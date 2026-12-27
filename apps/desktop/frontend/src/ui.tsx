@@ -11,9 +11,9 @@ export type SyncAsk = {id: string, peer: string, label: string, fingerprint: str
 export type Sending = {id: string, peer: string, fingerprint: string, kind: string, name: string, files: number, bytes: number, sent: number, state: string, error?: string, skipped?: number};
 export type Received = {transfer_key: string, digest: string, name: string, path: string, kind: string, size: number, sender: string, received: string};
 export type HomeView = {
-  revision: string, self: {name: string, fingerprint: string, address?: string, picture?: string, picture_shared?: boolean, picture_chosen?: boolean}, listening: {asked: boolean, on: boolean, reachable: boolean, fixed?: boolean},
+  revision: string, self: {name: string, fingerprint: string, address?: string, picture?: string, picture_shared?: boolean, picture_chosen?: boolean, kind?: string, setup?: boolean}, listening: {asked: boolean, on: boolean, reachable: boolean, fixed?: boolean},
   people: Person[], nearby: Nearby[], pairing?: Pairing, incoming: Ask[], sync_asks?: SyncAsk[], sending: Sending[], received: Received[], folder: string, tailnet?: Tailnet[],
-  visibility?: Visibility, remote?: {on: boolean, state: 'off' | 'connecting' | 'ready' | 'blocked'}, guest?: Guest,
+  visibility?: Visibility, remote?: {on: boolean, state: 'off' | 'connecting' | 'ready' | 'blocked'}, guest?: Guest, stale?: boolean,
 };
 export type Visibility = 'everyone' | 'mine' | 'off';
 export type Guest = {url: string, expires: string, files: string[], visited: boolean};
@@ -30,7 +30,7 @@ export type API = NativePairingCameraAPI & {
   QueueAction(id: string, action: string): Promise<void>; Revoke(name: string, pin: string): Promise<void>;
   InitialShareSelection(): Promise<string[] | null>; Notify(title: string, body: string): Promise<void>;
   GetAutostart(): Promise<{supported: boolean, installed: boolean}>; InstallAutostart(): Promise<void>; RemoveAutostart(): Promise<void>;
-  SetMyName(name: string): Promise<void>; ChooseMyPicture(): Promise<void>; ResetMyPicture(): Promise<void>; SetWallpaperSharing(on: boolean): Promise<void>;
+  SetMyName(name: string): Promise<void>; SetMyKind(kind: string): Promise<void>; ChooseMyPicture(): Promise<void>; ResetMyPicture(): Promise<void>; SetWallpaperSharing(on: boolean): Promise<void>;
   SetLabel(peer: string, pin: string, label: string): Promise<void>; ChoosePicture(peer: string, pin: string): Promise<void>; ResetPicture(peer: string, pin: string): Promise<void>;
   Picture(pin: string, version: string): Promise<string>; Thumbnail(path: string): Promise<string>;
   DismissReceived(keys: {transfer_key: string, digest: string}[]): Promise<void>; ClearReceived(): Promise<void>;
@@ -194,6 +194,8 @@ export function Icon({name, size = 18}: {name: string, size?: number}) {
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
 }
 export const personLabel = (p: {name: string, label?: string}) => clean(p.label?.trim() || p.name);
+// What a computer can be. Phones and tablets are chosen on the phone.
+export const COMPUTER_KINDS = [['laptop', 'Laptop'], ['desktop', 'Desktop'], ['server', 'Server'], ['nas', 'NAS'], ['pi', 'Raspberry Pi']] as const;
 export const deviceIcon = (device?: string) => device === 'phone' || device === 'tablet' ? device : 'computer';
 
 // A closed sheet leaves faster than it came: a dead copy of it fades while the page is already free.

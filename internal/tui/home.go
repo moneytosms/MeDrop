@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"net/url"
 	"os"
@@ -51,6 +52,7 @@ type homeSelf struct {
 	Name        string `json:"name"`
 	Fingerprint string `json:"fingerprint"`
 	Address     string `json:"address"`
+	Setup       bool   `json:"setup,omitempty"`
 }
 
 type homeListening struct {
@@ -246,6 +248,10 @@ type homeModel struct {
 	input           string
 	completions     []string
 	firstRunBusy    bool
+	setupStep       int  // first-run questions: name, then kind
+	setupDone       bool // answered or skipped this time
+	setupName       string
+	termOut         io.Writer // the terminal, for copying into its clipboard; nil in tests
 	pairID          string
 	pairState       string
 	pairReadyAt     time.Time
@@ -317,7 +323,10 @@ func (m homeModel) accent(s string) string {
 func (m homeModel) Init() tea.Cmd {
 	// Init has a value receiver in Bubble Tea, so use the current pollSeq (0)
 	// rather than incrementing a copy that will be discarded.
-	return m.fetchHome(m.pollSeq, "")
+	if m.termOut == nil {
+		return m.fetchHome(m.pollSeq, "")
+	}
+	return tea.Batch(m.fetchHome(m.pollSeq, ""), m.waitSharedCopy(-1))
 }
 
 func (m homeModel) startPoll(since string) (homeModel, tea.Cmd) {
@@ -383,6 +392,12 @@ func (m homeModel) postLocalSend(nearbyID string, paths []string, text string) t
 
 func (m homeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch x := msg.(type) {
+	case sharedCopyMsg:
+		return m.onSharedCopy(x)
+
+	case sharedRetryMsg:
+		return m, m.waitSharedCopy(-1)
+
 	case homePollMsg:
 		if x.seq != m.pollSeq {
 			return m, nil
@@ -952,6 +967,9 @@ func (m homeModel) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 
 	// Modal overlays strictly capture all keys; the list never reacts underneath.
+	if m.showingSetup() {
+		return m.handleSetupKey(k)
+	}
 	if m.showingFirstRun() {
 		return m.handleFirstRunKey(k)
 	}
@@ -1058,6 +1076,10 @@ func (m homeModel) handleFirstRunKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.firstRunBusy = true
 		m.actionErr = ""
 		return m, m.postVisibility("first-run", client.VisibilityEveryone)
+	case "m":
+		m.firstRunBusy = true
+		m.actionErr = ""
+		return m, m.postVisibility("first-run", client.VisibilityMine)
 	case "n":
 		m.firstRunBusy = true
 		m.actionErr = ""
@@ -1381,9 +1403,11 @@ func (m homeModel) View() string {
 	case !m.hasView:
 		body = []string{"Connecting..."}
 		footer = "q Quit"
+	case m.showingSetup():
+		body, footer = m.renderSetupBody(width)
 	case m.showingFirstRun():
 		body = m.renderFirstRunBody(width)
-		footer = "y Turn on  n Not now  q Quit"
+		footer = "y Turn on  m My devices only  n Not now  q Quit"
 	case m.showingPairing():
 		body, footer = m.renderPairingBody(width, height)
 	case m.showingIncoming():

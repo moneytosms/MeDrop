@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -185,7 +186,7 @@ func stagedDescriptorInfo(root *os.Root, rel string, file *os.File) (os.FileInfo
 	return info, nil
 }
 
-func applyStagedMetadata(root *os.Root, rel string, file *os.File, meta receiveMetadata, settings receiveSettings) error {
+func applyStagedMetadata(flush flusher, root *os.Root, rel string, file *os.File, meta receiveMetadata, settings receiveSettings) error {
 	if _, err := stagedDescriptorInfo(root, rel, file); err != nil {
 		return err
 	}
@@ -207,12 +208,12 @@ func applyStagedMetadata(root *os.Root, rel string, file *os.File, meta receiveM
 	if _, err := stagedDescriptorInfo(root, rel, file); err != nil {
 		return err
 	}
-	return file.Sync()
+	return flush.sync(file)
 }
 
 var errUnverified = errors.New("staged content verification failed")
 
-func copyStagedToExternal(src *os.File, destRoot *os.Root, destTmpRel string, digest []byte, total int64, meta receiveMetadata, settings receiveSettings) error {
+func copyStagedToExternal(flush flusher, src *os.File, destRoot *os.Root, destTmpRel string, digest []byte, total int64, meta receiveMetadata, settings receiveSettings) error {
 	srcInfo, err := src.Stat()
 	if err != nil || !srcInfo.Mode().IsRegular() || srcInfo.Size() != total {
 		return errors.New("staged file changed")
@@ -241,7 +242,7 @@ func copyStagedToExternal(src *os.File, destRoot *os.Root, destTmpRel string, di
 		return errUnverified
 	}
 	if err = dst.Chmod(effectiveReceiveMode(meta, settings)); err == nil {
-		err = dst.Sync()
+		err = flush.sync(dst)
 	}
 	c := dst.Close()
 	if err == nil {
@@ -519,19 +520,44 @@ func (d *daemon) storedItemAvailable(it Item, total int64) bool {
 	return err == nil && info.Mode().IsRegular() && info.Size() == total
 }
 
+// offerSpeed tells the sender which faster ways to send this version takes.
+func offerSpeed(w http.ResponseWriter) {
+	w.Header().Set("X-Streams", strconv.Itoa(manyStreams))
+	w.Header().Set(laneHeader, strconv.Itoa(laneCount))
+	w.Header().Set(bundleHeader, "1")
+}
+
 func setReceiveResult(w http.ResponseWriter, result, storedName string) {
+	offerSpeed(w)
 	w.Header().Set("X-Receive-Result", result)
 	if storedName != "" {
 		w.Header().Set("X-Receive-Name", hex.EncodeToString([]byte(storedName)))
 	}
 }
 
-const resumeSyncLimit = 1 << 20
+const resumeSyncLimit = 16 << 20
 
 // tornManifest reports a resume note cut short by a crash: a proper prefix of
 // the expected note, or blocks the filesystem allocated but never wrote.
 func tornManifest(got, want string) bool {
 	return len(got) < len(want) && strings.HasPrefix(want, got) || strings.ContainsRune(got, 0)
+}
+
+// resumeNotes lists the notes kept next to partial files.
+func (d *daemon) resumeNotes() ([]os.FileInfo, error) {
+	entries, err := os.ReadDir(filepath.Join(d.dir, ".partial"))
+	if err != nil {
+		return nil, err
+	}
+	var notes []os.FileInfo
+	for _, ent := range entries {
+		if strings.HasSuffix(ent.Name(), ".digest") {
+			if info, err := ent.Info(); err == nil { // else it is gone by now
+				notes = append(notes, info)
+			}
+		}
+	}
+	return notes, nil
 }
 
 func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
@@ -547,6 +573,20 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(45 * time.Minute))
+	if r.URL.Path == peerBundlePath {
+		d.receiveBundle(w, r)
+		return
+	}
+	d.receiveItem(w, r, nil)
+}
+
+// receiveItem takes one file or message. A bundled one is small and complete
+// in memory: it is sent again rather than resumed, so nothing is noted for it.
+func (d *daemon) receiveItem(w http.ResponseWriter, r *http.Request, bundle *flushTogether) {
+	flush, bundled := flusher(&d.flush), bundle != nil
+	if bundled {
+		flush = bundle
+	}
 	fp := fingerprint(r.TLS.PeerCertificates[0].Raw)
 	p, ok := d.peerByFingerprint(fp)
 	if !ok {
@@ -592,6 +632,15 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 	}
 	defer dst.close()
 	transferKey := fp + "-" + id
+	lanes := r.Header.Get(laneHeader)
+	if lanes != "" && (r.Method != "PUT" || !tail || bundled || lanes != "main" && lanes != "side") {
+		http.Error(w, "invalid metadata", 400)
+		return
+	}
+	if lanes == "side" {
+		d.joinLane(w, r, filepath.Join(".partial", transferKey))
+		return
+	}
 	notice := incomingNotice{Peer: p.Name, Fingerprint: fp, TransferKey: transferKey, Name: string(name), Relative: relative, Kind: kind, Digest: hex.EncodeToString(sum), Size: total, Mtime: r.Header.Get("X-Mtime"), Mode: r.Header.Get("X-Mode"), ConflictPolicy: settings.conflictPolicy, ReceivingDirectory: dst.configuredDir, PreserveTimes: settings.preserveTimes, PreservePermissions: settings.preservePermissions}
 	if notice.Files, notice.Bytes, e = parseJobSize(r, n, total); e != nil {
 		http.Error(w, e.Error(), 400)
@@ -606,6 +655,7 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 		}
 		available := sameKey && sameTransferItem(item, transferKey, known, total, kind) && d.storedItemAvailable(item, total)
 		d.mu.Unlock()
+		available = available && d.flushReceipts(flush) == nil
 		if available {
 			if tail {
 				w.Header().Set("X-SHA256", item.Digest)
@@ -632,7 +682,18 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	temp := filepath.Join(".partial", fp+"-"+id)
+	if bundled {
+		temp = filepath.Join(".partial", bundleStage+random())
+	}
 	digestPath := temp + ".digest"
+	// The notes of partial files, read before taking the lock everyone needs.
+	var notes []os.FileInfo
+	if _, e := d.root.Stat(temp); os.IsNotExist(e) && r.Method == "PUT" && !bundled {
+		if notes, e = d.resumeNotes(); e != nil {
+			http.Error(w, "staging unavailable", 507)
+			return
+		}
+	}
 	d.mu.Lock()
 	gate, allowed := d.incomingGateLocked(w, r, notice, settings)
 	if !allowed {
@@ -644,27 +705,20 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "transfer already active", 409)
 		return
 	}
-	if _, e := d.root.Stat(temp); os.IsNotExist(e) && r.Method == "PUT" {
-		entries, ee := os.ReadDir(filepath.Join(d.dir, ".partial"))
-		if ee != nil {
-			d.mu.Unlock()
-			http.Error(w, "staging unavailable", 507)
-			return
-		}
+	if len(notes) > 0 {
 		count := len(d.active)
-		for _, ent := range entries {
-			if !strings.HasSuffix(ent.Name(), ".digest") {
-				continue
-			}
-			info, es := ent.Info()
-			base := filepath.Join(".partial", strings.TrimSuffix(ent.Name(), ".digest"))
+		for _, note := range notes {
+			base := filepath.Join(".partial", strings.TrimSuffix(note.Name(), ".digest"))
 			_, working := d.active[base]
 			// 1.0 kept the staged copy of files it had already saved elsewhere.
 			_, received, _ := d.receipts.firstConflict(d.data.Inbox, filepath.Base(base), "", false)
-			if es == nil && !working && (received || time.Since(info.ModTime()) > 72*time.Hour) {
+			if working {
+				continue // already counted
+			}
+			if received || time.Since(note.ModTime()) > 72*time.Hour {
 				// Remove the manifest last so an interrupted cleanup cannot orphan content.
 				if e := d.root.Remove(base); e == nil || os.IsNotExist(e) {
-					_ = d.root.Remove(filepath.Join(".partial", ent.Name()))
+					_ = d.root.Remove(filepath.Join(".partial", note.Name()))
 					continue
 				}
 			}
@@ -676,16 +730,23 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	d.active[temp] = struct{}{}
-	d.mu.Unlock()
-	defer func() { d.mu.Lock(); delete(d.active, temp); d.mu.Unlock() }()
+	if bundled { // its staged name is its own
+		d.mu.Unlock()
+	} else {
+		d.active[temp] = struct{}{}
+		d.mu.Unlock()
+		defer func() { d.mu.Lock(); delete(d.active, temp); d.mu.Unlock() }()
+	}
 	version := r.Header.Get("X-SHA256")
 	if tail {
 		version = "tail " + r.Header.Get("X-Mtime")
 	}
 	manifest := version + ":" + r.Header.Get("X-Total") + ":" + r.Header.Get("X-File") + ":" + r.Header.Get("X-Relative") + ":" + kind
-	read, e := d.root.Open(digestPath)
-	if e == nil {
+	var read *os.File
+	if !bundled {
+		read, e = d.root.Open(digestPath)
+	}
+	if read != nil {
 		previous, er := io.ReadAll(io.LimitReader(read, 4096))
 		read.Close()
 		if er == nil && (tornManifest(string(previous), manifest) || strings.HasPrefix(string(previous), "tail ") != tail) {
@@ -705,7 +766,7 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "conflicting resume metadata", 409)
 			return
 		}
-	} else if !os.IsNotExist(e) {
+	} else if !bundled && !os.IsNotExist(e) {
 		http.Error(w, "resume metadata unavailable", 507)
 		return
 	}
@@ -723,20 +784,30 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == "HEAD" {
+		offerSpeed(w)
+		if d.lanesTaken() {
+			w.Header().Del(laneHeader)
+		}
 		w.Header().Set("X-Offset", strconv.FormatInt(size, 10))
 		w.WriteHeader(200)
 		return
 	}
 	offset, oe := strconv.ParseInt(r.Header.Get("X-Offset"), 10, 64)
 	length := total - size
-	if tail {
+	if lanes != "" && d.lanesTaken() {
+		http.Error(w, "busy", 429)
+		return
+	}
+	if lanes != "" {
+		length = -1
+	} else if tail {
 		length += sha256.Size
 	}
 	if oe != nil || offset != size || r.ContentLength != length {
 		http.Error(w, "invalid resume position", 409)
 		return
 	}
-	if read == nil {
+	if read == nil && !bundled {
 		mf, me := d.root.OpenFile(digestPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 		if me == nil {
 			_, me = mf.WriteString(manifest)
@@ -768,18 +839,38 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer f.Close()
+	if bundled {
+		defer d.root.Remove(temp) // gone already if it was published
+	}
 	initial, e := stagedDescriptorInfo(d.root, temp, f)
 	if e != nil || initial.Size() != size || existingStage != nil && !os.SameFile(existingStage, initial) {
 		http.Error(w, "bad staged file", 409)
 		return
 	}
+	// Hash what is already staged, then the rest as it is written, so the
+	// whole file is checked without reading it back.
+	hash := sha256.New()
 	body := approvedIncomingReader{Reader: r.Body, d: d, gate: gate, notice: notice}
-	got, e := io.Copy(f, io.LimitReader(body, total-size))
-	if e == nil && got == total-size && tail {
+	var join *laneJoin
+	if lanes != "" {
+		var end func()
+		join, end = d.openLanes(w, r, temp, size, total)
+		defer end()
+		body.Reader = join
+	}
+	if _, e = io.CopyN(hash, io.NewSectionReader(f, 0, size), size); e != nil {
+		http.Error(w, "staged file unavailable", 507)
+		return
+	}
+	got, e := copyHashed(f, hash, body, size, total-size)
+	got += size
+	if e == nil && got == total && join != nil {
+		sum, e = join.digest()
+	} else if e == nil && got == total && tail {
 		sum = make([]byte, sha256.Size)
 		_, e = io.ReadFull(body, sum)
 	}
-	if e != nil || got != total-size {
+	if e != nil || got != total {
 		_ = f.Sync() // keep the partial copy for a later resume
 		http.Error(w, "incomplete transfer", 422)
 		return
@@ -798,44 +889,36 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 		unverified()
 		return
 	}
-	// Copying to another folder verifies the bytes on the way.
-	if !dst.external {
-		if _, e = f.Seek(0, io.SeekStart); e != nil {
-			http.Error(w, "staged file unavailable", 507)
-			return
-		}
-		hash := sha256.New()
-		hashed, e := io.Copy(hash, f)
-		if e != nil || hashed != total || subtle.ConstantTimeCompare(sum, hash.Sum(nil)) != 1 || !stagedPathMatches(d.root, temp, verifiedInfo) {
-			unverified()
-			return
-		}
+	if subtle.ConstantTimeCompare(sum, hash.Sum(nil)) != 1 || !stagedPathMatches(d.root, temp, verifiedInfo) {
+		unverified()
+		return
 	}
-	got = total
 	if !(approvedIncomingReader{d: d, gate: gate, notice: notice}).allowed() {
 		http.Error(w, "incoming authorization invalidated", 403)
 		return
 	}
 	// Both branches flush the verified bytes to disk before publication.
 	publishTmpRel := temp
+	if e = applyStagedMetadata(flush, d.root, temp, f, meta, settings); e != nil {
+		http.Error(w, "staging metadata update failed", 507)
+		return
+	}
 	if dst.external {
 		if e = ensureDestParent(dst.root, dst.targetRel); e != nil {
 			http.Error(w, "recipient storage unavailable", 507)
 			return
 		}
-		tmpDir := filepath.Dir(dst.targetRel)
-		candidate := ".device-share-" + random()
-		publishTmpRel = joinRel(tmpDir, candidate)
-		if e = copyStagedToExternal(f, dst.root, publishTmpRel, sum, total, meta, settings); errors.Is(e, errUnverified) {
-			unverified()
-			return
-		} else if e != nil {
-			http.Error(w, "recipient storage unavailable", 507)
-			return
+		publishTmpRel = joinRel(filepath.Dir(dst.targetRel), ".device-share-"+random())
+		// On the same filesystem a second name is enough; otherwise copy.
+		if linkAcross(d.root, temp, dst.root, publishTmpRel) != nil {
+			if e = copyStagedToExternal(flush, f, dst.root, publishTmpRel, sum, total, meta, settings); errors.Is(e, errUnverified) {
+				unverified()
+				return
+			} else if e != nil {
+				http.Error(w, "recipient storage unavailable", 507)
+				return
+			}
 		}
-	} else if e = applyStagedMetadata(d.root, temp, f, meta, settings); e != nil {
-		http.Error(w, "staging metadata update failed", 507)
-		return
 	}
 	externalPrepared := dst.external
 	cleanupExternal := func() {
@@ -850,8 +933,10 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	placed := d.flush.place()
 	d.mu.Lock()
-	defer d.mu.Unlock()
+	unlock := sync.OnceFunc(func() { d.mu.Unlock(); placed() })
+	defer unlock()
 	if r.Context().Err() != nil {
 		cleanupExternal()
 		http.Error(w, "transfer cancelled", 408)
@@ -866,6 +951,11 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 	if item, sameKey, conflict := d.receipts.firstConflict(d.data.Inbox, transferKey, dst.targetRel, !dst.external); conflict {
 		cleanupExternal()
 		if sameKey && sameTransferItem(item, transferKey, sum, total, kind) {
+			unlock()
+			if e := d.flushReceipts(flush); e != nil {
+				http.Error(w, "publish failed", 507)
+				return
+			}
 			setReceiveResult(w, "complete", "")
 			w.WriteHeader(200)
 		} else {
@@ -925,13 +1015,19 @@ func (d *daemon) receive(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "publish failed", 507)
 		return
 	}
+	d.finishIncomingLocked(gate, notice)
+	unlock()
+	// Nothing is acknowledged until the receipt and the file's new name are on disk.
+	if e = d.flushPlaced(flush, dst.root, outcome.storedRel); e != nil {
+		http.Error(w, "publish failed", 507)
+		return
+	}
 	if outcome.backupRel != "" {
 		_ = dst.root.Remove(outcome.backupRel)
 	}
 	cleanupExternal()
 	_ = d.root.Remove(temp)
 	_ = d.root.Remove(digestPath)
-	d.finishIncomingLocked(gate, notice)
 	setReceiveResult(w, outcome.result, outcome.storedName)
 	w.WriteHeader(201)
 }

@@ -511,7 +511,7 @@ func TestReceiveMetadataParsingAndApply(t *testing.T) {
 	if err := f.Chmod(0400); err != nil {
 		t.Fatal(err)
 	}
-	if err := applyStagedMetadata(root, "f", f, meta, settings); err != nil {
+	if err := applyStagedMetadata(&flushGroup{}, root, "f", f, meta, settings); err != nil {
 		t.Fatal(err)
 	}
 	info, err := root.Stat("f")

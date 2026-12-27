@@ -2,7 +2,7 @@
 import type {CSSProperties, ReactNode} from 'react';
 import {clean} from '../ui';
 
-export type Form = 'phone' | 'tablet' | 'laptop';
+export type Form = 'phone' | 'tablet' | 'laptop' | 'desktop' | 'server' | 'nas' | 'pi';
 
 const initial = (name: string) => [...clean(name).trim()][0]?.toUpperCase() || '?';
 

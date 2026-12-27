@@ -47,6 +47,9 @@ share visibility                  # who can send to me
 share visibility mine             # everyone, mine or off
 share internet off                # reach your devices on other networks, on or off
 share clipboard on                # share the clipboard between your own devices
+share clipboard get               # print the newest copy from your other devices
+cat error.log | share clipboard put   # copy onto your other devices
+share kind server                 # what this is: laptop, desktop, server, nas, pi, phone, tablet
 ```
 
 ## Devices without MeDrop

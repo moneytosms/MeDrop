@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -313,3 +314,41 @@ func NearbyDevices(ctx context.Context, state string) ([]HomeNearby, error) {
 	}
 	return view.Nearby, nil
 }
+
+// SharedCopy is the newest copy from another of the person's devices.
+type SharedCopy struct {
+	On      bool   `json:"on"`
+	N       int64  `json:"n"`
+	From    string `json:"from,omitempty"`
+	Kind    string `json:"kind,omitempty"`
+	Text    string `json:"text,omitempty"`
+	Picture []byte `json:"picture,omitempty"`
+}
+
+func sharedCopy(raw json.RawMessage, err error) (SharedCopy, error) {
+	var c SharedCopy
+	if err == nil {
+		err = json.Unmarshal(raw, &c)
+	}
+	return c, err
+}
+
+// TakeSharedClipboard asks the other devices and returns their newest copy.
+func TakeSharedClipboard(ctx context.Context, state string) (SharedCopy, error) {
+	return sharedCopy(callWithReplyLimit(ctx, state, http.MethodPost, "clipboard/shared/take", nil, sharedReplyLimit))
+}
+
+// NextSharedClipboard waits for a copy to arrive after the count already seen.
+func NextSharedClipboard(ctx context.Context, state string, after int64) (SharedCopy, error) {
+	// The engine holds this request open, so it needs longer than the usual wait.
+	raw, _, _, err := callWithReplyHeadersTimeout(ctx, state, http.MethodGet, "clipboard/shared/next?after="+strconv.FormatInt(after, 10), nil, sharedReplyLimit, nil, 30*time.Second)
+	return sharedCopy(raw, err)
+}
+
+// PutSharedClipboard sends text to the other devices' clipboards.
+func PutSharedClipboard(ctx context.Context, state, text string) error {
+	_, err := callWithReplyLimit(ctx, state, http.MethodPost, "clipboard/shared/copy", map[string]any{"kind": "text", "text": text}, featureReplyLimit)
+	return err
+}
+
+const sharedReplyLimit = 12 << 20

@@ -57,7 +57,7 @@ func TestQueueLanesRespectPinsOrderAndPayload(t *testing.T) {
 }
 
 // One real receiving daemon and exact pinned TLS test fixtures exercise the
-// actual outgoing workers. Gate the bulk and first small HEAD requests rather
+// actual outgoing workers. Gate the first bulk and small requests rather
 // than use a timing-sensitive bandwidth benchmark.
 func TestQueueLanesSmallMessageBypassesBlockedBulk(t *testing.T) {
 	sender, receiver := startDaemonPair(t)
@@ -72,23 +72,24 @@ func TestQueueLanesSmallMessageBypassesBlockedBulk(t *testing.T) {
 		var unblock sync.Once
 		releaseNow := func() { unblock.Do(func() { close(release) }) }
 		server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch r.Method {
-			case http.MethodHead:
-				if r.Header.Get("X-Kind") == kind {
+			// A small message comes without a HEAD first.
+			if r.Header.Get("X-Kind") == kind {
+				select {
+				case started <- strings.TrimPrefix(r.URL.Path, "/peer/v1/"):
+				default:
+				}
+				select {
+				case <-release:
+				case <-r.Context().Done():
 					select {
-					case started <- strings.TrimPrefix(r.URL.Path, "/peer/v1/"):
+					case cancelled <- struct{}{}:
 					default:
 					}
-					select {
-					case <-release:
-					case <-r.Context().Done():
-						select {
-						case cancelled <- struct{}{}:
-						default:
-						}
-						return
-					}
+					return
 				}
+			}
+			switch r.Method {
+			case http.MethodHead:
 				w.Header().Set("X-Offset", "0")
 				w.WriteHeader(http.StatusOK)
 			case http.MethodPut:

@@ -82,7 +82,7 @@ func TestDeclineEndsTheTransfer(t *testing.T) {
 
 func TestGrantAdmitsOnlyWhatWasShown(t *testing.T) {
 	now := time.Now()
-	g := incomingGrant{files: 2, bytes: 10, admitted: map[string]int64{"a": 4}, expires: now.Add(time.Minute)}
+	g := incomingGrant{files: 2, bytes: 10, admitted: map[string]int64{"a": 4}, used: 4, expires: now.Add(time.Minute)}
 	n := func(key string, size int64, files int, bytes int64) incomingNotice {
 		return incomingNotice{TransferKey: key, Size: size, Files: files, Bytes: bytes}
 	}
@@ -107,7 +107,7 @@ func TestIncomingGrantIsPinnedToOneJobAndIdentity(t *testing.T) {
 	fp, otherFP := strings.Repeat("a", 64), strings.Repeat("b", 64)
 	jobID := strings.Repeat("c", 64)
 	grantKey := fp + "-" + jobID
-	grant := &incomingGrant{files: 2, bytes: 10, admitted: map[string]int64{grantKey + "-0": 4}, expires: time.Now().Add(time.Minute)}
+	grant := &incomingGrant{files: 2, bytes: 10, admitted: map[string]int64{grantKey + "-0": 4}, used: 4, expires: time.Now().Add(time.Minute)}
 	d := &daemon{incomingGrants: map[string]*incomingGrant{grantKey: grant}, data: db{
 		Peers: map[string]Peer{
 			"sender": {Name: "sender", Fingerprint: fp},

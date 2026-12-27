@@ -255,3 +255,53 @@ func TestReceiveIncrementalReceiptFailureRollsBackPublicationAndRetries(t *testi
 		}
 	}
 }
+
+// Saves that leave the inbox alone skip it; any change to it is still stored.
+func TestSavesAroundReceiptsKeepTheInbox(t *testing.T) {
+	d := &daemon{dir: canonicalTempDir(t), data: db{Peers: map[string]Peer{}}}
+	cleanupFixtureStore(t, d)
+	check := func(step string) {
+		t.Helper()
+		if err := d.save(); err != nil {
+			t.Fatal(step, err)
+		}
+		fresh, err := openStore(d.dir)
+		if err != nil {
+			t.Fatal(step, err)
+		}
+		defer fresh.Close()
+		stored, err := fresh.load()
+		if err != nil {
+			t.Fatal(step, err)
+		}
+		if len(stored.Inbox) != len(d.data.Inbox) || len(stored.Peers) != len(d.data.Peers) || len(stored.Queue) != len(d.data.Queue) {
+			t.Fatalf("%s: stored %d items, %d peers and %d jobs", step, len(stored.Inbox), len(stored.Peers), len(stored.Queue))
+		}
+		for i, want := range d.data.Inbox {
+			if got := stored.Inbox[i]; got.TransferKey != want.TransferKey || got.Dismissed != want.Dismissed {
+				t.Fatalf("%s: item %d is %+v", step, i, got)
+			}
+		}
+		for i, want := range d.data.Queue {
+			if got := stored.Queue[i]; got.ID != want.ID || got.Status != want.Status || got.Error != want.Error {
+				t.Fatalf("%s: job %d is %+v", step, i, got)
+			}
+		}
+	}
+	check("empty")
+	for _, key := range []string{"a", "b", "c"} {
+		if err := d.appendReceiptLocked(Item{TransferKey: key, Path: key}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.data.Peers["p"] = Peer{Name: "p"}
+	check("receipts, then another change")
+	d.data.Inbox[1].Dismissed = true
+	d.data.Queue = []Job{{ID: "1", Status: "complete"}, {ID: "2", Status: "sending"}}
+	check("a changed item")
+	d.data.Queue[1].Status = "complete"
+	check("changed jobs")
+	d.data.Inbox = append(d.data.Inbox[:0:0], d.data.Inbox[1:]...)
+	d.data.Queue = d.data.Queue[1:]
+	check("removals")
+}

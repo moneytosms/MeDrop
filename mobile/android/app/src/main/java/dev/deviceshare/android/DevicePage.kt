@@ -194,7 +194,7 @@ internal fun DevicePage(
                         val heroHeight = when (person.form) {
                             DeviceForm.Phone -> 200.dp
                             DeviceForm.Tablet -> 182.dp
-                            DeviceForm.Computer -> 140.dp
+                            else -> 140.dp
                         }
                         Box(
                             Modifier
@@ -223,11 +223,7 @@ internal fun DevicePage(
                             Box(
                                 Modifier
                                     .width(
-                                        when (person.form) {
-                                            DeviceForm.Computer -> heroHeight * 1.48f
-                                            DeviceForm.Tablet -> heroHeight * 0.72f
-                                            DeviceForm.Phone -> heroHeight * 0.46f
-                                        },
+                                        heroHeight * person.form.widthRatio(),
                                     )
                                     .height(7.dp)
                                     .graphicsLayer {

@@ -269,6 +269,11 @@ html:not(.js) .hint, html:not(.js) .hold { display: none; }
 
 #clipboard { --u: min(1.02vw, 14px); } #clipboard .stage { gap: calc(6 * var(--u)); }
 .plain .scr { background: #fbfaf8; }
+/* A server drawn as a small computer in a metal box: no screen, one light. */
+.side-b .stage { display: flex; align-items: flex-end; gap: calc(7 * var(--u)); }
+.mini { --w: 13; --h: 4.6; }
+.mini .body { border-radius: calc(1.3 * var(--u)); background: linear-gradient(#e4e2de, #b9b6b0 18%, #a19e98 72%, #76736e); }
+.mini .led { position: absolute; right: 12%; bottom: 24%; width: calc(.34 * var(--u)); aspect-ratio: 1; border-radius: 50%; background: #fbfaf8; }
 .text { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; gap: calc(.9 * var(--u)); padding: 0 11%; font-size: calc(1.2 * var(--u)); font-weight: 500; line-height: 1.35; color: #171715; }
 .text i { height: calc(.6 * var(--u)); width: 86%; border-radius: 1em; background: #dedbd4; } .text i:last-child { width: 52%; }
 .text mark { align-self: flex-start; padding: .12em .3em; margin: 0 -.3em; border-radius: .25em; background: color-mix(in srgb, var(--b) 42%, #fff); color: inherit; }
@@ -359,3 +364,15 @@ footer { display: flex; flex-wrap: wrap; justify-content: space-between; align-i
   *, ::before, ::after { transition: none !important; animation: none !important; }
   .hold { display: none; }
 }
+.compare { width: min(1080px, 100% - 48px); margin: 0 auto; padding: clamp(72px, 11vh, 128px) 0 0; text-align: center; }
+.compare:last-of-type { padding-bottom: clamp(72px, 11vh, 128px); }
+.compare .scroll { overflow-x: auto; margin: 44px 0 18px; }
+.compare table { width: 100%; min-width: 720px; border-collapse: collapse; font-size: 15px; }
+.compare th, .compare td { padding: 15px 10px; border-bottom: 1px solid var(--hair); }
+.compare thead th { font-weight: 500; }
+.compare tbody th { position: sticky; left: 0; background: var(--wall-a); font-weight: 400; text-align: left; }
+.compare tr > :nth-child(2) { font-weight: 600; box-shadow: inset 0 0 0 100vmax var(--edge); }
+.compare thead th:nth-child(2) { border-radius: 14px 14px 0 0; }
+.compare td.no { color: var(--soft); font-weight: 400; }
+.compare thead a { text-decoration: none; }
+.compare.speed table { min-width: 480px; font-variant-numeric: tabular-nums; }

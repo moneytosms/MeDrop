@@ -91,6 +91,23 @@ Only your own devices take part.
   the clipboard in the background.
 - Linux needs `wl-clipboard` or `xclip`. It does not work on GNOME with Wayland.
 
+## What each device is
+
+The first time MeDrop starts it asks what to call the device, what it is and who can
+send to it. You can change the kind later under **Settings**. It picks the drawing your
+other devices show. A **Server**, **NAS** or **Raspberry Pi** also starts receiving from
+your own devices, unless you already chose who can send.
+
+On a computer without a clipboard, use the terminal:
+
+```sh
+share clipboard get                   # print the newest copy from your other devices
+cat error.log | share clipboard put   # copy onto your other devices
+```
+
+The terminal app also puts copies from your other devices into the clipboard of the
+computer you are sitting at, if your terminal supports it (OSC 52).
+
 ## A device's page
 
 Click a device. Press Escape to go back.

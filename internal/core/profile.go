@@ -26,7 +26,8 @@ const (
 
 type peerProfile struct {
 	Name    string `json:"name"`
-	Device  string `json:"device,omitempty"`
+	Device  string `json:"device,omitempty"` // older versions read only this
+	Kind    string `json:"kind,omitempty"`
 	OS      string `json:"os,omitempty"`
 	Picture string `json:"picture"`
 }
@@ -106,6 +107,7 @@ func (d *daemon) receiveProfile(w http.ResponseWriter, r *http.Request, pin stri
 	prof := peerProfile{
 		Name:    d.selfLabelLocked(),
 		Device:  ownDevice(),
+		Kind:    d.data.Config.SelfKind,
 		OS:      runtime.GOOS,
 		Picture: pic,
 	}
@@ -244,6 +246,10 @@ func (d *daemon) fetchPeerProfile(ctx context.Context, pin, route string) {
 		remoteName = discovery.DisplayLabel(prof.Name)
 	}
 	device := deviceKind(prof.Device)
+	kind := ""
+	if validKind(prof.Kind) {
+		kind = prof.Kind
+	}
 	osName := sanitizeOS(prof.OS)
 	picVer := ""
 	if validPictureVersion(prof.Picture) {
@@ -311,6 +317,10 @@ func (d *daemon) fetchPeerProfile(ctx context.Context, pin, route string) {
 	}
 	if device != "" && p.Device != device {
 		p.Device = device
+		changed = true
+	}
+	if p.Kind != kind {
+		p.Kind = kind
 		changed = true
 	}
 	if osName != "" && p.OS != osName {

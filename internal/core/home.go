@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -68,6 +69,8 @@ type homeView struct {
 	Visible   string           `json:"visibility"` // everyone, mine or off
 	Remote    remoteView       `json:"remote"`
 	Guest     *guestView       `json:"guest,omitempty"`
+	// Stale means the program file changed under this running engine.
+	Stale bool `json:"stale"`
 }
 type homeSelf struct {
 	Name          string `json:"name"`
@@ -76,6 +79,8 @@ type homeSelf struct {
 	Picture       string `json:"picture,omitempty"`
 	PictureChosen bool   `json:"picture_chosen"`
 	PictureShared bool   `json:"picture_shared"`
+	Kind          string `json:"kind"`            // chosen or guessed
+	Setup         bool   `json:"setup,omitempty"` // show first-run questions
 }
 type homePeer struct {
 	Name          string `json:"name"`
@@ -143,6 +148,7 @@ type liveState struct {
 	announceWakeTimer *time.Timer
 	windowUntil       time.Time
 	presence          map[string]presence  // by pinned identity
+	misses            map[string]int       // failed checks in a row
 	peeked            map[string]peekedPin // nearby address to the identity it claims
 	mesh              []discovery.TailscaleCandidate
 	tailnet           []discovery.TailscaleDevice
@@ -589,7 +595,7 @@ func (d *daemon) probePeerNow(pin, hintAddr string) {
 		if ctx.Err() != nil && !result.ready {
 			return
 		}
-		d.setPresence(p.Fingerprint, result)
+		d.setProbed(p.Fingerprint, result)
 	})
 }
 
@@ -777,7 +783,7 @@ func (d *daemon) refreshPresence(ctx context.Context) {
 			if ctx.Err() != nil && !result.ready {
 				return
 			}
-			d.setPresence(p.Fingerprint, result)
+			d.setProbed(p.Fingerprint, result)
 		})
 	}
 	wg.Wait()
@@ -835,6 +841,31 @@ func (d *daemon) peekNearby(ctx context.Context, nearby []discovery.Candidate) {
 
 // setPresence must be called without d.mu held. A device that becomes ready
 // makes its queued retries due now, so a send waiting for it goes out at once.
+// awayAfter is how many checks in a row must fail before a device that was
+// ready shows as away. Mobile data and relayed routes miss the odd one.
+const awayAfter = 3
+
+// setProbed records the result of a check. A closed connection or a failed send
+// is certain and goes to setPresence directly.
+func (d *daemon) setProbed(pin string, v presence) {
+	d.live.mu.Lock()
+	if d.live.misses == nil {
+		d.live.misses = map[string]int{}
+	}
+	if v.ready {
+		delete(d.live.misses, pin)
+	} else if d.live.presence[pin].ready {
+		d.live.misses[pin]++
+		if d.live.misses[pin] < awayAfter {
+			d.live.mu.Unlock()
+			return
+		}
+		delete(d.live.misses, pin)
+	}
+	d.live.mu.Unlock()
+	d.setPresence(pin, v)
+}
+
 func (d *daemon) setPresence(pin string, v presence) {
 	v.near = v.route == remoteRoute(pin) && d.remoteNear(pin)
 	d.live.mu.Lock()
@@ -1055,6 +1086,9 @@ func (d *daemon) homeViewWithAnnounced(name string, announced []discovery.Candid
 	v.Self.Picture = d.data.Config.SelfPictures.active()
 	v.Self.PictureChosen = d.data.Config.SelfPictures.Chosen != ""
 	v.Self.PictureShared = !d.data.Config.PictureSharingOff
+	v.Self.Kind = cmp.Or(d.data.Config.SelfKind, ownDevice())
+	// Someone updating has a name or devices already and is not asked.
+	v.Self.Setup = !d.data.Config.SetupSkipped && d.data.Config.SelfKind == "" && d.data.Config.SelfName == "" && len(d.data.Peers) == 0
 	hidden := map[string]bool{v.Self.Fingerprint: true}
 	paired := map[string]bool{}    // every address a paired device uses
 	pairedIPs := map[string]bool{} // every IP a paired device uses
@@ -1070,7 +1104,7 @@ func (d *daemon) homeViewWithAnnounced(name string, announced []discovery.Candid
 			}
 		}
 		mine := !d.requiresIncomingApprovalLocked(p.Name, p.Fingerprint)
-		row := homePeer{Name: p.Name, Label: peerDisplayLabel(p, mine), Device: p.Device, OS: p.OS, Picture: peerDisplayPicture(p), PictureChosen: p.CustomPicture != "", Fingerprint: p.Fingerprint, Mine: mine, Presence: "unknown"}
+		row := homePeer{Name: p.Name, Label: peerDisplayLabel(p, mine), Device: cmp.Or(p.Kind, p.Device), OS: p.OS, Picture: peerDisplayPicture(p), PictureChosen: p.CustomPicture != "", Fingerprint: p.Fingerprint, Mine: mine, Presence: "unknown"}
 		if seen := d.live.presence[p.Fingerprint]; seen.ready {
 			row.Presence, row.Via = "ready", routeVia(p.Fingerprint, seen)
 		} else if seen.known {
@@ -1255,6 +1289,7 @@ func (d *daemon) homeViewWithAnnounced(name string, announced []discovery.Candid
 
 	v.Visible = d.visibility()
 	v.Remote = d.remoteView()
+	v.Stale = engine.replaced()
 	v.Guest = d.guestView()
 	v.Nearby = append(v.Nearby, d.localSendNearby()...)
 	v.Incoming = append(v.Incoming, d.localSendIncoming()...)

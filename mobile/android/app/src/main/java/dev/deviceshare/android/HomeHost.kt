@@ -152,6 +152,7 @@ internal fun HomeHost(
     var copiedKey by remember { mutableStateOf<String?>(null) }
     var nsdCandidates by remember { mutableStateOf<List<HomeNearby>>(emptyList()) }
     var pairedEndpoints by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var welcomed by rememberSaveable { mutableStateOf(false) }
     var peerPerms by remember { mutableStateOf<Map<String, PeerPermissions>>(emptyMap()) }
     var localNetDenied by remember { mutableStateOf(false) }
     var pendingNetAction by remember { mutableStateOf<PendingLocalNetAction?>(null) }
@@ -863,6 +864,24 @@ internal fun HomeHost(
     val currentOnClearHeldShare by rememberUpdatedState(onClearHeldShare)
     val currentOnShareSent by rememberUpdatedState(onShareSent)
 
+    fun savePermissions(person: HomePerson, perms: PeerPermissions) {
+        runAction { active ->
+            val req = JSONObject()
+                .put("name", person.name)
+                .put("fingerprint", person.fingerprint)
+                .put("require_existing", true)
+                .put(
+                    "permissions",
+                    JSONObject()
+                        .put("files", perms.files)
+                        .put("text", perms.text)
+                        .put("clipboard", perms.clipboard),
+                )
+            withContext(Dispatchers.IO) { active.call("POST", "peers", req.toString()) }
+            peerPerms = peerPerms + (person.fingerprint to perms)
+        }
+    }
+
     fun renameSelf(next: String) {
         AppSettings.setName(context, next)
         runAction { active ->
@@ -1340,23 +1359,7 @@ internal fun HomeHost(
                                             withContext(Dispatchers.IO) { active.setDeviceMine(person.name, person.fingerprint, mineFlag) }
                                         }
                                     },
-                                    onSavePermissions = { perms ->
-                                        runAction { active ->
-                                            val req = JSONObject()
-                                                .put("name", person.name)
-                                                .put("fingerprint", person.fingerprint)
-                                                .put("require_existing", true)
-                                                .put(
-                                                    "permissions",
-                                                    JSONObject()
-                                                        .put("files", perms.files)
-                                                        .put("text", perms.text)
-                                                        .put("clipboard", perms.clipboard),
-                                                )
-                                            withContext(Dispatchers.IO) { active.call("POST", "peers", req.toString()) }
-                                            peerPerms = peerPerms + (person.fingerprint to perms)
-                                        }
-                                    },
+                                    onSavePermissions = { perms -> savePermissions(person, perms) },
                                     onRemove = {
                                         runAction { active ->
                                             val payload = JSONObject()
@@ -1371,7 +1374,7 @@ internal fun HomeHost(
                                             setRoute(AppRoute.Home)
                                         }
                                     },
-                                    showTapSticker = nfcAvailability != NfcAvailability.Unavailable && person.form == DeviceForm.Computer,
+                                    showTapSticker = nfcAvailability != NfcAvailability.Unavailable && (person.form == DeviceForm.Computer || person.form.isBox()),
                                     hasTapSticker = remember(person.fingerprint, stickerVersion) {
                                         NfcTapStore.hasStickerFor(context, person.fingerprint)
                                     },
@@ -1409,6 +1412,16 @@ internal fun HomeHost(
                             statusNotice = settingsNotice,
                             onBack = ::navigateBack,
                             onRenameSelf = ::renameSelf,
+                            onSetKind = { kind ->
+                                runAction { active ->
+                                    withContext(Dispatchers.IO) { active.call("POST", "self/kind", JSONObject().put("kind", kind).toString()) }
+                                    flashSettingsNotice("Saved")
+                                }
+                            },
+                            clipboardPeers = home?.people.orEmpty().filter { it.mine }.map { it to (peerPerms[it.fingerprint]?.clipboard ?: true) },
+                            onSetPeerClipboard = { person, on ->
+                                savePermissions(person, (peerPerms[person.fingerprint] ?: PeerPermissions()).copy(clipboard = on))
+                            },
                             onChooseMyPicture = {
                                 runCatching {
                                     pickSelfPicture.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -1513,6 +1526,31 @@ internal fun HomeHost(
                 }
             }
         }
+    }
+
+    if (home?.self?.setup == true && !welcomed) {
+        WelcomeSheet(
+            currentName = home!!.self.name,
+            tablet = detectIsTablet(context),
+            onSkip = {
+                welcomed = true
+                // Saved, so the questions do not come back at the next start.
+                runAction { active ->
+                    withContext(Dispatchers.IO) { active.call("POST", "self/kind", JSONObject().put("kind", "").toString()) }
+                }
+            },
+            onDone = { name, kind, visibility, atBoot ->
+                welcomed = true
+                if (name != home?.self?.name) renameSelf(name)
+                homeCallbacks.onSetVisibility(visibility)
+                AppSettings.setBootStart(context, atBoot)
+                bootStartEnabled = atBoot
+                runAction { active ->
+                    withContext(Dispatchers.IO) { active.call("POST", "self/kind", JSONObject().put("kind", kind).toString()) }
+                }
+                addSheetOpen = true
+            },
+        )
     }
 
     if (addSheetOpen && home != null) {

@@ -170,6 +170,9 @@ def verify_app_ui(adb, exercise_engine=False):
     try:
         print("Native smoke stage: capture launch before first assertion", flush=True)
         capture_ui(adb, "00-launch")
+        print("Native smoke stage: skip the first-run setup", flush=True)
+        find("Set up MeDrop")
+        tap("Skip")
         print("Native smoke stage: confirm first-run receiving question", flush=True)
         find("Receive files here?")
         capture_ui(adb, "01-first-question")

@@ -24,6 +24,8 @@ internal fun parseHomeView(raw: String): HomeView {
             fingerprint = selfObj.optString("fingerprint"),
             address = selfObj.optString("address"),
             picture = selfObj.optString("picture"),
+            kind = selfObj.optString("kind"),
+            setup = selfObj.optBoolean("setup", false),
             pictureShared = if (selfObj.has("picture_shared")) selfObj.optBoolean("picture_shared", true) else true,
         ),
         listening = listening,

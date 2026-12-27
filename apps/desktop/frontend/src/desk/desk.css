@@ -234,3 +234,22 @@
 .received-copy{flex:1;min-width:0}
 .received-copy small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .received-foot{display:flex;align-items:center;gap:12px}
+
+/* Boxes without a screen of their own: metal, with the picture or initial on the front. */
+.fig-desktop,.fig-server,.fig-nas,.fig-pi{height:20em;display:flex!important;flex-direction:column;align-items:center;justify-content:flex-end}
+.fig-desktop{width:22em}.fig-desktop .fig-body{width:22em;height:8em}
+.fig-server{width:11.2em}.fig-server .fig-body{width:11.2em;height:19em}
+.fig-nas{width:16em}.fig-nas .fig-body{width:16em;height:13em}
+.fig-pi{width:18em}.fig-pi .fig-body{width:18em;height:6.6em}
+:is(.fig-desktop,.fig-server,.fig-nas,.fig-pi) .fig-body{border-radius:1.5em;padding:.14em}
+:is(.fig-desktop,.fig-server,.fig-nas,.fig-pi) .fig-bezel{border-radius:1.36em;padding:0;background:none}
+:is(.fig-desktop,.fig-server,.fig-nas,.fig-pi) .fig-screen{border-radius:1.36em;background:none}
+:is(.fig-desktop,.fig-server,.fig-nas,.fig-pi) .fig-wall[data-empty]{background:linear-gradient(#e4e2de,#b9b6b0 18%,#a19e98 72%,#76736e)}
+:is(.fig-desktop,.fig-server,.fig-nas,.fig-pi) .fig-initial{font-size:3.4em;color:#3f3b33}
+:is(.fig-desktop,.fig-server,.fig-nas,.fig-pi) .fig-glass{background:none}
+:is(.fig-desktop,.fig-server,.fig-nas,.fig-pi) .fig-body::after{content:"";position:absolute;right:1.5em;bottom:1em;width:.44em;height:.44em;border-radius:50%;background:#fbfaf8;box-shadow:0 0 0 .08em rgba(0,0,0,.25)}
+.fig-server .fig-wall[data-empty]{background:repeating-linear-gradient(transparent 0 .7em,rgba(0,0,0,.5) .7em 1em) bottom/70% 7em no-repeat,linear-gradient(97deg,#55524d,#33312e 40%,#2a2927 74%,#4a4743)}
+.fig-nas .fig-wall[data-empty]{background:repeating-linear-gradient(90deg,transparent 0 3.4em,rgba(0,0,0,.55) 3.4em 3.65em) 50% 100%/78% 55% no-repeat,linear-gradient(97deg,#55524d,#33312e 40%,#2a2927 74%,#4a4743)}
+.fig-pi .fig-body,.fig-pi .fig-bezel,.fig-pi .fig-screen{border-radius:.5em}
+:is(.fig-server,.fig-nas) .fig-initial{color:#d9d6cf;align-self:start;margin-top:.4em}
+.welcome .fig{align-self:center}.welcome label:not(.row){display:flex;flex-direction:column;gap:4px}

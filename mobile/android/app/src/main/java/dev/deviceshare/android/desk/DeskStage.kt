@@ -58,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.deviceshare.android.DeviceForm
+import dev.deviceshare.android.widthRatio
 import dev.deviceshare.android.DeviceFrame
 import dev.deviceshare.android.DeviceStatus
 import dev.deviceshare.android.HomePerson
@@ -422,11 +423,7 @@ internal fun DeskDeviceStand(
             Box(
                 Modifier
                     .width(
-                        when (person.form) {
-                            DeviceForm.Computer -> frameHeight * 1.45f
-                            DeviceForm.Tablet -> frameHeight * 0.72f
-                            DeviceForm.Phone -> frameHeight * 0.46f
-                        },
+                        frameHeight * person.form.widthRatio(),
                     )
                     .height(6.dp)
                     .graphicsLayer {

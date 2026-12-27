@@ -21,6 +21,8 @@ internal data class HomeSelf(
     val address: String = "",
     val picture: String = "",
     val pictureShared: Boolean = true,
+    val kind: String = "",
+    val setup: Boolean = false,
 )
 
 internal data class HomeListening(
@@ -30,7 +32,21 @@ internal data class HomeListening(
     val fixed: Boolean = false,
 )
 
-internal enum class DeviceForm { Phone, Tablet, Computer }
+internal enum class DeviceForm { Phone, Tablet, Computer, Desktop, Server, Nas, Pi }
+
+/** Boxes without a screen of their own, drawn with the picture on the front. */
+internal fun DeviceForm.isBox(): Boolean = this >= DeviceForm.Desktop
+
+/** Width over height as drawn on the desk. */
+internal fun DeviceForm.widthRatio(): Float = when (this) {
+    DeviceForm.Phone -> 0.46f
+    DeviceForm.Tablet -> 0.72f
+    DeviceForm.Computer -> 1.45f
+    DeviceForm.Desktop -> 1.1f
+    DeviceForm.Server -> 0.56f
+    DeviceForm.Nas -> 0.8f
+    DeviceForm.Pi -> 0.9f
+}
 
 internal data class HomeRemote(
     val on: Boolean = false,
@@ -215,7 +231,11 @@ internal fun resolveDeviceForm(device: String, os: String): DeviceForm {
     return when (device.lowercase(Locale.ROOT).trim()) {
         "tablet" -> DeviceForm.Tablet
         "phone" -> DeviceForm.Phone
-        "computer" -> DeviceForm.Computer
+        "computer", "laptop" -> DeviceForm.Computer
+        "desktop" -> DeviceForm.Desktop
+        "server" -> DeviceForm.Server
+        "nas" -> DeviceForm.Nas
+        "pi" -> DeviceForm.Pi
         else -> when (os.lowercase(Locale.ROOT).trim()) {
             "android", "ios" -> DeviceForm.Phone
             else -> DeviceForm.Computer
@@ -718,9 +738,10 @@ internal fun filterAndroidLocalNetworks(candidates: List<AndroidNetCandidate>): 
         val iface = c.interfaceName.trim()
         val ip = c.address.trim()
         if (iface.isEmpty() || ip.isEmpty() || c.prefix !in 8..32 || isBlockedInterfaceName(iface)) continue
-        if (c.isCellular && !c.isHotspot) continue
-
         val isTunnel = c.isVpn || isTunnelInterfaceName(iface)
+        // A VPN over mobile data is marked cellular too. Tailscale must survive that.
+        if (c.isCellular && !c.isHotspot && !isTunnel) continue
+
         val safeIndex = if (c.index > 0) c.index else 0
         val entry = when {
             isTunnel && isTailscaleIpv4(ip) -> LocalNetEntry("mesh", iface, ip, c.prefix, safeIndex)

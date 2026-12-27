@@ -555,29 +555,9 @@ func (d *daemon) storeLocalSendFile(ctx context.Context, session localsend.Incom
 	}()
 
 	hasher := sha256.New()
-	buf := make([]byte, 32<<10)
-	var written int64
-	for {
-		if ctx.Err() != nil {
-			return localsend.StoredFileResult{}, ctx.Err()
-		}
-		n, rerr := lr.Read(buf)
-		if n > 0 {
-			written += int64(n)
-			if written > file.Size {
-				return localsend.StoredFileResult{}, localsend.ErrSizeMismatch
-			}
-			hasher.Write(buf[:n])
-			if _, werr := f.Write(buf[:n]); werr != nil {
-				return localsend.StoredFileResult{}, werr
-			}
-		}
-		if errors.Is(rerr, io.EOF) {
-			break
-		}
-		if rerr != nil {
-			return localsend.StoredFileResult{}, rerr
-		}
+	written, err := copyHashed(f, hasher, contextReader{ctx: ctx, Reader: lr}, 0, file.Size)
+	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return localsend.StoredFileResult{}, err
 	}
 	if err := lr.Verify(); err != nil {
 		return localsend.StoredFileResult{}, err
@@ -600,7 +580,7 @@ func (d *daemon) storeLocalSendFile(ctx context.Context, session localsend.Incom
 	if err := f.Chmod(0600); err != nil {
 		return localsend.StoredFileResult{}, err
 	}
-	if err := f.Sync(); err != nil {
+	if err := d.flush.sync(f); err != nil {
 		return localsend.StoredFileResult{}, err
 	}
 
@@ -618,8 +598,10 @@ func (d *daemon) storeLocalSendFile(ctx context.Context, session localsend.Incom
 		}
 		publishTmpRel = joinRel(filepath.Dir(dst.targetRel), ".device-share-"+random())
 		externalPrepared = true
-		if err := copyStagedToExternal(f, dst.root, publishTmpRel, digestBytes, file.Size, receiveMetadata{}, settings); err != nil {
-			return localsend.StoredFileResult{}, err
+		if linkAcross(d.root, tempRel, dst.root, publishTmpRel) != nil {
+			if err := copyStagedToExternal(&d.flush, f, dst.root, publishTmpRel, digestBytes, file.Size, receiveMetadata{}, settings); err != nil {
+				return localsend.StoredFileResult{}, err
+			}
 		}
 	}
 	if err := f.Close(); err != nil {
@@ -628,8 +610,10 @@ func (d *daemon) storeLocalSendFile(ctx context.Context, session localsend.Incom
 	}
 	f = nil
 
+	placed := d.flush.place()
 	d.mu.Lock()
-	defer d.mu.Unlock()
+	unlock := sync.OnceFunc(func() { d.mu.Unlock(); placed() })
+	defer unlock()
 	if ctx.Err() != nil {
 		return localsend.StoredFileResult{}, ctx.Err()
 	}
@@ -669,6 +653,10 @@ func (d *daemon) storeLocalSendFile(ctx context.Context, session localsend.Incom
 	}
 	if err := d.appendReceiptLocked(item); err != nil {
 		_ = dst.root.Remove(outcome.storedRel)
+		return localsend.StoredFileResult{}, err
+	}
+	unlock()
+	if err := d.flushPlaced(&d.flush, dst.root, outcome.storedRel); err != nil {
 		return localsend.StoredFileResult{}, err
 	}
 	if outcome.backupRel != "" {

@@ -69,7 +69,7 @@ internal fun PairingRequestSheet(
                 name = pairing.name,
                 form = pairForm,
                 picture = null,
-                height = if (pairForm == DeviceForm.Computer) 60.dp else 76.dp,
+                height = if (pairForm == DeviceForm.Computer || pairForm.isBox()) 60.dp else 76.dp,
             )
             if (pairing.code.isNotEmpty() && (pairing.state == "compare" || pairing.state == "waiting")) {
                 RollingCodeText(

@@ -203,6 +203,7 @@
       <div class="side-a"><div class="words">
         <h2>Different networks work too</h2>
         <p>Your own devices still connect directly, from home to a train. If there is no direct way, the file waits until there is.</p>
+        <p class="fine">Your VPS and headless boxes count too: <a href="https://github.com/moneytosms/MeDrop/blob/main/docs/CLI-REFERENCE.md">install the terminal tools</a> and send to them like any other device. For a server far away, put Tailscale on both.</p>
       </div>
       <div class="stage">
         <div class="dev laptop" style="--a:#c8667a;--b:#ee7c50">
@@ -216,6 +217,11 @@
           <i class="glow"><b></b></i><i class="spill"></i><i class="shade"></i>
           <div class="slot"><div class="body"><div class="scr"><img src="assets/lake.webp" width="262" height="560" alt="" loading="lazy" decoding="async"><i class="off"></i><i class="rip"></i></div></div></div>
             <div class="cap"><b>Pixel</b><span class="state"><span>Ready, over the internet</span></span></div>
+        </div>
+        <div class="dev mini">
+          <i class="shade"></i>
+          <div class="slot"><div class="body"><i class="led"></i></div></div>
+            <div class="cap"><b>Your VPS</b><span class="state"><span>Ready, from the terminal</span></span></div>
         </div>
       </div></div>
       <i class="post"></i>
@@ -266,6 +272,47 @@
           </div>
         </div>
       </div>
+    </section>
+
+    <section class="compare speed" id="speed">
+      <h2>Fast, even with thousands of files</h2>
+      <div class="scroll" tabindex="0" role="region" aria-label="Time to send, in seconds">
+        <table>
+          <thead>
+            <tr><td></td><th scope="col">MeDrop 1.5</th><th scope="col">MeDrop 1.1</th><th scope="col">croc</th></tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row">One 1 GB file</th><td>0.68 s</td><td>1.77 s</td><td>1.42 s</td></tr>
+            <tr><th scope="row">One 100 MB file</th><td>0.11 s</td><td>0.39 s</td><td>0.17 s</td></tr>
+            <tr><th scope="row">1,000 small files</th><td>0.23 s</td><td>4.16 s</td><td>0.53 s</td></tr>
+            <tr><th scope="row">500 photos, 3 MB each</th><td>1.96 s</td><td>4.95 s</td><td>3.53 s</td></tr>
+            <tr><th scope="row">One tiny file</th><td>0.032 s</td><td>0.027 s</td><td>0.12 s</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="fine">Both ends on one Linux laptop, so this is the cost of the software, not of your network. MeDrop was already open, while croc starts for every send. <a href="https://github.com/moneytosms/MeDrop/blob/main/docs/SPEED.md">How this was measured</a></p>
+    </section>
+
+    <section class="compare" id="compare">
+      <h2>How it compares</h2>
+      <div class="scroll" tabindex="0" role="region" aria-label="Comparison with other file sharing apps">
+        <table>
+          <thead>
+            <tr><td></td><th scope="col">MeDrop</th><th scope="col">LocalSend</th><th scope="col">KDE Connect</th><th scope="col">PairDrop</th><th scope="col">croc</th><th scope="col">Blip</th></tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row">Works across different networks</th><td>Yes, direct only</td><td class="no">No</td><td>Over a VPN</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+            <tr><th scope="row">Shared clipboard</th><td>Yes</td><td class="no">No</td><td>Yes</td><td class="no">No</td><td class="no">No</td><td class="no">No</td></tr>
+            <tr><th scope="row">Terminal and headless machines</th><td>Yes</td><td>Yes</td><td>Yes</td><td>Needs a browser</td><td>Yes</td><td class="no">Not stated</td></tr>
+            <tr><th scope="row">Resumes a broken transfer</th><td>Yes</td><td class="no">Not stated</td><td class="no">Not stated</td><td class="no">Not stated</td><td>Yes</td><td>Yes</td></tr>
+            <tr><th scope="row">iPhone and iPad</th><td>Browser</td><td>App</td><td>App</td><td>Browser</td><td>Browser</td><td>App</td></tr>
+            <tr><th scope="row">In app stores</th><td class="no">No</td><td>Yes</td><td>Yes</td><td>Website</td><td>Package managers</td><td>Yes</td></tr>
+            <tr><th scope="row">No account</th><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td><td class="no">No</td></tr>
+            <tr><th scope="row">Open source</th><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td><td class="no">No</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="fine">From each project’s own pages, December 2026. “Not stated” means we found no mention. <a href="https://github.com/moneytosms/MeDrop/blob/main/docs/COMPARISON.md">Sources and notes</a></p>
     </section>
 
     <section class="downloads" id="downloads">

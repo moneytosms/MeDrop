@@ -33,7 +33,7 @@ func TestReceiveMetadataDescriptorRejectsWrongInode(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if err := applyStagedMetadata(root, "stage", f, receiveMetadata{hasMode: true, perm: 0400}, receiveSettings{preservePermissions: true}); err == nil {
+	if err := applyStagedMetadata(&flushGroup{}, root, "stage", f, receiveMetadata{hasMode: true, perm: 0400}, receiveSettings{preservePermissions: true}); err == nil {
 		t.Fatal("applied metadata using an unrelated descriptor")
 	}
 	for _, name := range []string{"stage", "other"} {

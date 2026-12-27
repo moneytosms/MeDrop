@@ -16,7 +16,7 @@ const KINDS: readonly (readonly [InstallKind, string])[] = [['phone', 'Android']
 type Run = (f: () => Promise<unknown>) => void;
 
 function installKind(t: Tailnet): InstallKind {
-  if (deviceForm(t.device, t.os) !== 'laptop') return 'phone';
+  if (['phone', 'tablet'].includes(deviceForm(t.device, t.os))) return 'phone';
   return (t.os || '').toLowerCase().includes('win') ? 'windows' : 'unix';
 }
 

@@ -6,7 +6,7 @@ export type Spot = {x: number, h: number, w: number, feet: number, slot: number,
 export type Room = {width: number, wide: number, height: number, horizon: number, feet: number, spots: Spot[], thing: number};
 
 // How wide each kind is for a height of 1. A laptop is counted with its base.
-export const WIDE: Record<Form, number> = {phone: .485, tablet: .76, laptop: 1.42};
+export const WIDE: Record<Form, number> = {phone: .485, tablet: .76, laptop: 1.42, desktop: 1.1, server: .56, nas: .8, pi: .9};
 const clamp = (low: number, v: number, high: number) => Math.max(low, Math.min(v, high));
 
 export function arrange(width: number, height: number, items: {form: Form, back: boolean}[]): Room {
