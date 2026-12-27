@@ -10,10 +10,12 @@ import (
 
 // GuestPage is the open page for a phone without MeDrop.
 type GuestPage struct {
-	URL     string    `json:"url"`
-	Expires time.Time `json:"expires"`
-	Files   []string  `json:"files"`
-	Visited bool      `json:"visited"`
+	URL      string    `json:"url"`
+	Expires  time.Time `json:"expires"`
+	Files    []string  `json:"files"`
+	Visited  bool      `json:"visited"`
+	Network  string    `json:"network,omitempty"`
+	Networks []string  `json:"networks,omitempty"`
 }
 
 // SharedClipboard is the one switch and what arrived last.
@@ -61,6 +63,29 @@ func (a *App) OpenGuest(paths []string) (GuestPage, error) {
 	}
 	var out GuestPage
 	err := a.request(context.Background(), http.MethodPost, "guest", map[string][]string{"paths": paths}, &out)
+	return out, err
+}
+
+// OpenGuestOn opens a page on the chosen network ("lan", "mesh", or "" for default).
+func (a *App) OpenGuestOn(paths []string, network string) (GuestPage, error) {
+	if paths == nil {
+		paths = []string{}
+	}
+	if network != "" && network != "lan" && network != "mesh" {
+		return GuestPage{}, errors.New("choose Wi-Fi or Tailscale")
+	}
+	var out GuestPage
+	err := a.request(context.Background(), http.MethodPost, "guest", map[string]any{"paths": paths, "network": network}, &out)
+	return out, err
+}
+
+// SetGuestNetwork reopens the current guest page on "lan" or "mesh", keeping its offered files.
+func (a *App) SetGuestNetwork(network string) (GuestPage, error) {
+	if network != "lan" && network != "mesh" {
+		return GuestPage{}, errors.New("choose Wi-Fi or Tailscale")
+	}
+	var out GuestPage
+	err := a.request(context.Background(), http.MethodPost, "guest", map[string]any{"network": network, "keep_files": true}, &out)
 	return out, err
 }
 

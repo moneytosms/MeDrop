@@ -16,7 +16,8 @@ export type HomeView = {
   visibility?: Visibility, remote?: {on: boolean, state: 'off' | 'connecting' | 'ready' | 'blocked'}, guest?: Guest, stale?: boolean,
 };
 export type Visibility = 'everyone' | 'mine' | 'off';
-export type Guest = {url: string, expires: string, files: string[], visited: boolean};
+export type GuestNetwork = 'lan' | 'mesh';
+export type Guest = {url: string, expires: string, files: string[], visited: boolean, network?: GuestNetwork, networks?: GuestNetwork[]};
 export type SharedClipboard = {on: boolean, last?: {from: string, at: string, kind: string}};
 export type API = NativePairingCameraAPI & {
   Home(since: string, hidden: boolean): Promise<HomeView>; SetWindowHidden?(hidden: boolean): Promise<boolean>; WindowIsHidden?(): Promise<boolean>; SetRequestNotifications?(enabled: boolean): Promise<void>; RememberRequestNotification?(id: string): Promise<void>; CanQuit?(): Promise<boolean>; Quit?(): Promise<void>; StartEngine(): Promise<void>; RestartEngine(): Promise<void>;
@@ -36,7 +37,7 @@ export type API = NativePairingCameraAPI & {
   DismissReceived(keys: {transfer_key: string, digest: string}[]): Promise<void>; ClearReceived(): Promise<void>;
   RestoreReceived?(keys: {transfer_key: string, digest: string}[]): Promise<void>;
   SetVisibility(mode: Visibility): Promise<void>; SetRemote(on: boolean): Promise<void>; GetSharedClipboard(): Promise<SharedClipboard>; SetSharedClipboard(on: boolean): Promise<void>;
-  OpenGuest(paths: string[]): Promise<Guest>; CloseGuest(): Promise<void>; SendNearby(id: string, paths: string[], text: string): Promise<void>;
+  OpenGuest(paths: string[]): Promise<Guest>; OpenGuestOn?(paths: string[], network: GuestNetwork | ''): Promise<Guest>; SetGuestNetwork?(network: GuestNetwork): Promise<Guest>; CloseGuest(): Promise<void>; SendNearby(id: string, paths: string[], text: string): Promise<void>;
   QRCode(text: string): Promise<string>;
   GetShareMenu?(): Promise<{supported: boolean, installed: boolean}>; SetShareMenu?(on: boolean): Promise<void>;
 };
