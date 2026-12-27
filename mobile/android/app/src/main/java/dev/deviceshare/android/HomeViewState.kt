@@ -58,6 +58,8 @@ internal data class HomeGuest(
     val expires: String = "",
     val files: List<String> = emptyList(),
     val visited: Boolean = false,
+    val network: String = "",
+    val networks: List<String> = emptyList(),
 )
 
 internal data class HomeSharedClipboard(

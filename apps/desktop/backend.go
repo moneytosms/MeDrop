@@ -69,6 +69,9 @@ type App struct {
 	historyEntryIDs             map[string]string
 	clip                        draftSourceSession
 	quick                       bool
+	fileOpenMu                  sync.Mutex
+	fileOpens                   *fileOpenCollector
+	initialSelectionRead        bool
 	startupPaths                []string
 	openInbox                   bool
 	state                       string
@@ -478,7 +481,23 @@ func (a *App) OpenInboxOnLaunch() bool { return a.openInbox }
 // InitialShareSelection contains paths explicitly handed to this instance by
 // the OS launcher. Exposing them to the draft does not inspect file contents,
 // start a daemon, select a recipient, or enqueue anything.
-func (a *App) InitialShareSelection() []string { return append([]string{}, a.startupPaths...) }
+func (a *App) InitialShareSelection() []string {
+	if a.fileOpens != nil {
+		var out []string
+		a.fileOpens.flushAndRun(func() {
+			a.fileOpenMu.Lock()
+			a.initialSelectionRead = true
+			out = append([]string{}, a.startupPaths...)
+			a.fileOpenMu.Unlock()
+		})
+		return out
+	}
+	a.fileOpenMu.Lock()
+	a.initialSelectionRead = true
+	out := append([]string{}, a.startupPaths...)
+	a.fileOpenMu.Unlock()
+	return out
+}
 
 func parseSecondInstanceSelection(args []string) ([]string, error) {
 	fs := flag.NewFlagSet("medrop-second-instance", flag.ContinueOnError)

@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.util.Base64
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -71,6 +72,7 @@ internal fun AddDeviceSheet(
     onPairCard: (String) -> Unit,
     onLoadCard: suspend () -> Pair<String, String>?,
     onStartGuest: (pickFiles: Boolean) -> Unit,
+    onSetGuestNetwork: (String) -> Unit,
     onCloseGuest: () -> Unit,
     onTurnOnReceiving: () -> Unit,
     onOpenAppSettings: () -> Unit,
@@ -353,11 +355,60 @@ internal fun AddDeviceSheet(
                                     )
                                 }
                             }
+                            val currentNetwork = if (guest.network == "mesh") "mesh" else "lan"
+                            val bothNetworks = "lan" in guest.networks && "mesh" in guest.networks
                             Text(
                                 if (guest.visited) "Opened on the other phone" else "Ask them to point their camera at this code",
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium,
                                 color = if (guest.visited) palette.live else palette.ink,
+                                textAlign = TextAlign.Center,
+                            )
+                            if (bothNetworks) {
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(palette.well)
+                                        .padding(3.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    for ((key, label) in listOf("lan" to "Same Wi-Fi", "mesh" to "Tailscale")) {
+                                        val selected = currentNetwork == key
+                                        Surface(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .clickable(role = Role.RadioButton) {
+                                                    if (!selected) onSetGuestNetwork(key)
+                                                },
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = if (selected) palette.cardSurface else Color.Transparent,
+                                            border = if (selected) BorderStroke(1.dp, palette.hairline) else null,
+                                        ) {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                                            ) {
+                                                Text(
+                                                    label,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (selected) palette.ink else palette.muted,
+                                                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    textAlign = TextAlign.Center,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Text(
+                                if (currentNetwork == "mesh") "It has to be on Tailscale." else "It has to be on the same Wi-Fi.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.muted,
                                 textAlign = TextAlign.Center,
                             )
                             Text(

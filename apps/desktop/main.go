@@ -16,6 +16,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/linux"
+	"github.com/wailsapp/wails/v2/pkg/options/mac"
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -76,6 +77,7 @@ func main() {
 	}
 	app := &App{state: *state, quick: *quick || *selection, daemon: daemonPath, startupPaths: paths, openInbox: *openInbox}
 	app.background = newRequestWatcher(app)
+	app.fileOpens = newFileOpenCollector(fileOpenBatchDelay, app.deliverFileOpens)
 	app.startSharedClipboard()
 	width, height := 980, 700
 	if app.quick {
@@ -87,7 +89,9 @@ func main() {
 		OnBeforeClose:     app.beforeClose,
 		AssetServer:       &assetserver.Options{Assets: assets},
 		Linux:             &linux.Options{Icon: appIcon, WebviewGpuPolicy: linux.WebviewGpuPolicyNever},
+		Mac:               &mac.Options{OnFileOpen: app.handleFileOpen},
 		OnStartup:         app.startup, OnShutdown: func(ctx context.Context) {
+			app.fileOpens.stop()
 			app.background.stop()
 			if stopEngineOnExit(app.startedEngine.Load(), app.quitRequested.Load(), runtime.GOOS) {
 				stop, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -140,4 +144,27 @@ func (a *App) secondInstanceLaunch(data options.SecondInstanceData) {
 		return
 	}
 	wailsruntime.EventsEmit(a.ctx, "share-selection", paths)
+}
+
+func (a *App) handleFileOpen(filePath string) {
+	if a.fileOpens != nil {
+		a.fileOpens.add(filePath)
+	}
+}
+
+func (a *App) deliverFileOpens(ctx context.Context, paths []string) {
+	a.fileOpenMu.Lock()
+	if !a.initialSelectionRead {
+		a.startupPaths = appendUniquePaths(a.startupPaths, paths)
+		a.fileOpenMu.Unlock()
+		return
+	}
+	a.fileOpenMu.Unlock()
+	if ctx == nil {
+		return
+	}
+	a.windowShown()
+	wailsruntime.WindowUnminimise(ctx)
+	wailsruntime.Show(ctx)
+	wailsruntime.EventsEmit(ctx, "share-selection", paths)
 }

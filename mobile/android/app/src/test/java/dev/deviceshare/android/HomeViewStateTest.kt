@@ -340,4 +340,24 @@ class HomeViewStateTest {
         assertEquals("", firstLineOf(" \n\t"))
         assertEquals(200, firstLineOf("a".repeat(5000)).length)
     }
+
+    @Test
+    fun parsesGuestNetworksSafely() {
+        assertEquals("lan", parseGuestNetwork("lan"))
+        assertEquals("mesh", parseGuestNetwork(" MESH "))
+        assertEquals("", parseGuestNetwork("null"))
+        assertEquals("", parseGuestNetwork("wan"))
+        assertEquals("", parseGuestNetwork(""))
+
+        assertEquals(
+            listOf("lan", "mesh"),
+            parseGuestNetworks(listOf("lan", "lan", "wan", "MESH", " null ", "")),
+        )
+        assertEquals(listOf("lan"), parseGuestNetworks(listOf("LAN")))
+        assertEquals(emptyList<String>(), parseGuestNetworks(emptyList()))
+
+        val guest = HomeGuest(url = "http://192.168.1.5:1234/abc")
+        assertEquals("", guest.network)
+        assertEquals(emptyList<String>(), guest.networks)
+    }
 }

@@ -364,6 +364,7 @@ internal fun DeskDeviceStand(
     } else Modifier
 
     val subtitleText = when {
+        sentRecently && status.note == "Already delivered" -> status.note
         sentRecently -> "Sent"
         status.note.isNotEmpty() -> status.note
         else -> ""

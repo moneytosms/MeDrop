@@ -659,6 +659,9 @@ func (d *daemon) receiveItem(w http.ResponseWriter, r *http.Request, bundle *flu
 			known, _ = hex.DecodeString(item.Digest)
 		}
 		available := sameKey && sameTransferItem(item, transferKey, known, total, kind) && d.storedItemAvailable(item, total)
+		if available {
+			d.recordPublishedAttemptLocked(fp, a, attempt, n, notice.Files, time.Now())
+		}
 		d.mu.Unlock()
 		available = available && d.flushReceipts(flush) == nil
 		if available {
@@ -969,6 +972,7 @@ func (d *daemon) receiveItem(w http.ResponseWriter, r *http.Request, bundle *flu
 	if item, sameKey, conflict := d.receipts.firstConflict(d.data.Inbox, transferKey, dst.targetRel, !dst.external); conflict {
 		cleanupExternal()
 		if sameKey && sameTransferItem(item, transferKey, sum, total, kind) {
+			d.recordPublishedAttemptLocked(fp, a, attempt, n, notice.Files, time.Now())
 			unlock()
 			if e := d.flushReceipts(flush); e != nil {
 				http.Error(w, "publish failed", 507)
@@ -1013,6 +1017,7 @@ func (d *daemon) receiveItem(w http.ResponseWriter, r *http.Request, bundle *flu
 		cleanupExternal()
 		_ = d.root.Remove(temp)
 		_ = d.root.Remove(digestPath)
+		d.recordPublishedAttemptLocked(fp, a, attempt, n, notice.Files, time.Now())
 		d.finishIncomingLocked(gate, notice)
 		setReceiveResult(w, outcome.result, "")
 		w.WriteHeader(200)
@@ -1033,6 +1038,7 @@ func (d *daemon) receiveItem(w http.ResponseWriter, r *http.Request, bundle *flu
 		http.Error(w, "publish failed", 507)
 		return
 	}
+	d.recordPublishedAttemptLocked(fp, a, attempt, n, notice.Files, time.Now())
 	d.finishIncomingLocked(gate, notice)
 	unlock()
 	// Nothing is acknowledged until the receipt and the file's new name are on disk.

@@ -722,7 +722,13 @@ private fun DeskDevicesRow(
                 picture = DevicePictureStore.load(context, session, person.fingerprint, person.picture)
             }
         }
-        val status = deviceStatus(person, sending, person.fingerprint in sentRecently)
+        val alreadyDelivered = person.fingerprint in sentRecently &&
+            sending.firstOrNull { it.fingerprint == person.fingerprint }?.let {
+                it.state == "done" && it.error == "Already delivered"
+            } == true
+        val status = deviceStatus(person, sending, person.fingerprint in sentRecently).let {
+            if (alreadyDelivered) it.copy(note = "Already delivered") else it
+        }
         val latestFailed = sending.firstOrNull { it.fingerprint == person.fingerprint && isStoppedSend(it) }
 
         DeskDeviceStand(

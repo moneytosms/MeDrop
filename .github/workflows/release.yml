@@ -120,6 +120,7 @@ jobs:
 
           dmg="$out/MeDrop-mac-$LABEL.dmg"
           zip="$out/MeDrop-mac-$LABEL.zip"
+
           mnt="$RUNNER_TEMP/dmg-mount"
           copy="$RUNNER_TEMP/dmg-copy"
           unzip_dir="$RUNNER_TEMP/zip-check"
@@ -133,11 +134,17 @@ jobs:
           hdiutil detach "$mnt"
 
           codesign --verify --deep --strict "$copy/MeDrop.app"
+          appex="$copy/MeDrop.app/Contents/PlugIns/MeDropShareExtension.appex"
+          codesign --verify --strict "$appex"
+          test "$(codesign -d --entitlements - --xml "$appex" 2>/dev/null | plutil -extract 'com\.apple\.security\.app-sandbox' raw -)" = "true"
+          test "$(lipo -archs "$appex/Contents/MacOS/MeDropShareExtension")" = "$(lipo -archs "$copy/MeDrop.app/Contents/MacOS/MeDrop")"
           plist="$copy/MeDrop.app/Contents/Info.plist"
           test "$(plutil -extract CFBundleIdentifier raw "$plist")" = "dev.deviceshare.desktop"
           test "$(plutil -extract CFBundleExecutable raw "$plist")" = "MeDrop"
           test "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "$VERSION"
           test "$(plutil -extract CFBundleVersion raw "$plist")" = "$VERSION"
+          test "$(plutil -extract CFBundleDocumentTypes.0.CFBundleTypeRole raw "$plist")" = "Viewer"
+          test "$(plutil -extract CFBundleDocumentTypes.0.LSHandlerRank raw "$plist")" = "None"
 
           for cmd in share shared share-lan share-pair; do
             bin="$copy/MeDrop.app/Contents/Helpers/$cmd"
@@ -178,6 +185,7 @@ jobs:
 
           ditto -x -k "$zip" "$unzip_dir"
           codesign --verify --deep --strict "$unzip_dir/MeDrop.app"
+          codesign --verify --strict "$unzip_dir/MeDrop.app/Contents/PlugIns/MeDropShareExtension.appex"
           test "$("$unzip_dir/MeDrop.app/Contents/Helpers/share" version)" = "$VERSION"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
