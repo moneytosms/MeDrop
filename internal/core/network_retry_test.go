@@ -119,3 +119,28 @@ func TestNetworkRetryWakePreservesQueueSemantics(t *testing.T) {
 		t.Fatal("retry advance not durable or private classification persisted")
 	}
 }
+
+func TestRetryDelayCapsNetworkOnlyAt30Seconds(t *testing.T) {
+	for _, tc := range []struct {
+		attempts    int
+		networkOnly bool
+		want        time.Duration
+	}{
+		{1, true, 2 * time.Second},
+		{2, true, 4 * time.Second},
+		{3, true, 8 * time.Second},
+		{4, true, 16 * time.Second},
+		{5, true, 30 * time.Second},
+		{8, true, 30 * time.Second},
+		{12, true, 30 * time.Second},
+		{1, false, 250 * time.Millisecond},
+		{2, false, 4 * time.Second},
+		{5, false, 32 * time.Second},
+		{8, false, 256 * time.Second},
+		{12, false, 256 * time.Second},
+	} {
+		if got := retryDelay(tc.attempts, tc.networkOnly); got != tc.want {
+			t.Errorf("retryDelay(%d, %v) = %v, want %v", tc.attempts, tc.networkOnly, got, tc.want)
+		}
+	}
+}

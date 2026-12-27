@@ -289,7 +289,7 @@ internal fun HomeScreen(
                                     val (pillText, dotActive) = when {
                                         home.listening.fixed -> (if (metrics.isWide) "Private address" else "On") to true
                                         visibility == "off" -> "Off" to false
-                                        isNoNetwork -> (if (metrics.isWide) "No network" else "Offline") to false
+                                        isNoNetwork -> (if (metrics.isWide) "Not on Wi-Fi" else "No Wi-Fi") to false
                                         metrics.isWide -> visibilityLabel(visibility) to true
                                         visibility == "everyone" -> "All" to true
                                         else -> "Mine" to true
@@ -391,8 +391,8 @@ internal fun HomeScreen(
                                 )
                             } else if (isNoNetwork) {
                                 QuietDeskNotice(
-                                    title = "No network",
-                                    detail = "Connect to Wi-Fi to reach devices nearby.",
+                                    title = "Not on Wi-Fi",
+                                    detail = "Nearby devices need Wi-Fi, a hotspot, or Tailscale.",
                                     actionLabel = null,
                                     onAction = null,
                                 )
@@ -449,7 +449,7 @@ internal fun HomeScreen(
                                 detail = if (isReceivingOff) {
                                     "Your devices can find this one once receiving is back on."
                                 } else {
-                                    "Connect to Wi-Fi or a hotspot to reach devices nearby."
+                                    "Nearby devices need Wi-Fi, a hotspot, or Tailscale."
                                 },
                                 actionLabel = null,
                                 onAction = null,
