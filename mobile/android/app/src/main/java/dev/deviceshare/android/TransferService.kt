@@ -61,7 +61,7 @@ class TransferService : Service() {
     /** Rises only on shutdown, so a start still in progress knows it was stopped. */
     private var startGeneration = 0L
     private var owned: Session? = null
-    private var ownedListen: String = "auto"
+    @Volatile private var ownedListen: String = "auto"
     private var discovery: LanDiscovery? = null
     private var advertisedPort: Int? = null
     private var networkCallbackRegistered = false
@@ -77,7 +77,7 @@ class TransferService : Service() {
     private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         private fun refreshNetworks() {
-            if (owned != null && ownedListen == "auto") {
+            if (ownedListen == "auto") {
                 AndroidLocalNetworks.push(this@TransferService)
             }
             MulticastLockHolder.refresh(this@TransferService)
@@ -292,12 +292,16 @@ class TransferService : Service() {
 
     private fun registerNetworkCallback() {
         if (networkCallbackRegistered) return
-        val request = NetworkRequest.Builder()
+        val builder = NetworkRequest.Builder()
             .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
             .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
             .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
             .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-            .build()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            // VPNs over VCN-managed mobile data may lack NOT_VCN_MANAGED.
+            builder.removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VCN_MANAGED)
+        }
+        val request = builder.build()
         runCatching {
             connectivity?.registerNetworkCallback(request, networkCallback)
             networkCallbackRegistered = true

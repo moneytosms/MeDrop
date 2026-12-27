@@ -400,6 +400,13 @@ func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInter
 			http.Error(w, "not paired", http.StatusForbidden)
 			return
 		}
+		pw := &peerStatusWriter{ResponseWriter: w}
+		defer func() {
+			if pw.ok {
+				d.notePairedPeerReady(pin, r.RemoteAddr)
+			}
+		}()
+		w = pw
 		if r.URL.Path == peerProfilePath {
 			d.receiveProfile(w, r, pin)
 			return
@@ -1363,6 +1370,54 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		http.NotFound(w, r)
 	}
 }
+
+const maxNetworkRetryWait = 30 * time.Second
+
+func retryDelay(attempts int, networkOnly bool) time.Duration {
+	if attempts == 1 && !networkOnly {
+		return time.Second / 4 // a connection that broke usually stands again at once
+	}
+	wait := attempts
+	if wait > 8 {
+		wait = 8
+	}
+	delay := time.Second << wait
+	if networkOnly && delay > maxNetworkRetryWait {
+		return maxNetworkRetryWait
+	}
+	return delay
+}
+
+type peerStatusWriter struct {
+	http.ResponseWriter
+	wrote bool
+	ok    bool
+}
+
+func (w *peerStatusWriter) WriteHeader(code int) {
+	if code >= 100 && code < 200 {
+		w.ResponseWriter.WriteHeader(code)
+		return
+	}
+	if !w.wrote {
+		w.wrote = true
+		w.ok = code >= 200 && code < 400
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *peerStatusWriter) Write(p []byte) (int, error) {
+	if !w.wrote {
+		w.wrote = true
+		w.ok = true
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *peerStatusWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
 func (d *daemon) work(ctx context.Context) {
 	// Join the fixed auxiliary worker before Run closes the store or root.
 	var workers sync.WaitGroup
@@ -1497,14 +1552,7 @@ func (d *daemon) workLane(ctx context.Context, smallOnly bool) {
 			v.networkRetryEligible = networkOnly
 			v.Status = "queued"
 			v.Error = e.Error()
-			wait := v.Attempts
-			if wait > 8 {
-				wait = 8
-			}
-			v.Next = time.Now().Add(time.Second << wait)
-			if v.Attempts == 1 && !networkOnly {
-				v.Next = time.Now().Add(time.Second / 4) // a connection that broke usually stands again at once
-			}
+			v.Next = time.Now().Add(retryDelay(v.Attempts, networkOnly))
 			// A device that could not be dialled is away, not refusing. Its job
 			// keeps the capped backoff until expiry, cancel or success.
 			if p.Address == "" || v.Attempts >= 16 && !networkOnly {
