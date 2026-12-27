@@ -620,6 +620,11 @@ func (d *daemon) receiveItem(w http.ResponseWriter, r *http.Request, bundle *flu
 		http.Error(w, e.Error(), 400)
 		return
 	}
+	attempt := r.Header.Get(sendAttemptHeader)
+	if attempt != "" && !validReceivingFingerprint(attempt) {
+		http.Error(w, "invalid metadata", 400)
+		return
+	}
 	if !p.allows(kind) {
 		http.Error(w, "peer permission denied", 403)
 		return
@@ -695,11 +700,17 @@ func (d *daemon) receiveItem(w http.ResponseWriter, r *http.Request, bundle *flu
 		}
 	}
 	d.mu.Lock()
+	if r.Method == http.MethodPut && d.isTransferCancelledLocked(fp, a, attempt) {
+		d.mu.Unlock()
+		http.Error(w, "transfer cancelled", 408)
+		return
+	}
 	gate, allowed := d.incomingGateLocked(w, r, notice, settings)
 	if !allowed {
 		d.mu.Unlock()
 		return
 	}
+	gate.job, gate.attempt = a, attempt
 	if _, exists := d.active[temp]; exists {
 		d.mu.Unlock()
 		http.Error(w, "transfer already active", 409)
@@ -893,6 +904,13 @@ func (d *daemon) receiveItem(w http.ResponseWriter, r *http.Request, bundle *flu
 		unverified()
 		return
 	}
+	d.mu.Lock()
+	cancelled := d.isTransferCancelledLocked(fp, a, attempt)
+	d.mu.Unlock()
+	if r.Context().Err() != nil || cancelled {
+		http.Error(w, "transfer cancelled", 408)
+		return
+	}
 	if !(approvedIncomingReader{d: d, gate: gate, notice: notice}).allowed() {
 		http.Error(w, "incoming authorization invalidated", 403)
 		return
@@ -937,7 +955,7 @@ func (d *daemon) receiveItem(w http.ResponseWriter, r *http.Request, bundle *flu
 	d.mu.Lock()
 	unlock := sync.OnceFunc(func() { d.mu.Unlock(); placed() })
 	defer unlock()
-	if r.Context().Err() != nil {
+	if r.Context().Err() != nil || d.isTransferCancelledLocked(fp, a, attempt) {
 		cleanupExternal()
 		http.Error(w, "transfer cancelled", 408)
 		return

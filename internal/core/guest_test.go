@@ -478,7 +478,7 @@ func TestGuestNetworkChoice(t *testing.T) {
 		}
 	}
 	hasMesh = false
-	v = controlJSON[guestView](t, d, "/v1/guest")
+	*v = controlJSON[guestView](t, d, "/v1/guest")
 	if !slices.Equal(v.Networks, []string{"lan"}) {
 		t.Fatalf("expected lan only: %+v", v)
 	}

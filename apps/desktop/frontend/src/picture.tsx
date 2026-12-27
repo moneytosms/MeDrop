@@ -31,9 +31,10 @@ export function useDevicePicture(pin: string, version?: string): string | undefi
 }
 
 const IMAGE_EXT = /\.(jpe?g|png|gif)$/i;
+const VIDEO_EXT = /\.(mp4|mov|m4v|mkv|webm)$/i;
 
 export function useThumbnail(path: string, enabled: boolean): string {
-  const canThumb = enabled && IMAGE_EXT.test(path);
+  const canThumb = enabled && (IMAGE_EXT.test(path) || VIDEO_EXT.test(path));
   const [url, setUrl] = useState(() => (canThumb ? thumbCache.get(path) || '' : ''));
   useEffect(() => {
     if (!canThumb) { setUrl(''); return; }
