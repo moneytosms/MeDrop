@@ -142,6 +142,44 @@ class HomeViewStateTest {
     }
 
     @Test
+    fun deduplicatesResentFileAtSameLocation() {
+        val uri = "content://com.example.docs/tree/medrop/document/photo.jpg"
+        val older = HomeReceived(
+            transferKey = "p-j1-0",
+            name = "photo.jpg",
+            path = "inbox/p/j1-0/photo.jpg",
+            kind = "file",
+            size = 100,
+            sender = "Mac",
+            received = "2026-01-01T10:00:00Z",
+            digest = "a".repeat(64),
+            savedUri = uri,
+        )
+        val newer = older.copy(
+            transferKey = "p-j2-0",
+            path = "inbox/p/j2-0/photo.jpg",
+            received = "2026-01-01T10:05:00Z",
+        )
+        val renamed = older.copy(
+            transferKey = "p-j3-0",
+            path = "inbox/p/j3-0/photo.jpg",
+            received = "2026-01-01T10:02:00Z",
+            savedUri = "content://com.example.docs/tree/medrop/document/photo%20(1).jpg",
+        )
+        val merged = mergeReceivedItems(emptyList(), listOf(older, renamed, newer), emptySet())
+        assertEquals(listOf(newer.rowKey, renamed.rowKey), merged.map { it.rowKey })
+
+        // Hiding the older entry must not suppress the newer resend at the same URI.
+        val afterHideOlder = mergeReceivedItems(emptyList(), listOf(older, newer), setOf(older.rowKey))
+        assertEquals(listOf(newer.rowKey), afterHideOlder.map { it.rowKey })
+
+        // Same path without savedUri (engine fallback) also keeps only the newest entry.
+        val engOld = older.copy(path = "/sdcard/Download/photo.jpg", savedUri = "")
+        val engNew = newer.copy(path = "/sdcard/Download/photo.jpg", savedUri = "")
+        assertEquals(listOf(engNew.rowKey), mergeReceivedItems(listOf(engOld, engNew), emptyList(), emptySet()).map { it.rowKey })
+    }
+
+    @Test
     fun prunesOnlyDefinitelyDeletedSavedItems() {
         val exists = HomeReceived("k1", "keep.jpg", "inbox/p/k1/keep.jpg", "file", 10, "Pixel", "2026-01-01T10:00:00Z", savedUri = "content://media/downloads/1")
         val gone = exists.copy(transferKey = "k2", name = "deleted.jpg", savedUri = "content://media/downloads/2")

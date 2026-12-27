@@ -51,10 +51,15 @@ function personStatus(p: Person, sending: Sending[], sent: boolean, samples: Map
       : {text: p.presence === 'away' ? 'Away, sends when back' : 'Looking for it'});
 }
 
-// One thing per transfer, however many files it had.
+// One thing per transfer, however many files it had. A file deleted and resent
+// lands at the same path with a new transfer key; keep only the newest entry.
 function transfers(items: Received[]) {
-  const groups = new Map<string, Received[]>();
+  const groups = new Map<string, Received[]>(), seenPaths = new Set<string>();
   for (const item of items) {
+    if (item.kind === 'file' && item.path) {
+      if (seenPaths.has(item.path)) continue;
+      seenPaths.add(item.path);
+    }
     const key = item.kind === 'file' && item.transfer_key ? item.transfer_key.replace(/-\d+$/, '') : item.path + item.received;
     groups.set(key, [...groups.get(key) || [], item]);
   }

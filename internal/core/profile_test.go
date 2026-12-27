@@ -579,6 +579,30 @@ func TestReceivedDeletedFileVanishesAndReappearsAndClear(t *testing.T) {
 	}
 }
 
+func TestFilterPresentReceivedDeduplicatesSamePath(t *testing.T) {
+	dir := t.TempDir()
+	shared := filepath.Join(dir, "photo.jpg")
+	other := filepath.Join(dir, "photo (1).jpg")
+	for _, p := range []string{shared, other} {
+		if err := os.WriteFile(p, []byte("x"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := &daemon{dir: dir}
+	newest := Item{TransferKey: "k-new-0", Digest: "d1", Name: "photo.jpg", Path: shared, Kind: "file", Received: time.Now()}
+	renamed := Item{TransferKey: "k-mid-0", Digest: "d1", Name: "photo.jpg", Path: other, Kind: "file", Received: time.Now().Add(-time.Minute)}
+	stale := Item{TransferKey: "k-old-0", Digest: "d1", Name: "photo.jpg", Path: shared, Kind: "file", Received: time.Now().Add(-2 * time.Minute)}
+	note := Item{TransferKey: "k-txt-0", Digest: "d2", Name: "text.txt", Path: "inbox/p/k-txt-0/text.txt", Kind: "text", Received: time.Now().Add(-3 * time.Minute)}
+
+	got := d.filterPresentReceived([]Item{newest, renamed, stale, note})
+	if len(got) != 3 {
+		t.Fatalf("got %d items, want 3: %+v", len(got), got)
+	}
+	if got[0].TransferKey != "k-new-0" || got[1].TransferKey != "k-mid-0" || got[2].TransferKey != "k-txt-0" {
+		t.Fatalf("unexpected items: %+v", got)
+	}
+}
+
 func TestInboxClearRollsBackOnSaveError(t *testing.T) {
 	dir := t.TempDir()
 	st, err := openStore(dir)

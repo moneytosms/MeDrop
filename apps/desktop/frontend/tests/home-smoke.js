@@ -487,6 +487,18 @@ addEventListener('load', async () => {
     await click('Undo');
     await thing('Show 2 files');
 
+    // A file deleted on disk and resent lands at the same path with a new transfer key; show it once.
+    set({received: [
+      {transfer_key: pin('a') + '-' + pin('9') + '-0', digest: digest('9'), name: 'IMG_2041.jpg', path: '/synthetic/Downloads/IMG_2041.jpg', kind: 'file', size: 9, sender: 'pixel-raw', received: at(0)},
+      {transfer_key: pin('a') + '-' + pin('8') + '-0', digest: digest('9'), name: 'IMG_2041.jpg', path: '/synthetic/Downloads/IMG_2041.jpg', kind: 'file', size: 9, sender: 'pixel-raw', received: at(5)},
+    ]});
+    await until(() => document.querySelectorAll('.front .thing:not([inert])').length === 1, 'resent file shows once on the sill');
+    await thing('Show IMG_2041.jpg');
+    await click('All received');
+    check(scope().querySelectorAll('.received').length === 1, 'resent file shows once in All received');
+    await click('Close');
+    await until(() => !document.querySelector('dialog[open]'), 'received sheet closed');
+
     // 9. Somebody wants to send. Return and Escape answer, but not in the first moment.
     const ask = {id: 'q1', peer: 'Asha', fingerprint: pin('d'), name: 'beach.jpg', kind: 'file', size: 5, files: 12, bytes: 48200000};
     set({incoming: [ask]});

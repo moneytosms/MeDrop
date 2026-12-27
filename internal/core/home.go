@@ -1357,6 +1357,7 @@ func (d *daemon) filterPresentReceived(candidates []Item) []Item {
 	now := time.Now()
 	budget := receivedStatLimit
 	out := make([]Item, 0, min(len(candidates), homeReceived))
+	seenPaths := map[string]struct{}{}
 	for _, item := range candidates {
 		if len(out) >= homeReceived {
 			break
@@ -1365,11 +1366,21 @@ func (d *daemon) filterPresentReceived(candidates []Item) []Item {
 			out = append(out, item)
 			continue
 		}
+		cleanPath := ""
+		if item.Path != "" {
+			cleanPath = filepath.Clean(item.Path)
+			if _, seen := seenPaths[cleanPath]; seen {
+				continue
+			}
+		}
 		exists, ok := d.fileExistsCached(item.Path, now, &budget)
 		if !ok {
 			break // stat budget exhausted; never show an unchecked file as present
 		}
 		if exists {
+			if cleanPath != "" {
+				seenPaths[cleanPath] = struct{}{}
+			}
 			out = append(out, item)
 		}
 	}

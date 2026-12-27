@@ -549,7 +549,16 @@ internal fun mergeReceivedItems(
             byKey[item.rowKey] = item
         }
     }
-    return byKey.values.sortedByDescending { it.received }
+    val seenFiles = HashSet<String>()
+    return byKey.values.sortedByDescending { it.received }.filter { item ->
+        if (item.kind != "file") return@filter true
+        val loc = when {
+            item.savedUri.isNotEmpty() -> "uri:${item.savedUri}"
+            item.path.isNotEmpty() -> "path:${item.path}"
+            else -> return@filter true
+        }
+        seenFiles.add(loc)
+    }
 }
 
 internal fun groupReceivedTransfers(items: List<HomeReceived>): List<ReceivedGroup> {
