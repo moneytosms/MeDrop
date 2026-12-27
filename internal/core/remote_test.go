@@ -96,6 +96,11 @@ func secretsOf(t *testing.T, d *testDaemon) map[string]string {
 	t.Helper()
 	var f remoteFile
 	raw, err := os.ReadFile(filepath.Join(d.dir, remoteFileName))
+	// Windows refuses to open a file in the instant the engine replaces it.
+	for i := 0; i < 100 && err != nil && !os.IsNotExist(err); i++ {
+		time.Sleep(10 * time.Millisecond)
+		raw, err = os.ReadFile(filepath.Join(d.dir, remoteFileName))
+	}
 	if err == nil {
 		err = json.Unmarshal(raw, &f)
 	}
