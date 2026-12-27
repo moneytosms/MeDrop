@@ -60,6 +60,7 @@ type Peer struct {
 	Permissions   *Permissions `json:"permissions,omitempty"`
 	Device        string       `json:"device,omitempty"` // phone, tablet or computer, for its picture only
 	Label         string       `json:"label,omitempty"`
+	Kind          string       `json:"kind,omitempty"` // what its owner said it is
 	RemoteName    string       `json:"remote_name,omitempty"`
 	OS            string       `json:"os,omitempty"`
 	RemotePicture string       `json:"remote_picture,omitempty"`
@@ -125,9 +126,10 @@ type db struct {
 	Config       DaemonConfig `json:"Config,omitempty"`
 }
 type daemon struct {
-	defaultLabel            string // startup device name, immutable after Run starts
-	label                   string // this device's name as others see it; guarded by mu
-	fixedAddress            string // set unless auto chooses the addresses
+	flush                   flushGroup // shared disk flushes for arriving files
+	defaultLabel            string     // startup device name, immutable after Run starts
+	label                   string     // this device's name as others see it; guarded by mu
+	fixedAddress            string     // set unless auto chooses the addresses
 	auto                    *autoListener
 	nearby                  nearbyPairing
 	live                    liveState
@@ -177,7 +179,9 @@ type daemon struct {
 	inbound                 chan struct{}
 	root                    *os.Root
 	active                  map[string]struct{}
-	queueChanged            chan struct{} // Broadcast generation; guarded by mu.
+	lanes                   map[string]*laneJoin // by staged file, while its lanes may join
+	bundles                 satomic.Int32        // being received
+	queueChanged            chan struct{}        // Broadcast generation; guarded by mu.
 	jobCancels              map[string]context.CancelFunc
 	outbound                map[string]*transferProgress // Local progress by exact active job ID.
 
@@ -334,6 +338,7 @@ func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInter
 	if e = d.sweepStreamSpool(); e != nil {
 		return e
 	}
+	d.sweepBundles()
 	if listen == "" {
 		listen = "127.0.0.1:0"
 	}
@@ -649,6 +654,9 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		return
 	case "/v1/localsend/send":
 		d.controlLocalSend(w, r)
+		return
+	case "/v1/self/kind":
+		d.controlSelfKind(w, r)
 		return
 	case "/v1/self/name":
 		d.controlSelfName(w, r)
@@ -1494,6 +1502,9 @@ func (d *daemon) workLane(ctx context.Context, smallOnly bool) {
 				wait = 8
 			}
 			v.Next = time.Now().Add(time.Second << wait)
+			if v.Attempts == 1 && !networkOnly {
+				v.Next = time.Now().Add(time.Second / 4) // a connection that broke usually stands again at once
+			}
 			// A device that could not be dialled is away, not refusing. Its job
 			// keeps the capped backoff until expiry, cancel or success.
 			if p.Address == "" || v.Attempts >= 16 && !networkOnly {
@@ -1512,11 +1523,21 @@ const (
 	maxJobFiles = 10000
 	// Files of one job sent at the same time.
 	sendStreams = 3
-	// Transfers accepted at once, enough for two busy senders plus a message.
-	inboundSlots = 8
+	// Small files in flight to a receiver that says it can take them.
+	// They share its disk flushes, so more of them means fewer flushes.
+	manyStreams = 24
+	// Above this a file takes one of the sendStreams places.
+	largeFile = 4 << 20
+	// Transfers accepted at once, enough for two busy senders plus messages.
+	inboundSlots = 56
 	// Up to this size a file is sent without first asking for a resume offset.
-	directSendLimit = 64 << 10
-	busyRetries     = 5
+	directSendLimit = 4 << 20
+	// The same for the first file, which the receiver may still have to ask
+	// its user about. That is refused, so it should not cost much.
+	directFirstLimit = 64 << 10
+	// Bundles on their way at the same time.
+	bundlesAtOnce = 4
+	busyRetries   = 5
 	// How often a sender checks whether the other person has decided.
 	approvalPoll = 2 * time.Second
 )
@@ -1535,15 +1556,28 @@ func (d *daemon) send(ctx context.Context, j Job, p Peer, progress *transferProg
 	t := &http.Transport{TLSClientConfig: cfg, DialContext: d.dialRoute(p.Fingerprint, 4*time.Second), TLSHandshakeTimeout: 6 * time.Second, ResponseHeaderTimeout: 30 * time.Second,
 		// Drop idle connections before the receiver does, so a small body is
 		// never written to a connection the other side is closing.
-		MaxIdleConnsPerHost: sendStreams, IdleConnTimeout: 8 * time.Second}
+		MaxIdleConnsPerHost: manyStreams, IdleConnTimeout: 8 * time.Second, WriteBufferSize: 256 << 10,
+		// Lets a side lane wait until the receiver has found its file.
+		ExpectContinueTimeout: 10 * time.Second}
 	defer t.CloseIdleConnections()
 	c := &http.Client{Transport: t, Timeout: 50 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	outcomes := make([]FileResult, len(j.Files))
+	// Both are written only by the first file, which goes alone.
+	streams, bundles := sendStreams, false
+	large := make(chan struct{}, sendStreams)
 	one := func(ctx context.Context, i int) error {
 		x := j.Files[i]
+		if x.Size > largeFile {
+			large <- struct{}{}
+			defer func() { <-large }()
+		}
 		progress.preparing()
 		result, e := sendFile(ctx, c, p, j, i, x, progress)
 		if e == nil {
+			if i == 0 {
+				streams = max(streams, min(result.Streams, manyStreams))
+				bundles = result.Bundles && j.Kind == "file"
+			}
 			outcomes[i] = FileResult{Name: x.Name, Outcome: result.Outcome, StoredAs: result.StoredAs}
 		}
 		return e
@@ -1555,17 +1589,47 @@ func (d *daemon) send(ctx context.Context, j Job, p Peer, progress *transferProg
 	}
 	ctx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
+	units := make([][]int, 0, len(j.Files))
+	// After a failed attempt the receiver has some of the files, so ask for each.
+	if bundles && j.Attempts == 0 {
+		units = j.bundles()
+	} else {
+		for i := 1; i < len(j.Files); i++ {
+			units = append(units, []int{i})
+		}
+	}
+	bundling := make(chan struct{}, bundlesAtOnce)
+	unit := func(files []int) error {
+		var done map[int]sendResult
+		if len(files) > 1 {
+			bundling <- struct{}{}
+			progress.preparing()
+			var e error
+			done, e = sendBundle(ctx, c, p, j, files, progress)
+			<-bundling
+			if e != nil {
+				return e
+			}
+		}
+		for _, i := range files {
+			if result, ok := done[i]; ok {
+				outcomes[i] = FileResult{Name: j.Files[i].Name, Outcome: result.Outcome, StoredAs: result.StoredAs}
+			} else if e := one(ctx, i); e != nil {
+				return e
+			}
+		}
+		return nil
+	}
 	var next satomic.Int64
-	next.Store(1)
 	var workers sync.WaitGroup
-	for range min(sendStreams, len(j.Files)-1) {
+	for range min(streams, len(units)) {
 		workers.Go(func() {
 			for ctx.Err() == nil {
 				i := int(next.Add(1)) - 1
-				if i >= len(j.Files) {
+				if i >= len(units) {
 					return
 				}
-				if e := one(ctx, i); e != nil {
+				if e := unit(units[i]); e != nil {
 					stop(e) // keeps the first failure; later ones are fallout
 					return
 				}
@@ -1596,38 +1660,86 @@ func (r contextReader) Read(p []byte) (int, error) {
 type sendResult struct {
 	Outcome  string
 	StoredAs string
+	Streams  int  // how many files the receiver can take at once
+	Bundles  bool // it takes many small files in one request
 }
 
-func receiverOutcome(h http.Header, fallback string) sendResult {
-	result := sendResult{Outcome: h.Get("X-Receive-Result")}
+// accepted tells whether the receiver has the file now.
+func accepted(res *http.Response) bool {
+	return res.StatusCode == http.StatusCreated || res.StatusCode == http.StatusOK
+}
+
+// receiverOutcome reads what became of the file called name.
+func receiverOutcome(res *http.Response, name string) sendResult {
+	h := res.Header
+	result := sendResult{Outcome: h.Get("X-Receive-Result"), Bundles: h.Get(bundleHeader) == "1"}
+	result.Streams, _ = strconv.Atoi(h.Get("X-Streams"))
 	if result.Outcome == "" {
-		result.Outcome = fallback
+		result.Outcome = "complete"
+		if res.StatusCode == http.StatusCreated {
+			result.Outcome = "published"
+		}
 	}
 	if encoded := h.Get("X-Receive-Name"); encoded != "" && len(encoded) <= 480 {
-		if raw, err := hex.DecodeString(encoded); err == nil && safeName(string(raw)) {
+		if raw, err := hex.DecodeString(encoded); err == nil && safeName(string(raw)) && string(raw) != name {
 			result.StoredAs = string(raw)
 		}
 	}
 	return result
 }
 
-func sendFile(ctx context.Context, c *http.Client, p Peer, j Job, i int, x File, progress *transferProgress) (sendResult, error) {
+// openSource opens a queued file, unless it is no longer the one that was queued.
+func openSource(x File) (*os.File, os.FileInfo, error) {
 	info, e := os.Lstat(x.Path)
 	if e != nil {
-		return sendResult{}, e
+		return nil, nil, e
 	}
 	if !info.Mode().IsRegular() || info.Size() != x.Size || x.Digest != "" && strconv.FormatInt(info.ModTime().UnixNano(), 10) != x.Digest {
-		return sendResult{}, errors.New("source changed since queueing")
+		return nil, nil, errors.New("source changed since queueing")
 	}
 	f, e := os.Open(x.Path)
+	if e != nil {
+		return nil, nil, e
+	}
+	actual, e := f.Stat()
+	if e != nil || !os.SameFile(info, actual) {
+		f.Close()
+		return nil, nil, errors.New("source replaced")
+	}
+	return f, info, nil
+}
+
+// fileRequest describes one file of a job. Without a digest, that follows the content.
+func fileRequest(ctx context.Context, method string, p Peer, j Job, i int, info os.FileInfo, sum string, jobBytes int64, body io.Reader) (*http.Request, error) {
+	x := j.Files[i]
+	req, e := http.NewRequestWithContext(ctx, method, peerURL(p.Address, "/peer/v1/"+j.ID+"-"+strconv.Itoa(i)), body)
+	if e != nil {
+		return nil, e
+	}
+	req.Header.Set("X-File", hex.EncodeToString([]byte(x.Name)))
+	if x.Relative != "" {
+		req.Header.Set("X-Relative", hex.EncodeToString([]byte(x.Relative)))
+	}
+	if sum == "" {
+		req.Header.Set("X-Digest", tailDigest)
+	} else {
+		req.Header.Set("X-SHA256", sum)
+	}
+	req.Header.Set("X-Total", strconv.FormatInt(x.Size, 10))
+	req.Header.Set("X-Kind", j.Kind)
+	req.Header.Set("X-Job-Files", strconv.Itoa(len(j.Files)))
+	req.Header.Set("X-Job-Bytes", strconv.FormatInt(jobBytes, 10))
+	req.Header.Set("X-Mtime", strconv.FormatInt(info.ModTime().UnixNano(), 10))
+	req.Header.Set("X-Mode", strconv.FormatUint(uint64(info.Mode().Perm()), 8))
+	return req, nil
+}
+
+func sendFile(ctx context.Context, c *http.Client, p Peer, j Job, i int, x File, progress *transferProgress) (sendResult, error) {
+	f, info, e := openSource(x)
 	if e != nil {
 		return sendResult{}, e
 	}
 	defer f.Close()
-	actual, e := f.Stat()
-	if e != nil || !os.SameFile(info, actual) {
-		return sendResult{}, errors.New("source replaced")
-	}
 	tail := j.usesTailDigest(x)
 	sum, cached := j.sums.get(i, info)
 	hashSource := func() (string, error) {
@@ -1657,37 +1769,36 @@ func sendFile(ctx context.Context, c *http.Client, p Peer, j Job, i int, x File,
 	if x.ExpectedSHA256 != "" && sum != x.ExpectedSHA256 {
 		return sendResult{}, errors.New("snapshotted bytes changed since queueing")
 	}
-	var jobBytes int64
-	for _, f := range j.Files {
-		jobBytes += f.Size
-	}
-	endpoint := peerURL(p.Address, "/peer/v1/"+j.ID+"-"+strconv.Itoa(i))
-	mtimeHeader := strconv.FormatInt(info.ModTime().UnixNano(), 10)
-	modeHeader := strconv.FormatUint(uint64(info.Mode().Perm()), 8)
-	makeReq := func(method string, body io.Reader) (*http.Request, error) {
-		req, e := http.NewRequestWithContext(ctx, method, endpoint, body)
-		if e != nil {
-			return nil, e
-		}
-		req.Header.Set("X-File", hex.EncodeToString([]byte(x.Name)))
-		if x.Relative != "" {
-			req.Header.Set("X-Relative", hex.EncodeToString([]byte(x.Relative)))
-		}
+	makeReq := func(ctx context.Context, method string, body io.Reader) (*http.Request, error) {
 		if tail {
-			req.Header.Set("X-Digest", tailDigest)
-		} else {
-			req.Header.Set("X-SHA256", sum)
+			return fileRequest(ctx, method, p, j, i, info, "", progress.total, body)
 		}
-		req.Header.Set("X-Total", strconv.FormatInt(x.Size, 10))
-		req.Header.Set("X-Kind", j.Kind)
-		req.Header.Set("X-Job-Files", strconv.Itoa(len(j.Files)))
-		req.Header.Set("X-Job-Bytes", strconv.FormatInt(jobBytes, 10))
-		req.Header.Set("X-Mtime", mtimeHeader)
-		req.Header.Set("X-Mode", modeHeader)
-		return req, nil
+		return fileRequest(ctx, method, p, j, i, info, sum, progress.total, body)
 	}
+	remember := func(sum string) { j.sums.put(i, info, sum) }
 	// attempt sends the file once from the given offset.
-	attempt := func(offset int64) (*http.Response, *progressReader, error) {
+	attempt := func(offset int64, lanes int) (*http.Response, *progressReader, error) {
+		if tail && lanes > 0 && x.Size-offset >= laneFrom {
+			if p.Address == remoteRoute(p.Fingerprint) {
+				lanes = 1 // they would share one connection
+			}
+			stream := progress.streaming(nil, x.Size, offset, time.Now())
+			feed := newLaneFeed(ctx, f, info, offset, stream, remember)
+			defer feed.close()
+			res, e := sendLanes(ctx, c, feed, lanes, func(ctx context.Context, body io.Reader) (*http.Request, error) {
+				req, e := makeReq(ctx, http.MethodPut, body)
+				if e == nil {
+					req.Header.Set("X-Offset", strconv.FormatInt(offset, 10))
+				}
+				return req, e
+			})
+			if e != nil {
+				progress.discard(stream)
+				return nil, nil, e
+			}
+			res.Body.Close()
+			return res, stream, nil
+		}
 		if _, e := f.Seek(offset, io.SeekStart); e != nil {
 			return nil, nil, e
 		}
@@ -1700,7 +1811,7 @@ func sendFile(ctx context.Context, c *http.Client, p Peer, j Job, i int, x File,
 		var body io.Reader
 		if tail {
 			var e error
-			body, e = tailBody(f, info, contextReader{ctx: ctx, Reader: io.LimitReader(f, offset)}, offset, track, func(sum string) { j.sums.put(i, info, sum) })
+			body, e = tailBody(f, info, contextReader{ctx: ctx, Reader: io.LimitReader(f, offset)}, offset, track, remember)
 			if e != nil {
 				return nil, nil, e
 			}
@@ -1708,7 +1819,7 @@ func sendFile(ctx context.Context, c *http.Client, p Peer, j Job, i int, x File,
 		} else if body = track(io.LimitReader(f, length)); length == 0 {
 			body = http.NoBody
 		}
-		req, e := makeReq("PUT", body)
+		req, e := makeReq(ctx, http.MethodPut, body)
 		if e != nil {
 			progress.discard(stream)
 			return nil, nil, e
@@ -1724,26 +1835,19 @@ func sendFile(ctx context.Context, c *http.Client, p Peer, j Job, i int, x File,
 		return res, stream, nil
 	}
 	finish := func(res *http.Response, stream *progressReader) sendResult {
-		fallback := "complete"
-		if res.StatusCode == http.StatusCreated {
-			fallback = "published"
-		}
-		result := receiverOutcome(res.Header, fallback)
-		if result.StoredAs == x.Name {
-			result.StoredAs = ""
-		}
 		progress.acknowledge(x.Size, stream)
-		return result
+		return receiverOutcome(res, x.Name)
 	}
-	sent := func(res *http.Response) bool {
-		return res.StatusCode == http.StatusCreated || res.StatusCode == http.StatusOK
+	direct := int64(directSendLimit)
+	if i == 0 {
+		direct = directFirstLimit
 	}
-	if i > 0 && j.Attempts == 0 && x.Size <= directSendLimit {
-		res, stream, e := attempt(0)
+	if j.Attempts == 0 && j.awaitingSince.IsZero() && x.Size <= direct {
+		res, stream, e := attempt(0, 0)
 		if e != nil {
 			return sendResult{}, e
 		}
-		if sent(res) {
+		if accepted(res) {
 			return finish(res, stream), nil
 		}
 		// A partial copy, a pending approval or a busy receiver. Ask properly.
@@ -1757,7 +1861,7 @@ func sendFile(ctx context.Context, c *http.Client, p Peer, j Job, i int, x File,
 			case <-time.After(50 * time.Millisecond << busy):
 			}
 		}
-		probe, e := makeReq("HEAD", nil)
+		probe, e := makeReq(ctx, http.MethodHead, nil)
 		if e != nil {
 			return sendResult{}, e
 		}
@@ -1800,11 +1904,11 @@ func sendFile(ctx context.Context, c *http.Client, p Peer, j Job, i int, x File,
 		if e != nil || offset < 0 || offset > x.Size {
 			return sendResult{}, errors.New("invalid resume position")
 		}
-		res, stream, e := attempt(offset)
+		res, stream, e := attempt(offset, offeredLanes(head.Header))
 		if e != nil {
 			return sendResult{}, e
 		}
-		if sent(res) {
+		if accepted(res) {
 			return finish(res, stream), nil
 		}
 		progress.discard(stream)

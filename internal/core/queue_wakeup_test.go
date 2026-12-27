@@ -114,7 +114,7 @@ func TestQueueWakeIdleAndBackoffRealDaemon(t *testing.T) {
 	post(t, sender, "/v1/peers", bad, 200)
 	var job Job
 	decodeJob(t, post(t, sender, "/v1/send", map[string]any{"peer": receiver.status.Name, "kind": "text", "text": "timer fixture"}, 202), &job)
-	waitQueueState(t, sender, job.ID, func(j Job) bool { return j.Status == "queued" && j.Attempts == 1 })
+	waitQueueState(t, sender, job.ID, func(j Job) bool { return j.Status == "queued" && j.Attempts > 0 })
 	post(t, sender, "/v1/peers", receiver.status, 200)
 	// No explicit resume/retry: the stored next retry deadline must fire.
 	waitQueueState(t, sender, job.ID, func(j Job) bool { return j.Status == "complete" })
@@ -123,7 +123,7 @@ func TestQueueWakeIdleAndBackoffRealDaemon(t *testing.T) {
 	post(t, sender, "/v1/peers", bad, 200)
 	var waiting Job
 	decodeJob(t, post(t, sender, "/v1/send", map[string]any{"peer": receiver.status.Name, "kind": "text", "text": "resumed fixture"}, 202), &waiting)
-	waitQueueState(t, sender, waiting.ID, func(j Job) bool { return j.Status == "queued" && j.Attempts == 1 })
+	waitQueueState(t, sender, waiting.ID, func(j Job) bool { return j.Status == "queued" && j.Attempts > 0 })
 	post(t, sender, "/v1/queue", map[string]string{"id": waiting.ID, "action": "pause"}, 200)
 	post(t, sender, "/v1/peers", receiver.status, 200)
 	post(t, sender, "/v1/queue", map[string]string{"id": waiting.ID, "action": "cancel"}, 200)

@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -34,6 +35,8 @@ type storeCache struct {
 	blockedPeers map[string][]byte
 	jobs         map[string]jobRow
 	inbox        map[string]inboxRow
+	items        []Item // what the inbox rows were written from, unless just loaded
+	inboxKept    bool   // the inbox is the one already stored
 	grants       map[string][]byte
 	watches      map[string][]byte
 	peerBook     []byte
@@ -281,7 +284,7 @@ func (s *sqliteStore) importLocked(data db, meta map[string]string) error {
 		return err
 	}
 	defer tx.Rollback()
-	rows := buildStoreCache(data)
+	rows := buildStoreCache(data, newStoreCache())
 	if err = syncAllTables(tx, newStoreCache(), rows); err != nil {
 		return err
 	}
@@ -468,7 +471,9 @@ func loadSimpleWatchMap(sqlDB *sql.DB) (map[string]SyncWatch, map[string][]byte,
 	return loadSimpleMap[SyncWatch](sqlDB, "watches", "id")
 }
 
-func buildStoreCache(data db) *storeCache {
+// buildStoreCache encodes every row, except those known to be stored already:
+// a full inbox or a long history must not slow down each small change.
+func buildStoreCache(data db, stored *storeCache) *storeCache {
 	c := newStoreCache()
 	for pin, blocked := range data.BlockedPeers {
 		payload, _ := json.Marshal(blocked)
@@ -489,22 +494,31 @@ func buildStoreCache(data db) *storeCache {
 		if job.ID != "" && idCounts[job.ID] == 1 {
 			key = "id:" + job.ID
 		}
-		payload, _ := json.Marshal(job)
+		payload := stored.jobs[key].payload
+		// Nothing may edit a complete job: it is not encoded again.
+		if job.Status != "complete" || stored.jobs[key].status != "complete" || job.ID == "" {
+			payload, _ = json.Marshal(job)
+		}
 		c.jobs[key] = jobRow{position: int64(i), status: job.Status, payload: payload}
 	}
-	transferCounts := map[string]int{}
-	for _, item := range data.Inbox {
-		if item.TransferKey != "" {
-			transferCounts[item.TransferKey]++
+	if len(stored.items) == len(stored.inbox) && slices.Equal(stored.items, data.Inbox) {
+		c.inbox, c.items, c.inboxKept = stored.inbox, stored.items, true
+	} else {
+		c.items = slices.Clone(data.Inbox)
+		transferCounts := map[string]int{}
+		for _, item := range data.Inbox {
+			if item.TransferKey != "" {
+				transferCounts[item.TransferKey]++
+			}
 		}
-	}
-	for i, item := range data.Inbox {
-		key := "pos:" + strconv.Itoa(i)
-		if item.TransferKey != "" && transferCounts[item.TransferKey] == 1 {
-			key = "item:" + item.TransferKey
+		for i, item := range data.Inbox {
+			key := "pos:" + strconv.Itoa(i)
+			if item.TransferKey != "" && transferCounts[item.TransferKey] == 1 {
+				key = "item:" + item.TransferKey
+			}
+			payload, _ := json.Marshal(item)
+			c.inbox[key] = inboxRow{position: int64(i), path: item.Path, payload: payload}
 		}
-		payload, _ := json.Marshal(item)
-		c.inbox[key] = inboxRow{position: int64(i), path: item.Path, payload: payload}
 	}
 	for name, grant := range data.Grants {
 		payload, _ := json.Marshal(grant)
@@ -537,7 +551,7 @@ func (s *sqliteStore) saveLocked(data db) error {
 	if s.db == nil {
 		return errors.New("metadata store closed")
 	}
-	rows := buildStoreCache(data)
+	rows := buildStoreCache(data, s.cache)
 	tx, err := s.db.BeginTx(context.Background(), nil)
 	if err != nil {
 		return err
@@ -574,8 +588,10 @@ func syncAllTables(tx *sql.Tx, old, next *storeCache) error {
 	if err := syncJobTable(tx, old.jobs, next.jobs); err != nil {
 		return err
 	}
-	if err := syncInboxTable(tx, old.inbox, next.inbox); err != nil {
-		return err
+	if !next.inboxKept {
+		if err := syncInboxTable(tx, old.inbox, next.inbox); err != nil {
+			return err
+		}
 	}
 	if err := syncSimpleTable(tx, "grants", "name", old.grants, next.grants); err != nil {
 		return err

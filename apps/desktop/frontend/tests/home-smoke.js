@@ -8,7 +8,7 @@ const fakeThumbs = {};
 const view = {
   self: {name: 'helios', fingerprint: pin('e'), address: '192.168.1.20:49821', picture: '', picture_shared: true},
   listening: {asked: false, on: false, reachable: false},
-  visibility: 'everyone', remote: {on: true, state: 'ready'}, people: [], nearby: [], tailnet: [], incoming: [], sending: [], received: [], folder: '',
+  visibility: 'everyone', remote: {on: true, state: 'ready'}, stale: false, people: [], nearby: [], tailnet: [], incoming: [], sending: [], received: [], folder: '',
 };
 let revision = 1, dropFiles, handOver, picked = ['/synthetic/report.pdf'], clipboardText = '', down = '', engineStarts = 0, closing = 0, guestFails = '', sendFails = '', answerFails = '';
 let choosePicVersion = 0;
@@ -23,6 +23,7 @@ const inboxTexts = {
 };
 let savedReceived = [];
 window.go = {main: {App: {
+  SetMyKind: log('SetMyKind'),
   Home: async since => {
     if (down) throw Error(down);
     for (let i = 0; i < 100 && since === String(revision); i++) { await new Promise(r => setTimeout(r, 20)); if (down) throw Error(down); }
@@ -735,11 +736,22 @@ addEventListener('load', async () => {
     check(await onTop('Finish updating'), 'something covers Finish updating');
     await click('Finish updating');
     await dev('Pixel');
-    set({remote: undefined}); // 1.0 answers, but knows less
+    set({stale: undefined}); // an older engine answers, but cannot say
     await noDev('Pixel');
     await text('MeDrop was updated');
-    set({remote: {on: true, state: 'ready'}});
+    set({stale: true}); // its program was replaced under it
+    await text('MeDrop was updated');
+    set({stale: false});
     await dev('Pixel');
+
+    // First run: the questions, then straight to adding a device.
+    set({self: {...view.self, setup: true}});
+    await text('Set up MeDrop');
+    await shot('welcome');
+    await click('Add my first device');
+    await gone('Set up MeDrop');
+    await text('Add a device');
+    check(called('SetMyKind').join() === 'laptop' && called('SetVisibility').at(-1).join() === 'everyone', 'first run saved the wrong answers');
 
     document.body.dataset.qa = 'pass';
   } catch (error) {

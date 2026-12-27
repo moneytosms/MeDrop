@@ -23,6 +23,9 @@ RELEASE_FILES = {
     "MeDrop-android.apk",
     "SHA256SUMS",
 }
+# The apps in the comparison, linked from its sources.
+COMPARED = ("https://github.com/localsend/localsend", "https://kdeconnect.kde.org/",
+            "https://github.com/schlagmichdoch/PairDrop", "https://github.com/schollz/croc", "https://blip.net/")
 INSTALL_SH = "curl -fsSL " + SITE + "/install.sh | sh"
 INSTALL_PS1 = "irm " + SITE + "/install.ps1 | iex"
 # The room is neutral and warm; colour comes from the pictures. Green means ready or sending.
@@ -194,7 +197,7 @@ def anchors_of(path):
 
 def check_docs():
     docs = [REPO_ROOT / name for name in (
-        "README.md", "SECURITY.md", "docs/CLI-REFERENCE.md",
+        "README.md", "SECURITY.md", "docs/CLI-REFERENCE.md", "docs/SPEED.md", "docs/COMPARISON.md",
         "docs/USAGE.md", "docs/DOWNLOADS.md", "docs/releases/v1.0.0.md",
         "apps/desktop/README.md", "mobile/README.md",
     )]
@@ -217,7 +220,7 @@ def check_docs():
                 check(name in RELEASE_FILES, f"{doc.name}: unknown release file {name}")
                 continue
             if target.startswith(("https://", "http://", "mailto:")):
-                check(target.startswith((REPO, SITE, "https://img.shields.io/", "https://tailscale.com")), f"{doc.name}: external link {target}")
+                check(target.startswith((REPO, SITE, "https://img.shields.io/", "https://tailscale.com", *COMPARED)), f"{doc.name}: external link {target}")
                 continue
             path_part, _, fragment = target.partition("#")
             if path_part:

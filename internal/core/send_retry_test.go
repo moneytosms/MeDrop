@@ -150,3 +150,24 @@ func TestDeviceReturningWakesWaitingRetries(t *testing.T) {
 		t.Fatal("already-ready device advanced its retry again")
 	}
 }
+
+func TestOneMissedCheckDoesNotMakeADeviceAway(t *testing.T) {
+	pin := strings.Repeat("a", 64)
+	d := &daemon{dir: t.TempDir(), jobCancels: map[string]context.CancelFunc{}}
+	cleanupFixtureStore(t, d)
+	ready := presence{ready: true, known: true, route: "127.0.0.1:1"}
+	miss := presence{known: true}
+	d.setProbed(pin, ready)
+	d.setProbed(pin, miss)
+	d.setProbed(pin, miss)
+	d.setProbed(pin, ready) // an answer starts the count again
+	d.setProbed(pin, miss)
+	d.setProbed(pin, miss)
+	if !d.live.presence[pin].ready {
+		t.Fatal("away too soon")
+	}
+	d.setProbed(pin, miss)
+	if d.live.presence[pin].ready {
+		t.Fatal("still ready after three misses")
+	}
+}

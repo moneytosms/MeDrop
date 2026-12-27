@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -107,13 +108,43 @@ func (r *receiptIndex) firstConflict(inbox []Item, transferKey, path string, che
 
 var errReceiptSnapshotRequired = errors.New("receipt append requires full metadata snapshot")
 
+// flushPlaced puts recorded receipts on disk together with the new name of the
+// file one of them is about.
+func (d *daemon) flushPlaced(flush flusher, root *os.Root, rel string) error {
+	// Windows keeps names in its journal and cannot flush a file it only reads.
+	if runtime.GOOS != "windows" {
+		if f, err := root.Open(rel); err == nil {
+			defer f.Close()
+			return d.flushReceipts(flush, f)
+		}
+	}
+	return d.flushReceipts(flush)
+}
+
+// flushReceipts puts recorded receipts on disk, sharing the flush with others.
+func (d *daemon) flushReceipts(flush flusher, placed ...*os.File) error {
+	d.storeMu.Lock()
+	store := d.store
+	d.storeMu.Unlock()
+	if store == nil {
+		return errReceiptSnapshotRequired
+	}
+	wal, err := os.OpenFile(store.path+"-wal", os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	defer wal.Close()
+	return flush.sync(append(placed, wal)...)
+}
+
 // appendReceiptLocked publishes only a previously unseen canonical receipt,
 // after the caller has published verified bytes. The ordinary full-save path
 // remains authoritative on startup and after failed saves. This preserves any
 // pending in-memory changes and canonicalizes imported/legacy store rows before
 // enabling incremental writes. Failure does not leave an in-memory receipt;
 // the caller retains the existing filesystem rollback and failure response.
-// The caller must hold d.mu.
+// It does not wait for the disk: the caller, which must hold d.mu, calls
+// flushPlaced or flushReceipts without it before acknowledging the receipt.
 func (d *daemon) appendReceiptLocked(item Item) error {
 	before := d.data.Inbox
 	if over := len(before) + 1 - inboxLimit; over > 0 {
@@ -156,10 +187,9 @@ func (d *daemon) appendReceiptLocked(item Item) error {
 	return err
 }
 
-// appendInboxReceipt applies a single durable transaction using the same
-// existing SQLite driver/settings (including synchronous=FULL). Only after
-// Commit succeeds is the write cache extended, so subsequent snapshot saves
-// see precisely the same canonical row and do not rewrite it.
+// appendInboxReceipt adds one row in a transaction that flushReceipts makes
+// durable. Only after Commit succeeds is the write cache extended, so subsequent
+// snapshot saves see precisely the same canonical row and do not rewrite it.
 func (s *sqliteStore) appendInboxReceipt(item Item, position int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -167,7 +197,7 @@ func (s *sqliteStore) appendInboxReceipt(item Item, position int) error {
 		return errors.New("metadata store closed")
 	}
 	key := "item:" + item.TransferKey
-	if item.TransferKey == "" || position != len(s.cache.inbox) {
+	if item.TransferKey == "" || position != len(s.cache.inbox) || position != len(s.cache.items) {
 		return errReceiptSnapshotRequired
 	}
 	if _, exists := s.cache.inbox[key]; exists {
@@ -177,7 +207,18 @@ func (s *sqliteStore) appendInboxReceipt(item Item, position int) error {
 	if err != nil {
 		return err
 	}
-	tx, err := s.db.BeginTx(context.Background(), nil)
+	// The store has one connection, held here so that the relaxed setting
+	// cannot reach any other write.
+	conn, err := s.db.Conn(context.Background())
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(context.Background(), "PRAGMA synchronous=NORMAL"); err != nil {
+		return err
+	}
+	defer conn.ExecContext(context.Background(), "PRAGMA synchronous=FULL")
+	tx, err := conn.BeginTx(context.Background(), nil)
 	if err != nil {
 		return err
 	}
@@ -191,5 +232,6 @@ func (s *sqliteStore) appendInboxReceipt(item Item, position int) error {
 		return err
 	}
 	s.cache.inbox[key] = inboxRow{position: int64(position), path: item.Path, payload: payload}
+	s.cache.items = append(s.cache.items, item)
 	return nil
 }

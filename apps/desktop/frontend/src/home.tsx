@@ -9,6 +9,7 @@ import type {Stand, Status} from './desk/stander';
 import {ThingFigure, heldLook, lookTitle, useWords, type Look} from './desk/thing';
 import {Top, seenBy} from './desk/top';
 import {DevicePage, TextSheet} from './device';
+import {Welcome} from './welcome';
 import {deviceForm} from './picture';
 import {SettingsPage} from './settings';
 import {SyncAskSheet} from './sync';
@@ -175,6 +176,9 @@ function Home() {
   const [appText, setAppText] = useState<string>();
   const [accepted, setAccepted] = useState('');
   const [copiedKey, setCopiedKey] = useState('');
+  // Latched: the first answer saved already ends first run for the engine.
+  const [welcome, setWelcome] = useState<'no' | 'open' | 'done'>('no');
+  if (welcome === 'no' && home?.self.setup) setWelcome('open');
   const [undoItems, setUndoItems] = useState<{transfer_key: string, digest: string}[] | null>(null);
   const undoTimer = useRef<number | undefined>(undefined);
   const dragDepth = useRef(0);
@@ -193,7 +197,7 @@ function Home() {
     next.sending = next.sending.map(s => s.sent || !active(s) ? s : {...s, sent: before?.sending.find(b => b.id === s.id)?.sent || 0});
     last.current = next;
     setHome(next);
-    setDown(next.remote ? '' : 'old'); // an engine from before 1.1 is still running
+    setDown(next.stale === false ? '' : 'old'); // an engine from before an update is still running
     const nextRates = updateRates(rateSamples.current, next.sending, Date.now());
     setRates(old => sameRates(old, nextRates) ? old : nextRates);
     if (next.pairing && (view === 'add' || view === 'help')) setView('');
@@ -418,7 +422,7 @@ function Home() {
   // Who stands on the desk, from left to right: my devices, other people, a phone without MeDrop, and further back who could be added.
   const stands: Stand[] = [];
   const add = (s: Omit<Stand, 'label' | 'back'> & {label?: string, back?: boolean}) => stands.push({back: false, label: clean(s.name) + (s.status.text ? ', ' + s.status.text : ''), ...s});
-  const self = (name: string, line: string, awake = 0, extra: Partial<Stand> = {}) => add({id: 'self', kind: 'self', name, form: 'laptop', awake, status: {text: line}, ...extra});
+  const self = (name: string, line: string, awake = 0, extra: Partial<Stand> = {}) => add({id: 'self', kind: 'self', name, form: deviceForm(home!.self.kind), awake, status: {text: line}, ...extra});
   if (down === 'old') self('MeDrop was updated', 'Finish the update to go on');
   else if (down) self('MeDrop stopped', 'Nothing can be sent or arrive');
   else if (up && !asked) self('Receive files here?', `People nearby will see “${clean(home.self.name)}”. You accept each time.`, 0, {pin: home.self.fingerprint, version: home.self.picture});
@@ -525,6 +529,7 @@ function Home() {
       error={error} onClearError={() => setError('')} run={run} onBack={close}
       send={(paths, text) => { const s = stands.find(o => o.pin === person.fingerprint); if (s) give(s, paths, text, {x: innerWidth * .62, y: innerHeight * .4}); }}/>}
     {settings && <div className="settings-over"><SettingsPage home={home} error={error} run={run} onBack={close} onNotificationsChange={on => { void api().SetRequestNotifications?.(on); }}/></div>}
+    {up && welcome === 'open' && <Welcome home={home} onDone={addDevice => { setWelcome('done'); if (addDevice) setView('add'); }}/>}
     {up && (view === 'add' || view === 'guest' || view === 'help') && <AddSheet key={view} home={home} start={view === 'add' ? undefined : view} offer={held} error={error} run={run} onClose={close}/>}
     {view === 'received' && up && <ReceivedSheet groups={groups} words={words} undo={!!undoItems} error={error} onOpen={openReceived} onHide={hideReceived} onClear={clearReceived} onUndo={undoReceived} onClose={close}/>}
     {app && appText === undefined && <Sheet title={clean(app.name)} onClose={close} error={error}>

@@ -1157,7 +1157,13 @@ func Terminal(ctx context.Context, state string, in *os.File, out io.Writer) err
 	if e != nil || fi.Mode()&os.ModeCharDevice == 0 || os.Getenv("TERM") == "" || os.Getenv("TERM") == "dumb" {
 		return Run(ctx, state, in, out)
 	}
-	p := tea.NewProgram(newHomeModel(ctx, state, os.Getenv("NO_COLOR") == ""), tea.WithInput(in), tea.WithOutput(out), tea.WithContext(ctx), tea.WithAltScreen())
+	p := tea.NewProgram(withTerminal(newHomeModel(ctx, state, os.Getenv("NO_COLOR") == ""), out), tea.WithInput(in), tea.WithOutput(out), tea.WithContext(ctx), tea.WithAltScreen())
 	_, e = p.Run()
 	return e
+}
+
+// withTerminal lets the home screen write into the terminal's clipboard.
+func withTerminal(m homeModel, out io.Writer) homeModel {
+	m.termOut = out
+	return m
 }

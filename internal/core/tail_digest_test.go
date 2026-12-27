@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -20,19 +21,23 @@ import (
 // wire hands a sender's requests straight to a receiver, so a test can stand
 // in the middle.
 type wire struct {
+	mu     sync.Mutex
 	to     *daemon
 	cert   []byte
 	hashed []string // digests promised before the content
 	tails  int      // requests that promised one after it
+	lanes  bool     // let the receiver offer several connections for a file
 	meddle func(*http.Request) *http.Response
 }
 
 func (w *wire) RoundTrip(r *http.Request) (*http.Response, error) {
+	w.mu.Lock()
 	if r.Header.Get("X-Digest") == tailDigest {
 		w.tails++
 	} else {
 		w.hashed = append(w.hashed, r.Header.Get("X-SHA256"))
 	}
+	w.mu.Unlock()
 	if w.meddle != nil {
 		if res := w.meddle(r); res != nil {
 			return res, nil
@@ -49,7 +54,11 @@ func (w *wire) RoundTrip(r *http.Request) (*http.Response, error) {
 	if broken != nil {
 		return nil, broken
 	}
-	return out.Result(), nil
+	res := out.Result()
+	if !w.lanes {
+		res.Header.Del(laneHeader)
+	}
+	return res, nil
 }
 
 type watched struct {

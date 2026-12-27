@@ -7,7 +7,6 @@ package core
 import (
 	"bytes"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -462,35 +461,30 @@ func (s *guestSink) Commit() error {
 	if err != nil || info.Size() != total {
 		return errors.New("staged file changed")
 	}
+	if err = applyStagedMetadata(&d.flush, d.root, s.temp, s.f, receiveMetadata{}, settings); err != nil {
+		return err
+	}
 	publish := s.temp
 	if dst.external {
 		if err = ensureDestParent(dst.root, dst.targetRel); err != nil {
 			return err
 		}
 		publish = joinRel(filepath.Dir(dst.targetRel), ".device-share-"+random())
-		if err = copyStagedToExternal(s.f, dst.root, publish, sum, total, receiveMetadata{}, settings); err != nil {
-			return err
+		if linkAcross(d.root, s.temp, dst.root, publish) != nil {
+			if err = copyStagedToExternal(&d.flush, s.f, dst.root, publish, sum, total, receiveMetadata{}, settings); err != nil {
+				return err
+			}
 		}
 		defer func() { _ = dst.root.Remove(publish) }()
-	} else {
-		// Read back what reached the disk before anyone can see it.
-		check := sha256.New()
-		if _, err = s.f.Seek(0, io.SeekStart); err != nil {
-			return err
-		}
-		if n, err := io.Copy(check, s.f); err != nil || n != total || subtle.ConstantTimeCompare(sum, check.Sum(nil)) != 1 {
-			return errors.New("staged file changed")
-		}
-		if err = applyStagedMetadata(d.root, s.temp, s.f, receiveMetadata{}, settings); err != nil {
-			return err
-		}
 	}
 	if err = s.f.Close(); err != nil {
 		return err
 	}
 
+	placed := d.flush.place()
 	d.mu.Lock()
-	defer d.mu.Unlock()
+	unlock := sync.OnceFunc(func() { d.mu.Unlock(); placed() })
+	defer unlock()
 	if !b.allowedLocked() || d.inboxFullLocked(1, transferKey) {
 		return errors.New("not accepted")
 	}
@@ -509,5 +503,6 @@ func (s *guestSink) Commit() error {
 		return err
 	}
 	d.wakeHome()
-	return nil
+	unlock()
+	return d.flushPlaced(&d.flush, dst.root, outcome.storedRel)
 }

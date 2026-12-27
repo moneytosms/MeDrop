@@ -11,7 +11,7 @@ Straight from device to device. No account, no cloud, no size limit.
 ![Mac, Windows, Linux, Android](https://img.shields.io/badge/Mac_·_Windows_·_Linux_·_Android-1a1a19?style=flat-square)
 [![MIT license](https://img.shields.io/badge/license-MIT-1a1a19?style=flat-square)](LICENSE)
 
-[Install](#install) · [How it works](#how-it-works) · [Guide](docs/USAGE.md) · [Website](https://moneytosms.github.io/MeDrop/)
+[Install](#install) · [How it works](#how-it-works) · [Guide](docs/USAGE.md) · [Speed](docs/SPEED.md) · [Compare](docs/COMPARISON.md) · [Website](https://moneytosms.github.io/MeDrop/)
 
 <br>
 

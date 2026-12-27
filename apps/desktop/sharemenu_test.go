@@ -240,7 +240,7 @@ func TestShareMenuInstanceIDIsolatedByState(t *testing.T) {
 	}
 }
 
-func TestShareMenuMigrateRefreshesOwnedEntryOnly(t *testing.T) {
+func TestShareMenuStartRefreshesOwnedEntry(t *testing.T) {
 	oldOS := desktopGOOS
 	defer func() { desktopGOOS = oldOS }()
 	oldXDG, hadXDG := os.LookupEnv("XDG_DATA_HOME")
@@ -256,7 +256,7 @@ func TestShareMenuMigrateRefreshesOwnedEntryOnly(t *testing.T) {
 	desktopGOOS = "linux"
 	a := &App{home: home}
 	paths, _ := shareMenuPaths("linux", home)
-	a.migrateLegacyShareMenu()
+	a.startShareMenu()
 	if _, err := os.Lstat(paths[0]); !os.IsNotExist(err) {
 		t.Fatalf("created share menu when none existed: %v", err)
 	}
@@ -267,7 +267,7 @@ func TestShareMenuMigrateRefreshesOwnedEntryOnly(t *testing.T) {
 	if err := os.WriteFile(paths[0], []byte(oldEntry), 0700); err != nil {
 		t.Fatal(err)
 	}
-	a.migrateLegacyShareMenu()
+	a.startShareMenu()
 	exe, err := appRestartExecutable()
 	if err != nil {
 		t.Fatal(err)
@@ -278,5 +278,36 @@ func TestShareMenuMigrateRefreshesOwnedEntryOnly(t *testing.T) {
 	}
 	if !strings.Contains(string(got), shellQuote(exe)) || strings.Contains(string(got), "/old/device-share-desktop") {
 		t.Fatalf("owned entry was not refreshed to %q: %s", exe, got)
+	}
+}
+
+func TestShareMenuIsOnUntilSwitchedOff(t *testing.T) {
+	old := desktopGOOS
+	defer func() { desktopGOOS = old }()
+	desktopGOOS = "darwin"
+	t.Setenv("HOME", t.TempDir())
+	a := &App{state: defaultState(), home: t.TempDir()}
+	installed := func() bool {
+		status, err := a.GetShareMenu()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return status.Installed
+	}
+	a.startShareMenu()
+	if !installed() {
+		t.Fatal("not added by default")
+	}
+	if err := a.SetShareMenu(false); err != nil {
+		t.Fatal(err)
+	}
+	a.startShareMenu()
+	if installed() {
+		t.Fatal("came back after being switched off")
+	}
+	other := &App{state: t.TempDir(), home: t.TempDir()}
+	other.startShareMenu()
+	if status, _ := other.GetShareMenu(); status.Installed {
+		t.Fatal("a separate profile added an entry")
 	}
 }

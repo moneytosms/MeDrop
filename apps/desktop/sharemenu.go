@@ -154,7 +154,7 @@ func (a *App) GetShareMenu() (ShareMenuStatus, error) {
 	return out, nil
 }
 
-func (a *App) SetShareMenu(on bool) error {
+func (a *App) setShareMenu(on bool) error {
 	paths, err := a.shareMenuLocation()
 	if err != nil {
 		return err
@@ -268,14 +268,47 @@ $shortcut.Description = 'MeDrop user share menu v1'
 $shortcut.WorkingDirectory = (Split-Path -Parent $target)
 $shortcut.Save()`
 
-// migrateLegacyShareMenu refreshes existing owned right-click entries to the
-// current program path without creating any entry when none is installed.
-func (a *App) migrateLegacyShareMenu() {
+// shareMenuOffFile remembers that the person switched the menu entry off.
+const shareMenuOffFile = "share-menu-off"
+
+// startShareMenu adds the right-click entry unless it was switched off, and
+// points an existing one at the current program. A separate --state profile
+// only refreshes, so test runs leave the real menus alone.
+func (a *App) startShareMenu() {
 	status, err := a.GetShareMenu()
-	if err != nil || !status.Supported || !status.Installed {
+	if err != nil || !status.Supported {
 		return
 	}
+	if !status.Installed {
+		if a.state != defaultState() {
+			return
+		}
+		if _, err := os.Lstat(filepath.Join(a.state, shareMenuOffFile)); !os.IsNotExist(err) {
+			return
+		}
+	}
 	_ = a.SetShareMenu(true)
+}
+
+// SetShareMenu is the switch in Settings.
+func (a *App) SetShareMenu(on bool) error {
+	if err := a.setShareMenu(on); err != nil || a.state == "" {
+		return err
+	}
+	off := filepath.Join(a.state, shareMenuOffFile)
+	if on {
+		if err := os.Remove(off); err != nil && !os.IsNotExist(err) {
+			return errors.New("could not save that change")
+		}
+		return nil
+	}
+	if err := os.MkdirAll(a.state, 0700); err != nil {
+		return errors.New("could not save that change")
+	}
+	if err := os.WriteFile(off, nil, 0600); err != nil {
+		return errors.New("could not save that change")
+	}
+	return nil
 }
 
 func runWindowsShareMenu(path, exe, action string) error {

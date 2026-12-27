@@ -1,7 +1,7 @@
 import {useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent} from 'react';
 import './settings.css';
 import {Confirm, GrantDetailSheet, SyncAskSheet, SyncFlowSheet, SyncIcon, WatchDetailSheet, personDisplay, syncStatusWords, useSyncData, type SyncGrant, type SyncWatch} from './sync';
-import {Icon, Mark, NOTIFY, Segments, Switch, THEME, api, baseName, clean, errorText, isTextField, size, store, when, type HomeView, type SharedClipboard, type SyncAsk, type Visibility} from './ui';
+import {COMPUTER_KINDS, Icon, Mark, NOTIFY, Segments, Switch, THEME, api, baseName, clean, errorText, isTextField, size, store, when, type HomeView, type Person, type SharedClipboard, type SyncAsk, type Visibility} from './ui';
 
 // Kept exported so existing callers (home.tsx) stay type-compatible while the Desk redesign merges.
 export type SettingsSection = 'general' | 'receiving' | 'sync' | 'connection' | 'about';
@@ -765,6 +765,11 @@ export function SettingsPage({home, error, onBack, onNotificationsChange}: Setti
                 </div>
                 <span className="hint">How others see this device</span>
               </>}
+              <label className="s-kind">This is a
+                <select value={COMPUTER_KINDS.some(([value]) => value === home.self.kind) ? home.self.kind : 'laptop'} onChange={e => void api().SetMyKind(e.target.value).then(flashSaved).catch(x => setSelfError(friendlyError(x, 'Couldn’t save that change. Try again.')))}>
+                  {COMPUTER_KINDS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+              </label>
               <div className="s-self-actions">
                 <button type="button" onClick={() => void changePicture()}>Change picture</button>
                 {pictureChosen && <button type="button" className="link quiet" onClick={() => void resetPicture()}>Use my wallpaper</button>}
@@ -883,6 +888,7 @@ export function SettingsPage({home, error, onBack, onNotificationsChange}: Setti
               disabled={clipboardBusy || (!clipboardLoaded && !clipboardError)}
               onChange={on => void toggleClipboard(on)}
             />
+            {clipboard.on && <ClipboardDevices people={home.people.filter(p => p.mine)} onError={x => setClipboardError(friendlyError(x, 'Couldn’t save that change. Try again.'))}/>}
             <Switch
               label="Show my wallpaper on my other devices"
               hint={wallpaperError ? <span role="alert" className="s-row-error">{wallpaperError}</span> : undefined}
@@ -1065,4 +1071,23 @@ export function SettingsPage({home, error, onBack, onNotificationsChange}: Setti
     {detailWatch && <WatchDetailSheet watch={detailWatch} displayDevice={deviceLabel(detailWatch.peer, detailWatch.fingerprint)} onChanged={onSyncChanged} onClose={() => setDetailWatch(undefined)}/>}
     {detailGrant && <GrantDetailSheet grant={detailGrant} displayDevice={deviceLabel(detailGrant.peer, detailGrant.fingerprint)} onChanged={onSyncChanged} onClose={() => setDetailGrant(undefined)}/>}
   </div>;
+}
+
+// Which of the person's devices take part in the shared clipboard. It is the
+// same switch as Clipboard under a device's "It can send".
+function ClipboardDevices({people, onError}: {people: Person[], onError: (e: unknown) => void}) {
+  type Perms = {files: boolean, text: boolean, clipboard: boolean};
+  const [perms, setPerms] = useState<Record<string, Perms>>({});
+  const tools = () => (window as unknown as {go: {main: {App: {
+    Snapshot(): Promise<{peers?: {fingerprint: string, permissions?: Perms}[]}>,
+    SetPeerPermissions(name: string, pin: string, p: Perms): Promise<void>,
+  }}}}).go.main.App;
+  const load = () => tools().Snapshot().then(s => setPerms(Object.fromEntries((s.peers || []).map(p => [p.fingerprint, p.permissions || {files: true, text: true, clipboard: true}])))).catch(() => {});
+  const pins = people.map(p => p.fingerprint).join();
+  useEffect(() => { void load(); }, [pins]);
+  return <>{people.map(p => {
+    const now = perms[p.fingerprint];
+    return <Switch key={p.fingerprint} label={<>Share it with <bdi>{clean(p.label || p.name)}</bdi></>} disabled={!now} on={!!now?.clipboard}
+      onChange={on => void tools().SetPeerPermissions(p.name, p.fingerprint, {...now!, clipboard: on}).then(load).catch(onError)}/>;
+  })}</>;
 }

@@ -69,6 +69,11 @@ func (a *App) SetMyName(name string) error {
 	return a.request(context.Background(), http.MethodPost, "self/name", map[string]string{"name": name}, nil)
 }
 
+// SetMyKind says what this computer is.
+func (a *App) SetMyKind(kind string) error {
+	return a.request(context.Background(), http.MethodPost, "self/kind", map[string]string{"kind": kind}, nil)
+}
+
 func (a *App) SetWallpaperSharing(on bool) error {
 	if err := a.request(context.Background(), http.MethodPost, "self/picture-sharing", map[string]bool{"on": on}, nil); err != nil {
 		return err

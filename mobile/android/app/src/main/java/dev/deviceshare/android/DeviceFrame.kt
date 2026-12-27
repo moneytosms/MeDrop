@@ -100,6 +100,36 @@ internal fun DeviceFrame(
                 DeviceScreenContent(name, picture, well, scheme.onSurfaceVariant, screenCorner, letterSize, screenLit, rippleProgress)
             }
         }
+        DeviceForm.Desktop, DeviceForm.Server, DeviceForm.Nas, DeviceForm.Pi -> {
+            val corner = if (form == DeviceForm.Pi) 4.dp else if (large) 16.dp else 9.dp
+            val boxHeight = height * when (form) {
+                DeviceForm.Server -> 0.95f
+                DeviceForm.Nas -> 0.68f
+                DeviceForm.Desktop -> 0.42f
+                else -> 0.36f
+            }
+            val ratio = when (form) {
+                DeviceForm.Server -> 0.6f
+                DeviceForm.Nas -> 1.23f
+                DeviceForm.Desktop -> 2.6f
+                else -> 2.5f
+            }
+            val boxWidth = if (maxWidth != Dp.Unspecified) minOf(boxHeight * ratio, maxWidth) else boxHeight * ratio
+            Box(modifier = modifier.height(height), contentAlignment = Alignment.BottomCenter) {
+                Box(
+                    Modifier
+                        .width(boxWidth)
+                        .height(boxHeight)
+                        .clip(RoundedCornerShape(corner))
+                        .background(BezelBrush)
+                        .border(0.75.dp, BezelEdge, RoundedCornerShape(corner))
+                        .padding(start = 3.dp, top = 3.dp, end = 3.dp, bottom = if (form == DeviceForm.Server) 14.dp else 7.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    DeviceScreenContent(name, picture, well, scheme.onSurfaceVariant, corner, letterSize, screenLit, rippleProgress)
+                }
+            }
+        }
         DeviceForm.Computer -> {
             val bezelWidth = if (large) 5.dp else 3.dp
             val screenCorner = if (large) 10.dp else 6.dp

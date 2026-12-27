@@ -105,6 +105,9 @@ internal fun SettingsScreen(
     onSetConflictPolicy: (String) -> Unit,
     onSetRemote: (Boolean) -> Unit,
     onSetSharedClipboard: (Boolean) -> Unit,
+    onSetKind: (String) -> Unit,
+    clipboardPeers: List<Pair<HomePerson, Boolean>>,
+    onSetPeerClipboard: (HomePerson, Boolean) -> Unit,
     onPickSaveFolder: () -> Unit,
     onResetSaveFolder: () -> Unit,
     onSetPictureSharing: (Boolean) -> Unit,
@@ -121,7 +124,7 @@ internal fun SettingsScreen(
     val version = remember {
         runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
-        }.getOrNull().orEmpty().ifBlank { "1.1.0" }
+        }.getOrNull().orEmpty().ifBlank { "1.5.0" }
     }
     val licences = remember {
         runCatching {
@@ -418,6 +421,27 @@ internal fun SettingsScreen(
                                 enabled = true,
                                 colors = switchColors,
                                 onCheckedChange = onSetSharedClipboard,
+                            )
+                            if (sharedClipboard.on) {
+                                clipboardPeers.forEach { (person, shares) ->
+                                    GroupDivider()
+                                    SettingsSwitchRow(
+                                        label = "Share it with ${person.label.ifBlank { person.name }}",
+                                        checked = shares,
+                                        enabled = true,
+                                        colors = switchColors,
+                                        onCheckedChange = { onSetPeerClipboard(person, it) },
+                                    )
+                                }
+                            }
+                            GroupDivider()
+                            SettingsSwitchRow(
+                                label = "This is a tablet",
+                                subtitle = "How your other devices draw it",
+                                checked = self.kind == "tablet",
+                                enabled = true,
+                                colors = switchColors,
+                                onCheckedChange = { onSetKind(if (it) "tablet" else "phone") },
                             )
                             GroupDivider()
                             SettingsSwitchRow(

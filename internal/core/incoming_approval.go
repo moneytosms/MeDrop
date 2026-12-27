@@ -64,6 +64,7 @@ type incomingGrant struct {
 	files    int
 	bytes    int64
 	admitted map[string]int64
+	used     int64 // the bytes of all admitted
 	expires  time.Time
 }
 
@@ -71,16 +72,12 @@ func (g *incomingGrant) admit(n incomingNotice, now time.Time) bool {
 	if !now.Before(g.expires) || n.Files != g.files || n.Bytes != g.bytes {
 		return false
 	}
-	used := n.Size
-	for key, size := range g.admitted {
-		if key != n.TransferKey {
-			used += size
-		}
-	}
-	if _, seen := g.admitted[n.TransferKey]; used > g.bytes || !seen && len(g.admitted) >= g.files {
+	before, seen := g.admitted[n.TransferKey]
+	used := g.used - before + n.Size
+	if used > g.bytes || !seen && len(g.admitted) >= g.files {
 		return false
 	}
-	g.admitted[n.TransferKey] = n.Size
+	g.admitted[n.TransferKey], g.used = n.Size, used
 	g.expires = now.Add(incomingApprovalTTL)
 	return true
 }
@@ -269,7 +266,7 @@ func (d *daemon) controlIncoming(w http.ResponseWriter, r *http.Request) {
 					if d.incomingGrants == nil {
 						d.incomingGrants = make(map[string]*incomingGrant)
 					}
-					d.incomingGrants[n.job()] = &incomingGrant{files: n.Files, bytes: n.Bytes, admitted: map[string]int64{n.TransferKey: n.Size}, expires: n.Expires}
+					d.incomingGrants[n.job()] = &incomingGrant{files: n.Files, bytes: n.Bytes, admitted: map[string]int64{n.TransferKey: n.Size}, used: n.Size, expires: n.Expires}
 				}
 			} else {
 				delete(d.incomingGrants, n.job())
@@ -315,11 +312,20 @@ func (r approvedIncomingReader) allowed() bool {
 	p, ok := r.d.data.Peers[r.notice.Peer]
 	return ok && p.Fingerprint == r.notice.Fingerprint && p.allows(r.notice.Kind) && r.d.incomingGateStillValidLocked(r.gate, r.notice)
 }
+
+// Read fills p, so that the approval is checked once for each block the
+// staging writer gets, not for every network read.
 func (r approvedIncomingReader) Read(p []byte) (int, error) {
 	if !r.allowed() {
 		return 0, errors.New("incoming approval invalidated")
 	}
-	n, e := r.Reader.Read(p)
+	var n int
+	var e error
+	for n < len(p) && e == nil {
+		var got int
+		got, e = r.Reader.Read(p[n:])
+		n += got
+	}
 	if !r.allowed() {
 		return 0, errors.New("incoming approval invalidated")
 	}

@@ -13,7 +13,7 @@ func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 	a.startWallpaperLoop(ctx)
 	a.migrateLegacyAutostart()
-	a.migrateLegacyShareMenu()
+	a.startShareMenu()
 }
 
 func (a *App) ClearClipboardHistory() (DesktopClipboardHistoryClear, error) {

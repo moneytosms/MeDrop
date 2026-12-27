@@ -39,6 +39,7 @@ type DaemonConfig struct {
 	Listening            ListeningSettings             `json:"listening,omitzero"`
 	Visibility           string                        `json:"visibility,omitempty"`
 	SelfName             string                        `json:"self_name,omitempty"`
+	SelfKind             string                        `json:"self_kind,omitempty"` // chosen at setup; see kind.go
 	PictureSharingOff    bool                          `json:"picture_sharing_off,omitempty"`
 	SelfPictures         selfPictures                  `json:"self_pictures,omitzero"`
 }
@@ -157,6 +158,9 @@ func validateStoredConfig(c DaemonConfig) error {
 	}
 	if c.SelfPictures.Chosen != "" && !validPictureVersion(c.SelfPictures.Chosen) {
 		return errors.New("invalid stored picture version")
+	}
+	if c.SelfKind != "" && !validKind(c.SelfKind) {
+		return errors.New("invalid stored device kind")
 	}
 	return validateClipboardConfig(c.Clipboard)
 }

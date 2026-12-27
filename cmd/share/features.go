@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"deviceshare/internal/client"
 	"github.com/skip2/go-qrcode"
@@ -21,7 +22,8 @@ import (
 const (
 	visibilityUsage = "usage: visibility [everyone|mine|off]"
 	internetUsage   = "usage: internet [on|off]"
-	clipboardUsage  = "usage: clipboard [on|off]"
+	clipboardUsage  = "usage: clipboard [on|off|get|put]  (put reads standard input)"
+	kindUsage       = "usage: kind laptop|desktop|server|nas|pi|phone|tablet"
 	phoneUsage      = "usage: phone [open [FILE...] | status | close]"
 )
 
@@ -151,6 +153,9 @@ func runSharedClipboard(ctx context.Context, state string, machine bool, args []
 	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
 		_, err := fmt.Fprintln(out, clipboardUsage)
 		return err
+	}
+	if len(args) == 1 && (args[0] == "get" || args[0] == "put") {
+		return runClipboardCopy(ctx, state, args[0], os.Stdin, out)
 	}
 	var cb client.SharedClipboard
 	var err error
@@ -369,4 +374,54 @@ func sendToLocalSend(ctx context.Context, state string, machine bool, name strin
 		enc.SetIndent("", "  ")
 	}
 	return enc.Encode(map[string]string{"id": id})
+}
+
+// runClipboardCopy is the shared clipboard for a computer without one: get
+// prints the newest copy from another device, put sends what is piped in.
+func runClipboardCopy(ctx context.Context, state, op string, in io.Reader, out io.Writer) error {
+	const off = "Shared clipboard is off. Turn it on with: share clipboard on"
+	if op == "get" {
+		c, err := client.TakeSharedClipboard(ctx, state)
+		switch {
+		case err != nil:
+			return cliFeatureError(err)
+		case !c.On:
+			return errors.New(off)
+		case c.Kind == "picture":
+			_, err = out.Write(c.Picture)
+		case c.Kind == "":
+			return errors.New("Nothing copied on your other devices")
+		default:
+			// Exactly what was copied, so it can be piped into a file.
+			_, err = io.WriteString(out, c.Text)
+		}
+		return err
+	}
+	cb, err := client.GetSharedClipboard(ctx, state)
+	if err != nil {
+		return cliFeatureError(err)
+	}
+	if !cb.On {
+		return errors.New(off)
+	}
+	raw, err := io.ReadAll(io.LimitReader(in, 1<<20+1))
+	if err != nil {
+		return err
+	}
+	if len(raw) == 0 || len(raw) > 1<<20 || !utf8.Valid(raw) {
+		return errors.New("clipboard put takes up to 1 MB of text on standard input")
+	}
+	return cliFeatureError(client.PutSharedClipboard(ctx, state, string(raw)))
+}
+
+func runKind(ctx context.Context, state string, args []string, out io.Writer) error {
+	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
+		_, err := fmt.Fprintln(out, kindUsage)
+		return err
+	}
+	if _, err := client.Call(ctx, state, "POST", "self/kind", map[string]string{"kind": args[0]}); err != nil {
+		return cliFeatureError(err)
+	}
+	_, err := fmt.Fprintln(out, "Saved")
+	return err
 }

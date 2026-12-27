@@ -886,6 +886,19 @@ Not verified at `8a109a4`:
 - A person using `share tui` and the Android home by hand. The PTY scripts above drive the terminal, not a person.
 - Right-click menus in a real Finder, Explorer or Linux file manager.
 
+## 1.5.0 (Dec 27, 2026)
+
+Speed: [SPEED.md](SPEED.md), both ends on one Linux laptop.
+
+- Go tests with the race detector on macOS. One test,
+  `TestSharedTailscaleGrantedPinnedNoTrustMutation`, failed once under the load
+  of the full run and passed 120 times on its own.
+- 1.1.0 and 1.5.0 engines sent to each other in both directions, including
+  resume, folders and approval.
+
+Not verified for 1.5.0: a real Android phone, two real computers, Windows by
+hand, sending over the internet, the LocalSend apps and a power cut.
+
 ## 1.1.0 (Dec 26, 2026)
 
 Numbers are from single machines on the day, not guarantees.

@@ -235,6 +235,19 @@ class HomeViewStateTest {
     }
 
     @Test
+    fun keepsOnlyTailscaleOnMobileData() {
+        val filtered = filterAndroidLocalNetworks(
+            listOf(
+                AndroidNetCandidate("rmnet_data0", "100.70.0.1", prefix = 30, isCellular = true),
+                AndroidNetCandidate("ccinet0", "10.20.0.2", prefix = 24, isCellular = true),
+                AndroidNetCandidate("tun1", "10.8.0.2", prefix = 24, isVpn = true, isCellular = true),
+                AndroidNetCandidate("tun0", "100.88.1.2", prefix = 32, isVpn = true, isCellular = true),
+            ),
+        )
+        assertEquals(listOf(LocalNetEntry("mesh", "tun0", "100.88.1.2", 32)), filtered)
+    }
+
+    @Test
     fun numbersDuplicateSanitizedFilenames() {
         val used = mutableSetOf<String>()
         val first = uniqueSanitizedFilename("a_", used)
