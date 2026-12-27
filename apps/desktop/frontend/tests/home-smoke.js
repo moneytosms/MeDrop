@@ -171,8 +171,8 @@ addEventListener('load', async () => {
     await click('Turn on receiving');
     await text('Open MeDrop on your other device');
     set({listening: {...ON, reachable: false}, visibility: 'everyone'});
-    await text('No network');
-    await text('Connect to Wi-Fi first');
+    await text('Not on Wi-Fi');
+    await text('Nearby devices need Wi-Fi, a hotspot, or Tailscale');
     await gone('Get MeDrop on it');
     check(!document.body.innerText.includes('Click a device'), 'no network still says what to click');
     set({listening: ON, folder: '/synthetic/Downloads'});
@@ -277,9 +277,9 @@ addEventListener('load', async () => {
     await click('Turn on');
     await gone('Receiving is off');
     set({listening: {...ON, reachable: false}});
-    await text('No network. Connect to Wi-Fi first');
+    await text('Not on Wi-Fi. Nearby devices need Wi-Fi, a hotspot, or Tailscale');
     set({listening: ON, visibility: 'everyone'});
-    await gone('No network');
+    await gone('Not on Wi-Fi');
 
     // 5. Dropping files on a device sends them there.
     drop(await dev('pontus'), ['/synthetic/a.png']);
@@ -691,7 +691,7 @@ addEventListener('load', async () => {
     // A fixed address never offers to turn receiving on.
     set({listening: {asked: true, on: false, reachable: false, fixed: true}});
     await click('Add device');
-    await text('Connect to Wi-Fi first');
+    await text('Not on Wi-Fi');
     check(!scope().innerText.includes('Turn on receiving'), 'fixed listener offered Turn on receiving');
     await click('Close');
     set({listening: ON});
