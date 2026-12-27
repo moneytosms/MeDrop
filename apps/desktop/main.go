@@ -145,26 +145,3 @@ func (a *App) secondInstanceLaunch(data options.SecondInstanceData) {
 	}
 	wailsruntime.EventsEmit(a.ctx, "share-selection", paths)
 }
-
-func (a *App) handleFileOpen(filePath string) {
-	if a.fileOpens != nil {
-		a.fileOpens.add(filePath)
-	}
-}
-
-func (a *App) deliverFileOpens(ctx context.Context, paths []string) {
-	a.fileOpenMu.Lock()
-	if !a.initialSelectionRead {
-		a.startupPaths = appendUniquePaths(a.startupPaths, paths)
-		a.fileOpenMu.Unlock()
-		return
-	}
-	a.fileOpenMu.Unlock()
-	if ctx == nil {
-		return
-	}
-	a.windowShown()
-	wailsruntime.WindowUnminimise(ctx)
-	wailsruntime.Show(ctx)
-	wailsruntime.EventsEmit(ctx, "share-selection", paths)
-}
