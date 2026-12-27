@@ -19,6 +19,9 @@ func TestChoosingAServerStartsReceivingFromOwnDevices(t *testing.T) {
 	if code := set(`{"kind":"toaster"}`); code != http.StatusBadRequest {
 		t.Fatalf("unknown kind: %d", code)
 	}
+	if code := set(`{"kind":""}`); code != http.StatusOK || !d.data.Config.SetupSkipped || d.data.Config.SelfKind != "" {
+		t.Fatalf("skip: %d, %+v", code, d.data.Config)
+	}
 	if code := set(`{"kind":"laptop"}`); code != http.StatusOK || d.data.Config.Visibility != "" {
 		t.Fatalf("laptop: %d, visibility %q", code, d.data.Config.Visibility)
 	}

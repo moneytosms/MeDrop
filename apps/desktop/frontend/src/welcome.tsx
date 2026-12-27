@@ -26,7 +26,12 @@ export function Welcome({home, onDone}: {home: HomeView, onDone: (addDevice: boo
       setBusy(false);
     }
   };
-  return <Sheet title="Set up MeDrop" onClose={() => onDone(false)} error={error}>
+  const skip = () => {
+    // Saved, so the questions do not come back at the next start.
+    void api().SetMyKind('').catch(() => {});
+    onDone(false);
+  };
+  return <Sheet title="Set up MeDrop" onClose={skip} error={error}>
     <form className="stack welcome" onSubmit={e => { e.preventDefault(); void save(); }}>
       <Figure form={deviceForm(kind)} height={96} name={name}/>
       <label>Name<input type="text" value={name} maxLength={63} onChange={e => setName(e.target.value)}/></label>

@@ -40,6 +40,7 @@ type DaemonConfig struct {
 	Visibility           string                        `json:"visibility,omitempty"`
 	SelfName             string                        `json:"self_name,omitempty"`
 	SelfKind             string                        `json:"self_kind,omitempty"` // chosen at setup; see kind.go
+	SetupSkipped         bool                          `json:"setup_skipped,omitempty"`
 	PictureSharingOff    bool                          `json:"picture_sharing_off,omitempty"`
 	SelfPictures         selfPictures                  `json:"self_pictures,omitzero"`
 }

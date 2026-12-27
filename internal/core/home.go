@@ -1088,7 +1088,7 @@ func (d *daemon) homeViewWithAnnounced(name string, announced []discovery.Candid
 	v.Self.PictureShared = !d.data.Config.PictureSharingOff
 	v.Self.Kind = cmp.Or(d.data.Config.SelfKind, ownDevice())
 	// Someone updating has a name or devices already and is not asked.
-	v.Self.Setup = d.data.Config.SelfKind == "" && d.data.Config.SelfName == "" && len(d.data.Peers) == 0
+	v.Self.Setup = !d.data.Config.SetupSkipped && d.data.Config.SelfKind == "" && d.data.Config.SelfName == "" && len(d.data.Peers) == 0
 	hidden := map[string]bool{v.Self.Fingerprint: true}
 	paired := map[string]bool{}    // every address a paired device uses
 	pairedIPs := map[string]bool{} // every IP a paired device uses

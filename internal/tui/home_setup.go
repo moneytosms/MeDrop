@@ -29,9 +29,8 @@ func (m homeModel) saveSetup(kind string) tea.Cmd {
 	if m.setupName != "" {
 		saves = append(saves, m.postSetup("self/name", map[string]string{"name": m.setupName}))
 	}
-	if kind != "" {
-		saves = append(saves, m.postSetup("self/kind", map[string]string{"kind": kind}))
-	}
+	// An empty kind records that the questions were skipped.
+	saves = append(saves, m.postSetup("self/kind", map[string]string{"kind": kind}))
 	return tea.Batch(saves...)
 }
 

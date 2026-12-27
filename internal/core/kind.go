@@ -28,6 +28,24 @@ func (d *daemon) controlSelfKind(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &q) {
 		return
 	}
+	// No kind: the person skipped the first-run questions.
+	if q.Kind == "" {
+		d.mu.Lock()
+		old := d.data.Config.SetupSkipped
+		d.data.Config.SetupSkipped = true
+		err := d.save()
+		if err != nil {
+			d.data.Config.SetupSkipped = old
+		}
+		d.mu.Unlock()
+		if err != nil {
+			http.Error(w, "could not save the setting", http.StatusInternalServerError)
+			return
+		}
+		d.wakeHome()
+		emit(w, map[string]string{"kind": ""})
+		return
+	}
 	if !validKind(q.Kind) {
 		http.Error(w, "kind must be laptop, desktop, server, nas, pi, phone or tablet", http.StatusBadRequest)
 		return

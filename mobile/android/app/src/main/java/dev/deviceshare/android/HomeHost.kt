@@ -1532,7 +1532,13 @@ internal fun HomeHost(
         WelcomeSheet(
             currentName = home!!.self.name,
             tablet = detectIsTablet(context),
-            onSkip = { welcomed = true },
+            onSkip = {
+                welcomed = true
+                // Saved, so the questions do not come back at the next start.
+                runAction { active ->
+                    withContext(Dispatchers.IO) { active.call("POST", "self/kind", JSONObject().put("kind", "").toString()) }
+                }
+            },
             onDone = { name, kind, visibility, atBoot ->
                 welcomed = true
                 if (name != home?.self?.name) renameSelf(name)
