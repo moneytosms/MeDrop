@@ -609,6 +609,53 @@ class InstallerTests(unittest.TestCase):
                 for path, mode in expected.items():
                     self.assertEqual(stat.S_IMODE(path.stat().st_mode), mode, str(path))
 
+    def test_github_download_retries_with_resolve_ips(self):
+        curl_dir = self.root / "curl-bin"
+        curl_dir.mkdir()
+        log = self.root / "curl.log"
+        fake_curl = curl_dir / "curl"
+        fake_curl.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, sys, urllib.parse, urllib.request\n"
+            "args = sys.argv[1:]\n"
+            "with open(os.environ['TEST_CURL_LOG'], 'a') as f:\n"
+            "    f.write(json.dumps(args) + '\\n')\n"
+            "out = args[args.index('--output') + 1]\n"
+            "url = args[-1]\n"
+            "if 'release-assets.githubusercontent.com:443:185.199.109.133' not in args:\n"
+            "    sys.stderr.write('curl: (35) Recv failure\\n')\n"
+            "    sys.exit(35)\n"
+            "path = urllib.parse.urlsplit(url).path\n"
+            "with urllib.request.urlopen(f'http://127.0.0.1:{os.environ[\"TEST_CURL_PORT\"]}{path}') as r:\n"
+            "    with open(out, 'wb') as dst:\n"
+            "        dst.write(r.read())\n"
+        )
+        fake_curl.chmod(0o755)
+        env = {
+            **LINUX_X64,
+            "MEDROP_BASE_URL": "",
+            "PATH": f"{curl_dir}{os.pathsep}{self.base_env['PATH']}",
+            "TEST_CURL_LOG": str(log),
+            "TEST_CURL_PORT": str(self.server.port),
+        }
+        res = self.run_installer(env=env)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertTrue((self.bin / "share").exists())
+        import json
+        calls = [json.loads(line) for line in log.read_text().splitlines()]
+        # Each of SHA256SUMS and medrop-cli-linux-x64.tar.gz: plain, .108, then .109 succeeds.
+        self.assertEqual(len(calls), 6)
+        for i, name in ((0, "SHA256SUMS"), (3, "medrop-cli-linux-x64.tar.gz")):
+            self.assertEqual(calls[i][-1], f"https://github.com{LATEST}/{name}")
+            self.assertNotIn("--resolve", calls[i])
+            self.assertIn("release-assets.githubusercontent.com:443:185.199.108.133", calls[i + 1])
+            self.assertIn("release-assets.githubusercontent.com:443:185.199.109.133", calls[i + 2])
+            for call in calls[i:i + 3]:
+                self.assertIn("=https", call)
+                self.assertIn("--proto", call)
+                self.assertIn("--proto-redir", call)
+                self.assertIn("--tlsv1.2", call)
+
     def test_shell_syntax(self):
         dash = shutil.which("dash")
         if dash:

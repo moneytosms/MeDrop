@@ -171,8 +171,8 @@ addEventListener('load', async () => {
     await click('Turn on receiving');
     await text('Open MeDrop on your other device');
     set({listening: {...ON, reachable: false}, visibility: 'everyone'});
-    await text('No network');
-    await text('Connect to Wi-Fi first');
+    await text('Not on Wi-Fi');
+    await text('Nearby devices need Wi-Fi, a hotspot, or Tailscale');
     await gone('Get MeDrop on it');
     check(!document.body.innerText.includes('Click a device'), 'no network still says what to click');
     set({listening: ON, folder: '/synthetic/Downloads'});
@@ -277,9 +277,9 @@ addEventListener('load', async () => {
     await click('Turn on');
     await gone('Receiving is off');
     set({listening: {...ON, reachable: false}});
-    await text('No network. Connect to Wi-Fi first');
+    await text('Not on Wi-Fi. Nearby devices need Wi-Fi, a hotspot, or Tailscale');
     set({listening: ON, visibility: 'everyone'});
-    await gone('No network');
+    await gone('Not on Wi-Fi');
 
     // 5. Dropping files on a device sends them there.
     drop(await dev('pontus'), ['/synthetic/a.png']);
@@ -487,6 +487,18 @@ addEventListener('load', async () => {
     await click('Undo');
     await thing('Show 2 files');
 
+    // A file deleted on disk and resent lands at the same path with a new transfer key; show it once.
+    set({received: [
+      {transfer_key: pin('a') + '-' + pin('9') + '-0', digest: digest('9'), name: 'IMG_2041.jpg', path: '/synthetic/Downloads/IMG_2041.jpg', kind: 'file', size: 9, sender: 'pixel-raw', received: at(0)},
+      {transfer_key: pin('a') + '-' + pin('8') + '-0', digest: digest('9'), name: 'IMG_2041.jpg', path: '/synthetic/Downloads/IMG_2041.jpg', kind: 'file', size: 9, sender: 'pixel-raw', received: at(5)},
+    ]});
+    await until(() => document.querySelectorAll('.front .thing:not([inert])').length === 1, 'resent file shows once on the sill');
+    await thing('Show IMG_2041.jpg');
+    await click('All received');
+    check(scope().querySelectorAll('.received').length === 1, 'resent file shows once in All received');
+    await click('Close');
+    await until(() => !document.querySelector('dialog[open]'), 'received sheet closed');
+
     // 9. Somebody wants to send. Return and Escape answer, but not in the first moment.
     const ask = {id: 'q1', peer: 'Asha', fingerprint: pin('d'), name: 'beach.jpg', kind: 'file', size: 5, files: 12, bytes: 48200000};
     set({incoming: [ask]});
@@ -679,7 +691,7 @@ addEventListener('load', async () => {
     // A fixed address never offers to turn receiving on.
     set({listening: {asked: true, on: false, reachable: false, fixed: true}});
     await click('Add device');
-    await text('Connect to Wi-Fi first');
+    await text('Not on Wi-Fi');
     check(!scope().innerText.includes('Turn on receiving'), 'fixed listener offered Turn on receiving');
     await click('Close');
     set({listening: ON});

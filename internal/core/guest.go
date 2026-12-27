@@ -16,6 +16,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -28,9 +29,11 @@ import (
 )
 
 type guestState struct {
-	mu     sync.Mutex // one open or close at a time
-	server *guest.Server
-	swept  bool
+	mu      sync.Mutex // one open or close at a time
+	server  *guest.Server
+	network string   // "lan" or "mesh"
+	paths   []string // full paths currently offered, for switching network
+	swept   bool
 	// asks maps the transfer key of each question from the page to what was
 	// asked. Guarded by daemon.mu, like the notices themselves.
 	asks map[string]*guestBatch
@@ -38,10 +41,12 @@ type guestState struct {
 
 // guestView is the open page for a phone without MeDrop.
 type guestView struct {
-	URL     string    `json:"url"`
-	Expires time.Time `json:"expires"`
-	Files   []string  `json:"files"`   // names offered for download
-	Visited bool      `json:"visited"` // somebody opened the page
+	URL      string    `json:"url"`
+	Expires  time.Time `json:"expires"`
+	Files    []string  `json:"files"`              // names offered for download
+	Visited  bool      `json:"visited"`            // somebody opened the page
+	Network  string    `json:"network,omitempty"`  // "lan" or "mesh"
+	Networks []string  `json:"networks,omitempty"` // available choices: "lan", "mesh"
 }
 
 // guestPreviewMax is the largest picture read to make a small preview of it.
@@ -62,10 +67,43 @@ var (
 	}
 )
 
-// guestAddress picks the private Wi-Fi, hotspot or cable address a phone in
-// the same room can reach. Tailscale, public and virtual addresses never are.
-// A hotspot this computer runs comes first: that is where the phone is.
-func guestAddress(networks []localNetwork, route string) (localNetwork, bool) {
+func isGuestLAN(n localNetwork) bool {
+	if n.Kind != "lan" {
+		return false
+	}
+	ip, err := netip.ParseAddr(n.Address)
+	return err == nil && ip.Is4() && (ip.IsPrivate() || ip.IsLoopback())
+}
+
+func isGuestMesh(n localNetwork) bool {
+	if n.Kind != "mesh" {
+		return false
+	}
+	ip, err := netip.ParseAddr(n.Address)
+	return err == nil && ip.Is4() && pairingMeshRange.Contains(ip)
+}
+
+func guestNetworkKinds(networks []localNetwork) []string {
+	var hasLAN, hasMesh bool
+	for _, n := range networks {
+		hasLAN = hasLAN || isGuestLAN(n)
+		hasMesh = hasMesh || isGuestMesh(n)
+	}
+	var out []string
+	if hasLAN {
+		out = append(out, "lan")
+	}
+	if hasMesh {
+		out = append(out, "mesh")
+	}
+	return out
+}
+
+// guestAddress picks the private Wi-Fi, hotspot, cable or Tailscale address a
+// phone can reach. Public and virtual addresses never are. A hotspot this
+// computer runs comes first on LAN. With no choice, LAN is preferred and mesh
+// (Tailscale, 100.64.0.0/10) is used only when there is no LAN address.
+func guestAddress(networks []localNetwork, route, choice string) (localNetwork, bool) {
 	rank := func(n localNetwork) int {
 		name := strings.ToLower(n.Interface)
 		switch {
@@ -80,27 +118,58 @@ func guestAddress(networks []localNetwork, route string) (localNetwork, bool) {
 		}
 		return 3
 	}
-	var lan []localNetwork
+	var lan, mesh []localNetwork
 	for _, n := range networks {
-		if n.Kind == "lan" {
+		if isGuestLAN(n) {
 			lan = append(lan, n)
+		} else if isGuestMesh(n) {
+			mesh = append(mesh, n)
 		}
 	}
-	if len(lan) == 0 {
-		return localNetwork{}, false
-	}
-	return slices.MinFunc(lan, func(a, b localNetwork) int {
-		if c := rank(a) - rank(b); c != 0 {
-			return c
+	pickLAN := func() (localNetwork, bool) {
+		if len(lan) == 0 {
+			return localNetwork{}, false
 		}
-		return strings.Compare(a.Interface+a.Address, b.Interface+b.Address)
-	}), true
+		return slices.MinFunc(lan, func(a, b localNetwork) int {
+			if c := rank(a) - rank(b); c != 0 {
+				return c
+			}
+			return strings.Compare(a.Interface+a.Address, b.Interface+b.Address)
+		}), true
+	}
+	pickMesh := func() (localNetwork, bool) {
+		if len(mesh) == 0 {
+			return localNetwork{}, false
+		}
+		return slices.MinFunc(mesh, func(a, b localNetwork) int {
+			if (a.Address == route) != (b.Address == route) {
+				if a.Address == route {
+					return -1
+				}
+				return 1
+			}
+			return strings.Compare(a.Interface+a.Address, b.Interface+b.Address)
+		}), true
+	}
+	switch choice {
+	case "lan":
+		return pickLAN()
+	case "mesh":
+		return pickMesh()
+	case "":
+		if len(lan) > 0 {
+			return pickLAN()
+		}
+		return pickMesh()
+	}
+	return localNetwork{}, false
 }
 
 func (d *daemon) guestView() *guestView {
 	d.guest.mu.Lock()
-	defer d.guest.mu.Unlock()
 	s := d.guest.server
+	network := d.guest.network
+	d.guest.mu.Unlock()
 	if s == nil {
 		return nil
 	}
@@ -109,7 +178,13 @@ func (d *daemon) guestView() *guestView {
 		return nil
 	default:
 	}
-	return &guestView{URL: s.URL(), Expires: s.Expires(), Files: s.Names(), Visited: s.Visited()}
+	var choices []string
+	if nets, err := localNetworks(); err == nil {
+		choices = guestNetworkKinds(nets)
+	} else if network != "" {
+		choices = []string{network}
+	}
+	return &guestView{URL: s.URL(), Expires: s.Expires(), Files: s.Names(), Visited: s.Visited(), Network: network, Networks: choices}
 }
 
 func (d *daemon) controlGuest(w http.ResponseWriter, r *http.Request) {
@@ -118,9 +193,21 @@ func (d *daemon) controlGuest(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 	case http.MethodPost:
 		var q struct {
-			Paths []string `json:"paths"`
+			Paths     []string `json:"paths"`
+			Network   string   `json:"network"`
+			KeepFiles bool     `json:"keep_files"`
 		}
 		if !decode(w, r, &q) {
+			return
+		}
+		switch q.Network {
+		case "", "lan", "mesh":
+		default:
+			http.Error(w, "choose Wi-Fi or Tailscale", http.StatusBadRequest)
+			return
+		}
+		if q.KeepFiles && len(q.Paths) > 0 {
+			http.Error(w, "choose files or keep the open ones", http.StatusBadRequest)
 			return
 		}
 		for _, p := range q.Paths {
@@ -129,7 +216,7 @@ func (d *daemon) controlGuest(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		if code, err := d.openGuest(q.Paths); err != nil {
+		if code, err := d.openGuest(q.Paths, q.Network, q.KeepFiles); err != nil {
 			http.Error(w, err.Error(), code)
 			return
 		}
@@ -149,19 +236,24 @@ func (d *daemon) closeGuest() {
 	if d.guest.server != nil {
 		d.guest.server.Close()
 		d.guest.server = nil
+		d.guest.network = ""
+		d.guest.paths = nil
 		d.wakeHome()
 	}
 }
 
 // openGuest replaces any open page with one for these files. The old one
 // stays if the new one cannot be opened.
-func (d *daemon) openGuest(paths []string) (int, error) {
+func (d *daemon) openGuest(paths []string, choice string, keepFiles bool) (int, error) {
 	networks, err := localNetworks()
 	if err != nil {
 		return http.StatusConflict, errors.New("could not read this computer's network")
 	}
-	network, ok := guestAddress(networks, guestRoute())
+	network, ok := guestAddress(networks, guestRoute(), choice)
 	if !ok {
+		if choice == "mesh" {
+			return http.StatusConflict, errors.New("connect to Tailscale first")
+		}
 		return http.StatusConflict, errors.New("connect to Wi-Fi or a hotspot first")
 	}
 	d.guest.mu.Lock()
@@ -172,6 +264,15 @@ func (d *daemon) openGuest(paths []string) (int, error) {
 	}
 	if d.runCtx.Err() != nil {
 		return http.StatusServiceUnavailable, errors.New("MeDrop is stopping")
+	}
+	if keepFiles {
+		if s := d.guest.server; s != nil {
+			select {
+			case <-s.Done():
+			default:
+				paths = slices.Clone(d.guest.paths)
+			}
+		}
 	}
 	s, err := guest.Open(guest.Options{
 		IP: network.Address, Computer: d.selfLabel(), Files: paths,
@@ -188,6 +289,8 @@ func (d *daemon) openGuest(paths []string) (int, error) {
 		d.guest.server.Close()
 	}
 	d.guest.server = s
+	d.guest.network = network.Kind
+	d.guest.paths = slices.Clone(paths)
 	d.wakeHome()
 	d.background.Add(1)
 	go func() {

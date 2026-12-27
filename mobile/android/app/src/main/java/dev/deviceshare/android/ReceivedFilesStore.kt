@@ -218,6 +218,9 @@ internal object ReceivedFilesStore {
             val saved = saveOne(context, item)
             if (saved != null) newlySaved.add(saved)
         }
+        if (newlySaved.isNotEmpty()) {
+            pruneMissing(context, force = true)
+        }
         return newlySaved
     }
 

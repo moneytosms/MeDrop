@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	atomics "sync/atomic"
 	"testing"
@@ -410,24 +411,78 @@ func TestGuestCloses(t *testing.T) {
 
 func TestGuestAddress(t *testing.T) {
 	lan := func(name, ip string) localNetwork { return localNetwork{Kind: "lan", Interface: name, Address: ip} }
-	mesh := localNetwork{Kind: "mesh", Interface: "utun3", Address: "100.64.0.9"}
+	mesh := func(name, ip string) localNetwork { return localNetwork{Kind: "mesh", Interface: name, Address: ip} }
 	for _, c := range []struct {
 		networks []localNetwork
 		route    string
+		choice   string
 		want     string
+		kinds    []string
 	}{
-		{nil, "", ""},
-		{[]localNetwork{mesh}, "100.64.0.9", ""},
-		{[]localNetwork{mesh, lan("en0", "192.168.1.4")}, "100.64.0.9", "192.168.1.4"},
-		{[]localNetwork{lan("zz9", "10.0.0.1"), lan("wlan0", "192.168.1.4")}, "", "192.168.1.4"},
-		{[]localNetwork{lan("en0", "192.168.1.4"), lan("en7", "10.0.0.5")}, "10.0.0.5", "10.0.0.5"},
-		{[]localNetwork{lan("en0", "10.0.0.5"), lan("bridge100", "192.168.2.1")}, "10.0.0.5", "192.168.2.1"},
-		{[]localNetwork{lan("en0", "10.0.0.5"), lan("bridge100", "192.168.64.1")}, "", "10.0.0.5"},
-		{[]localNetwork{lan("Ethernet", "10.0.0.5"), lan("Local Area Connection* 2", "192.168.137.1")}, "10.0.0.5", "192.168.137.1"},
+		{nil, "", "", "", nil},
+		{[]localNetwork{mesh("utun3", "100.64.0.9")}, "100.64.0.9", "", "100.64.0.9", []string{"mesh"}},
+		{[]localNetwork{mesh("utun3", "100.64.0.9")}, "100.64.0.9", "lan", "", []string{"mesh"}},
+		{[]localNetwork{mesh("utun3", "100.64.0.9"), lan("en0", "192.168.1.4")}, "100.64.0.9", "", "192.168.1.4", []string{"lan", "mesh"}},
+		{[]localNetwork{mesh("utun3", "100.64.0.9"), lan("en0", "192.168.1.4")}, "192.168.1.4", "mesh", "100.64.0.9", []string{"lan", "mesh"}},
+		{[]localNetwork{mesh("utun3", "100.64.0.9"), lan("en0", "192.168.1.4")}, "100.64.0.9", "lan", "192.168.1.4", []string{"lan", "mesh"}},
+		{[]localNetwork{lan("en0", "192.168.1.4")}, "192.168.1.4", "mesh", "", []string{"lan"}},
+		{[]localNetwork{mesh("utun2", "100.64.0.5"), mesh("utun9", "100.64.0.9")}, "100.64.0.9", "mesh", "100.64.0.9", []string{"mesh"}},
+		{[]localNetwork{lan("en0", "0.0.0.0"), lan("en1", "8.8.8.8"), mesh("utun0", "0.0.0.0"), mesh("utun1", "100.128.0.1")}, "", "", "", nil},
+		{[]localNetwork{lan("zz9", "10.0.0.1"), lan("wlan0", "192.168.1.4")}, "", "", "192.168.1.4", []string{"lan"}},
+		{[]localNetwork{lan("en0", "192.168.1.4"), lan("en7", "10.0.0.5")}, "10.0.0.5", "", "10.0.0.5", []string{"lan"}},
+		{[]localNetwork{lan("en0", "10.0.0.5"), lan("bridge100", "192.168.2.1")}, "10.0.0.5", "", "192.168.2.1", []string{"lan"}},
+		{[]localNetwork{lan("en0", "10.0.0.5"), lan("bridge100", "192.168.64.1")}, "", "", "10.0.0.5", []string{"lan"}},
+		{[]localNetwork{lan("Ethernet", "10.0.0.5"), lan("Local Area Connection* 2", "192.168.137.1")}, "10.0.0.5", "", "192.168.137.1", []string{"lan"}},
 	} {
-		got, ok := guestAddress(c.networks, c.route)
+		got, ok := guestAddress(c.networks, c.route, c.choice)
 		if got.Address != c.want || ok != (c.want != "") {
-			t.Fatalf("%+v %q: %+v", c.networks, c.route, got)
+			t.Fatalf("%+v %q %q: %+v", c.networks, c.route, c.choice, got)
 		}
+		if kinds := guestNetworkKinds(c.networks); !slices.Equal(kinds, c.kinds) {
+			t.Fatalf("%+v kinds: got %v want %v", c.networks, kinds, c.kinds)
+		}
+	}
+}
+
+func TestGuestNetworkChoice(t *testing.T) {
+	old := localNetworks
+	hasMesh := true
+	localNetworks = func() ([]localNetwork, error) {
+		nets := []localNetwork{{Kind: "lan", Interface: "test0", Address: "127.0.0.1"}}
+		if hasMesh {
+			nets = append(nets, localNetwork{Kind: "mesh", Interface: "utun3", Address: "100.64.0.9"})
+		}
+		return nets, nil
+	}
+	t.Cleanup(func() { localNetworks = old })
+
+	d := startAlone(t, "Desk", "127.0.0.1:0")
+	file := filepath.Join(canonicalTempDir(t), "note.txt")
+	if err := os.WriteFile(file, []byte("hi"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	v := openGuestPage(t, d, file)
+	if v.Network != "lan" || !slices.Equal(v.Networks, []string{"lan", "mesh"}) {
+		t.Fatalf("unexpected view: %+v", v)
+	}
+	var kept guestView
+	if err := json.Unmarshal(post(t, d, "/v1/guest", map[string]any{"network": "lan", "keep_files": true}, 200), &kept); err != nil {
+		t.Fatal(err)
+	}
+	if kept.URL == v.URL || kept.Network != "lan" || !slices.Equal(kept.Files, []string{"note.txt"}) {
+		t.Fatalf("unexpected kept view: %+v", kept)
+	}
+	for _, bad := range []string{`{"paths":[],"network":"public"}`, `{"paths":["/a"],"keep_files":true}`} {
+		if code, _ := callControl(d, "POST", "/v1/guest", []byte(bad)); code != 400 {
+			t.Fatalf("%s: %d", bad, code)
+		}
+	}
+	hasMesh = false
+	*v = controlJSON[guestView](t, d, "/v1/guest")
+	if !slices.Equal(v.Networks, []string{"lan"}) {
+		t.Fatalf("expected lan only: %+v", v)
+	}
+	if code, raw := callControl(d, "POST", "/v1/guest", []byte(`{"paths":[],"network":"mesh"}`)); code != 409 || !strings.Contains(string(raw), "Tailscale") {
+		t.Fatalf("missing mesh: %d %s", code, raw)
 	}
 }

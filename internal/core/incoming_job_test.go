@@ -14,7 +14,8 @@ import (
 
 func waitFor(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	for deadline := time.Now().Add(15 * time.Second); !ok(); time.Sleep(20 * time.Millisecond) {
+	// Longer than profileRefreshInterval, so a fetch made just before a change can repeat.
+	for deadline := time.Now().Add(2*profileRefreshInterval + 5*time.Second); !ok(); time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("timed out waiting for " + what)
 		}

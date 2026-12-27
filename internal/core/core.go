@@ -71,6 +71,7 @@ type Job struct {
 	// from callers. A restart waits for ordinary backoff and reclassifies.
 	networkRetryEligible bool
 	awaitingSince        time.Time // first time the receiver asked its user
+	sendAttempt          string    // volatile per-dispatch ID used to scope authenticated cancel
 	sums                 *sumCache
 	Spooled              bool         `json:"spooled,omitempty"`
 	TargetFingerprint    string       `json:"target_fingerprint"`
@@ -183,6 +184,8 @@ type daemon struct {
 	bundles                 satomic.Int32        // being received
 	queueChanged            chan struct{}        // Broadcast generation; guarded by mu.
 	jobCancels              map[string]context.CancelFunc
+	activeSends             map[string]activeSend
+	cancelledAttempts       map[cancelKey]time.Time
 	outbound                map[string]*transferProgress // Local progress by exact active job ID.
 
 	incomingApprovalGeneration uint64
@@ -400,8 +403,19 @@ func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInter
 			http.Error(w, "not paired", http.StatusForbidden)
 			return
 		}
+		pw := &peerStatusWriter{ResponseWriter: w}
+		defer func() {
+			if pw.ok {
+				d.notePairedPeerReady(pin, r.RemoteAddr)
+			}
+		}()
+		w = pw
 		if r.URL.Path == peerProfilePath {
 			d.receiveProfile(w, r, pin)
+			return
+		}
+		if r.URL.Path == peerCancelPath {
+			d.receiveCancel(w, r, pin)
 			return
 		}
 		if r.URL.Path == peerProfilePicturePath {
@@ -1145,6 +1159,10 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 			http.Error(w, "unknown queue action", 400)
 			return
 		}
+		var cancelTarget activeSend
+		if cancel && req.Action == "cancel" {
+			cancelTarget = d.activeSends[req.ID]
+		}
 		if e := d.save(); e != nil {
 			d.data.Queue = old
 			http.Error(w, "could not save queue", 500)
@@ -1155,6 +1173,9 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 			if f := d.jobCancels[req.ID]; f != nil {
 				f()
 			}
+		}
+		if cancelTarget.attempt != "" {
+			d.notifyPeerCancel(cancelTarget, req.ID)
 		}
 		emit(w, j)
 	case "POST /v1/send-stream":
@@ -1363,6 +1384,54 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		http.NotFound(w, r)
 	}
 }
+
+const maxNetworkRetryWait = 30 * time.Second
+
+func retryDelay(attempts int, networkOnly bool) time.Duration {
+	if attempts == 1 && !networkOnly {
+		return time.Second / 4 // a connection that broke usually stands again at once
+	}
+	wait := attempts
+	if wait > 8 {
+		wait = 8
+	}
+	delay := time.Second << wait
+	if networkOnly && delay > maxNetworkRetryWait {
+		return maxNetworkRetryWait
+	}
+	return delay
+}
+
+type peerStatusWriter struct {
+	http.ResponseWriter
+	wrote bool
+	ok    bool
+}
+
+func (w *peerStatusWriter) WriteHeader(code int) {
+	if code >= 100 && code < 200 {
+		w.ResponseWriter.WriteHeader(code)
+		return
+	}
+	if !w.wrote {
+		w.wrote = true
+		w.ok = code >= 200 && code < 400
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *peerStatusWriter) Write(p []byte) (int, error) {
+	if !w.wrote {
+		w.wrote = true
+		w.ok = true
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *peerStatusWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
 func (d *daemon) work(ctx context.Context) {
 	// Join the fixed auxiliary worker before Run closes the store or root.
 	var workers sync.WaitGroup
@@ -1398,6 +1467,7 @@ func (d *daemon) workLane(ctx context.Context, smallOnly bool) {
 			d.data.Queue[idx].sums = &sumCache{}
 		}
 		j := d.data.Queue[idx]
+		j.sendAttempt = random()
 		p := d.data.Peers[j.Peer]
 		if p.Fingerprint != j.TargetFingerprint {
 			p = Peer{}
@@ -1420,6 +1490,16 @@ func (d *daemon) workLane(ctx context.Context, smallOnly bool) {
 			for _, ep := range d.sendRoutes(runCtx, p) {
 				route := p
 				route.Address = ep
+				d.mu.Lock()
+				if runCtx.Err() != nil {
+					d.mu.Unlock()
+					break
+				}
+				if d.activeSends == nil {
+					d.activeSends = map[string]activeSend{}
+				}
+				d.activeSends[j.ID] = activeSend{peer: route, attempt: j.sendAttempt}
+				d.mu.Unlock()
 				outcomes, e = d.send(runCtx, j, route, progress)
 				if !networkDialFailure(e) {
 					networkOnly = false
@@ -1438,83 +1518,82 @@ func (d *daemon) workLane(ctx context.Context, smallOnly bool) {
 		finish()
 		d.mu.Lock()
 		delete(d.jobCancels, j.ID)
+		delete(d.activeSends, j.ID)
 		delete(d.outbound, j.ID)
 		// Freeing a reservation changes lane eligibility even when the
 		// current job was cancelled or paused while sending.
 		d.signalQueueLocked()
-		for idx = 0; idx < len(d.data.Queue) && d.data.Queue[idx].ID != j.ID; idx++ {
-		}
-		if idx >= len(d.data.Queue) {
-			d.mu.Unlock()
-			continue
-		}
-		v := &d.data.Queue[idx]
-		if v.Status != "sending" {
-			d.mu.Unlock()
-			continue
-		}
-		if e == nil {
-			if current, ok := d.data.Peers[p.Name]; ok && current.Fingerprint == p.Fingerprint && current.Address == p.Address && success != current.Address && success != remoteRoute(p.Fingerprint) {
-				fallback := []string{current.Address}
-				for _, ep := range current.Endpoints {
-					if ep != success && ep != current.Address {
-						fallback = append(fallback, ep)
-					}
-				}
-				current.Address = success
-				current.Endpoints = fallback
-				d.data.Peers[p.Name] = current
-				d.invalidateReachabilityLocked(p.Name)
-			}
-			v.Status = "complete"
-			v.Error = ""
-			if len(outcomes) > 0 {
-				v.Results = outcomes
-				for idx := range outcomes {
-					if idx < len(v.Files) {
-						v.Files[idx].Outcome = outcomes[idx].Outcome
-						v.Files[idx].StoredAs = outcomes[idx].StoredAs
-					}
-				}
-			}
-			if v.Kind != "file" && !v.Spooled {
-				_ = os.Remove(v.Files[0].Path)
-			}
-		} else if errors.Is(e, errDeclined) {
-			v.Status, v.Error = "failed", e.Error()
-		} else if now := time.Now(); errors.Is(e, errAwaitingApproval) {
-			// A person is deciding. That is not a failed attempt.
-			if v.awaitingSince.IsZero() {
-				v.awaitingSince = now
-			}
-			v.Status, v.Error, v.Next = "queued", e.Error(), now.Add(approvalPoll)
-			if now.Sub(v.awaitingSince) > incomingNoticeTTL {
-				v.Status, v.Error = "failed", "no answer"
-			}
-		} else {
-			v.awaitingSince = time.Time{}
-			v.Attempts++
-			v.networkRetryEligible = networkOnly
-			v.Status = "queued"
-			v.Error = e.Error()
-			wait := v.Attempts
-			if wait > 8 {
-				wait = 8
-			}
-			v.Next = time.Now().Add(time.Second << wait)
-			if v.Attempts == 1 && !networkOnly {
-				v.Next = time.Now().Add(time.Second / 4) // a connection that broke usually stands again at once
-			}
-			// A device that could not be dialled is away, not refusing. Its job
-			// keeps the capped backoff until expiry, cancel or success.
-			if p.Address == "" || v.Attempts >= 16 && !networkOnly {
-				v.Status = "failed"
-			}
-		}
-		if err := d.save(); err == nil && v.Spooled && v.Status == "complete" {
-			d.removeSpool(v.ID)
-		}
+		d.applySendOutcomeLocked(j, p, success, outcomes, e, networkOnly)
 		d.mu.Unlock()
+	}
+}
+
+func (d *daemon) applySendOutcomeLocked(j Job, p Peer, success string, outcomes []FileResult, e error, networkOnly bool) {
+	idx := 0
+	for idx < len(d.data.Queue) && d.data.Queue[idx].ID != j.ID {
+		idx++
+	}
+	if idx >= len(d.data.Queue) {
+		return
+	}
+	v := &d.data.Queue[idx]
+	// Never leave a false cancelled/paused/expired status when delivery succeeded.
+	if v.Status != "sending" && !(e == nil && (v.Status == "cancelled" || v.Status == "paused" || v.Status == "expired")) {
+		return
+	}
+	if e == nil {
+		if current, ok := d.data.Peers[p.Name]; ok && current.Fingerprint == p.Fingerprint && current.Address == p.Address && success != current.Address && success != remoteRoute(p.Fingerprint) {
+			fallback := []string{current.Address}
+			for _, ep := range current.Endpoints {
+				if ep != success && ep != current.Address {
+					fallback = append(fallback, ep)
+				}
+			}
+			current.Address = success
+			current.Endpoints = fallback
+			d.data.Peers[p.Name] = current
+			d.invalidateReachabilityLocked(p.Name)
+		}
+		v.Status = "complete"
+		v.Error = ""
+		if len(outcomes) > 0 {
+			v.Results = outcomes
+			for i := range outcomes {
+				if i < len(v.Files) {
+					v.Files[i].Outcome = outcomes[i].Outcome
+					v.Files[i].StoredAs = outcomes[i].StoredAs
+				}
+			}
+		}
+		if v.Kind != "file" && !v.Spooled {
+			_ = os.Remove(v.Files[0].Path)
+		}
+	} else if errors.Is(e, errDeclined) {
+		v.Status, v.Error = "failed", e.Error()
+	} else if now := time.Now(); errors.Is(e, errAwaitingApproval) {
+		// A person is deciding. That is not a failed attempt.
+		if v.awaitingSince.IsZero() {
+			v.awaitingSince = now
+		}
+		v.Status, v.Error, v.Next = "queued", e.Error(), now.Add(approvalPoll)
+		if now.Sub(v.awaitingSince) > incomingNoticeTTL {
+			v.Status, v.Error = "failed", "no answer"
+		}
+	} else {
+		v.awaitingSince = time.Time{}
+		v.Attempts++
+		v.networkRetryEligible = networkOnly
+		v.Status = "queued"
+		v.Error = e.Error()
+		v.Next = time.Now().Add(retryDelay(v.Attempts, networkOnly))
+		// A device that could not be dialled is away, not refusing. Its job
+		// keeps the capped backoff until expiry, cancel or success.
+		if p.Address == "" || v.Attempts >= 16 && !networkOnly {
+			v.Status = "failed"
+		}
+	}
+	if err := d.save(); err == nil && v.Spooled && v.Status == "complete" {
+		d.removeSpool(v.ID)
 	}
 }
 
@@ -1731,6 +1810,9 @@ func fileRequest(ctx context.Context, method string, p Peer, j Job, i int, info 
 	req.Header.Set("X-Job-Bytes", strconv.FormatInt(jobBytes, 10))
 	req.Header.Set("X-Mtime", strconv.FormatInt(info.ModTime().UnixNano(), 10))
 	req.Header.Set("X-Mode", strconv.FormatUint(uint64(info.Mode().Perm()), 8))
+	if j.sendAttempt != "" {
+		req.Header.Set(sendAttemptHeader, j.sendAttempt)
+	}
 	return req, nil
 }
 
@@ -1815,8 +1897,9 @@ func sendFile(ctx context.Context, c *http.Client, p Peer, j Job, i int, x File,
 			if e != nil {
 				return nil, nil, e
 			}
+			body = contextReader{ctx: ctx, Reader: body}
 			length += sha256.Size
-		} else if body = track(io.LimitReader(f, length)); length == 0 {
+		} else if body = track(contextReader{ctx: ctx, Reader: io.LimitReader(f, length)}); length == 0 {
 			body = http.NoBody
 		}
 		req, e := makeReq(ctx, http.MethodPut, body)

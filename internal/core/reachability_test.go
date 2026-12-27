@@ -203,3 +203,104 @@ func TestReachabilityCacheInvalidatedOnlyOnCommittedBlock(t *testing.T) {
 		t.Fatalf("failed block invalidated observation or trust: %d", code)
 	}
 }
+
+func TestProbeTimeoutsForMeshAndLAN(t *testing.T) {
+	mesh := probeTimeoutsFor("100.64.0.2:49821")
+	if mesh.dial != 3*time.Second || mesh.tls != 3*time.Second || mesh.header != 3*time.Second || mesh.total != 5*time.Second {
+		t.Fatalf("unexpected mesh timeouts: %+v", mesh)
+	}
+	mapped := probeTimeoutsFor("[::ffff:100.101.2.3]:49821")
+	if mapped != mesh {
+		t.Fatalf("unexpected mapped mesh timeouts: %+v", mapped)
+	}
+	lan := probeTimeoutsFor("192.168.1.10:49821")
+	if lan.dial != 800*time.Millisecond || lan.tls != time.Second || lan.header != time.Second || lan.total != 1300*time.Millisecond {
+		t.Fatalf("unexpected LAN timeouts: %+v", lan)
+	}
+	if got := probePeerTimeout([]string{"192.168.1.10:49821"}); got != 3*time.Second {
+		t.Fatalf("LAN probePeerTimeout = %v, want 3s", got)
+	}
+	if got := probePeerTimeout([]string{"192.168.1.10:49821", "100.64.0.2:49821"}); got != 6*time.Second {
+		t.Fatalf("mesh probePeerTimeout = %v, want 6s", got)
+	}
+}
+
+func TestPeerStatusWriterAndNotePairedPeerReady(t *testing.T) {
+	cases := []struct {
+		name string
+		run  func(http.ResponseWriter)
+		want bool
+	}{
+		{"no_content", func(w http.ResponseWriter) { w.WriteHeader(http.StatusNoContent) }, true},
+		{"implicit_write", func(w http.ResponseWriter) { _, _ = w.Write([]byte("ok")) }, true},
+		{"continue_then_ok", func(w http.ResponseWriter) { w.WriteHeader(http.StatusContinue); w.WriteHeader(http.StatusOK) }, true},
+		{"continue_then_error", func(w http.ResponseWriter) {
+			w.WriteHeader(http.StatusContinue)
+			http.Error(w, "nope", http.StatusForbidden)
+		}, false},
+		{"http_error", func(w http.ResponseWriter) { http.Error(w, "revoked", http.StatusForbidden) }, false},
+	}
+	for _, tc := range cases {
+		pw := &peerStatusWriter{ResponseWriter: httptest.NewRecorder()}
+		tc.run(pw)
+		if pw.ok != tc.want {
+			t.Errorf("%s: got ok=%v, want %v", tc.name, pw.ok, tc.want)
+		}
+	}
+
+	dir := t.TempDir()
+	st, err := openStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	pin := strings.Repeat("c", 64)
+	unpaired := strings.Repeat("d", 64)
+	future := time.Now().Add(30 * time.Second)
+	initial := db{
+		Peers: map[string]Peer{"phone": {Name: "phone", Fingerprint: pin, Address: "100.64.0.2:49821"}},
+		Queue: []Job{{ID: "j1", Peer: "phone", TargetFingerprint: pin, Status: "queued", Next: future, Attempts: 5, networkRetryEligible: true}},
+	}
+	normalizeLoadedDB(&initial)
+	if err := st.save(initial); err != nil {
+		t.Fatal(err)
+	}
+	d := &daemon{
+		dir:        dir,
+		store:      st,
+		data:       initial,
+		jobCancels: map[string]context.CancelFunc{},
+		live: liveState{
+			presence: map[string]presence{pin: {ready: false, known: true}},
+			misses:   map[string]int{pin: 2},
+		},
+	}
+
+	// Unpaired identity must never gain presence.
+	d.notePairedPeerReady(unpaired, "100.64.0.9:54321")
+	if _, ok := d.live.presence[unpaired]; ok {
+		t.Fatal("unpaired peer marked ready")
+	}
+
+	// Paired peer inbound request marks ready with its matching endpoint and wakes its queued job.
+	d.notePairedPeerReady(pin, "100.64.0.2:54321")
+	got := d.live.presence[pin]
+	if !got.ready || !got.known || got.route != "100.64.0.2:49821" {
+		t.Fatalf("unexpected presence after inbound request: %+v", got)
+	}
+	if d.live.misses[pin] != 0 {
+		t.Fatalf("misses not cleared: %d", d.live.misses[pin])
+	}
+	if !d.data.Queue[0].Next.Before(future) {
+		t.Fatalf("queued job not woken: Next=%v future=%v", d.data.Queue[0].Next, future)
+	}
+
+	// Subsequent inbound request while ready clears misses without dropping route.
+	d.live.mu.Lock()
+	d.live.misses[pin] = 2
+	d.live.mu.Unlock()
+	d.notePairedPeerReady(pin, "192.0.2.1:54321")
+	if d.live.misses[pin] != 0 || d.live.presence[pin].route != "100.64.0.2:49821" {
+		t.Fatalf("ready peer state clobbered: misses=%d presence=%+v", d.live.misses[pin], d.live.presence[pin])
+	}
+}

@@ -25,6 +25,28 @@ const reachabilityStale = 30 * time.Second
 const reachabilityRetention = 10 * time.Minute
 
 var probeMeshRange = netip.MustParsePrefix("100.64.0.0/10")
+
+type probeTimeouts struct {
+	dial, tls, header, total time.Duration
+}
+
+func probeTimeoutsFor(endpoint string) probeTimeouts {
+	if ep, err := netip.ParseAddrPort(endpoint); err == nil && probeMeshRange.Contains(ep.Addr().Unmap()) {
+		return probeTimeouts{
+			dial:   3 * time.Second,
+			tls:    3 * time.Second,
+			header: 3 * time.Second,
+			total:  5 * time.Second,
+		}
+	}
+	return probeTimeouts{
+		dial:   800 * time.Millisecond,
+		tls:    time.Second,
+		header: time.Second,
+		total:  1300 * time.Millisecond,
+	}
+}
+
 var probePinMismatch = errors.New("reachability certificate mismatch")
 var probeCertificateInvalid = errors.New("reachability certificate invalid")
 
@@ -134,8 +156,9 @@ func probeReachabilityEndpoint(ctx context.Context, endpoint, pin string, cert t
 	if !permittedProbeEndpoint(endpoint) {
 		return result
 	}
+	timeouts := probeTimeoutsFor(endpoint)
 	if dial == nil {
-		dial = (&net.Dialer{Timeout: 800 * time.Millisecond}).DialContext
+		dial = (&net.Dialer{Timeout: timeouts.dial}).DialContext
 	}
 	start := time.Now()
 	var connected, verified syncatomic.Bool
@@ -150,7 +173,7 @@ func probeReachabilityEndpoint(ctx context.Context, endpoint, pin string, cert t
 			verified.Store(true)
 			return nil
 		}}
-	tr := &http.Transport{TLSClientConfig: cfg, TLSHandshakeTimeout: time.Second, ResponseHeaderTimeout: time.Second,
+	tr := &http.Transport{TLSClientConfig: cfg, TLSHandshakeTimeout: timeouts.tls, ResponseHeaderTimeout: timeouts.header,
 		DisableKeepAlives: true, MaxResponseHeaderBytes: 4 << 10,
 		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 			// Only the exact numeric endpoint from the paired record can be
@@ -162,7 +185,7 @@ func probeReachabilityEndpoint(ctx context.Context, endpoint, pin string, cert t
 			return conn, err
 		}}
 	defer tr.CloseIdleConnections()
-	c := &http.Client{Transport: tr, Timeout: 1300 * time.Millisecond, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	c := &http.Client{Transport: tr, Timeout: timeouts.total, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	r, err := http.NewRequestWithContext(ctx, http.MethodHead, peerURL(endpoint, peerReachabilityPath), nil)
 	if err != nil {
 		return result
@@ -326,7 +349,7 @@ func (d *daemon) controlReachability(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "probe no longer current; review the paired device", 409)
 			return
 		}
-		v.Routes = append(v.Routes, probeReachabilityEndpoint(ctx, endpoint, q.pin, d.cert, d.routePolicy.Dialer(800*time.Millisecond)))
+		v.Routes = append(v.Routes, probeReachabilityEndpoint(ctx, endpoint, q.pin, d.cert, d.routePolicy.Dialer(probeTimeoutsFor(endpoint).dial)))
 	}
 	v.ObservedAt = time.Now().UTC()
 	v.Status, v.LastSeen = summarizeReachability(v.Routes)

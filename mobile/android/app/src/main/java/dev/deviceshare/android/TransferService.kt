@@ -61,7 +61,7 @@ class TransferService : Service() {
     /** Rises only on shutdown, so a start still in progress knows it was stopped. */
     private var startGeneration = 0L
     private var owned: Session? = null
-    private var ownedListen: String = "auto"
+    @Volatile private var ownedListen: String = "auto"
     private var discovery: LanDiscovery? = null
     private var advertisedPort: Int? = null
     private var networkCallbackRegistered = false
@@ -77,7 +77,7 @@ class TransferService : Service() {
     private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         private fun refreshNetworks() {
-            if (owned != null && ownedListen == "auto") {
+            if (ownedListen == "auto") {
                 AndroidLocalNetworks.push(this@TransferService)
             }
             MulticastLockHolder.refresh(this@TransferService)

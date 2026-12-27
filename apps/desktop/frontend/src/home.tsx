@@ -51,10 +51,15 @@ function personStatus(p: Person, sending: Sending[], sent: boolean, samples: Map
       : {text: p.presence === 'away' ? 'Away, sends when back' : 'Looking for it'});
 }
 
-// One thing per transfer, however many files it had.
+// One thing per transfer, however many files it had. A file deleted and resent
+// lands at the same path with a new transfer key; keep only the newest entry.
 function transfers(items: Received[]) {
-  const groups = new Map<string, Received[]>();
+  const groups = new Map<string, Received[]>(), seenPaths = new Set<string>();
   for (const item of items) {
+    if (item.kind === 'file' && item.path) {
+      if (seenPaths.has(item.path)) continue;
+      seenPaths.add(item.path);
+    }
     const key = item.kind === 'file' && item.transfer_key ? item.transfer_key.replace(/-\d+$/, '') : item.path + item.received;
     groups.set(key, [...groups.get(key) || [], item]);
   }
@@ -428,7 +433,7 @@ function Home() {
   else if (up && !asked) self('Receive files here?', `People nearby will see “${clean(home.self.name)}”. You accept each time.`, 0, {pin: home.self.fingerprint, version: home.self.picture});
   else if (alone) {
     if (seen === 'off') self('Nothing can arrive', 'Receiving is off');
-    else if (!reachable) self('No network', 'Connect to Wi-Fi first');
+    else if (!reachable) self('Not on Wi-Fi', 'Nearby devices need Wi-Fi, a hotspot, or Tailscale');
     else self('Open MeDrop on your other device', 'Then scan this code with it, or wait until it shows up here', 1, {
       screen: myCode.png ? <img className="self-code" src={'data:image/png;base64,' + myCode.png} alt=""/> : <span className="self-code"/>,
     });
@@ -522,7 +527,7 @@ function Home() {
         after={!up ? undefined : undoItems ? <button type="button" onClick={undoReceived}>Undo</button> : groups.length ? <button type="button" onClick={() => open('received')}>All received</button> : undefined}/>
       {up && asked && <Top home={home} hidden={!!person} run={run} onAdd={() => open('add')} onSettings={() => open('settings')} onEditing={setEditingSelf}/>}
       {up && asked && !alone && !person && (seen === 'off' ? <p className="quiet-line">Nothing can arrive<button type="button" onClick={() => run(() => api().SetReceiving(true))}>Turn on</button></p>
-        : !reachable && <p className="quiet-line" role="status">No network. Connect to Wi-Fi first</p>)}
+        : !reachable && <p className="quiet-line" role="status">Not on Wi-Fi. Nearby devices need Wi-Fi, a hotspot, or Tailscale</p>)}
     </div>
     {errorHere && <div className="toast error-bar" role="alert"><p className="error">{error}</p><button type="button" className="quiet" onClick={() => setError('')}>Dismiss</button></div>}
     {person && <DevicePage key={person.fingerprint} person={person} sending={sending} rates={rates} status={personStatus(person, sending, person.fingerprint in sent, rateSamples.current)}

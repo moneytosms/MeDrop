@@ -88,9 +88,20 @@ swap_in() {
 fetch() {  # release file name, local path
     proto=https
     [ -z "${MEDROP_BASE_URL:-}" ] || proto=http
-    curl -q --fail --silent --show-error --location --proto "=$proto" --proto-redir "=$proto" \
-        --tlsv1.2 --retry 3 --connect-timeout 20 --output "$2" "$RELEASE/$1" </dev/null \
-        || die "cannot download $1 from the MeDrop release; nothing was installed"
+    if curl -q --fail --silent --show-error --location --proto "=$proto" --proto-redir "=$proto" \
+        --tlsv1.2 --retry 3 --connect-timeout 20 --output "$2" "$RELEASE/$1" </dev/null; then
+        return 0
+    fi
+    case $RELEASE in
+        https://github.com/*)
+            for ip in 185.199.108.133 185.199.109.133 185.199.110.133 185.199.111.133; do
+                curl -q --fail --silent --show-error --location --proto "=$proto" --proto-redir "=$proto" \
+                    --tlsv1.2 --retry 3 --connect-timeout 20 \
+                    --resolve "release-assets.githubusercontent.com:443:$ip" \
+                    --output "$2" "$RELEASE/$1" </dev/null && return 0
+            done ;;
+    esac
+    die "cannot download $1 from the MeDrop release; nothing was installed"
 }
 
 get() {  # release file name: download into scratch and check it against SHA256SUMS

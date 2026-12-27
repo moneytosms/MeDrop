@@ -254,7 +254,7 @@ func (d *daemon) refreshLive(force bool) {
 	l.mu.Unlock()
 	if due {
 		d.background.Go(func() {
-			ctx, cancel := context.WithTimeout(d.runCtx, 8*time.Second)
+			ctx, cancel := context.WithTimeout(d.runCtx, 12*time.Second)
 			defer cancel()
 			d.refreshPresence(ctx)
 			l.mu.Lock()
@@ -511,7 +511,7 @@ func (d *daemon) peekAddressNow(address string, force bool) {
 			delete(l.peeking, address)
 			l.mu.Unlock()
 		}()
-		ctx, cancel := context.WithTimeout(d.runCtx, 3*time.Second)
+		ctx, cancel := context.WithTimeout(d.runCtx, probePeerTimeout([]string{address}))
 		defer cancel()
 		pin := d.peekPin(ctx, address)
 		about := nearbyAbout{}
@@ -576,7 +576,7 @@ func (d *daemon) probePeerNow(pin, hintAddr string) {
 		if len(routes) == 0 {
 			return
 		}
-		ctx, cancel := context.WithTimeout(d.runCtx, 3*time.Second)
+		ctx, cancel := context.WithTimeout(d.runCtx, probePeerTimeout(routes))
 		defer cancel()
 		slots := make(chan struct{}, min(homeProbes, len(routes)))
 		var wg sync.WaitGroup
@@ -914,6 +914,49 @@ func (d *daemon) setPresence(pin string, v presence) {
 	d.signalQueueLocked()
 }
 
+// notePairedPeerReady records that an authenticated paired peer just completed
+// a valid request, clearing probe misses and waking queued network retries.
+func (d *daemon) notePairedPeerReady(pin, remoteAddr string) {
+	if d.runCtx != nil && d.runCtx.Err() != nil {
+		return
+	}
+	d.live.mu.Lock()
+	prev := d.live.presence[pin]
+	delete(d.live.misses, pin)
+	if prev.ready {
+		d.live.mu.Unlock()
+		return
+	}
+	d.live.mu.Unlock()
+	// The address it just came from beats the remembered one, which may be dead.
+	route := prev.route
+	if remoteIP := hostIP(remoteAddr); remoteIP != "" {
+		if p, ok := d.peerByFingerprint(pin); ok {
+			for _, ep := range append([]string{p.Address}, p.Endpoints...) {
+				if hostIP(ep) == remoteIP {
+					route = ep
+					break
+				}
+			}
+		}
+	}
+	// Without a known way back there is nothing to send to.
+	if _, ok := d.peerByFingerprint(pin); !ok || route == "" {
+		return
+	}
+	d.setPresence(pin, presence{ready: true, known: true, route: route})
+}
+
+func probePeerTimeout(routes []string) time.Duration {
+	timeout := 3 * time.Second
+	for _, route := range routes {
+		if t := probeTimeoutsFor(route).total + time.Second; t > timeout {
+			timeout = t
+		}
+	}
+	return timeout
+}
+
 // forgetRoute drops what was learned about a device whose record was edited,
 // so the addresses just entered are used first.
 func (d *daemon) forgetRoute(pin string) {
@@ -931,7 +974,7 @@ func (d *daemon) probePeer(ctx context.Context, routes []string, pin string, run
 	answers := make(chan routeObservation, len(routes))
 	for _, route := range routes {
 		run(func() {
-			answers <- probeReachabilityEndpoint(ctx, route, pin, d.cert, d.routePolicy.Dialer(800*time.Millisecond))
+			answers <- probeReachabilityEndpoint(ctx, route, pin, d.cert, d.routePolicy.Dialer(probeTimeoutsFor(route).dial))
 		})
 	}
 	var out presence
@@ -1314,6 +1357,7 @@ func (d *daemon) filterPresentReceived(candidates []Item) []Item {
 	now := time.Now()
 	budget := receivedStatLimit
 	out := make([]Item, 0, min(len(candidates), homeReceived))
+	seenPaths := map[string]struct{}{}
 	for _, item := range candidates {
 		if len(out) >= homeReceived {
 			break
@@ -1322,11 +1366,21 @@ func (d *daemon) filterPresentReceived(candidates []Item) []Item {
 			out = append(out, item)
 			continue
 		}
+		cleanPath := ""
+		if item.Path != "" {
+			cleanPath = filepath.Clean(item.Path)
+			if _, seen := seenPaths[cleanPath]; seen {
+				continue
+			}
+		}
 		exists, ok := d.fileExistsCached(item.Path, now, &budget)
 		if !ok {
 			break // stat budget exhausted; never show an unchecked file as present
 		}
 		if exists {
+			if cleanPath != "" {
+				seenPaths[cleanPath] = struct{}{}
+			}
 			out = append(out, item)
 		}
 	}
