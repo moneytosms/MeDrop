@@ -292,16 +292,12 @@ class TransferService : Service() {
 
     private fun registerNetworkCallback() {
         if (networkCallbackRegistered) return
-        val builder = NetworkRequest.Builder()
+        val request = NetworkRequest.Builder()
             .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
             .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
             .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
             .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            // VPNs over VCN-managed mobile data may lack NOT_VCN_MANAGED.
-            builder.removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VCN_MANAGED)
-        }
-        val request = builder.build()
+            .build()
         runCatching {
             connectivity?.registerNetworkCallback(request, networkCallback)
             networkCallbackRegistered = true
