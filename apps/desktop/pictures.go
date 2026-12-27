@@ -254,6 +254,8 @@ func (a *App) Thumbnail(path string) (string, error) {
 	return encodeThumbnail(f), nil
 }
 
+var videoThumbnailSlots = make(chan struct{}, 2)
+
 func videoThumbnailExt(path string) string {
 	ext := strings.ToLower(filepath.Ext(path))
 	switch ext {
@@ -284,6 +286,9 @@ func (a *App) videoThumbnailDataURL(path string, f *os.File, ext string) string 
 	if err != nil || !cur.Mode().IsRegular() || !os.SameFile(info, cur) {
 		return ""
 	}
+	// A list of videos asks for all of them at once; decode two at a time.
+	videoThumbnailSlots <- struct{}{}
+	defer func() { <-videoThumbnailSlots }()
 	ctx, cancel := context.WithTimeout(context.Background(), videoThumbnailTimeout)
 	defer cancel()
 	pngBytes, err := platformVideoThumbnail(ctx, realPath, ext, info)

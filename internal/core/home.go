@@ -928,20 +928,20 @@ func (d *daemon) notePairedPeerReady(pin, remoteAddr string) {
 		return
 	}
 	d.live.mu.Unlock()
+	// The address it just came from beats the remembered one, which may be dead.
 	route := prev.route
-	if route == "" {
-		if remoteIP := hostIP(remoteAddr); remoteIP != "" {
-			if p, ok := d.peerByFingerprint(pin); ok {
-				for _, ep := range append([]string{p.Address}, p.Endpoints...) {
-					if hostIP(ep) == remoteIP {
-						route = ep
-						break
-					}
+	if remoteIP := hostIP(remoteAddr); remoteIP != "" {
+		if p, ok := d.peerByFingerprint(pin); ok {
+			for _, ep := range append([]string{p.Address}, p.Endpoints...) {
+				if hostIP(ep) == remoteIP {
+					route = ep
+					break
 				}
 			}
 		}
 	}
-	if _, ok := d.peerByFingerprint(pin); !ok {
+	// Without a known way back there is nothing to send to.
+	if _, ok := d.peerByFingerprint(pin); !ok || route == "" {
 		return
 	}
 	d.setPresence(pin, presence{ready: true, known: true, route: route})
