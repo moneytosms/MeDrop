@@ -64,13 +64,15 @@ over the internet**. Files go straight from one to the other.
 - Turn it off under **Settings**, **My devices, together**, **Send over the internet**.
 
 With [Tailscale](https://tailscale.com) on both devices it works from anywhere, too.
+When Tailscale has to relay, common on mobile data, sending is slow.
 
 ## A phone or tablet without MeDrop
 
 This works for iPhones and iPads, and for a friend's phone.
 
 1. Choose **Add device**, then **A phone without MeDrop**.
-2. Scan the code with the phone's camera. The phone has to be on the same Wi-Fi.
+2. Scan the code with the phone's camera. The phone has to be on the same Wi-Fi, or,
+   if you pick **Tailscale** under the code, on your Tailscale network.
 3. Download the files you chose there, or send files back.
 
 The page closes after 10 minutes without use. An iPhone or iPad can download up to
@@ -151,6 +153,8 @@ The Android app is the same desk, in one column.
 - The pill at the top shows who can send to you: **All**, **Mine** or **Off**. Change it
   under **Settings**, **Who can send to me**.
 - **Add** finds new devices, scans a code, or shows a code for a phone without MeDrop.
+- A phone receives while MeDrop's notification is showing. Android may stop it after
+  about 6 hours in the background, until you open the app.
 - **Stay ready after a restart** in **Settings** lets the phone receive without opening
   MeDrop first.
 

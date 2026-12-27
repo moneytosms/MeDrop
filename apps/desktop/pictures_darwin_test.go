@@ -14,7 +14,7 @@ import (
 
 func TestDarwinVideoThumbnailUsesSafeNameTempDirAndTimeout(t *testing.T) {
 	dir := t.TempDir()
-	evilName := "-p; $(touch " + filepath.Join(dir, "pwned") + ") bad'name.mp4"
+	evilName := "-p; $(touch pwned) bad'name.mp4"
 	videoPath := filepath.Join(dir, evilName)
 	if err := os.WriteFile(videoPath, []byte("video"), 0600); err != nil {
 		t.Fatal(err)

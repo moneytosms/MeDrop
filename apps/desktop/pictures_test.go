@@ -364,7 +364,10 @@ func TestVideoThumbnailRestrictions(t *testing.T) {
 	}))
 	defer server.Close()
 	a := daemonFixture(t, strings.TrimPrefix(server.URL, "http://"))
-	a.state = stateDir
+	if err := os.Rename(inboxDir, filepath.Join(a.state, "inbox")); err != nil {
+		t.Fatal(err)
+	}
+	absRelPath = filepath.Join(a.state, "inbox", "clip.webm")
 
 	pngBytes := makeTestPNG(t, 320, 160)
 	var mu sync.Mutex
