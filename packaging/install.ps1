@@ -13,10 +13,22 @@ function Get-MeDropFile([string]$Url, [string]$Path) {
             Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $Path
             return
         } catch {
-            if ($tries -ge 3) { throw "cannot download $($Url.Split('/')[-1]); nothing was installed" }
+            if ($tries -ge 3) { break }
             Start-Sleep -Seconds 2
         }
     }
+    if ($Url -like 'https://github.com/*') {
+        $curl = Get-Command curl.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($curl) {
+            foreach ($ip in '185.199.108.133', '185.199.109.133', '185.199.110.133', '185.199.111.133') {
+                & $curl.Source -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' `
+                    --tlsv1.2 --retry 3 --connect-timeout 20 `
+                    --resolve "release-assets.githubusercontent.com:443:$ip" --output $Path $Url
+                if ($LASTEXITCODE -eq 0) { return }
+            }
+        }
+    }
+    throw "cannot download $($Url.Split('/')[-1]); nothing was installed"
 }
 
 function Test-MeDropSum([string]$Sums, [string]$Name, [string]$Path) {
