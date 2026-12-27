@@ -16,6 +16,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/linux"
+	"github.com/wailsapp/wails/v2/pkg/options/mac"
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -76,6 +77,7 @@ func main() {
 	}
 	app := &App{state: *state, quick: *quick || *selection, daemon: daemonPath, startupPaths: paths, openInbox: *openInbox}
 	app.background = newRequestWatcher(app)
+	app.fileOpens = newFileOpenCollector(fileOpenBatchDelay, app.deliverFileOpens)
 	app.startSharedClipboard()
 	width, height := 980, 700
 	if app.quick {
@@ -87,7 +89,9 @@ func main() {
 		OnBeforeClose:     app.beforeClose,
 		AssetServer:       &assetserver.Options{Assets: assets},
 		Linux:             &linux.Options{Icon: appIcon, WebviewGpuPolicy: linux.WebviewGpuPolicyNever},
+		Mac:               &mac.Options{OnFileOpen: app.handleFileOpen},
 		OnStartup:         app.startup, OnShutdown: func(ctx context.Context) {
+			app.fileOpens.stop()
 			app.background.stop()
 			if stopEngineOnExit(app.startedEngine.Load(), app.quitRequested.Load(), runtime.GOOS) {
 				stop, cancel := context.WithTimeout(context.Background(), 2*time.Second)

@@ -91,7 +91,7 @@ Updating, uninstalling, checksums and terminal-only files: [Downloads](docs/DOWN
 - **Works with any phone.** Scan a code and an iPhone, or a friend's phone, gets and sends files in its browser. LocalSend devices show up too.
 - **Copy here, paste there.** Share the clipboard between your own devices, if you turn it on.
 - **You choose who sees you.** Everyone nearby, only your devices, or nobody.
-- **From where you are.** Drag, paste, right-click in your file manager, or share from any Android app.
+- **From where you are.** Drag, paste, right-click in your file manager, or share from the Mac Share menu or any Android app.
 - **Folders in sync.** Keep a folder on one computer the same as on another.
 - **A tidy list.** Hide what you have seen, or clear it all. Your files stay. Delete a file and its row goes too.
 

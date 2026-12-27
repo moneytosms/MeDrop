@@ -1593,6 +1593,16 @@ internal fun HomeHost(
                     }
                 }
             },
+            onSetGuestNetwork = { network ->
+                runAction { active ->
+                    val payload = JSONObject()
+                        .put("network", network)
+                        .put("keep_files", true)
+                        .toString()
+                    val raw = withContext(Dispatchers.IO) { active.call("POST", "guest", payload) }
+                    guestOverride = parseGuestView(raw)
+                }
+            },
             onCloseGuest = {
                 runAction { active ->
                     withContext(Dispatchers.IO) { active.call("DELETE", "guest", "") }

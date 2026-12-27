@@ -92,6 +92,8 @@ done
 
 codesign --force --deep -s - "$app"
 codesign --verify --deep --strict "$app"
+# Share menu extension; signs itself and re-signs the app around it.
+bash "$root/scripts/build-macos-share-extension.sh" "$app"
 
 zip_out="$out/MeDrop-mac-$label.zip"
 rm -f -- "$zip_out"

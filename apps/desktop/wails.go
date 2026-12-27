@@ -14,6 +14,9 @@ func (a *App) startup(ctx context.Context) {
 	a.startWallpaperLoop(ctx)
 	a.migrateLegacyAutostart()
 	a.startShareMenu()
+	if a.fileOpens != nil {
+		a.fileOpens.setReady(ctx)
+	}
 }
 
 func (a *App) ClearClipboardHistory() (DesktopClipboardHistoryClear, error) {

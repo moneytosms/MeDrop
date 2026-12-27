@@ -116,7 +116,13 @@ internal fun DevicePage(
     val context = LocalContext.current
     val sharedScope = LocalSharedTransitionScope.current
     val visibilityScope = LocalAnimatedVisibilityScope.current
-    val status = deviceStatus(person, sending, sentRecently)
+    val alreadyDelivered = sentRecently &&
+        sending.firstOrNull { it.fingerprint == person.fingerprint }?.let {
+            it.state == "done" && it.error == "Already delivered"
+        } == true
+    val status = deviceStatus(person, sending, sentRecently).let {
+        if (alreadyDelivered) it.copy(note = "Already delivered") else it
+    }
     val jobs = sending.filter { it.fingerprint == person.fingerprint }
     val activeJobs = jobs.filter(::isActiveSend)
     val failedJobs = jobs.filter(::isStoppedSend)

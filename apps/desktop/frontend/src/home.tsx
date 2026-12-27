@@ -40,6 +40,7 @@ function sendStatus(jobs: Sending[], away: boolean, sent: boolean, samples: Map<
     return reason ? {text: reason, tone: 'bad', progress} : {text: away ? 'Away, sends when back' : 'Waiting', progress};
   }
   if (sent && jobs[0]?.state === 'done') {
+    if (jobs[0].error === 'Already delivered') return {text: 'Already delivered', done: true, tone: 'live'};
     const skipped = Math.max(0, Math.floor(jobs[0].skipped || 0));
     return {text: skipped > 0 ? 'Sent, ' + skipped + ' skipped' : 'Sent', done: true, tone: 'live'};
   }

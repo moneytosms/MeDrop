@@ -135,6 +135,16 @@ internal fun parseGuestView(raw: String): HomeGuest? {
     return runCatching { parseGuestViewObject(JSONObject(trimmed)) }.getOrNull()
 }
 
+internal fun parseGuestNetwork(raw: String): String =
+    raw.lowercase().trim().takeIf { it == "lan" || it == "mesh" }.orEmpty()
+
+internal fun parseGuestNetworks(raw: List<String>): List<String> = buildList {
+    for (entry in raw) {
+        val kind = parseGuestNetwork(entry)
+        if (kind.isNotEmpty() && kind !in this) add(kind)
+    }
+}
+
 private fun parseGuestViewObject(obj: JSONObject): HomeGuest? {
     val url = cleanUntrustedText(obj.optString("url")).trim()
     if (url.isEmpty()) return null
@@ -147,11 +157,16 @@ private fun parseGuestViewObject(obj: JSONObject): HomeGuest? {
             }
         }
     } else emptyList()
+    val rawNetworks = obj.optJSONArray("networks")?.let { arr ->
+        List(arr.length().coerceAtMost(8)) { i -> arr.optString(i) }
+    }.orEmpty()
     return HomeGuest(
         url = url,
         expires = cleanUntrustedText(obj.optString("expires")),
         files = files,
         visited = obj.optBoolean("visited", false),
+        network = parseGuestNetwork(obj.optString("network")),
+        networks = parseGuestNetworks(rawNetworks),
     )
 }
 

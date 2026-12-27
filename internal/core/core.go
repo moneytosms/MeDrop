@@ -186,6 +186,7 @@ type daemon struct {
 	jobCancels              map[string]context.CancelFunc
 	activeSends             map[string]activeSend
 	cancelledAttempts       map[cancelKey]time.Time
+	publishedAttempts       map[cancelKey]publishedAttempt
 	outbound                map[string]*transferProgress // Local progress by exact active job ID.
 
 	incomingApprovalGeneration uint64
@@ -1146,6 +1147,7 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 			j.Next = time.Now()
 			j.Attempts = 0
 			j.networkRetryEligible = false
+			j.sendAttempt = ""
 		case "prioritize":
 			if j.Status != "queued" {
 				http.Error(w, "can prioritize queued transfers only", 409)
@@ -1468,6 +1470,7 @@ func (d *daemon) workLane(ctx context.Context, smallOnly bool) {
 		}
 		j := d.data.Queue[idx]
 		j.sendAttempt = random()
+		d.data.Queue[idx].sendAttempt = j.sendAttempt
 		p := d.data.Peers[j.Peer]
 		if p.Fingerprint != j.TargetFingerprint {
 			p = Peer{}
@@ -1539,6 +1542,14 @@ func (d *daemon) applySendOutcomeLocked(j Job, p Peer, success string, outcomes 
 	v := &d.data.Queue[idx]
 	// Never leave a false cancelled/paused/expired status when delivery succeeded.
 	if v.Status != "sending" && !(e == nil && (v.Status == "cancelled" || v.Status == "paused" || v.Status == "expired")) {
+		if v.Status == "complete" && v.Error == alreadyDeliveredMessage {
+			if v.Kind != "file" && !v.Spooled && len(v.Files) > 0 {
+				_ = os.Remove(v.Files[0].Path)
+			}
+			if v.Spooled {
+				d.removeSpool(v.ID)
+			}
+		}
 		return
 	}
 	if e == nil {

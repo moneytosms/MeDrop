@@ -33,7 +33,10 @@ You can still send in all three.
   gets them. Ctrl+O (Cmd+O) picks files.
 - Click a device for **Send files**, **Folder**, **Text** and **Clipboard**.
 - From your file manager: right-click and **Send with MeDrop** on Linux, **Send to** >
-  **MeDrop** on Windows, the Services menu on a Mac.
+  **MeDrop** on Windows. On a Mac, the **Share** button or right-click, **Share**,
+  **MeDrop**, or **Quick Actions**, **Send with MeDrop**. If **MeDrop** is missing from
+  Share, turn it on under **System Settings**, **General**, **Login Items &
+  Extensions**, **Sharing**.
 
 **Away, sends when back** means the device is off or out of reach. The files wait and
 go when it returns. If something could not be sent, it comes back to your desk with the
@@ -49,6 +52,9 @@ Files from someone else wait for **Accept** or **Decline**.
 
 Files save to your Downloads folder. Change that under **Settings**, **When something
 arrives**.
+
+If you cancel a send that already arrived, it says **Already delivered**. The file
+stays on the other device.
 
 ## When you are not on the same Wi-Fi
 
