@@ -124,7 +124,7 @@ internal fun SettingsScreen(
     val version = remember {
         runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
-        }.getOrNull().orEmpty().ifBlank { "1.6.0" }
+        }.getOrNull().orEmpty().ifBlank { "1.7.0" }
     }
     val licences = remember {
         runCatching {
