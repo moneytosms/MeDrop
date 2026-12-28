@@ -168,6 +168,13 @@ The Android app is the same desk, in one column.
 picked something to share, it goes across. Phones that do not know each other yet show
 the six-digit code first. Both need NFC turned on.
 
+**Tap a phone without MeDrop.** Keep MeDrop open and hold the other phone to yours. It
+opens a link in its browser: your download page if **A phone without MeDrop** is showing,
+the link you shared to MeDrop if that is what you hold, otherwise where to get MeDrop.
+Files you shared to MeDrop (up to 200 MB) are offered on the download page straight
+away; you still accept before anything downloads. While something is waiting to go,
+rings on the screen show where to hold the other phone.
+
 **A sticker on your computer.** Open your computer's page on the phone and choose
 **Set up a tap sticker**, then hold a blank NFC sticker to the phone. After that,
 touching the sticker opens that computer, or sends it what you picked.

@@ -50,6 +50,18 @@ func SetLocalNetworks(jsonList string) error {
 	return nil
 }
 
+// BusyHost is told when transfers start and when the last one ends.
+type BusyHost interface{ SetBusy(busy bool) }
+
+// SetBusyHost registers the host, or removes it with nil.
+func SetBusyHost(host BusyHost) {
+	if host == nil {
+		core.SetBusyReporter(nil)
+		return
+	}
+	core.SetBusyReporter(host.SetBusy)
+}
+
 // SetMulticastAvailable tells the engine whether Android's
 // WifiManager.MulticastLock is currently held. Call SetMulticastAvailable(true)
 // after acquiring the lock and SetMulticastAvailable(false) before releasing it

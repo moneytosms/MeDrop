@@ -2,6 +2,7 @@ package dev.deviceshare.android
 
 import android.app.Activity
 import android.app.KeyguardManager
+import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -13,6 +14,7 @@ import android.nfc.cardemulation.CardEmulation
 import android.nfc.tech.IsoDep
 import android.nfc.tech.Ndef
 import android.nfc.tech.NdefFormatable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -61,6 +63,12 @@ internal object NfcTapController {
 
     @Volatile
     private var onTapFeedback: ((String?) -> Unit)? = null
+
+    @Volatile
+    private var tapLinkProvider: () -> String? = { null }
+
+    @Volatile
+    private var onLinkTapped: ((String) -> Unit)? = null
 
     private var activeActivity: Activity? = null
     private var stickerWriteTarget: String? = null
@@ -113,6 +121,7 @@ internal object NfcTapController {
             isActiveAndUnlocked = activeAndUnlocked,
             ownFingerprint = ownFingerprintProvider(),
             outgoingPayloadProvider = outgoingPayloadProvider,
+            tapLink = tapLinkProvider,
             onPeerPayload = { payload ->
                 roleSwapper.releaseExchange()
                 mainHandler.post {
@@ -132,7 +141,11 @@ internal object NfcTapController {
         onPeer: (NfcTapProtocol.TapPayload) -> Unit,
         onSticker: (String) -> Unit,
         onFeedback: (String?) -> Unit,
+        tapLink: () -> String?,
+        onLink: (String) -> Unit,
     ) {
+        tapLinkProvider = tapLink
+        onLinkTapped = onLink
         ownFingerprintProvider = ownFingerprint
         outgoingPayloadProvider = outgoingPayload
         onPeerTapped = onPeer
@@ -157,6 +170,15 @@ internal object NfcTapController {
         } else null
 
         if (canTap) {
+            // While this phone is the card, Android still reads other tags, and
+            // another MeDrop phone is one with a link. Take those here instead
+            // of letting the browser open over the app.
+            runCatching {
+                val self = Intent(activity, activity.javaClass).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                    (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+                adapter?.enableForegroundDispatch(activity, PendingIntent.getActivity(activity, 0, self, flags), null, null)
+            }
             runCatching {
                 cardEmulation?.setPreferredService(activity, ComponentName(activity, NfcTapService::class.java))
             }
@@ -171,6 +193,7 @@ internal object NfcTapController {
             hceSession.reset()
             currentRoleIsHce = false
             runCatching { cardEmulation?.unsetPreferredService(activity) }
+            runCatching { adapter?.disableForegroundDispatch(activity) }
             if (stickerWriteTarget == null) {
                 disableReader(activity, adapter)
             }
@@ -219,6 +242,7 @@ internal object NfcTapController {
         stickerWriteCallback = null
         val adapter = runCatching { NfcAdapter.getDefaultAdapter(activity) }.getOrNull()
         runCatching { CardEmulation.getInstance(adapter)?.unsetPreferredService(activity) }
+        runCatching { adapter?.disableForegroundDispatch(activity) }
         disableReader(activity, adapter)
         if (activeActivity === activity) activeActivity = null
     }
@@ -363,16 +387,23 @@ internal object NfcTapController {
 
     private fun tryReadSticker(tag: Tag) {
         val ndef = Ndef.get(tag) ?: return
-        val stickerId = runCatching {
+        val msg = runCatching {
             ndef.connect()
-            val msg = ndef.ndefMessage ?: return@runCatching null
-            extractStickerIdFromNdef(msg)
-        }.getOrNull() ?: run {
-            runCatching { ndef.close() }
+            ndef.ndefMessage
+        }.getOrNull()
+        runCatching { ndef.close() }
+        if (msg == null) return
+        val stickerId = extractStickerIdFromNdef(msg)
+        if (stickerId != null) {
+            mainHandler.post { onStickerTapped?.invoke(stickerId) }
             return
         }
-        runCatching { ndef.close() }
-        mainHandler.post { onStickerTapped?.invoke(stickerId) }
+        // Reader mode keeps the system from opening a link itself. The landing
+        // page is for phones without MeDrop, so this one ignores it.
+        val link = msg.records.firstNotNullOfOrNull { runCatching { it.toUri()?.toString() }.getOrNull() }
+        if (link != null && link != NfcNdefTag.LANDING && NfcNdefTag.isWebLink(link)) {
+            mainHandler.post { onLinkTapped?.invoke(link) }
+        }
     }
 
     internal fun extractStickerIdFromNdef(message: NdefMessage?): String? {

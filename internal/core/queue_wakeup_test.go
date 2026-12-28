@@ -48,26 +48,23 @@ func TestQueueWakeBroadcastAndGeneration(t *testing.T) {
 	}
 }
 
-func TestQueueDeadlineIgnoresBlockedPinsAndUnusedAuxLane(t *testing.T) {
+func TestQueueDeadlineIgnoresBlockedPinsAndLargeJobs(t *testing.T) {
 	now := time.Now()
 	expiry, overdue := now.Add(9*time.Second), now.Add(-time.Second)
 	d := daemon{jobCancels: map[string]context.CancelFunc{}}
 	d.data.Queue = []Job{
-		{ID: "active", Status: "paused", TargetFingerprint: "pin-A"},
+		{ID: "active", Status: "paused", TargetFingerprint: "pin-A", Files: []File{{Size: 1}}},
 		{ID: "blocked", Status: "queued", TargetFingerprint: "pin-A", Kind: "text", Files: []File{{Size: 1}}, Next: now.Add(2 * time.Second)},
-		{ID: "bulk", Status: "queued", TargetFingerprint: "pin-B", Kind: "file", Next: now.Add(3 * time.Second)},
+		{ID: "bulk", Status: "queued", TargetFingerprint: "pin-B", Files: []File{{Size: smallQueuePayloadLimit + 1}}, Next: now.Add(3 * time.Second)},
 		{ID: "small", Status: "queued", TargetFingerprint: "pin-C", Kind: "text", Files: []File{{Size: 1}}, Next: now.Add(5 * time.Second)},
 		{ID: "paused", Status: "paused", TargetFingerprint: "pin-D", Expires: &expiry},
 	}
-	if got := d.nextQueueDeadlineLocked(now, true); !got.Equal(expiry) {
-		t.Fatalf("idle auxiliary lane should only check expiry: %v", got)
-	}
 	d.jobCancels["active"] = func() {}
 	if got := d.nextQueueDeadlineLocked(now, false); !got.Equal(now.Add(3 * time.Second)) {
-		t.Fatalf("general lane scheduled a blocked pin: %v", got)
+		t.Fatalf("general worker scheduled a blocked slot: %v", got)
 	}
 	if got := d.nextQueueDeadlineLocked(now, true); !got.Equal(now.Add(5 * time.Second)) {
-		t.Fatalf("auxiliary lane chose a non-message deadline: %v", got)
+		t.Fatalf("small worker chose a large job deadline: %v", got)
 	}
 	d.data.Queue = append(d.data.Queue, Job{ID: "expired-uncommitted", Status: "paused", Expires: &overdue})
 	if got := d.nextQueueDeadlineLocked(now, false); !got.Equal(now.Add(queueExpiryRetry)) {

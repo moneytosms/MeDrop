@@ -153,7 +153,8 @@ jobs:
           # run an x86_64 APK built with the exact same R8, resource shrinking,
           # native symbol stripping, compression, and baseline profile setup as
           # the published arm64-v8a/armeabi-v7a APK.
-          ./packaging/android.sh 1.1.0 "$RUNNER_TEMP/emu-out" --throwaway-key --abis x86_64
+          # Versioned above any release so no update dialog covers the test screens.
+          ./packaging/android.sh 99.0.0 "$RUNNER_TEMP/emu-out" --throwaway-key --abis x86_64
           gradle -p mobile/android --no-daemon -PdeviceShareAbis=x86_64 :app:testDebugUnitTest
 
       - name: Verify Android QR host decoder with legacy and private cards

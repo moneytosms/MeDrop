@@ -3,6 +3,7 @@ package bindings
 import (
 	"encoding/json"
 	"errors"
+	"net/http"
 	"unicode/utf8"
 
 	"deviceshare/internal/client"
@@ -53,4 +54,10 @@ func (s *Session) RestoreArchivedInbox(key, digest string) (bool, error) {
 		}
 	}
 	return false, errArchivedInbox
+}
+
+// ForgetArchivedInbox drops the records of all hidden items. Saved files stay.
+func (s *Session) ForgetArchivedInbox() error {
+	_, err := s.callResponse(s.ctx, http.MethodPost, "inbox/forget", "{}", homeReplyLimit, profileTimeout)
+	return err
 }

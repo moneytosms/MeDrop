@@ -11,8 +11,10 @@ import (
 
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+	a.installMenuBar()
 	a.startWallpaperLoop(ctx)
 	a.migrateLegacyAutostart()
+	a.refreshAutostart()
 	a.startShareMenu()
 	if a.fileOpens != nil {
 		a.fileOpens.setReady(ctx)

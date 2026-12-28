@@ -30,6 +30,8 @@ type peerProfile struct {
 	Kind    string `json:"kind,omitempty"`
 	OS      string `json:"os,omitempty"`
 	Picture string `json:"picture"`
+	// Addresses on this Wi-Fi, for a paired device that knows a slower way here.
+	Addresses []string `json:"addresses,omitempty"`
 }
 
 func (d *daemon) findPeerByFingerprintLocked(pin string) (string, Peer, bool) {
@@ -112,6 +114,7 @@ func (d *daemon) receiveProfile(w http.ResponseWriter, r *http.Request, pin stri
 		Picture: pic,
 	}
 	d.mu.Unlock()
+	prof.Addresses = lanOnly(d.peerAddresses())
 	emit(w, prof)
 }
 
@@ -238,6 +241,10 @@ func (d *daemon) fetchPeerProfile(ctx context.Context, pin, route string) {
 	d.maybeMeetRemote(ctx, pin, route)
 	d.live.mu.Lock()
 	delete(d.live.profileMissing, pin)
+	if d.live.near == nil {
+		d.live.near = map[string][]string{}
+	}
+	d.live.near[pin] = lanOnly(prof.Addresses)
 	prevSeen := d.live.remotePicSeen[pin]
 	d.live.mu.Unlock()
 

@@ -49,21 +49,18 @@ Run `go test -race -timeout 45s ./internal/core`. Tests run paired daemons on lo
 
 ## Outgoing queue scheduling
 
-- The general outgoing lane chooses the first ready queued entry (including
-  the existing explicit priority order). A fixed auxiliary lane may deliver
-  one bounded single-file text, URL, or clipboard message up to 64 KiB while
-  the general lane is busy. A normal file transfer never occupies the
-  auxiliary lane, even if its payload is small.
-- Both lanes reserve jobs under the same daemon lock, and never overlap
-  native queue transfers to the same pinned identity. A paused or cancelled
-  job keeps its active reservation until its worker actually stops. The
-  auxiliary lane may therefore bypass earlier bulk work to a distinct
-  identity, not bulk work that occupies its own recipient. Existing
-  one-time clipboard offers/pulls remain separate from the native queue.
+- Three workers take the first ready queued entry (including the explicit
+  priority order); a fourth takes only small jobs (100 MiB in total or less),
+  so large ones cannot occupy every worker.
+- All workers reserve jobs under the same daemon lock. Each pinned identity
+  has one large and one small transfer at most, so a small file overtakes a
+  large one to the same device and two large ones never share a link. A paused
+  or cancelled job keeps its reservation until its worker actually stops.
+  Existing one-time clipboard offers/pulls remain separate from the native queue.
 - Local queue GET reports independent in-memory progress snapshots per
   actively sending job. Completion, retry, pause, cancellation, expiry and
-  restart use the existing durable queue semantics. Shutdown waits for both
-  worker loops before releasing daemon state. No independent-network
+  restart use the existing durable queue semantics. Shutdown waits for every
+  worker loop before releasing daemon state. No independent-network
   latency or throughput targets are implied by the concurrency limit.
 
 ## Network-change retry hints
@@ -80,7 +77,7 @@ Run `go test -race -timeout 45s ./internal/core`. Tests run paired daemons on lo
 Queue workers wait on a shared generation broadcast under the queue lock and
 a timer for the next relevant retry or expiry. Signal only after a durable
 queue mutation or active reservation change. Do not use a single-consumer
-notification channel; both lanes must re-evaluate eligibility. Idle lanes
+notification channel; every worker must re-evaluate eligibility. Idle workers
 without deadlines block until a mutation or shutdown; an overdue expiry
 persistence failure has a bounded retry rather than spinning.
 
@@ -89,3 +86,4 @@ in-memory only until revoke or daemon restart. A remote request can only
 read a bounded recent snapshot. Only explicit local grant creation and a
 local timer while grants exist may run the fixed local CLI command. No
 remote request launches a subprocess, grants trust, or probes candidates.
+- A paired device's profile carries its Wi-Fi addresses (`lan_route.go`). A send whose first route is a tailnet one tries those first; the pinned certificate still decides who answered.

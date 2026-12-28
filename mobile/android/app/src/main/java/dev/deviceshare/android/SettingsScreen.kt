@@ -124,7 +124,7 @@ internal fun SettingsScreen(
     val version = remember {
         runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
-        }.getOrNull().orEmpty().ifBlank { "1.6.0" }
+        }.getOrNull().orEmpty().ifBlank { "1.7.0" }
     }
     val licences = remember {
         runCatching {
@@ -136,6 +136,7 @@ internal fun SettingsScreen(
 
     var renameOpen by remember { mutableStateOf(false) }
     var bootConfirm by remember { mutableStateOf(false) }
+    var updateCheck by remember { mutableStateOf(AppSettings.updateCheck(context)) }
     var saveDialog by remember { mutableStateOf(false) }
     var blockedDialog by remember { mutableStateOf(false) }
     var openLicence by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -461,6 +462,18 @@ internal fun SettingsScreen(
                     SettingsSectionTitle("This app")
                     SettingsCard {
                         Column {
+                            SettingsSwitchRow(
+                                label = "Check for updates",
+                                subtitle = "Once a day, asks GitHub for the latest version",
+                                checked = updateCheck,
+                                enabled = true,
+                                colors = switchColors,
+                                onCheckedChange = {
+                                    updateCheck = it
+                                    AppSettings.setUpdateCheck(context, it)
+                                },
+                            )
+                            GroupDivider()
                             SettingsSwitchRow(
                                 label = "Start with the $formWord",
                                 subtitle = bootError.ifBlank { "Stay ready after a restart" },

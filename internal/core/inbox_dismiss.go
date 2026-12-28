@@ -26,14 +26,14 @@ func (d *daemon) controlInboxClear(w http.ResponseWriter, r *http.Request) {
 	var changed []int
 	for i := range d.data.Inbox {
 		if !d.data.Inbox[i].Dismissed {
-			d.data.Inbox[i].Dismissed = true
+			d.data.Inbox[i].Dismissed, d.data.Inbox[i].HiddenAt = true, time.Now().Unix()
 			changed = append(changed, i)
 		}
 	}
 	if len(changed) > 0 {
 		if err := d.save(); err != nil {
 			for _, i := range changed {
-				d.data.Inbox[i].Dismissed = false
+				d.data.Inbox[i].Dismissed, d.data.Inbox[i].HiddenAt = false, 0
 			}
 			http.Error(w, "inbox visibility could not be saved", http.StatusInternalServerError)
 			return
@@ -80,9 +80,13 @@ func (d *daemon) controlInboxVisibility(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	if d.data.Inbox[index].Dismissed != dismiss {
-		d.data.Inbox[index].Dismissed = dismiss
+		before := d.data.Inbox[index]
+		d.data.Inbox[index].Dismissed, d.data.Inbox[index].HiddenAt = dismiss, 0
+		if dismiss {
+			d.data.Inbox[index].HiddenAt = time.Now().Unix()
+		}
 		if err := d.save(); err != nil {
-			d.data.Inbox[index].Dismissed = !dismiss
+			d.data.Inbox[index] = before
 			http.Error(w, "inbox visibility could not be saved", http.StatusInternalServerError)
 			return
 		}

@@ -20,39 +20,36 @@ import (
 func TestQueueLanesRespectPinsOrderAndPayload(t *testing.T) {
 	now := time.Now()
 	expired := now.Add(-time.Second)
+	big := []File{{Size: smallQueuePayloadLimit + 1}}
 	d := &daemon{jobCancels: map[string]context.CancelFunc{}}
 	d.data.Queue = []Job{
-		{ID: "active", TargetFingerprint: "pin-A", Status: "paused"},
-		{ID: "same-pin", TargetFingerprint: "pin-A", Kind: "text", Status: "queued", Files: []File{{Size: 1}}},
-		{ID: "priority-bulk", TargetFingerprint: "pin-B", Kind: "file", Status: "queued", Files: []File{{Size: 1}}},
-		{ID: "large-text", TargetFingerprint: "pin-C", Kind: "text", Status: "queued", Files: []File{{Size: smallQueuePayloadLimit + 1}}},
-		{ID: "future", TargetFingerprint: "pin-D", Kind: "text", Status: "queued", Next: now.Add(time.Second), Files: []File{{Size: 1}}},
-		{ID: "expired", TargetFingerprint: "pin-D", Kind: "text", Status: "queued", Expires: &expired, Files: []File{{Size: 1}}},
-		{ID: "small", TargetFingerprint: "pin-D", Kind: "clipboard", Status: "queued", Files: []File{{Size: smallQueuePayloadLimit}}},
-	}
-	if got := d.nextQueueJobLocked(now, true); got != -1 {
-		t.Fatalf("auxiliary lane started without general activity: %d", got)
+		{ID: "active", TargetFingerprint: "pin-A", Status: "paused", Files: big},
+		{ID: "same-pin-big", TargetFingerprint: "pin-A", Status: "queued", Files: big},
+		{ID: "other-pin-big", TargetFingerprint: "pin-B", Status: "queued", Files: big},
+		{ID: "future", TargetFingerprint: "pin-D", Status: "queued", Next: now.Add(time.Second), Files: []File{{Size: 1}}},
+		{ID: "expired", TargetFingerprint: "pin-D", Status: "queued", Expires: &expired, Files: []File{{Size: 1}}},
+		{ID: "same-pin-small", TargetFingerprint: "pin-A", Status: "queued", Files: []File{{Size: smallQueuePayloadLimit}}},
 	}
 	d.jobCancels["active"] = func() {}
 	if got := d.nextQueueJobLocked(now, false); got != 2 {
-		t.Fatalf("general lane lost prioritized eligible order: %d", got)
+		t.Fatalf("general worker lost prioritized eligible order: %d", got)
 	}
-	if got := d.nextQueueJobLocked(now, true); got != 6 {
-		t.Fatalf("small lane accepted blocked pin, size, or deadline: %d", got)
+	if got := d.nextQueueJobLocked(now, true); got != 5 {
+		t.Fatalf("small file did not overtake the large one to the same device: %d", got)
 	}
-	d.data.Queue[6].Status = "sending"
-	d.jobCancels["small"] = func() {}
+	d.data.Queue[5].Status = "sending"
+	d.jobCancels["same-pin-small"] = func() {}
 	if got := d.nextQueueJobLocked(now, true); got != -1 {
 		t.Fatalf("already-active job was selected again: %d", got)
 	}
 	delete(d.jobCancels, "active")
 	if got := d.nextQueueJobLocked(now, false); got != 1 {
-		t.Fatalf("general lane could not resume first eligible pin: %d", got)
+		t.Fatalf("released slot was not taken in order: %d", got)
 	}
-	if smallQueueJob(Job{Kind: "text", Files: []File{{Size: 1}, {Size: 1}}}) ||
-		smallQueueJob(Job{Kind: "file", Files: []File{{Size: 1}}}) ||
-		smallQueueJob(Job{Kind: "url", Files: []File{{Size: -1}}}) {
-		t.Fatal("invalid auxiliary payload admitted")
+	half := File{Size: smallQueuePayloadLimit/2 + 1}
+	if smallQueueJob(Job{Files: []File{half, half}}) || smallQueueJob(Job{Files: []File{{Size: -1}}}) ||
+		smallQueueJob(Job{}) || !smallQueueJob(Job{Kind: "file", Files: []File{{Size: 1}, {Size: 1}}}) {
+		t.Fatal("wrong small-job classification")
 	}
 }
 
@@ -126,7 +123,11 @@ func TestQueueLanesSmallMessageBypassesBlockedBulk(t *testing.T) {
 	bulkPeer, bulkStarted, _, bulkCancelled := stallPeer("slow-bulk", "file")
 	smallPeer, smallStarted, releaseSmall, _ := stallPeer("slow-small", "text")
 	source := filepath.Join(t.TempDir(), "bulk.txt")
-	mustWriteFile(t, source, strings.Repeat("bulk", 20000))
+	mustWriteFile(t, source, "")
+	bulkSize := smallQueuePayloadLimit + 1
+	if err := os.Truncate(source, bulkSize); err != nil {
+		t.Fatal(err)
+	}
 	queue := func(req map[string]any) Job {
 		t.Helper()
 		var job Job
@@ -149,11 +150,10 @@ func TestQueueLanesSmallMessageBypassesBlockedBulk(t *testing.T) {
 	}
 	bulk := queue(map[string]any{"peer": bulkPeer.Name, "paths": []string{source}})
 	waitHead(bulkStarted, bulk)
-	samePin := queue(map[string]any{"peer": bulkPeer.Name, "kind": "text", "text": "same pin"})
-	largeText := queue(map[string]any{"peer": smallPeer.Name, "kind": "text", "text": strings.Repeat("x", int(smallQueuePayloadLimit)+1)})
-	otherBulk := queue(map[string]any{"peer": receiver.status.Name, "paths": []string{source}})
+	samePinBulk := queue(map[string]any{"peer": bulkPeer.Name, "paths": []string{source}})
 	small := queue(map[string]any{"peer": smallPeer.Name, "kind": "text", "text": "held small"})
 	waitHead(smallStarted, small)
+	samePin := queue(map[string]any{"peer": bulkPeer.Name, "kind": "text", "text": "same device"})
 	realSmall := queue(map[string]any{"peer": receiver.status.Name, "kind": "text", "text": "bypassed bulk"})
 
 	queueRows := func() map[string]queueEntry {
@@ -169,40 +169,25 @@ func TestQueueLanesSmallMessageBypassesBlockedBulk(t *testing.T) {
 		}
 		return result
 	}
-	rows := queueRows()
-	var active int
-	for _, entry := range rows {
-		if entry.Status == "sending" {
-			active++
-		}
-	}
-	if active != 2 || rows[bulk.ID].Status != "sending" || rows[small.ID].Status != "sending" ||
-		rows[bulk.ID].Progress == nil || rows[bulk.ID].Progress.TotalBytes != int64(len(strings.Repeat("bulk", 20000))) ||
-		rows[small.ID].Progress == nil || rows[small.ID].Progress.TotalBytes != int64(len("held small")) {
-		t.Fatalf("wrong bounded active progress: %v", rows)
-	}
-	for _, waiting := range []Job{samePin, largeText, otherBulk, realSmall} {
-		if rows[waiting.ID].Status != "queued" || rows[waiting.ID].Progress != nil {
-			t.Fatalf("waiting job unexpectedly active: %v", rows[waiting.ID])
-		}
-	}
-
-	releaseSmall()
+	// Both small jobs finish while the large one to the same device is held.
+	var rows map[string]queueEntry
 	deadline := time.Now().Add(12 * time.Second)
 	for {
 		rows = queueRows()
-		if rows[realSmall.ID].Status == "complete" {
+		if rows[samePin.ID].Status == "complete" && rows[realSmall.ID].Status == "complete" {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("small message did not bypass blocked bulk: %v", rows)
+			t.Fatalf("small jobs did not bypass the held large one: %v", rows)
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	if rows[bulk.ID].Status != "sending" || rows[samePin.ID].Status != "queued" ||
-		rows[largeText.ID].Status != "queued" || rows[otherBulk.ID].Status != "queued" {
-		t.Fatalf("auxiliary lane ran blocked or bulk work: %v", rows)
+	if rows[bulk.ID].Status != "sending" || rows[small.ID].Status != "sending" ||
+		rows[bulk.ID].Progress == nil || rows[bulk.ID].Progress.TotalBytes != bulkSize ||
+		rows[small.ID].Progress == nil || rows[samePinBulk.ID].Status != "queued" {
+		t.Fatalf("wrong active work: %v", rows)
 	}
+	releaseSmall()
 	code, body := callControl(receiver, http.MethodGet, "/v1/inbox", nil)
 	var inbox []Item
 	if code != 200 || json.Unmarshal(body, &inbox) != nil || len(inbox) != 1 {

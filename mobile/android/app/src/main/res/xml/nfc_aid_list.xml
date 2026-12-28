@@ -6,5 +6,7 @@
         android:category="other"
         android:description="@string/nfc_aid_group_description">
         <aid-filter android:name="F04D6544726F7001" />
+        <!-- A plain tag with a web link, for phones without MeDrop. -->
+        <aid-filter android:name="D2760000850101" />
     </aid-group>
 </host-apdu-service>

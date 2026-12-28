@@ -72,8 +72,12 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -184,6 +188,11 @@ internal fun HomeHost(
     var blockedDevices by remember { mutableStateOf<List<BlockedDevice>>(emptyList()) }
     var hasArchivedInbox by remember { mutableStateOf(false) }
     var guestOverride by remember { mutableStateOf<HomeGuest?>(null) }
+    // Whether the guest page up now is the one made for tapping.
+    var tapGuestReady by remember { mutableStateOf(false) }
+    var tapPageUrl by remember { mutableStateOf("") }
+    var tappedPin by remember { mutableStateOf("") }
+    var tappedAt by remember { mutableLongStateOf(0L) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val lan = remember { LanDiscovery(requireNotNull(context.getSystemService(NsdManager::class.java))) }
@@ -686,7 +695,9 @@ internal fun HomeHost(
                 since = next.revision
                 misses = 0
                 home = next
+                // A page that was listed and no longer is has ended.
                 if (next.guest != null) guestOverride = next.guest
+                else if (before?.guest != null) guestOverride = null
                 if (next.pairing != null && addSheetOpen) {
                     addSheetOpen = false
                 }
@@ -1129,6 +1140,8 @@ internal fun HomeHost(
     val currentCachedCard by rememberUpdatedState(cachedPairCard)
     val currentCachedAddrs by rememberUpdatedState(cachedPairAddrs)
     val currentCallbacks by rememberUpdatedState(homeCallbacks)
+    val tapGuest = guestOverride ?: home?.guest
+    val currentTapGuest by rememberUpdatedState(tapGuest)
 
     fun handleResolvedSticker(stickerId: String, fromLiveScan: Boolean) {
         val pin = NfcTapStore.fingerprintForSticker(context, stickerId)
@@ -1185,6 +1198,9 @@ internal fun HomeHost(
                         setRoute(AppRoute.Device(existing.fingerprint))
                     }
                 } else {
+                    // Once the two have paired, what is held goes without a second tap.
+                    tappedPin = peerPin
+                    tappedAt = System.currentTimeMillis()
                     val myPin = currentHome?.self?.fingerprint.orEmpty()
                     if (NfcTapProtocol.shouldInitiatePair(myPin, peerPin)) {
                         runAction { active ->
@@ -1199,13 +1215,77 @@ internal fun HomeHost(
             onFeedback = { message ->
                 if (!message.isNullOrBlank()) showMessage(message)
             },
+            // What a phone without MeDrop opens: the download page, the link
+            // being shared, or else where to get MeDrop.
+            tapLink = {
+                currentTapGuest?.url?.takeIf { NfcNdefTag.isWebLink(it) }
+                    ?: currentSharedText.trim().takeIf { currentSharedUris.isEmpty() && NfcNdefTag.isWebLink(it) }
+                    ?: NfcNdefTag.LANDING
+            },
+            onLink = { link ->
+                tapRingTrigger++
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }
+                    .onFailure { showMessage("No app to open this link") }
+            },
         )
+    }
+
+    LaunchedEffect(sharedUris, sharedText) {
+        if (sharedUris.isEmpty() && sharedText.isBlank()) tappedPin = ""
+    }
+
+    LaunchedEffect(home?.people, tappedPin) {
+        if (tappedPin.isEmpty()) return@LaunchedEffect
+        val person = home?.people?.firstOrNull { it.fingerprint == tappedPin } ?: return@LaunchedEffect
+        val recent = System.currentTimeMillis() - tappedAt < 2 * 60_000L
+        tappedPin = ""
+        if (recent && heldCount > 0) currentCallbacks.onSendHeld(person)
+    }
+
+    // A tap is answered at once, so the page for a phone without MeDrop has to
+    // be up before it. Only for files small enough to copy without being asked.
+    // This effect owns that page: it holds the lock for as long as the page is
+    // up and takes it down when the files stop being held or the screen goes.
+    val tapPageLock = remember { Mutex() }
+    LaunchedEffect(sharedUris, nfcAvailability == NfcAvailability.Enabled, session, home != null) {
+        val active = session ?: return@LaunchedEffect
+        if (sharedUris.isEmpty() || nfcAvailability != NfcAvailability.Enabled || home == null) return@LaunchedEffect
+        tapPageLock.withLock {
+            val open = currentTapGuest
+            if (open != null && open.url != tapPageUrl) return@withLock // the user's own page
+            var made = ""
+            try {
+                // Not cancellable: a page that was asked for must be known about.
+                withContext(NonCancellable + Dispatchers.IO) {
+                    runCatching {
+                        if (sharedUris.take(32).sumOf { sizeOfUri(context, it) } > TAP_GUEST_LIMIT) return@runCatching
+                        val staged = stageDocuments(sharedUris.take(32))
+                        val raw = active.call("POST", "guest", JSONObject().put("paths", JSONArray(staged)).toString())
+                        val page = parseGuestView(raw) ?: return@runCatching
+                        made = page.url
+                        tapPageUrl = page.url
+                        guestOverride = page
+                        tapGuestReady = true
+                    }
+                }
+                if (made.isNotEmpty()) awaitCancellation()
+            } finally {
+                // Not ours to close once the user has started a page of their own.
+                if (made.isNotEmpty() && tapGuestReady) {
+                    tapGuestReady = false
+                    guestOverride = null
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        runCatching { active.call("DELETE", "guest", "") }
+                    }
+                }
+            }
+        }
     }
 
     val eligibleForTap = resumed &&
         route is AppRoute.Home &&
         stickerWritePerson == null &&
-        !addSheetOpen &&
+        (!addSheetOpen || tapGuest != null) &&
         nfcAvailability == NfcAvailability.Enabled
 
     LaunchedEffect(eligibleForTap, activity) {
@@ -1284,6 +1364,7 @@ internal fun HomeHost(
                             error = error.ifBlank { if (engineDown) serviceError else "" },
                             heldCount = heldCount,
                             heldLabel = heldLabel,
+                            canTap = nfcAvailability == NfcAvailability.Enabled,
                             highlightedPin = highlightedPin,
                             sentRecently = sentRecently,
                             nearbyMerged = nearbyMerged,
@@ -1400,7 +1481,7 @@ internal fun HomeHost(
                             conflictPolicy = conflictPolicy,
                             remote = remoteOverride ?: home?.remote ?: HomeRemote(),
                             sharedClipboard = sharedClipboard,
-                            hasHiddenItems = hiddenKeys.isNotEmpty() || hasArchivedInbox,
+                            hasHiddenItems = savedLedger.any { it.rowKey in hiddenKeys } || hasArchivedInbox,
                             blockedDevices = blockedDevices,
                             saveToLabel = effectiveSaveLabel,
                             customSaveFolder = saveTreeUri.isNotBlank(),
@@ -1581,7 +1662,16 @@ internal fun HomeHost(
                 }.getOrNull()
             },
             onStartGuest = { pick ->
-                if (pick) {
+                tapGuestReady = false // now the user's own page, not to be closed for them
+                if (pick && sharedUris.isNotEmpty()) {
+                    // Offer what was already shared to MeDrop, without asking again.
+                    runAction { active ->
+                        val staged = withContext(Dispatchers.IO) { stageDocuments(sharedUris.take(32)) }
+                        val payload = JSONObject().put("paths", JSONArray(staged)).toString()
+                        val raw = withContext(Dispatchers.IO) { active.call("POST", "guest", payload) }
+                        guestOverride = parseGuestView(raw)
+                    }
+                } else if (pick) {
                     pendingGuestPick = true
                     runCatching { pickFiles.launch(arrayOf("*/*")) }
                         .onFailure { pendingGuestPick = false; error = "No file picker available" }
@@ -1691,9 +1781,23 @@ internal fun HomeHost(
             },
         )
     }
+    TapGuide(
+        visible = eligibleForTap && heldCount > 0 && !addSheetOpen,
+        note = if (tapGuestReady) "Hold a phone here. No MeDrop needed" else "Hold the other phone here",
+    )
     TapRingOverlay(triggerId = tapRingTrigger)
+    UpdatePrompt(session)
     }
 }
+
+private const val TAP_GUEST_LIMIT = 200L * 1024 * 1024
+
+/** The size a provider reports, or more than any limit when it reports none. */
+private fun sizeOfUri(context: Context, uri: Uri): Long = runCatching {
+    context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use {
+        if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null
+    }
+}.getOrNull() ?: (TAP_GUEST_LIMIT + 1)
 
 private fun displayNameForUri(context: Context, uri: Uri): String {
     val raw = runCatching {

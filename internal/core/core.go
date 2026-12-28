@@ -115,6 +115,7 @@ type Item struct {
 	Size        int64     `json:"size"`
 	Sender      string    `json:"sender"`
 	Received    time.Time `json:"received"`
+	HiddenAt    int64     `json:"hidden_at,omitempty"` // Unix seconds.
 }
 type db struct {
 	Watches      map[string]SyncWatch
@@ -840,6 +841,10 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		d.controlInboxRestore(w, r)
 	case "POST /v1/inbox/dismiss":
 		d.controlInboxDismiss(w, r)
+	case "POST /v1/update":
+		d.controlUpdate(w, r)
+	case "POST /v1/inbox/forget":
+		d.controlInboxForget(w, r)
 	case "POST /v1/inbox/clear":
 		d.controlInboxClear(w, r)
 	case "POST /v1/inbox/forward":
@@ -1435,14 +1440,11 @@ func (w *peerStatusWriter) Unwrap() http.ResponseWriter {
 }
 
 func (d *daemon) work(ctx context.Context) {
-	// Join the fixed auxiliary worker before Run closes the store or root.
+	// Join every worker before Run closes the store or root.
 	var workers sync.WaitGroup
-	workers.Add(1)
-	go func() {
-		defer workers.Done()
-		d.workLane(ctx, true)
-	}()
-	d.workLane(ctx, false)
+	for i := range queueWorkers + smallQueueWorkers {
+		workers.Go(func() { d.workLane(ctx, i >= queueWorkers) })
+	}
 	workers.Wait()
 }
 
@@ -1482,10 +1484,11 @@ func (d *daemon) workLane(ctx context.Context, smallOnly bool) {
 		d.jobCancels[j.ID] = finish
 		progress := newTransferProgress(j)
 		d.outbound[j.ID] = progress
-		// The auxiliary lane may now be eligible to dispatch a distinct pin.
+		// Another worker may now be eligible for a different slot.
 		d.signalQueueLocked()
 		d.mu.Unlock()
 		e := errors.New("peer revoked")
+		done := transferRunning()
 		success := ""
 		networkOnly := p.Address != ""
 		var outcomes []FileResult
@@ -1520,6 +1523,7 @@ func (d *daemon) workLane(ctx context.Context, smallOnly bool) {
 		networkOnly = networkOnly && runCtx.Err() == nil
 		finish()
 		d.mu.Lock()
+		done()
 		delete(d.jobCancels, j.ID)
 		delete(d.activeSends, j.ID)
 		delete(d.outbound, j.ID)
@@ -1561,7 +1565,7 @@ func (d *daemon) applySendOutcomeLocked(j Job, p Peer, success string, outcomes 
 				}
 			}
 			current.Address = success
-			current.Endpoints = fallback
+			current.Endpoints = fallback[:min(len(fallback), 7)] // the most a peer record may hold
 			d.data.Peers[p.Name] = current
 			d.invalidateReachabilityLocked(p.Name)
 		}

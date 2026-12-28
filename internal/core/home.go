@@ -150,6 +150,7 @@ type liveState struct {
 	presence          map[string]presence  // by pinned identity
 	misses            map[string]int       // failed checks in a row
 	peeked            map[string]peekedPin // nearby address to the identity it claims
+	near              map[string][]string  // Wi-Fi addresses a paired device told us
 	mesh              []discovery.TailscaleCandidate
 	tailnet           []discovery.TailscaleDevice
 	tailnetBusy       bool
@@ -1007,6 +1008,9 @@ func (d *daemon) peerRoutes(p Peer) []string {
 	}
 	add(p.Address)
 	for _, ep := range p.Endpoints {
+		add(ep)
+	}
+	for _, ep := range d.live.near[p.Fingerprint] {
 		add(ep)
 	}
 	for address, v := range d.live.peeked {

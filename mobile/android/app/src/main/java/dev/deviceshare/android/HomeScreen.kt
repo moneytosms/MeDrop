@@ -132,6 +132,7 @@ internal fun HomeScreen(
     error: String,
     heldCount: Int,
     heldLabel: String,
+    canTap: Boolean = false,
     highlightedPin: String?,
     sentRecently: Map<String, Long>,
     nearbyMerged: List<HomeNearby>,
@@ -461,6 +462,7 @@ internal fun HomeScreen(
                             HeldShareDeskFront(
                                 title = heldLabel,
                                 count = heldCount,
+                                canTap = canTap,
                                 thingSize = metrics.thingSizeDp.dp,
                                 onClear = callbacks.onClearHeld,
                                 modifier = Modifier.padding(horizontal = 16.dp),
@@ -792,6 +794,7 @@ private fun DeskDevicesRow(
 private fun HeldShareDeskFront(
     title: String,
     count: Int,
+    canTap: Boolean,
     thingSize: androidx.compose.ui.unit.Dp,
     onClear: () -> Unit,
     modifier: Modifier = Modifier,
@@ -828,7 +831,7 @@ private fun HeldShareDeskFront(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "Tap a device to send",
+                    text = if (canTap) "Tap a device, or hold phones together" else "Tap a device to send",
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.muted,
                 )

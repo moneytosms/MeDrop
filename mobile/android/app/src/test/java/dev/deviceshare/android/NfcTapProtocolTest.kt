@@ -339,4 +339,26 @@ class NfcTapProtocolTest {
             filtered,
         )
     }
+
+    @Test
+    fun aPlainReaderGetsTheWebLink() {
+        val session = NfcHceSession()
+        fun send(vararg bytes: Int): ByteArray = session.handleApdu(
+            raw = ByteArray(bytes.size) { bytes[it].toByte() },
+            isActiveAndUnlocked = true,
+            ownFingerprint = "",
+            outgoingPayloadProvider = { null },
+            onPeerPayload = {},
+            tapLink = { "https://example.com/a" },
+        )
+        val ok = NfcTapProtocol.SW_OK
+        assertArrayEquals(ok, send(0x00, 0xA4, 0x04, 0x00, 0x07, 0xD2, 0x76, 0x00, 0x00, 0x85, 0x01, 0x01, 0x00))
+        assertArrayEquals(ok, send(0x00, 0xA4, 0x00, 0x0C, 0x02, 0xE1, 0x03))
+        assertEquals(17, send(0x00, 0xB0, 0x00, 0x00, 0x0F).size)
+        assertArrayEquals(ok, send(0x00, 0xA4, 0x00, 0x0C, 0x02, 0xE1, 0x04))
+        val length = send(0x00, 0xB0, 0x00, 0x00, 0x02)
+        val message = send(0x00, 0xB0, 0x00, 0x02, length[1].toInt() and 0xFF)
+        assertEquals(0x04, message[4].toInt())
+        assertEquals("example.com/a", String(message, 5, message.size - 7, Charsets.US_ASCII))
+    }
 }

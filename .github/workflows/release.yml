@@ -551,7 +551,8 @@ jobs:
           # the exact same R8, resource shrinking, native symbol stripping,
           # compression, and baseline profile setup as the published APK.
           # The published arm64-v8a/armeabi-v7a binary is NOT emulated here.
-          ./packaging/android.sh "$VERSION" "$RUNNER_TEMP/emu-out" --throwaway-key --abis x86_64
+          # Versioned above any release so no update dialog covers the test screens.
+          ./packaging/android.sh 99.0.0 "$RUNNER_TEMP/emu-out" --throwaway-key --abis x86_64
       - name: Pair, send and receive on an emulator (x86_64 R8 release build)
         timeout-minutes: 45
         shell: bash

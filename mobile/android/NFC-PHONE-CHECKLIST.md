@@ -29,3 +29,8 @@ The hosted emulator has no NFC hardware, so run these checks on two physical NFC
 
 6. **Reduced motion**
    - Turn on "Remove animations" in Android Accessibility settings (animator duration scale 0), then tap: confirm the haptic tick still fires and no expanding ring animates.
+
+7. **Phone without MeDrop** (another Android, then an iPhone)
+   - With phone A on Home and nothing shared, touch phone B: B opens the MeDrop website.
+   - Share a web link to MeDrop on A, touch B: B opens that link.
+   - Open "A phone without MeDrop" on A, touch B: B opens the download page and A asks to Accept.

@@ -75,7 +75,7 @@ fi
 (cd "$desktop/frontend" && npm ci && npm run build)
 (
   cd "$desktop"
-  CGO_ENABLED=1 "$wails" build -platform "linux/$goarch" -tags webkit2_41 -s -skipbindings -nosyncgomod -m -trimpath
+  CGO_ENABLED=1 "$wails" build -platform "linux/$goarch" -tags webkit2_41 -s -skipbindings -nosyncgomod -m -trimpath -ldflags "-X main.desktopVersion=$version"
 )
 
 exe="$desktop/build/bin/MeDrop"

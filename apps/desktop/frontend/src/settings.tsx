@@ -1,7 +1,7 @@
 import {useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent} from 'react';
 import './settings.css';
 import {Confirm, GrantDetailSheet, SyncAskSheet, SyncFlowSheet, SyncIcon, WatchDetailSheet, personDisplay, syncStatusWords, useSyncData, type SyncGrant, type SyncWatch} from './sync';
-import {COMPUTER_KINDS, Icon, Mark, NOTIFY, Segments, Switch, THEME, api, baseName, clean, errorText, isTextField, size, store, when, type HomeView, type Person, type SharedClipboard, type SyncAsk, type Visibility} from './ui';
+import {COMPUTER_KINDS, Icon, Mark, MENUBAR, NOTIFY, UPDATES, Segments, Switch, THEME, api, baseName, clean, errorText, isTextField, size, store, when, type HomeView, type Person, type SharedClipboard, type SyncAsk, type Visibility} from './ui';
 
 // Kept exported so existing callers (home.tsx) stay type-compatible while the Desk redesign merges.
 export type SettingsSection = 'general' | 'receiving' | 'sync' | 'connection' | 'about';
@@ -31,6 +31,7 @@ type ExtraAPI = {
   UpdateConfig(partialJson: string): Promise<void>;
   ArchivedInboxReceipts(): Promise<ArchivedReceipt[]>;
   RestoreInboxReceipt(key: string, digest: string): Promise<boolean>;
+  ForgetHiddenReceipts(): Promise<void>;
   BlockedPeers?(): Promise<BlockedPeer[]>;
   UnblockPeer?(fingerprint: string, revision: string): Promise<void>;
   Diagnostics(): Promise<Diagnostics>;
@@ -213,6 +214,9 @@ export function SettingsPage({home, error, onBack, onNotificationsChange}: Setti
   const [configBusy, setConfigBusy] = useState(false);
   const [folderError, setFolderError] = useState('');
   const [notify, setNotify] = useState(store.get(NOTIFY) !== '0');
+  const [menuBar, setMenuBar] = useState(store.get(MENUBAR) !== '0'), [hasMenuBar, setHasMenuBar] = useState(false);
+  useEffect(() => { void api().CanUseMenuBar?.().then(setHasMenuBar).catch(() => {}); }, []);
+  const [updates, setUpdates] = useState(store.get(UPDATES) !== '0');
 
   // 4. My devices, together
   const [remoteOn, setRemoteOn] = useState(!!home.remote?.on);
@@ -252,6 +256,8 @@ export function SettingsPage({home, error, onBack, onNotificationsChange}: Setti
   const [hiddenError, setHiddenError] = useState('');
   const [hiddenNotice, setHiddenNotice] = useState('');
   const [hiddenBusy, setHiddenBusy] = useState(false);
+  const [hiddenShown, setHiddenShown] = useState(20);
+  const [confirmClear, setConfirmClear] = useState(false);
   const [blocked, setBlocked] = useState<BlockedPeer[]>([]);
   const [blockedError, setBlockedError] = useState('');
   const [blockedNotice, setBlockedNotice] = useState('');
@@ -638,6 +644,23 @@ export function SettingsPage({home, error, onBack, onNotificationsChange}: Setti
     }
   };
 
+  const clearHidden = async () => {
+    setConfirmClear(false);
+    setHiddenBusy(true);
+    setHiddenError('');
+    setHiddenNotice('');
+    try {
+      await extraApi().ForgetHiddenReceipts();
+      setHiddenNotice('Hidden items cleared');
+      flashSaved();
+    } catch (e) {
+      setHiddenError(friendlyError(e, 'Couldn’t clear hidden items. Try again.'));
+    } finally {
+      setHiddenBusy(false);
+      void loadHidden();
+    }
+  };
+
   const unblockDevice = async (item: BlockedPeer) => {
     if (typeof extraApi().UnblockPeer !== 'function') return;
     setBlockedBusy(true);
@@ -952,6 +975,18 @@ export function SettingsPage({home, error, onBack, onNotificationsChange}: Setti
             <h2 id="s-h-app">This app</h2>
           </div>
           <div className="s-panel">
+            {typeof api().NewerVersion === 'function' && <Switch
+              label="Check for updates"
+              hint="Once a day, asks GitHub for the latest version."
+              on={updates}
+              onChange={on => { setUpdates(on); store.set(UPDATES, on ? '1' : '0'); flashSaved(); }}
+            />}
+            {hasMenuBar && <Switch
+              label="Keep in the menu bar"
+              hint="Closing the window takes MeDrop out of the Dock and leaves it running."
+              on={menuBar}
+              onChange={on => { setMenuBar(on); store.set(MENUBAR, on ? '1' : '0'); void api().SetMenuBar?.(on); flashSaved(); }}
+            />}
             {login?.supported && <Switch
               label="Open when I log in"
               hint={loginError ? <span role="alert" className="s-row-error">{loginError}</span> : undefined}
@@ -992,10 +1027,11 @@ export function SettingsPage({home, error, onBack, onNotificationsChange}: Setti
 
           {(hidden.length > 0 || hiddenError) && <>
             <h3 className="s-subhead">Hidden items</h3>
+            <p className="s-note">Forgotten after 30 days. Saved files stay where they are.</p>
             {hiddenError && <p role="alert" className="s-note s-row-error">{hiddenError}</p>}
             {hiddenNotice && <p role="status" className="s-note">{hiddenNotice}</p>}
             {hidden.length > 0 && <div className="s-panel">
-              {hidden.map(item => {
+              {[...hidden].reverse().slice(0, hiddenShown).map(item => {
                 const bytes = Number(item.size_bytes);
                 return <div className="row" key={item.transfer_key}>
                   <span className="row-label">
@@ -1011,6 +1047,15 @@ export function SettingsPage({home, error, onBack, onNotificationsChange}: Setti
                   </span>
                 </div>;
               })}
+            </div>}
+            {hidden.length > 0 && <div className="s-list-actions">
+              {hidden.length > hiddenShown && <button type="button" className="link" onClick={() => setHiddenShown(n => n + 20)}>Show more ({hidden.length - hiddenShown})</button>}
+              {confirmClear
+                ? <>
+                  <button type="button" className="link danger" disabled={hiddenBusy} onClick={() => void clearHidden()}>Clear {hidden.length} for good</button>
+                  <button type="button" className="link" onClick={() => setConfirmClear(false)}>Cancel</button>
+                </>
+                : <button type="button" className="link danger" disabled={hiddenBusy} onClick={() => setConfirmClear(true)}>Clear all</button>}
             </div>}
           </>}
 

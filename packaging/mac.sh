@@ -48,7 +48,7 @@ fi
 (cd "$desktop/frontend" && npm ci && npm run build)
 (
   cd "$desktop"
-  CGO_ENABLED=1 "$wails" build -platform "darwin/$goarch" -s -skipbindings -nosyncgomod -m -trimpath
+  CGO_ENABLED=1 "$wails" build -platform "darwin/$goarch" -s -skipbindings -nosyncgomod -m -trimpath -ldflags "-X main.desktopVersion=$version"
 )
 
 app_src="$desktop/build/bin/MeDrop.app"
