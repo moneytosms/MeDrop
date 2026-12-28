@@ -184,6 +184,10 @@ internal fun HomeHost(
     var blockedDevices by remember { mutableStateOf<List<BlockedDevice>>(emptyList()) }
     var hasArchivedInbox by remember { mutableStateOf(false) }
     var guestOverride by remember { mutableStateOf<HomeGuest?>(null) }
+    // Whether the guest page up now is the one made for tapping.
+    var tapGuestReady by remember { mutableStateOf(false) }
+    var tappedPin by remember { mutableStateOf("") }
+    var tappedAt by remember { mutableLongStateOf(0L) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val lan = remember { LanDiscovery(requireNotNull(context.getSystemService(NsdManager::class.java))) }
@@ -1187,6 +1191,9 @@ internal fun HomeHost(
                         setRoute(AppRoute.Device(existing.fingerprint))
                     }
                 } else {
+                    // Once the two have paired, what is held goes without a second tap.
+                    tappedPin = peerPin
+                    tappedAt = System.currentTimeMillis()
                     val myPin = currentHome?.self?.fingerprint.orEmpty()
                     if (NfcTapProtocol.shouldInitiatePair(myPin, peerPin)) {
                         runAction { active ->
@@ -1214,6 +1221,38 @@ internal fun HomeHost(
                     .onFailure { showMessage("No app to open this link") }
             },
         )
+    }
+
+    LaunchedEffect(home?.people, tappedPin) {
+        if (tappedPin.isEmpty()) return@LaunchedEffect
+        val person = home?.people?.firstOrNull { it.fingerprint == tappedPin } ?: return@LaunchedEffect
+        val recent = System.currentTimeMillis() - tappedAt < 2 * 60_000L
+        tappedPin = ""
+        if (recent && heldCount > 0) currentCallbacks.onSendHeld(person)
+    }
+
+    // A tap is answered at once, so the page for a phone without MeDrop has to
+    // be up before it. Only for files small enough to copy without being asked.
+    LaunchedEffect(sharedUris, nfcAvailability, session) {
+        val active = session ?: return@LaunchedEffect
+        if (tapGuestReady) {
+            tapGuestReady = false
+            guestOverride = null
+            withContext(Dispatchers.IO) { runCatching { active.call("DELETE", "guest", "") } }
+        }
+        if (sharedUris.isEmpty() || nfcAvailability != NfcAvailability.Enabled || tapGuest != null) {
+            return@LaunchedEffect
+        }
+        runCatching {
+            val raw = withContext(Dispatchers.IO) {
+                val total = sharedUris.take(32).sumOf { sizeOfUri(context, it) }
+                if (total > TAP_GUEST_LIMIT) return@withContext null
+                val staged = stageDocuments(sharedUris.take(32))
+                active.call("POST", "guest", JSONObject().put("paths", JSONArray(staged)).toString())
+            } ?: return@runCatching
+            guestOverride = parseGuestView(raw)
+            tapGuestReady = guestOverride != null
+        }
     }
 
     val eligibleForTap = resumed &&
@@ -1298,6 +1337,7 @@ internal fun HomeHost(
                             error = error.ifBlank { if (engineDown) serviceError else "" },
                             heldCount = heldCount,
                             heldLabel = heldLabel,
+                            canTap = nfcAvailability == NfcAvailability.Enabled,
                             highlightedPin = highlightedPin,
                             sentRecently = sentRecently,
                             nearbyMerged = nearbyMerged,
@@ -1595,6 +1635,7 @@ internal fun HomeHost(
                 }.getOrNull()
             },
             onStartGuest = { pick ->
+                tapGuestReady = false // now the user's own page, not to be closed for them
                 if (pick && sharedUris.isNotEmpty()) {
                     // Offer what was already shared to MeDrop, without asking again.
                     runAction { active ->
@@ -1713,10 +1754,23 @@ internal fun HomeHost(
             },
         )
     }
+    TapGuide(
+        visible = eligibleForTap && heldCount > 0 && !addSheetOpen,
+        note = if (tapGuestReady) "Hold a phone here. No MeDrop needed" else "Hold the other phone here",
+    )
     TapRingOverlay(triggerId = tapRingTrigger)
     UpdatePrompt(session)
     }
 }
+
+private const val TAP_GUEST_LIMIT = 200L * 1024 * 1024
+
+/** The size a provider reports, or more than any limit when it reports none. */
+private fun sizeOfUri(context: Context, uri: Uri): Long = runCatching {
+    context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use {
+        if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null
+    }
+}.getOrNull() ?: (TAP_GUEST_LIMIT + 1)
 
 private fun displayNameForUri(context: Context, uri: Uri): String {
     val raw = runCatching {
