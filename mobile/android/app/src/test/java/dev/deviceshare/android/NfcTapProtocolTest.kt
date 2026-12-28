@@ -286,32 +286,43 @@ class NfcTapProtocolTest {
     }
 
     @Test
-    fun roleSwapperAlternatesAndPausesDuringExchange() {
+    fun roleSwapperIsMostlyACardAndPausesDuringExchange() {
         val roles = mutableListOf<NfcRoleSwapper.Role>()
-        val swapper = NfcRoleSwapper(
-            minIntervalMs = 600L,
-            maxIntervalMs = 1400L,
-            nextRandomLong = { bound -> if (bound == 2L) 0L else 200L },
-            onRoleChanged = { roles.add(it) },
-        )
-        val firstDelay = swapper.start(nowMs = 1000L)
-        assertEquals(NfcRoleSwapper.Role.READER, swapper.role)
-        assertEquals(800L, firstDelay)
+        val swapper = NfcRoleSwapper(nextRandomLong = { 0L }, onRoleChanged = { roles.add(it) })
+        assertEquals(2000L, swapper.start(nowMs = 1000L))
+        assertEquals(NfcRoleSwapper.Role.HCE, swapper.role)
 
-        // Hold for exchange suppresses role swap until released
+        // An exchange that is under way is never cut off by a swap.
         swapper.holdForExchange(nowMs = 1500L, durationMs = 3000L)
-        val holdDelay = swapper.onTick(nowMs = 1800L)
-        assertEquals(2700L, holdDelay)
-        assertEquals(NfcRoleSwapper.Role.READER, swapper.role)
+        assertEquals(2700L, swapper.onTick(nowMs = 1800L))
+        assertEquals(NfcRoleSwapper.Role.HCE, swapper.role)
 
         swapper.releaseExchange()
-        val nextDelay = swapper.onTick(nowMs = 1900L)
-        assertEquals(800L, nextDelay)
-        assertEquals(NfcRoleSwapper.Role.HCE, swapper.role)
+        assertEquals(500L, swapper.onTick(nowMs = 1900L))
+        assertEquals(NfcRoleSwapper.Role.READER, swapper.role)
+        assertEquals(2000L, swapper.onTick(nowMs = 2400L))
 
         swapper.stop()
         assertNull(swapper.onTick(nowMs = 5000L))
-        assertEquals(listOf(NfcRoleSwapper.Role.READER, NfcRoleSwapper.Role.HCE), roles)
+        assertEquals(listOf(NfcRoleSwapper.Role.HCE, NfcRoleSwapper.Role.READER, NfcRoleSwapper.Role.HCE), roles)
+    }
+
+    @Test
+    fun tagSaysOnceThatItsWholeLinkWasRead() {
+        val tag = requireNotNull(NfcNdefTag.of(NfcNdefTag.tapLink("http://192.168.1.4:5000/#key")))
+        fun send(vararg bytes: Int) = tag.handle(
+            requireNotNull(NfcTapProtocol.parseCommandApdu(ByteArray(bytes.size) { bytes[it].toByte() })), bytes.last(),
+        )
+        send(0x00, 0xA4, 0x00, 0x0C, 0x02, 0xE1, 0x03)
+        send(0x00, 0xB0, 0x00, 0x00, 0x0F)
+        assertFalse(tag.takeRead())
+        send(0x00, 0xA4, 0x00, 0x0C, 0x02, 0xE1, 0x04)
+        send(0x00, 0xB0, 0x00, 0x00, 0x02)
+        assertFalse(tag.takeRead())
+        val body = send(0x00, 0xB0, 0x00, 0x02, 0xFF)
+        assertTrue(String(body, Charsets.US_ASCII).contains("192.168.1.4:5000/medrop#key"))
+        assertTrue(tag.takeRead())
+        assertFalse(tag.takeRead())
     }
 
     @Test

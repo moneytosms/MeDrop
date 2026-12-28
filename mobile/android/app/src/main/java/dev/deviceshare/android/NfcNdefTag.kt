@@ -7,6 +7,10 @@ package dev.deviceshare.android
  */
 internal class NfcNdefTag private constructor(private val ndef: ByteArray) {
     private var file: ByteArray? = null
+    private var read = false
+
+    /** True once, after the other phone has read the whole link. */
+    fun takeRead(): Boolean = read.also { read = false }
 
     /** Answers the file selects and reads that follow the application select. */
     fun handle(cmd: NfcTapProtocol.ApduCommand, le: Int): ByteArray {
@@ -22,6 +26,7 @@ internal class NfcNdefTag private constructor(private val ndef: ByteArray) {
         val from = (cmd.p1 shl 8) or cmd.p2
         if (from >= open.size) return NfcTapProtocol.SW_WRONG_P1P2
         val to = minOf(open.size, from + if (le == 0) 256 else le)
+        if (open === ndef && to == open.size) read = true
         return open.copyOfRange(from, to) + NfcTapProtocol.SW_OK
     }
 
@@ -43,6 +48,9 @@ internal class NfcNdefTag private constructor(private val ndef: ByteArray) {
         fun isSelect(cmd: NfcTapProtocol.ApduCommand): Boolean =
             cmd.cla == NfcTapProtocol.CLA_ISO && cmd.ins == NfcTapProtocol.INS_SELECT &&
                 cmd.p1 == 0x04 && cmd.data.contentEquals(AID)
+
+        /** The page's address as a tag gives it, so an installed MeDrop knows it. */
+        fun tapLink(pageUrl: String): String = pageUrl.replaceFirst("/#", "/medrop#")
 
         /** Only a web link, short enough for the file above, may be offered. */
         fun isWebLink(link: String): Boolean =

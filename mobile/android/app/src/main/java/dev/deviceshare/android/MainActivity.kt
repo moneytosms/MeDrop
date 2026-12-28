@@ -45,7 +45,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        readIncomingIntent(intent)
+        // A tag from before the screen was made again is long out of reach.
+        if (savedInstanceState == null || !intent.hasExtra(NfcAdapter.EXTRA_TAG)) readIncomingIntent(intent)
         setContent {
             // Load appearance off the main thread so cold start never blocks on SharedPreferences.
             LaunchedEffect(Unit) {
@@ -135,7 +136,7 @@ class MainActivity : ComponentActivity() {
         @Suppress("DEPRECATION")
         val tag = value.getParcelableExtra<Tag>(NfcAdapter.EXTRA_TAG)
         if (tag != null) {
-            NfcTapController.onDispatchedTag(tag)
+            NfcTapController.onDispatchedTag(tag, value.dataString)
             return
         }
         val recKey = value.getStringExtra(TransferService.EXTRA_OPEN_RECEIVED_KEY)

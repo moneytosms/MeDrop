@@ -51,12 +51,19 @@ NFC tap-to-send (`NfcTapProtocol.kt`, `NfcTapController.kt`, `NfcTapService.kt`,
 over a private AID and short APDUs carrying only the existing v1 pairing card,
 untrusted address candidates, expiry timestamp, and a one-time replay nonce.
 Unpaired taps still use `pairNearbyStart` and the compare sheet; paired taps
-send held files directly or open the device page. Computer stickers store only
+send held files directly or show the send screen (`SendPanel.kt`). Computer stickers store only
 a random local ID (`medrop://tag/<id>`) plus an AAR and never overwrite
 non-blank tags without confirmation. See `mobile/android/NFC-PHONE-CHECKLIST.md`
 for hardware verification steps (the emulator has no NFC). The same service also
 answers as a plain NFC Forum tag (`NfcNdefTag.kt`) holding one web link: the
-guest page, a held link, or the website. It never carries identity or grants trust.
+guest page, a held link, or the website when there is no network. The engine is asked
+for the live page at every read, and opens an empty one that closes after a minute if
+nobody uses it; never serve a remembered link. The phone is mostly a card with short
+reader bursts, because an iPhone finds only cards. When MeDrop is closed, the private
+AID opens it. It never carries identity or grants trust.
+
+Copies made for sending live in the private `outbox`. `Outbox.kt` clears finished ones
+on its own and keeps anything queued, paused or unknown, and failed ones for 7 days.
 
 All screens are one-file neutral views: Home, Device page, Settings, Hidden
 items, Connection, and About. No Advanced page or clipboard tool panels.

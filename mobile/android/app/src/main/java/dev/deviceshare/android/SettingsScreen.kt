@@ -40,9 +40,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,6 +64,7 @@ import bindings.Session
 import dev.deviceshare.android.desk.DeskWallBackground
 import dev.deviceshare.android.desk.LocalDeskPalette
 import dev.deviceshare.android.desk.VisibilityDrawing
+import kotlinx.coroutines.launch
 
 /**
  * Single scrolling Settings screen matching SETTINGS.md order and plain words:
@@ -124,7 +127,7 @@ internal fun SettingsScreen(
     val version = remember {
         runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
-        }.getOrNull().orEmpty().ifBlank { "1.8.0" }
+        }.getOrNull().orEmpty().ifBlank { "1.9.0" }
     }
     val licences = remember {
         runCatching {
@@ -474,6 +477,8 @@ internal fun SettingsScreen(
                                 },
                             )
                             GroupDivider()
+                            UpdateRow(session)
+                            GroupDivider()
                             SettingsSwitchRow(
                                 label = "Start with the $formWord",
                                 subtitle = bootError.ifBlank { "Stay ready after a restart" },
@@ -782,6 +787,35 @@ internal fun SubpageTopBar(title: String, onBack: () -> Unit) {
             fontWeight = FontWeight.Medium,
             color = palette.ink,
         )
+    }
+}
+
+/** Asks right now, whatever the daily switch says. A new version opens its own prompt. */
+@Composable
+private fun UpdateRow(session: Session?) {
+    val context = LocalContext.current
+    val palette = LocalDeskPalette.current
+    val scope = rememberCoroutineScope()
+    val state by Updates.state.collectAsState()
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            when (state) {
+                UpdateState.Checking -> "Checking…"
+                UpdateState.UpToDate -> "Up to date"
+                UpdateState.CheckFailed -> "Couldn’t check"
+                else -> "MeDrop updates"
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = palette.ink,
+        )
+        TextButton(
+            enabled = session != null && state != UpdateState.Checking,
+            onClick = { session?.let { scope.launch { Updates.check(context, it, asked = true) } } },
+        ) { Text("Check now") }
     }
 }
 

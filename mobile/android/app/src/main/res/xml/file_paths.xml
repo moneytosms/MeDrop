@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <files-path name="inbox" path="engine/inbox/" />
+    <files-path name="updates" path="engine/updates/" />
     <cache-path name="clipboard" path="shared-clipboard/" />
 </paths>

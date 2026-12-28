@@ -68,6 +68,7 @@ internal data class HomeGuestPhone(
     val name: String = "",
     val file: String = "",
     val percent: Int = 0,
+    val sent: Int = 0, // different files it has in full
 ) {
     val line: String
         get() = when {

@@ -16,6 +16,7 @@ import android.net.NetworkRequest
 import android.net.nsd.NsdManager
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import bindings.Bindings
 import bindings.Session
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -358,6 +359,7 @@ class TransferService : Service() {
         watcherStop.set(false)
         val thread = Thread({
             var since = ""
+            var nextSweep = 0L
             while (!watcherStop.get() && synchronized(lifecycleLock) { owned } === session) {
                 if (session.ended()) {
                     synchronized(lifecycleLock) {
@@ -378,6 +380,10 @@ class TransferService : Service() {
                     notifyNewlySaved(newlySaved)
                     notifyNewText(view.received)
                     syncBackgroundNotifications(view)
+                    if (view.sending.none { it.state == "sending" } && SystemClock.elapsedRealtime() >= nextSweep) {
+                        nextSweep = SystemClock.elapsedRealtime() + 10 * 60_000L
+                        runCatching { Outbox.sweep(this@TransferService, session, view) }
+                    }
                 } catch (_: Exception) {
                     since = ""
                     if (session.ended()) {

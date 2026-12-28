@@ -12,8 +12,9 @@ A self-signed certificate makes a phone show a frightening warning, so the page 
 
 ## Rules
 
-- Routes are `GET /` and `POST /api`. Nothing else. Every API message is sealed; the direction and the answered request are part of the authenticated data. Requests carry a rising number and are refused if seen before.
+- Routes are `GET /`, `GET /medrop` (the same page, for links read from a tap) and `POST /api`. Nothing else. Every API message is sealed; the direction and the answered request are part of the authenticated data. Requests carry a rising number and are refused if seen before.
 - The first browser to say hello with the key keeps the link. `Shared` (the Android app, so several phones can tap the same page) lets up to 16 hold it, each with its own replay window and upload; anybody who gets such a link on that network can use it until the page closes.
+- `Brief` closes a page nobody opened after a minute. `Phone.Sent` counts files handed over in full. A page closed after everything arrived keeps saying "All done".
 - `Add` appends files to an open page; the page asks for the count every 2 seconds and lists new ones.
 - The static page holds nothing personal. CSP names the exact hashes of its inline style and scripts; keep it one file under 80 KB with nothing loaded from outside.
 - Limits: 2 GB a file, 100 files a go, 1 MiB a piece, 64 connections and 8 per address, one open upload, wrong codes rate limited, 10 minutes without use.

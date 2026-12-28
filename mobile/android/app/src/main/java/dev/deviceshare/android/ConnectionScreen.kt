@@ -51,7 +51,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
 
 /**
  * Connection settings: automatic vs chosen private address, private QR pairing,
@@ -393,21 +392,12 @@ internal fun ConnectionScreen(
                     scope.launch {
                         cleanupMessage = withContext(Dispatchers.IO) {
                             runCatching {
-                                val raw = session.call("GET", "queue", "")
-                                val arr = if (raw.trim() == "null") JSONArray() else JSONArray(raw)
-                                val jobs = List(arr.length()) { arr.getJSONObject(it) }
-                                val active = jobs.filter { it.optString("status") in setOf("queued", "sending", "paused", "failed") }
-                                    .mapNotNull { it.optString("source_path").takeIf(String::isNotEmpty) }
-                                    .toSet()
-                                val outbox = File(context.filesDir, "outbox")
-                                var removed = 0
-                                val now = System.currentTimeMillis()
-                                outbox.listFiles()?.forEach { child ->
-                                    if (now - child.lastModified() > 60_000L && active.none { it.startsWith(child.absolutePath) }) {
-                                        if (child.deleteRecursively()) removed++
-                                    }
+                                val removed = Outbox.sweep(context, session, parseHomeView(session.homeQuiet("")), settleMs = 60_000L)
+                                when (removed) {
+                                    null -> "Still in use. Try again when nothing is being sent"
+                                    0 -> "Nothing to clear"
+                                    else -> "Cleared ${countLabel(removed, "copy")}"
                                 }
-                                if (removed == 0) "Nothing to clear" else "Cleared ${countLabel(removed, "copy")}"
                             }.getOrElse { "Couldn’t clear" }
                         }
                     }

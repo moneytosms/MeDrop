@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -10,8 +9,12 @@ import (
 
 func TestNewerRelease(t *testing.T) {
 	tag := "v1.10.0"
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, `{"tag_name":"`+tag+`"}`)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if tag == "" {
+			http.Error(w, "busy", http.StatusTooManyRequests)
+			return
+		}
+		http.Redirect(w, r, releaseTagPath+tag, http.StatusFound)
 	}))
 	defer server.Close()
 	old := latestReleaseURL
@@ -25,5 +28,9 @@ func TestNewerRelease(t *testing.T) {
 	tag = "nightly"
 	if got, err := newerRelease(context.Background(), "1.6.0"); err != nil || got != "" {
 		t.Fatalf("odd tag offered: %q %v", got, err)
+	}
+	tag = ""
+	if got, err := newerRelease(context.Background(), "1.6.0"); err == nil {
+		t.Fatalf("a refused check passed for an answer: %q", got)
 	}
 }

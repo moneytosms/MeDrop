@@ -40,6 +40,11 @@ const (
 	MaxFiles = 100
 	// IdleTimeout closes a page nobody is using.
 	IdleTimeout = 10 * time.Minute
+	// briefTimeout closes a page a tap opened and nobody looked at.
+	briefTimeout = time.Minute
+
+	// TapPath marks a link that came from touching two phones.
+	TapPath = "/medrop"
 
 	chunkSize   = 1 << 20
 	maxMessage  = chunkSize + 64<<10
@@ -90,6 +95,7 @@ type Options struct {
 	Idle     time.Duration            // IdleTimeout when zero
 	Changed  func()                   // somebody opened the page or a download moved
 	Shared   bool                     // several browsers may use the link, not just the first
+	Brief    bool                     // close soon if nobody opens it and no file is added
 }
 
 // Phone is one browser using the page, and the download it last asked for.
@@ -97,6 +103,7 @@ type Phone struct {
 	Name    string `json:"name"`
 	File    string `json:"file,omitempty"`
 	Percent int    `json:"percent,omitempty"` // handed to the browser, not known to be saved
+	Sent    int    `json:"sent,omitempty"`    // different files handed over in full
 }
 
 type offered struct {
@@ -156,6 +163,7 @@ type visitor struct {
 	lastOffer time.Time
 	file      int // being downloaded, once got is set
 	got       int64
+	sent      map[int]bool // files handed over in full
 }
 
 // Server is one open page.
@@ -287,6 +295,9 @@ func (s *Server) URL() string { return s.url }
 func (s *Server) Expires() time.Time {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.unopenedLocked() {
+		return s.lastUse.Add(min(s.options.Idle, briefTimeout))
+	}
 	return s.lastUse.Add(s.options.Idle)
 }
 
@@ -298,6 +309,17 @@ func (s *Server) Names() []string {
 		out[i] = f.Name
 	}
 	return out
+}
+
+// Unopened reports a page made by a tap that nobody opened or added to yet.
+func (s *Server) Unopened() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.unopenedLocked()
+}
+
+func (s *Server) unopenedLocked() bool {
+	return s.options.Brief && len(s.visitors) == 0 && len(s.files) == 0
 }
 
 // Visited reports whether a browser with the key has opened the page.
@@ -314,7 +336,7 @@ func (s *Server) Phones() []Phone {
 	out := make([]Phone, 0, len(s.order))
 	for _, id := range s.order {
 		v := s.visitors[id]
-		p := Phone{Name: v.name}
+		p := Phone{Name: v.name, Sent: len(v.sent)}
 		if v.got > 0 {
 			p.File, p.Percent = s.files[v.file].Name, percent(v.got, s.files[v.file].Size)
 		}
@@ -397,7 +419,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
 	switch {
-	case r.URL.Path == "/" && r.URL.RawQuery == "" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+	// TapPath is the same page. An installed MeDrop recognizes it on a tag.
+	case (r.URL.Path == "/" || r.URL.Path == TapPath) && r.URL.RawQuery == "" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
 		if !s.allow(ip, 1) {
 			http.Error(w, "too many requests", http.StatusTooManyRequests)
 			return
@@ -607,6 +630,12 @@ func (s *Server) progress(v *visitor, file int, got, size int64) {
 		got = max(got, v.got)
 	}
 	v.file, v.got = file, got
+	if got >= size {
+		if v.sent == nil {
+			v.sent = map[int]bool{}
+		}
+		v.sent[file] = true
+	}
 	after := percent(got, size) / 10
 	s.mu.Unlock()
 	if got > 0 && after != before {

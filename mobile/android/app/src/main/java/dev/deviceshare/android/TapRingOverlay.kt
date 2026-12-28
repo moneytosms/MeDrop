@@ -41,7 +41,7 @@ import dev.deviceshare.android.desk.rememberReducedMotion
  * and later report it; before that it is assumed to be near the top.
  */
 @Composable
-private fun rememberTapSpot(): Offset {
+internal fun rememberTapSpot(): Offset {
     val context = LocalContext.current
     return remember {
         val reported = if (Build.VERSION.SDK_INT >= 34) {

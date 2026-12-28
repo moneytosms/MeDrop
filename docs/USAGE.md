@@ -166,24 +166,29 @@ The Android app is the same desk, in one column.
 - **Stay ready after a restart** in **Settings** lets the phone receive without opening
   MeDrop first.
 
-**Tap to send.** Open MeDrop on two Android phones and hold them back to back. If you
-picked something to share, it goes across. Phones that do not know each other yet show
-the six-digit code first. Both need NFC turned on.
+**Tap to send.** Hold two Android phones with MeDrop back to back. If you picked
+something to share, it goes across, and otherwise you can choose files there. Phones
+that do not know each other yet show the six-digit code first. Both need NFC turned on
+and the screen unlocked. MeDrop must be open on one of them; it opens itself on the other.
 
-**Tap a phone without MeDrop.** Keep MeDrop open and hold the other phone to yours. It
-opens a link in its browser: your download page if **A phone without MeDrop** is showing,
-the link you shared to MeDrop if that is what you hold, otherwise where to get MeDrop.
-Files you shared to MeDrop (up to 200 MB) are offered on the download page straight
-away, and **Add files** puts more on a page that is already open. Several phones can
-tap the same page, and anyone who gets its link on that Wi-Fi can use it until it
-closes. Your phone shows who opened it and what they are getting. The other phone must
-be on the same Wi-Fi; on mobile data it cannot reach the page. On an iPhone, tap the
-banner that appears at the top. While something is waiting to go, rings on the screen
-show where to hold the other phone.
+**Tap a phone without MeDrop.** Keep MeDrop open and hold the top of the other phone to
+yours. It opens a page in its browser with the files you picked, where it can also send to
+you. If you picked nothing yet, choose files once it is connected. If you shared a web
+link to MeDrop, it opens that link instead. On an iPhone, tap the banner that appears at
+the top. The other phone must be on the same Wi-Fi; on mobile data it cannot reach the
+page. Several phones can tap the same page, and anyone who gets its link on that Wi-Fi
+can use it until it closes.
+
+**The send screen** shows who is connected, how far it is, and **Sent**. **Done** closes
+the page and brings you back to where you were. A send to a device with MeDrop goes on
+when you hide the screen.
 
 **A sticker on your computer.** Open your computer's page on the phone and choose
 **Set up a tap sticker**, then hold a blank NFC sticker to the phone. After that,
 touching the sticker opens that computer, or sends it what you picked.
+
+Copies made for sending are removed on their own. Ones that did not arrive stay for 7 days
+so you can try again.
 
 Android cannot read the list of devices in the Tailscale app. Add a Tailscale device
 with a code once. After that it works like the others.

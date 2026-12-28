@@ -13,7 +13,7 @@ The hosted emulator has no NFC hardware, so run these checks on two physical NFC
    - Confirm choosing Mine / Someone else's works normally and pairing completes.
 
 3. **Paired phone-to-phone tap (connect & send)**
-   - With nothing chosen on either phone: tap backs together; confirm each phone opens the other's device page.
+   - With nothing chosen on either phone: tap backs together; confirm both show "Connected" with **Choose files**.
    - Share a photo/file to MeDrop on phone A (held banner visible), hold backs together with phone B (unlocked on Home): confirm the file sends immediately over the network to phone B without tapping a card.
 
 4. **Lock / wrong-screen gating**
@@ -31,6 +31,14 @@ The hosted emulator has no NFC hardware, so run these checks on two physical NFC
    - Turn on "Remove animations" in Android Accessibility settings (animator duration scale 0), then tap: confirm the haptic tick still fires and no expanding ring animates.
 
 7. **Phone without MeDrop** (another Android, then an iPhone)
-   - With phone A on Home and nothing shared, touch phone B: B opens the MeDrop website.
+   - With phone A on Home and nothing picked, touch phone B: A buzzes and says to tap the banner. On B the banner opens A's page, not the website, and A shows "iPhone connected" with **Choose files**.
+   - Choose a file on A, download it on B: A shows progress, then **Sent**. B says "All done".
+   - Tap **Done** on A: A is back on Home (or in Gallery, if shared from there). B still says "All done".
+   - Touch again: B opens a new page that loads. It never says it cannot reach the other device.
    - Share a web link to MeDrop on A, touch B: B opens that link.
-   - Open "A phone without MeDrop" on A, touch B: B opens the download page and A asks to Accept.
+   - Turn Wi-Fi off on A, touch B: B opens the MeDrop website.
+
+8. **MeDrop closed on one phone** (both on 1.9.0 or later)
+   - Close MeDrop on phone B, keep it unlocked, open MeDrop on A and touch: MeDrop opens on B and the two connect, at the latest on a second touch.
+   - Repeat with a file picked on A: it is sent.
+   - Note the phone model and Android version if B only vibrates.

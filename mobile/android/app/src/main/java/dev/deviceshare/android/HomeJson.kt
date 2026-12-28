@@ -147,7 +147,8 @@ internal fun parseGuestNetworks(raw: List<String>): List<String> = buildList {
 
 private fun parseGuestViewObject(obj: JSONObject): HomeGuest? {
     val url = cleanUntrustedText(obj.optString("url")).trim()
-    if (url.isEmpty()) return null
+    // A page a tap opened means nothing until somebody looks at it.
+    if (url.isEmpty() || obj.optBoolean("unopened")) return null
     val filesArr = obj.optJSONArray("files")
     val files = if (filesArr != null) {
         buildList(filesArr.length().coerceAtMost(64)) {
@@ -167,6 +168,7 @@ private fun parseGuestViewObject(obj: JSONObject): HomeGuest? {
             name = cleanUntrustedText(p?.optString("name").orEmpty()).trim(),
             file = cleanUntrustedText(p?.optString("file").orEmpty()).trim(),
             percent = (p?.optInt("percent") ?: 0).coerceIn(0, 100),
+            sent = (p?.optInt("sent") ?: 0).coerceAtLeast(0),
         )
     }.filter { it.name.isNotEmpty() }
     return HomeGuest(

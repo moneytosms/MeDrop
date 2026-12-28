@@ -99,7 +99,7 @@
     const [glyph, title, text, retry] = {
       code: ['link', 'This link doesn’t work', 'Scan the code again.'],
       inuse: ['cross', 'This link is already in use', 'Ask for a new code on the other device.'],
-      offline: ['wait', 'Can’t reach the computer', 'The link may be closed, or the Wi-Fi changed.', true],
+      offline: ['wait', 'Can’t reach the other device', 'This link has closed, or the Wi-Fi changed. Tap the phones again, or ask for a new code.', true],
     }[kind];
     dead = !retry;
     $('app').hidden = true;
@@ -245,6 +245,7 @@
         }
         save(file);
         say(file, size(file.size) + ' · Downloaded', 'ok');
+        file.done = 1;
         file.button.replaceChildren(icon('check'));
         file.button.setAttribute('aria-label', 'Save ' + file.name + ' again');
       } catch (e) {
@@ -263,6 +264,9 @@
     for (const f of files) f.button.disabled = false;
     downloadButton(failed ? 'Try again' : list.length > 1 ? 'Downloaded ' + count(list.length) : 'Downloaded');
     $('get').dataset.done = failed ? 'failed' : 'ok';
+    if (!sending && files.every(f => f.done)) {
+      card('done', 'All done', 'Once it’s saved, you can close this page.', null, 'Send files back', () => { idle(); $('pick').click(); });
+    }
   }
 
   // ---- sending ----
@@ -356,7 +360,7 @@
           if (!signal.aborted) show();
         } while (offset < file.size);
       }
-      end('done', 'Sent', what, 'Send more', () => { idle(); $('pick').click(); });
+      end('done', 'Sent', what + '. You can close this page.', 'Send more', () => { idle(); $('pick').click(); });
     } catch (e) {
       if (signal.aborted) return;
       if (fatal(e.code)) {
@@ -394,6 +398,11 @@
     $('computer').textContent = computer;
     document.title = computer + ' · MeDrop';
     $('getapp').hidden = apple;
+    // Opens MeDrop when it is installed, and otherwise the page to get it.
+    if (/Android/.test(navigator.userAgent)) {
+      $('getapp').href = 'intent://open#Intent;scheme=medrop;package=dev.deviceshare.android;S.browser_fallback_url=' + encodeURIComponent($('getapp').href) + ';end';
+      $('getapp').textContent = 'Use the MeDrop app';
+    }
     $('files').replaceChildren();
     files.forEach(row);
     offering();
@@ -416,6 +425,7 @@
     if ((answer.count || 0) <= files.length) return;
     const hello = await call({op: 'hello'});
     if (hello.e || downloading) return;
+    if (!sending && $('card').dataset.state === 'done') idle();
     for (const file of (hello.files || []).slice(files.length)) {
       files.push(file);
       row(file, files.length - 1);
@@ -438,7 +448,14 @@
   setInterval(() => {
     if (asking || dead || document.hidden || sending || downloading || $('app').hidden) return;
     asking = true;
-    more().catch(e => { if (fatal(e.code)) notice(e.code); }).finally(() => { asking = false; });
+    more().catch(e => {
+      if (!fatal(e.code)) return;
+      // The other side pressed Done after everything arrived: nothing went wrong.
+      if ($('card').dataset.state === 'done' && !$('card').hidden) {
+        dead = true;
+        $('cardButton').hidden = true;
+      } else notice(e.code);
+    }).finally(() => { asking = false; });
   }, 2000);
 
   start();

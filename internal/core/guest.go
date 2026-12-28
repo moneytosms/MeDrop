@@ -48,7 +48,8 @@ type guestView struct {
 	Network  string    `json:"network,omitempty"`  // "lan" or "mesh"
 	Networks []string  `json:"networks,omitempty"` // available choices: "lan", "mesh"
 	// Phones are the browsers on the page now and what each last asked for.
-	Phones []guest.Phone `json:"phones,omitempty"`
+	Phones   []guest.Phone `json:"phones,omitempty"`
+	Unopened bool          `json:"unopened,omitempty"` // made by a tap, and nobody came yet
 }
 
 // guestPreviewMax is the largest picture read to make a small preview of it.
@@ -186,7 +187,7 @@ func (d *daemon) guestView() *guestView {
 	} else if network != "" {
 		choices = []string{network}
 	}
-	return &guestView{URL: s.URL(), Expires: s.Expires(), Files: s.Names(), Visited: s.Visited(), Network: network, Networks: choices, Phones: s.Phones()}
+	return &guestView{URL: s.URL(), Expires: s.Expires(), Files: s.Names(), Visited: s.Visited(), Network: network, Networks: choices, Phones: s.Phones(), Unopened: s.Unopened()}
 }
 
 func (d *daemon) controlGuest(w http.ResponseWriter, r *http.Request) {
@@ -200,6 +201,7 @@ func (d *daemon) controlGuest(w http.ResponseWriter, r *http.Request) {
 			KeepFiles bool     `json:"keep_files"`
 			Shared    bool     `json:"shared"` // several phones may use the link
 			Add       bool     `json:"add"`    // offer these too, on the page already open
+			Brief     bool     `json:"brief"`  // made by a tap: close it soon unless it is opened
 		}
 		if !decode(w, r, &q) {
 			return
@@ -228,7 +230,7 @@ func (d *daemon) controlGuest(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 		}
-		if code, err := d.openGuest(q.Paths, q.Network, q.KeepFiles, q.Shared); err != nil {
+		if code, err := d.openGuest(q.Paths, q.Network, q.KeepFiles, q.Shared, q.Brief); err != nil {
 			http.Error(w, err.Error(), code)
 			return
 		}
@@ -278,7 +280,7 @@ func (d *daemon) addToGuest(paths []string) (bool, error) {
 
 // openGuest replaces any open page with one for these files. The old one
 // stays if the new one cannot be opened.
-func (d *daemon) openGuest(paths []string, choice string, keepFiles, shared bool) (int, error) {
+func (d *daemon) openGuest(paths []string, choice string, keepFiles, shared, brief bool) (int, error) {
 	networks, err := localNetworks()
 	if err != nil {
 		return http.StatusConflict, errors.New("could not read this computer's network")
@@ -310,7 +312,7 @@ func (d *daemon) openGuest(paths []string, choice string, keepFiles, shared bool
 	}
 	s, err := guest.Open(guest.Options{
 		IP: network.Address, Computer: d.selfLabel(), Files: paths,
-		Receive: guestReceiver{d}, Preview: guestPreview, Idle: guestIdle, Changed: d.wakeHome, Shared: shared,
+		Receive: guestReceiver{d}, Preview: guestPreview, Idle: guestIdle, Changed: d.wakeHome, Shared: shared, Brief: brief,
 		Online: func() bool {
 			now, err := localNetworks()
 			return err != nil || slices.Contains(now, network)
