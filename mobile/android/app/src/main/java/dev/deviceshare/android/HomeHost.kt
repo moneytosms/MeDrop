@@ -1692,6 +1692,7 @@ internal fun HomeHost(
         )
     }
     TapRingOverlay(triggerId = tapRingTrigger)
+    UpdatePrompt(session)
     }
 }
 

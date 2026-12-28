@@ -57,7 +57,7 @@ try {
     Push-Location $Desktop
     try {
         $env:CGO_ENABLED = '0'
-        & $WailsBin build -platform windows/amd64 -webview2 error -s -skipbindings -nosyncgomod -m -trimpath
+        & $WailsBin build -platform windows/amd64 -webview2 error -s -skipbindings -nosyncgomod -m -trimpath -ldflags "-X main.desktopVersion=$Version"
         if ($LASTEXITCODE -ne 0) { throw 'wails build failed' }
     } finally {
         Pop-Location

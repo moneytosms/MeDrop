@@ -1340,7 +1340,8 @@ func (a *App) UpdateConfig(partialJson string) error {
 
 // --- Diagnostics ---
 
-const desktopVersion = "0.1.0-dev"
+// Releases set this with -ldflags "-X main.desktopVersion=<version>".
+var desktopVersion = "0.1.0-dev"
 
 var desktopLookPath = exec.LookPath
 var desktopGOOS = runtime.GOOS

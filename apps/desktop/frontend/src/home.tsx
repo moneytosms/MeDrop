@@ -13,10 +13,11 @@ import {Welcome} from './welcome';
 import {deviceForm} from './picture';
 import {SettingsPage} from './settings';
 import {SyncAskSheet} from './sync';
-import {Icon, NOTIFY, Sheet, active, api, clean, count, dropTarget, errorText, eta, isTextField, personLabel, problem, sameRates, sendProblem, sendReason, size, stopped, store, updateRates, wails, when, type Ask, type HomeView, type Nearby, type Person, type RateSample, type Received, type Sending} from './ui';
+import {Icon, NOTIFY, Sheet, UPDATES, active, api, clean, count, dropTarget, errorText, eta, isTextField, personLabel, problem, sameRates, sendProblem, sendReason, size, stopped, store, updateRates, wails, when, type Ask, type HomeView, type Nearby, type Person, type RateSample, type Received, type Sending} from './ui';
 
 const UNDO_MS = 6000;
 const SENT_MS = 4000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 // A send to a LocalSend device carries the name it had, not the id it has in the list of devices.
 const jobsFor = (n: Nearby, sending: Sending[], people: Person[]) => sending.filter(s => s.peer === n.name && !people.some(p => p.fingerprint === s.fingerprint));
@@ -420,6 +421,18 @@ function Home() {
   const sending = home?.sending || [], groups = transfers(home?.received || []);
   const words = useWords(groups.flatMap(([, items]) => items[0]!.kind !== 'file' ? [items[0]!.path] : []).slice(0, view === 'received' ? 50 : 6));
   const asked = !!home && (home.listening.asked || !!home.listening.fixed), up = !!home && !down;
+  // Once a day while running, unless switched off in settings.
+  const [update, setUpdate] = useState(''), updateChecked = useRef(0);
+  useEffect(() => {
+    const check = () => {
+      if (!up || store.get(UPDATES) === '0' || Date.now() - updateChecked.current < DAY_MS) return;
+      updateChecked.current = Date.now();
+      void api().NewerVersion?.().then(setUpdate).catch(() => {});
+    };
+    check();
+    const timer = setInterval(check, 60 * 60 * 1000);
+    return () => clearInterval(timer);
+  }, [up, view]);
   const seen = home ? seenBy(home) : 'off', reachable = !!home && home.listening.reachable;
   const alone = up && asked && !home.people.length && !home.nearby.length && !home.guest;
   const myCode = usePairingCode(alone && canPair(home));
@@ -531,6 +544,7 @@ function Home() {
         : !reachable && <p className="quiet-line" role="status">Not on Wi-Fi. Nearby devices need Wi-Fi, a hotspot, or Tailscale</p>)}
     </div>
     {errorHere && <div className="toast error-bar" role="alert"><p className="error">{error}</p><button type="button" className="quiet" onClick={() => setError('')}>Dismiss</button></div>}
+    {update && !view && !errorHere && !pairing && !ask && store.get(UPDATES) !== '0' && <div className="toast error-bar" role="status"><p>MeDrop {update} is out</p><button type="button" className="primary" onClick={() => void api().DownloadUpdate?.()}>Download</button><button type="button" className="quiet" onClick={() => setUpdate('')}>Later</button></div>}
     {person && <DevicePage key={person.fingerprint} person={person} sending={sending} rates={rates} status={personStatus(person, sending, person.fingerprint in sent, rateSamples.current)}
       error={error} onClearError={() => setError('')} run={run} onBack={close}
       send={(paths, text) => { const s = stands.find(o => o.pin === person.fingerprint); if (s) give(s, paths, text, {x: innerWidth * .62, y: innerHeight * .4}); }}/>}

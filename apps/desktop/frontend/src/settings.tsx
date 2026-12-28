@@ -1,7 +1,7 @@
 import {useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent} from 'react';
 import './settings.css';
 import {Confirm, GrantDetailSheet, SyncAskSheet, SyncFlowSheet, SyncIcon, WatchDetailSheet, personDisplay, syncStatusWords, useSyncData, type SyncGrant, type SyncWatch} from './sync';
-import {COMPUTER_KINDS, Icon, Mark, NOTIFY, Segments, Switch, THEME, api, baseName, clean, errorText, isTextField, size, store, when, type HomeView, type Person, type SharedClipboard, type SyncAsk, type Visibility} from './ui';
+import {COMPUTER_KINDS, Icon, Mark, NOTIFY, UPDATES, Segments, Switch, THEME, api, baseName, clean, errorText, isTextField, size, store, when, type HomeView, type Person, type SharedClipboard, type SyncAsk, type Visibility} from './ui';
 
 // Kept exported so existing callers (home.tsx) stay type-compatible while the Desk redesign merges.
 export type SettingsSection = 'general' | 'receiving' | 'sync' | 'connection' | 'about';
@@ -214,6 +214,7 @@ export function SettingsPage({home, error, onBack, onNotificationsChange}: Setti
   const [configBusy, setConfigBusy] = useState(false);
   const [folderError, setFolderError] = useState('');
   const [notify, setNotify] = useState(store.get(NOTIFY) !== '0');
+  const [updates, setUpdates] = useState(store.get(UPDATES) !== '0');
 
   // 4. My devices, together
   const [remoteOn, setRemoteOn] = useState(!!home.remote?.on);
@@ -972,6 +973,12 @@ export function SettingsPage({home, error, onBack, onNotificationsChange}: Setti
             <h2 id="s-h-app">This app</h2>
           </div>
           <div className="s-panel">
+            {typeof api().NewerVersion === 'function' && <Switch
+              label="Check for updates"
+              hint="Once a day, asks GitHub for the latest version."
+              on={updates}
+              onChange={on => { setUpdates(on); store.set(UPDATES, on ? '1' : '0'); flashSaved(); }}
+            />}
             {login?.supported && <Switch
               label="Open when I log in"
               hint={loginError ? <span role="alert" className="s-row-error">{loginError}</span> : undefined}

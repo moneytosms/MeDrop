@@ -8,6 +8,9 @@ MeDrop has not had an independent security audit yet.
   another. Nothing is uploaded to a server, and there is no telemetry. To find
   your devices on other networks, MeDrop asks free public servers. See
   [Sending over the internet](#sending-over-the-internet).
+- **Update check.** Once a day the desktop and Android apps ask GitHub for the
+  latest version number. GitHub sees your IP address; nothing about your device
+  or files is sent. **Check for updates** in settings turns it off.
 - **Trust is explicit.** A name, an IP address, a network name or a
   Tailscale membership never proves who a device is. Two devices trust each
   other after both show the same six-digit code and you choose **Mine** or

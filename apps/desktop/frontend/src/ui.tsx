@@ -20,7 +20,7 @@ export type GuestNetwork = 'lan' | 'mesh';
 export type Guest = {url: string, expires: string, files: string[], visited: boolean, network?: GuestNetwork, networks?: GuestNetwork[]};
 export type SharedClipboard = {on: boolean, last?: {from: string, at: string, kind: string}};
 export type API = NativePairingCameraAPI & {
-  Home(since: string, hidden: boolean): Promise<HomeView>; SetWindowHidden?(hidden: boolean): Promise<boolean>; WindowIsHidden?(): Promise<boolean>; SetRequestNotifications?(enabled: boolean): Promise<void>; RememberRequestNotification?(id: string): Promise<void>; CanQuit?(): Promise<boolean>; Quit?(): Promise<void>; StartEngine(): Promise<void>; RestartEngine(): Promise<void>;
+  Home(since: string, hidden: boolean): Promise<HomeView>; SetWindowHidden?(hidden: boolean): Promise<boolean>; WindowIsHidden?(): Promise<boolean>; SetRequestNotifications?(enabled: boolean): Promise<void>; RememberRequestNotification?(id: string): Promise<void>; NewerVersion?(): Promise<string>; DownloadUpdate?(): Promise<void>; CanQuit?(): Promise<boolean>; Quit?(): Promise<void>; StartEngine(): Promise<void>; RestartEngine(): Promise<void>;
   SetReceiving(on: boolean): Promise<void>; ChooseSaveFolder(): Promise<void>;
   PairWith(name: string, address: string, card: string): Promise<void>; ConfirmPairing(id: string, mine: boolean): Promise<void>;
   CancelPairing(id: string): Promise<void>; PairingCode(): Promise<{card: string, qr_png: string}>;
@@ -66,7 +66,7 @@ export const store = {
   get: (key: string) => { try { return localStorage.getItem(key); } catch { return null; } },
   set: (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* unavailable in this WebView */ } },
 };
-export const THEME = 'device-share-theme', NOTIFY = 'device-share-notifications';
+export const THEME = 'device-share-theme', NOTIFY = 'device-share-notifications', UPDATES = 'device-share-update-check';
 
 export function size(n: number) {
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];

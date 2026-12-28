@@ -841,6 +841,8 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		d.controlInboxRestore(w, r)
 	case "POST /v1/inbox/dismiss":
 		d.controlInboxDismiss(w, r)
+	case "POST /v1/update":
+		d.controlUpdate(w, r)
 	case "POST /v1/inbox/forget":
 		d.controlInboxForget(w, r)
 	case "POST /v1/inbox/clear":

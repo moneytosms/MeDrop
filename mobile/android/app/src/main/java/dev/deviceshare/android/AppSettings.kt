@@ -105,6 +105,12 @@ object AppSettings {
     }
 
     /** Optional user-picked SAF folder URI for auto-saving received files. Empty = Downloads/MeDrop. */
+    fun updateCheck(context: Context): Boolean = prefs(context).getBoolean("update_check", true)
+
+    fun setUpdateCheck(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean("update_check", on).apply()
+    }
+
     fun saveTreeUri(context: Context): String =
         prefs(context).getString(KEY_SAVE_TREE_URI, "").orEmpty()
 
