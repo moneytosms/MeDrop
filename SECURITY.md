@@ -10,7 +10,13 @@ MeDrop has not had an independent security audit yet.
   [Sending over the internet](#sending-over-the-internet).
 - **Update check.** Once a day the desktop and Android apps ask GitHub for the
   latest version number. GitHub sees your IP address; nothing about your device
-  or files is sent. **Check for updates** in settings turns it off.
+  or files is sent. **Check for updates** in settings turns it off. **Check now**
+  asks once.
+- **Installing an update.** Only when you choose **Update**, MeDrop downloads the new
+  version from its GitHub releases and compares it with the checksums published there.
+  That catches a damaged download, not a hijacked GitHub account: the computer apps
+  are not signed by a publisher your system knows. Android refuses an update that is
+  signed with another key, and always asks you first.
 - **Trust is explicit.** A name, an IP address, a network name or a
   Tailscale membership never proves who a device is. Two devices trust each
   other after both show the same six-digit code and you choose **Mine** or
@@ -121,6 +127,11 @@ belongs to the first browser that opens it. The Android app, when NFC is on, let
 to 16 browsers use one page so that several phones can tap it: anyone who gets that
 link on the same Wi-Fi, including from a photo of the code, can download the offered
 files and ask to send until the page closes.
+
+With NFC on and MeDrop on the screen, a phone that touches yours gets such a page,
+empty unless you picked files. It closes after a minute if nobody opens it. When
+MeDrop is closed, a touch from another phone's MeDrop opens it on yours; that shares
+nothing and trusts nobody.
 
 - File names and content are encrypted with a key that is only in the code, so
   someone who listens on the same Wi-Fi cannot read them.
