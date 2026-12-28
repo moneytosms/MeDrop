@@ -362,6 +362,7 @@ func TestV11ControlRouteAllowlist(t *testing.T) {
 		{"GET", "guest", ""},
 		{"POST", "guest", `{"paths":[]}`},
 		{"DELETE", "guest", ""},
+		{"POST", "self/kind", `{"kind":""}`},
 		{"POST", "localsend/send", `{"id":"abc","paths":[],"text":"hi"}`},
 		{"GET", "clipboard/shared", ""},
 		{"POST", "clipboard/shared", `{"on":true}`},
