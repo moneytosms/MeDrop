@@ -160,6 +160,7 @@ window.go = {main: {App: {
     state.archived = state.archived.filter(r => r.transfer_key !== key);
     return true;
   }),
+  ForgetHiddenReceipts: log('ForgetHiddenReceipts', () => { state.archived = []; }),
   BlockedPeers: async () => JSON.parse(JSON.stringify(state.blocked)),
   UnblockPeer: log('UnblockPeer', (fingerprint, revision) => {
     if (state.failUnblock) throw Error(state.failUnblock);

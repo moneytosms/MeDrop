@@ -31,6 +31,7 @@ type ExtraAPI = {
   UpdateConfig(partialJson: string): Promise<void>;
   ArchivedInboxReceipts(): Promise<ArchivedReceipt[]>;
   RestoreInboxReceipt(key: string, digest: string): Promise<boolean>;
+  ForgetHiddenReceipts(): Promise<void>;
   BlockedPeers?(): Promise<BlockedPeer[]>;
   UnblockPeer?(fingerprint: string, revision: string): Promise<void>;
   Diagnostics(): Promise<Diagnostics>;
@@ -252,6 +253,8 @@ export function SettingsPage({home, error, onBack, onNotificationsChange}: Setti
   const [hiddenError, setHiddenError] = useState('');
   const [hiddenNotice, setHiddenNotice] = useState('');
   const [hiddenBusy, setHiddenBusy] = useState(false);
+  const [hiddenShown, setHiddenShown] = useState(20);
+  const [confirmClear, setConfirmClear] = useState(false);
   const [blocked, setBlocked] = useState<BlockedPeer[]>([]);
   const [blockedError, setBlockedError] = useState('');
   const [blockedNotice, setBlockedNotice] = useState('');
@@ -638,6 +641,23 @@ export function SettingsPage({home, error, onBack, onNotificationsChange}: Setti
     }
   };
 
+  const clearHidden = async () => {
+    setConfirmClear(false);
+    setHiddenBusy(true);
+    setHiddenError('');
+    setHiddenNotice('');
+    try {
+      await extraApi().ForgetHiddenReceipts();
+      setHiddenNotice('Hidden items cleared');
+      flashSaved();
+    } catch (e) {
+      setHiddenError(friendlyError(e, 'Couldn’t clear hidden items. Try again.'));
+    } finally {
+      setHiddenBusy(false);
+      void loadHidden();
+    }
+  };
+
   const unblockDevice = async (item: BlockedPeer) => {
     if (typeof extraApi().UnblockPeer !== 'function') return;
     setBlockedBusy(true);
@@ -992,10 +1012,11 @@ export function SettingsPage({home, error, onBack, onNotificationsChange}: Setti
 
           {(hidden.length > 0 || hiddenError) && <>
             <h3 className="s-subhead">Hidden items</h3>
+            <p className="s-note">Forgotten after 30 days. Saved files stay where they are.</p>
             {hiddenError && <p role="alert" className="s-note s-row-error">{hiddenError}</p>}
             {hiddenNotice && <p role="status" className="s-note">{hiddenNotice}</p>}
             {hidden.length > 0 && <div className="s-panel">
-              {hidden.map(item => {
+              {[...hidden].reverse().slice(0, hiddenShown).map(item => {
                 const bytes = Number(item.size_bytes);
                 return <div className="row" key={item.transfer_key}>
                   <span className="row-label">
@@ -1011,6 +1032,15 @@ export function SettingsPage({home, error, onBack, onNotificationsChange}: Setti
                   </span>
                 </div>;
               })}
+            </div>}
+            {hidden.length > 0 && <div className="s-list-actions">
+              {hidden.length > hiddenShown && <button type="button" className="link" onClick={() => setHiddenShown(n => n + 20)}>Show more ({hidden.length - hiddenShown})</button>}
+              {confirmClear
+                ? <>
+                  <button type="button" className="link danger" disabled={hiddenBusy} onClick={() => void clearHidden()}>Clear {hidden.length} for good</button>
+                  <button type="button" className="link" onClick={() => setConfirmClear(false)}>Cancel</button>
+                </>
+                : <button type="button" className="link danger" disabled={hiddenBusy} onClick={() => setConfirmClear(true)}>Clear all</button>}
             </div>}
           </>}
 

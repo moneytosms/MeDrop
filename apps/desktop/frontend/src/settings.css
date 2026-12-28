@@ -194,6 +194,12 @@
   font-weight: 500;
 }
 
+.s-list-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 16px;
+}
+
 .s-row-end {
   display: flex;
   align-items: center;

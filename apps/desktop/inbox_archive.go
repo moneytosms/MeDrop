@@ -146,3 +146,8 @@ func (a *App) restoreDesktopArchived(ctx context.Context, key, digest string, co
 	}
 	return true, nil
 }
+
+// ForgetHiddenReceipts drops the records of all hidden items. Saved files stay.
+func (a *App) ForgetHiddenReceipts() error {
+	return a.request(context.Background(), http.MethodPost, "inbox/forget", map[string]any{}, nil)
+}

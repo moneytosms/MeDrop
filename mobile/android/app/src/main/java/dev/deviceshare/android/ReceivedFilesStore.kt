@@ -54,6 +54,9 @@ internal object ReceivedFilesStore {
 
     private val _hiddenKeys = MutableStateFlow<Set<String>>(emptySet())
     val hiddenKeys = _hiddenKeys.asStateFlow()
+    // When each row was hidden, so that old ones can be forgotten.
+    private val hiddenAt = HashMap<String, Long>()
+    private const val HIDDEN_KEPT_MS = 30L * 24 * 60 * 60 * 1000
 
     private val _errors = MutableStateFlow<Map<String, String>>(emptyMap())
     val errors = _errors.asStateFlow()
@@ -110,6 +113,10 @@ internal object ReceivedFilesStore {
             }
             _savedItems.value = items
             _hiddenKeys.value = hidden
+            hiddenAt.clear()
+            root.optJSONObject("hiddenAt")?.let { at ->
+                for (k in hidden) if (at.has(k)) hiddenAt[k] = at.optLong(k)
+            }
         }
     }
 
@@ -130,10 +137,12 @@ internal object ReceivedFilesStore {
             )
         }
         val hiddenArr = JSONArray()
-        for (key in _hiddenKeys.value.take(1000)) {
+        val hiddenAtObj = JSONObject()
+        for (key in _hiddenKeys.value.toList().takeLast(1000)) {
             hiddenArr.put(key)
+            hiddenAt[key]?.let { hiddenAtObj.put(key, it) }
         }
-        val root = JSONObject().put("items", itemsArr).put("hidden", hiddenArr)
+        val root = JSONObject().put("items", itemsArr).put("hidden", hiddenArr).put("hiddenAt", hiddenAtObj)
         val target = ledgerFile(context)
         val tmp = File(context.filesDir, "$LEDGER_FILE.tmp")
         tmp.writeText(root.toString(), Charsets.UTF_8)
@@ -546,6 +555,8 @@ internal object ReceivedFilesStore {
         if (keys.isEmpty()) return
         synchronized(lock) {
             _hiddenKeys.value = _hiddenKeys.value + keys
+            val now = System.currentTimeMillis()
+            for (key in keys) hiddenAt[key] = now
             writeLedgerLocked(context)
         }
     }
@@ -555,20 +566,45 @@ internal object ReceivedFilesStore {
         if (keys.isEmpty()) return
         synchronized(lock) {
             _hiddenKeys.value = _hiddenKeys.value - keys.toSet()
+            for (key in keys) hiddenAt.remove(key)
             writeLedgerLocked(context)
         }
     }
 
     fun hiddenRecords(context: Context): List<HomeReceived> {
         ensureLoaded(context)
+        synchronized(lock) {
+            val now = System.currentTimeMillis()
+            val unstamped = _hiddenKeys.value.filter { it !in hiddenAt }
+            for (key in unstamped) hiddenAt[key] = now
+            val expired = forgetLocked { now - (hiddenAt[it] ?: now) > HIDDEN_KEPT_MS }
+            if (expired || unstamped.isNotEmpty()) writeLedgerLocked(context)
+        }
         val hidden = _hiddenKeys.value
         return _savedItems.value.filter { it.rowKey in hidden }
+    }
+
+    /** Drops the saved records of hidden rows. Files stay, and the rows stay hidden. */
+    fun forgetHidden(context: Context) {
+        ensureLoaded(context)
+        synchronized(lock) {
+            if (forgetLocked { true }) writeLedgerLocked(context)
+        }
+    }
+
+    private fun forgetLocked(match: (String) -> Boolean): Boolean {
+        val hidden = _hiddenKeys.value
+        val kept = _savedItems.value.filterNot { it.rowKey in hidden && match(it.rowKey) }
+        if (kept.size == _savedItems.value.size) return false
+        _savedItems.value = kept
+        return true
     }
 
     fun restoreAllHidden(context: Context) {
         ensureLoaded(context)
         synchronized(lock) {
             _hiddenKeys.value = emptySet()
+            hiddenAt.clear()
             writeLedgerLocked(context)
         }
     }

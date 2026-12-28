@@ -25,12 +25,8 @@ func transferJob(key string) string {
 	return key[strings.LastIndexByte(key, '-')+1:]
 }
 
-// oldReceiptsLocked picks up to limit records that may be forgotten to make
-// room, by position. Files in a folder come first, cleared ones before others:
-// they are found without MeDrop. Then cleared items kept inside MeDrop. An
-// item kept inside MeDrop that was not cleared is never forgotten, nor is one
-// of a transfer that is still running or waiting for an answer.
-func (d *daemon) oldReceiptsLocked(limit int, key string) map[int]bool {
+// busyJobsLocked is the job of key and every job still running or waiting.
+func (d *daemon) busyJobsLocked(key string) map[string]bool {
 	busy := map[string]bool{transferJob(key): true}
 	staged, _ := os.ReadDir(filepath.Join(d.dir, ".partial"))
 	for _, f := range staged {
@@ -42,6 +38,16 @@ func (d *daemon) oldReceiptsLocked(limit int, key string) map[int]bool {
 	for job := range d.incomingGrants {
 		busy[transferJob(job+"-0")] = true
 	}
+	return busy
+}
+
+// oldReceiptsLocked picks up to limit records that may be forgotten to make
+// room, by position. Files in a folder come first, cleared ones before others:
+// they are found without MeDrop. Then cleared items kept inside MeDrop. An
+// item kept inside MeDrop that was not cleared is never forgotten, nor is one
+// of a transfer that is still running or waiting for an answer.
+func (d *daemon) oldReceiptsLocked(limit int, key string) map[int]bool {
+	busy := d.busyJobsLocked(key)
 	old := map[int]bool{}
 	for _, wanted := range []func(Item) bool{
 		func(it Item) bool { return it.Dismissed && filepath.IsAbs(it.Path) },

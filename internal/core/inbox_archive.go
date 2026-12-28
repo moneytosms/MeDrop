@@ -24,6 +24,9 @@ func (d *daemon) controlInboxArchived(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.mu.Lock()
+	// Expiry happens when the list is read, the only place it is seen. A
+	// failed save is retried next time and the rows are still listed.
+	_, _ = d.forgetHiddenLocked(time.Now(), false)
 	rows := []archivedInboxReceipt{}
 	for _, item := range d.data.Inbox {
 		if item.Dismissed {

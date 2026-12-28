@@ -60,14 +60,17 @@ internal fun HiddenItemsScreen(
     var localHidden by remember { mutableStateOf(ReceivedFilesStore.hiddenRecords(context)) }
     var archived by remember(session) { mutableStateOf<List<ArchivedRow>>(emptyList()) }
     var message by remember { mutableStateOf("") }
+    var shown by remember { mutableStateOf(20) }
+    var confirmClear by remember { mutableStateOf(false) }
 
     LaunchedEffect(session) {
         val active = session ?: return@LaunchedEffect
         val loaded = withContext(Dispatchers.IO) {
             runCatching {
                 val arr = JSONArray(active.archivedInbox())
-                List(arr.length().coerceAtMost(200)) { i ->
-                    val o = arr.getJSONObject(i)
+                // Newest first; the engine lists oldest first.
+                List(arr.length()) { i ->
+                    val o = arr.getJSONObject(arr.length() - 1 - i)
                     ArchivedRow(
                         key = o.optString("transfer_key"),
                         digest = o.optString("digest"),
@@ -130,7 +133,8 @@ internal fun HiddenItemsScreen(
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Column {
-                                    localHidden.forEachIndexed { index, item ->
+                                    val rows = localHidden.take(shown)
+                                    rows.forEachIndexed { index, item ->
                                         Row(
                                             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
                                             verticalAlignment = Alignment.CenterVertically,
@@ -144,7 +148,7 @@ internal fun HiddenItemsScreen(
                                                 localHidden = ReceivedFilesStore.hiddenRecords(context)
                                             }) { Text("Show", color = palette.ink) }
                                         }
-                                        if (index < localHidden.lastIndex) HorizontalDivider(color = palette.hairline, modifier = Modifier.padding(horizontal = 16.dp))
+                                        if (index < rows.lastIndex) HorizontalDivider(color = palette.hairline, modifier = Modifier.padding(horizontal = 16.dp))
                                     }
                                 }
                             }
@@ -158,7 +162,8 @@ internal fun HiddenItemsScreen(
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Column {
-                                    archived.forEachIndexed { index, row ->
+                                    val rows = archived.take(shown)
+                                    rows.forEachIndexed { index, row ->
                                         Row(
                                             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
                                             verticalAlignment = Alignment.CenterVertically,
@@ -181,11 +186,33 @@ internal fun HiddenItemsScreen(
                                                 }
                                             }) { Text("Restore", color = palette.ink) }
                                         }
-                                        if (index < archived.lastIndex) HorizontalDivider(color = palette.hairline, modifier = Modifier.padding(horizontal = 16.dp))
+                                        if (index < rows.lastIndex) HorizontalDivider(color = palette.hairline, modifier = Modifier.padding(horizontal = 16.dp))
                                     }
                                 }
                             }
                         }
+                    }
+                    if (localHidden.size > shown || archived.size > shown) {
+                        TextButton(onClick = { shown += 20 }) { Text("Show more", color = palette.ink) }
+                    }
+                    if (localHidden.isNotEmpty() || archived.isNotEmpty()) {
+                        Text("Forgotten after 30 days. Saved files stay where they are.", style = MaterialTheme.typography.bodySmall, color = palette.muted)
+                        TextButton(onClick = {
+                            if (!confirmClear) {
+                                confirmClear = true
+                                return@TextButton
+                            }
+                            confirmClear = false
+                            scope.launch {
+                                val ok = withContext(Dispatchers.IO) {
+                                    ReceivedFilesStore.forgetHidden(context)
+                                    runCatching { session?.forgetArchivedInbox() }.isSuccess
+                                }
+                                localHidden = ReceivedFilesStore.hiddenRecords(context)
+                                if (ok) archived = emptyList()
+                                message = if (ok) "Cleared" else "Couldn’t clear"
+                            }
+                        }) { Text(if (confirmClear) "Tap again to clear for good" else "Clear all", color = MaterialTheme.colorScheme.error) }
                     }
                     if (message.isNotBlank()) {
                         Text(message, style = MaterialTheme.typography.bodySmall, color = palette.muted)

@@ -115,6 +115,7 @@ type Item struct {
 	Size        int64     `json:"size"`
 	Sender      string    `json:"sender"`
 	Received    time.Time `json:"received"`
+	HiddenAt    int64     `json:"hidden_at,omitempty"` // Unix seconds.
 }
 type db struct {
 	Watches      map[string]SyncWatch
@@ -840,6 +841,8 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		d.controlInboxRestore(w, r)
 	case "POST /v1/inbox/dismiss":
 		d.controlInboxDismiss(w, r)
+	case "POST /v1/inbox/forget":
+		d.controlInboxForget(w, r)
 	case "POST /v1/inbox/clear":
 		d.controlInboxClear(w, r)
 	case "POST /v1/inbox/forward":

@@ -1400,7 +1400,7 @@ internal fun HomeHost(
                             conflictPolicy = conflictPolicy,
                             remote = remoteOverride ?: home?.remote ?: HomeRemote(),
                             sharedClipboard = sharedClipboard,
-                            hasHiddenItems = hiddenKeys.isNotEmpty() || hasArchivedInbox,
+                            hasHiddenItems = savedLedger.any { it.rowKey in hiddenKeys } || hasArchivedInbox,
                             blockedDevices = blockedDevices,
                             saveToLabel = effectiveSaveLabel,
                             customSaveFolder = saveTreeUri.isNotBlank(),
