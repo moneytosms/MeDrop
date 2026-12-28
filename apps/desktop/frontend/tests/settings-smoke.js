@@ -105,6 +105,11 @@ window.__settingsFixture = {
 
 window.go = {main: {App: {
   Picture: async (_pin, ver) => ver ? samplePic : '',
+  NewerVersion: log('NewerVersion', () => { if (state.release === undefined) throw Error('offline'); return state.release; }),
+  CanInstallUpdate: async () => true,
+  StartUpdate: log('StartUpdate', () => { state.update = {state: 'downloading', version: '9.9.9', percent: 40}; }),
+  UpdateProgress: async () => state.update || {state: '', version: '', percent: 0},
+  InstallUpdate: log('InstallUpdate', () => { throw Error('something is still being sent; update when it is done'); }),
   SetMyName: log('SetMyName', name => { window.__settingsFixture.home.self.name = name || 'sms’s MacBook'; window.__settingsFixture.rerender(); }),
   ChooseMyPicture: log('ChooseMyPicture', () => {
     if (state.cancelPicture) return;
@@ -524,7 +529,25 @@ addEventListener('load', async () => {
     await text('Say yes on Pixel');
     await until(() => called('AddSyncWatch').length === 1, 'watch added after allowed');
 
-    // 6. This app: Open when I log in (uses in-app Confirm), Right-click menu, Appearance, Quit MeDrop.
+    // 6. This app: one check for a new version, then its download and install.
+    await click('Check now');
+    await text('Couldn’t check');
+    state.release = '';
+    await click('Check now');
+    await text('Up to date');
+    state.release = '9.9.9';
+    await click('Check now');
+    await text('MeDrop 9.9.9 is out');
+    await click('Update');
+    await text('Downloading 9.9.9, 40%');
+    state.update = {state: 'ready', version: '9.9.9', percent: 100};
+    await text('MeDrop 9.9.9 is ready');
+    await click('Restart to update');
+    await text('Something is still being sent');
+    check(called('StartUpdate').join() === '9.9.9' && called('InstallUpdate').length === 1, 'update calls');
+    await shot('update');
+
+    // Open when I log in (uses in-app Confirm), Right-click menu, Appearance, Quit MeDrop.
     const loginSwitch = switchByLabel('Open when I log in');
     loginSwitch.click();
     await text('Stop opening when you log in?');

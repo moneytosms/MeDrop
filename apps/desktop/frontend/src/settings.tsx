@@ -2,6 +2,7 @@ import {useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKey
 import './settings.css';
 import {Confirm, GrantDetailSheet, SyncAskSheet, SyncFlowSheet, SyncIcon, WatchDetailSheet, personDisplay, syncStatusWords, useSyncData, type SyncGrant, type SyncWatch} from './sync';
 import {COMPUTER_KINDS, Icon, Mark, MENUBAR, NOTIFY, UPDATES, Segments, Switch, THEME, api, baseName, clean, errorText, isTextField, size, store, when, type HomeView, type Person, type SharedClipboard, type SyncAsk, type Visibility} from './ui';
+import {UpdateRow} from './update';
 
 // Kept exported so existing callers (home.tsx) stay type-compatible while the Desk redesign merges.
 export type SettingsSection = 'general' | 'receiving' | 'sync' | 'connection' | 'about';
@@ -981,6 +982,7 @@ export function SettingsPage({home, error, onBack, onNotificationsChange}: Setti
               on={updates}
               onChange={on => { setUpdates(on); store.set(UPDATES, on ? '1' : '0'); flashSaved(); }}
             />}
+            {typeof api().NewerVersion === 'function' && <UpdateRow/>}
             {hasMenuBar && <Switch
               label="Keep in the menu bar"
               hint="Closing the window takes MeDrop out of the Dock and leaves it running."
