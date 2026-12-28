@@ -1,7 +1,7 @@
 import {useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent} from 'react';
 import './settings.css';
 import {Confirm, GrantDetailSheet, SyncAskSheet, SyncFlowSheet, SyncIcon, WatchDetailSheet, personDisplay, syncStatusWords, useSyncData, type SyncGrant, type SyncWatch} from './sync';
-import {COMPUTER_KINDS, Icon, Mark, NOTIFY, UPDATES, Segments, Switch, THEME, api, baseName, clean, errorText, isTextField, size, store, when, type HomeView, type Person, type SharedClipboard, type SyncAsk, type Visibility} from './ui';
+import {COMPUTER_KINDS, Icon, Mark, MENUBAR, NOTIFY, UPDATES, Segments, Switch, THEME, api, baseName, clean, errorText, isTextField, size, store, when, type HomeView, type Person, type SharedClipboard, type SyncAsk, type Visibility} from './ui';
 
 // Kept exported so existing callers (home.tsx) stay type-compatible while the Desk redesign merges.
 export type SettingsSection = 'general' | 'receiving' | 'sync' | 'connection' | 'about';
@@ -214,6 +214,8 @@ export function SettingsPage({home, error, onBack, onNotificationsChange}: Setti
   const [configBusy, setConfigBusy] = useState(false);
   const [folderError, setFolderError] = useState('');
   const [notify, setNotify] = useState(store.get(NOTIFY) !== '0');
+  const [menuBar, setMenuBar] = useState(store.get(MENUBAR) !== '0'), [hasMenuBar, setHasMenuBar] = useState(false);
+  useEffect(() => { void api().CanUseMenuBar?.().then(setHasMenuBar).catch(() => {}); }, []);
   const [updates, setUpdates] = useState(store.get(UPDATES) !== '0');
 
   // 4. My devices, together
@@ -978,6 +980,12 @@ export function SettingsPage({home, error, onBack, onNotificationsChange}: Setti
               hint="Once a day, asks GitHub for the latest version."
               on={updates}
               onChange={on => { setUpdates(on); store.set(UPDATES, on ? '1' : '0'); flashSaved(); }}
+            />}
+            {hasMenuBar && <Switch
+              label="Keep in the menu bar"
+              hint="Closing the window takes MeDrop out of the Dock and leaves it running."
+              on={menuBar}
+              onChange={on => { setMenuBar(on); store.set(MENUBAR, on ? '1' : '0'); void api().SetMenuBar?.(on); flashSaved(); }}
             />}
             {login?.supported && <Switch
               label="Open when I log in"

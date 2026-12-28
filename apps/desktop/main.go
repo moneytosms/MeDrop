@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"time"
 
 	"github.com/wailsapp/wails/v2"
@@ -30,6 +31,7 @@ func main() {
 	state := flag.String("state", defaultState(), "daemon state directory")
 	quick := flag.Bool("quick-share", false, "open a compact window with the device filter focused")
 	openInbox := flag.Bool("open-inbox", false, "open the desktop Inbox view")
+	background := flag.Bool("background", false, "start in the macOS menu bar without opening a window")
 	trayStatus := flag.Bool("tray-status", false, "return a minimal authenticated local tray status as JSON; no GUI")
 	trayPause := flag.Bool("tray-pause", false, "pause the exact explicitly reviewed automatic target; no GUI")
 	trayPin := flag.String("tray-pin", "", "exact target fingerprint from tray status")
@@ -75,7 +77,7 @@ func main() {
 			daemonPath = bundledDaemonPath(self, runtime.GOOS)
 		}
 	}
-	app := &App{state: *state, quick: *quick || *selection, daemon: daemonPath, startupPaths: paths, openInbox: *openInbox}
+	app := &App{state: *state, quick: *quick || *selection, daemon: daemonPath, startupPaths: paths, openInbox: *openInbox, startHidden: *background && runtime.GOOS == "darwin"}
 	app.background = newRequestWatcher(app)
 	app.fileOpens = newFileOpenCollector(fileOpenBatchDelay, app.deliverFileOpens)
 	app.startSharedClipboard()
@@ -87,6 +89,7 @@ func main() {
 		Title: "MeDrop", Width: width, Height: height, MinWidth: 620, MinHeight: 490,
 		HideWindowOnClose: runtime.GOOS == "darwin",
 		OnBeforeClose:     app.beforeClose,
+		StartHidden:       app.startHidden,
 		AssetServer:       &assetserver.Options{Assets: assets},
 		Linux:             &linux.Options{Icon: appIcon, WebviewGpuPolicy: linux.WebviewGpuPolicyNever},
 		Mac:               &mac.Options{OnFileOpen: app.handleFileOpen},
@@ -133,7 +136,7 @@ func (a *App) Quit() {
 func (a *App) CanQuit() bool { return runtime.GOOS == "windows" || runtime.GOOS == "linux" }
 
 func (a *App) secondInstanceLaunch(data options.SecondInstanceData) {
-	if a.ctx == nil {
+	if a.ctx == nil || slices.Contains(data.Args, "--background") {
 		return
 	}
 	a.windowShown()

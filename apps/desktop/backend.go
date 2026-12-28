@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -54,6 +55,7 @@ type stagedPNGReview struct {
 
 type App struct {
 	daemon                      string
+	startHidden                 bool // opened at login, into the menu bar
 	startMu                     sync.Mutex
 	approvalMu                  sync.Mutex
 	fanoutMu                    sync.Mutex
@@ -1559,6 +1561,7 @@ func (a *App) closeWindow() {
 }
 
 func (a *App) windowShown() {
+	revealWindow()
 	a.background.closed.Store(false)
 	a.background.setHidden(false)
 }
@@ -2007,6 +2010,9 @@ func (a *App) autostartTarget() (string, []string, error) {
 		}
 		args = []string{"--state", state}
 	}
+	if desktopGOOS == "darwin" {
+		args = append(args, "--background")
+	}
 	if err := validAutostartTarget(exe, args); err != nil {
 		return "", nil, err
 	}
@@ -2094,6 +2100,27 @@ func (a *App) migrateLegacyAutostart() {
 		return
 	}
 	_ = a.InstallAutostart()
+}
+
+// refreshAutostart adds the menu bar start to a macOS login entry from before
+// there was one. Only an entry this very copy wrote is touched, so running
+// another copy never repoints the login item.
+func (a *App) refreshAutostart() {
+	goos, _, path, err := a.autostartLocation()
+	if err != nil || goos != "darwin" {
+		return
+	}
+	exe, args, err := a.autostartTarget()
+	if err != nil {
+		return
+	}
+	old, err := renderLaunchAgent(exe, slices.DeleteFunc(args, func(s string) bool { return s == "--background" }))
+	if err != nil {
+		return
+	}
+	if raw, err := os.ReadFile(path); err == nil && bytes.Equal(raw, old) {
+		_ = a.InstallAutostart()
+	}
 }
 
 // GetAutostart reports whether a per-user login launch entry is present. It never writes anything.

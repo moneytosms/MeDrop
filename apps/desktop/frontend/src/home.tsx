@@ -13,7 +13,7 @@ import {Welcome} from './welcome';
 import {deviceForm} from './picture';
 import {SettingsPage} from './settings';
 import {SyncAskSheet} from './sync';
-import {Icon, NOTIFY, Sheet, UPDATES, active, api, clean, count, dropTarget, errorText, eta, isTextField, personLabel, problem, sameRates, sendProblem, sendReason, size, stopped, store, updateRates, wails, when, type Ask, type HomeView, type Nearby, type Person, type RateSample, type Received, type Sending} from './ui';
+import {Icon, MENUBAR, NOTIFY, Sheet, UPDATES, active, api, clean, count, dropTarget, errorText, eta, isTextField, personLabel, problem, sameRates, sendProblem, sendReason, size, stopped, store, updateRates, wails, when, type Ask, type HomeView, type Nearby, type Person, type RateSample, type Received, type Sending} from './ui';
 
 const UNDO_MS = 6000;
 const SENT_MS = 4000;
@@ -421,6 +421,7 @@ function Home() {
   const sending = home?.sending || [], groups = transfers(home?.received || []);
   const words = useWords(groups.flatMap(([, items]) => items[0]!.kind !== 'file' ? [items[0]!.path] : []).slice(0, view === 'received' ? 50 : 6));
   const asked = !!home && (home.listening.asked || !!home.listening.fixed), up = !!home && !down;
+  useEffect(() => { void api().SetMenuBar?.(store.get(MENUBAR) !== '0'); }, []);
   // Once a day while running, unless switched off in settings.
   const [update, setUpdate] = useState(''), updateChecked = useRef(0);
   useEffect(() => {
