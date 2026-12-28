@@ -259,7 +259,9 @@ func TestSharedClipboardLeavesNoTrace(t *testing.T) {
 	waitText(t, b, secret)
 	for _, d := range []*testDaemon{a, b} {
 		err := filepath.WalkDir(d.dir, func(path string, e fs.DirEntry, err error) error {
-			if err != nil || !e.Type().IsRegular() || e.Name() == "running.lock" { // Windows does not let anyone read a locked file
+			// Windows does not let anyone read a locked file. SQLite's shared
+			// memory index is locked too and never holds content.
+			if err != nil || !e.Type().IsRegular() || e.Name() == "running.lock" || strings.HasSuffix(e.Name(), "-shm") {
 				return err
 			}
 			raw, err := os.ReadFile(path)
