@@ -1,5 +1,7 @@
 package dev.deviceshare.android.desk
 
+import androidx.compose.ui.semantics.selected
+import androidx.compose.foundation.border
 import android.graphics.Bitmap
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.core.Animatable
@@ -9,7 +11,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -231,7 +235,7 @@ internal fun DeviceWallGlow(
  * - Thin progress line under the name + done checkmark pulse + fail Try again
  * - Optional shared-element transition into DevicePage
  */
-@OptIn(ExperimentalSharedTransitionApi::class)
+@OptIn(ExperimentalSharedTransitionApi::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun DeskDeviceStand(
     person: HomePerson,
@@ -245,6 +249,8 @@ internal fun DeskDeviceStand(
     dropPulseToken: Int,
     sentRecently: Boolean,
     onTap: () -> Unit,
+    onLongPress: (() -> Unit)? = null,
+    selected: Boolean = false,
     onRetryFailed: (() -> Unit)? = null,
     onWallBottomY: ((Float) -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -386,13 +392,21 @@ internal fun DeskDeviceStand(
                 rotationX = hoverTilt
                 cameraDistance = 14f * density
             }
-            .clickable(
+            .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
                 role = Role.Button,
                 onClick = onTap,
+                onLongClickLabel = "Pick several",
+                onLongClick = onLongPress,
             )
-            .semantics(mergeDescendants = true) {}
+            .then(
+                if (!selected) Modifier
+                else Modifier
+                    .background(palette.live.copy(alpha = 0.16f), RoundedCornerShape(14.dp))
+                    .border(2.dp, palette.live, RoundedCornerShape(14.dp)),
+            )
+            .semantics(mergeDescendants = true) { if (selected) this.selected = true }
             .padding(horizontal = 4.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

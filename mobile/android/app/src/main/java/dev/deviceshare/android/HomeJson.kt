@@ -160,8 +160,18 @@ private fun parseGuestViewObject(obj: JSONObject): HomeGuest? {
     val rawNetworks = obj.optJSONArray("networks")?.let { arr ->
         List(arr.length().coerceAtMost(8)) { i -> arr.optString(i) }
     }.orEmpty()
+    val phonesArr = obj.optJSONArray("phones")
+    val phones = List((phonesArr?.length() ?: 0).coerceAtMost(16)) { i ->
+        val p = phonesArr?.optJSONObject(i)
+        HomeGuestPhone(
+            name = cleanUntrustedText(p?.optString("name").orEmpty()).trim(),
+            file = cleanUntrustedText(p?.optString("file").orEmpty()).trim(),
+            percent = (p?.optInt("percent") ?: 0).coerceIn(0, 100),
+        )
+    }.filter { it.name.isNotEmpty() }
     return HomeGuest(
         url = url,
+        phones = phones,
         expires = cleanUntrustedText(obj.optString("expires")),
         files = files,
         visited = obj.optBoolean("visited", false),

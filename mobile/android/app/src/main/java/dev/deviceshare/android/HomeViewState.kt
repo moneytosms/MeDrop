@@ -60,7 +60,22 @@ internal data class HomeGuest(
     val visited: Boolean = false,
     val network: String = "",
     val networks: List<String> = emptyList(),
+    val phones: List<HomeGuestPhone> = emptyList(),
 )
+
+/** One browser on the page, and the download it last asked for. */
+internal data class HomeGuestPhone(
+    val name: String = "",
+    val file: String = "",
+    val percent: Int = 0,
+) {
+    val line: String
+        get() = when {
+            file.isEmpty() -> "$name opened the page"
+            percent >= 100 -> "Sent $file to $name"
+            else -> "$name is getting $file · $percent%"
+        }
+}
 
 internal data class HomeSharedClipboard(
     val on: Boolean = false,

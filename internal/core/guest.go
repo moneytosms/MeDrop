@@ -47,6 +47,8 @@ type guestView struct {
 	Visited  bool      `json:"visited"`            // somebody opened the page
 	Network  string    `json:"network,omitempty"`  // "lan" or "mesh"
 	Networks []string  `json:"networks,omitempty"` // available choices: "lan", "mesh"
+	// Phones are the browsers on the page now and what each last asked for.
+	Phones []guest.Phone `json:"phones,omitempty"`
 }
 
 // guestPreviewMax is the largest picture read to make a small preview of it.
@@ -184,7 +186,7 @@ func (d *daemon) guestView() *guestView {
 	} else if network != "" {
 		choices = []string{network}
 	}
-	return &guestView{URL: s.URL(), Expires: s.Expires(), Files: s.Names(), Visited: s.Visited(), Network: network, Networks: choices}
+	return &guestView{URL: s.URL(), Expires: s.Expires(), Files: s.Names(), Visited: s.Visited(), Network: network, Networks: choices, Phones: s.Phones()}
 }
 
 func (d *daemon) controlGuest(w http.ResponseWriter, r *http.Request) {
@@ -196,6 +198,8 @@ func (d *daemon) controlGuest(w http.ResponseWriter, r *http.Request) {
 			Paths     []string `json:"paths"`
 			Network   string   `json:"network"`
 			KeepFiles bool     `json:"keep_files"`
+			Shared    bool     `json:"shared"` // several phones may use the link
+			Add       bool     `json:"add"`    // offer these too, on the page already open
 		}
 		if !decode(w, r, &q) {
 			return
@@ -216,7 +220,15 @@ func (d *daemon) controlGuest(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		if code, err := d.openGuest(q.Paths, q.Network, q.KeepFiles); err != nil {
+		if q.Add {
+			if added, err := d.addToGuest(q.Paths); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			} else if added {
+				break
+			}
+		}
+		if code, err := d.openGuest(q.Paths, q.Network, q.KeepFiles, q.Shared); err != nil {
 			http.Error(w, err.Error(), code)
 			return
 		}
@@ -242,9 +254,31 @@ func (d *daemon) closeGuest() {
 	}
 }
 
+// addToGuest offers more files on the open page, so its link stays the same.
+// It reports false when no page is open.
+func (d *daemon) addToGuest(paths []string) (bool, error) {
+	d.guest.mu.Lock()
+	defer d.guest.mu.Unlock()
+	s := d.guest.server
+	if s == nil {
+		return false, nil
+	}
+	select {
+	case <-s.Done():
+		return false, nil
+	default:
+	}
+	if err := s.Add(paths); err != nil {
+		return false, err
+	}
+	d.guest.paths = append(d.guest.paths, paths...)
+	d.wakeHome()
+	return true, nil
+}
+
 // openGuest replaces any open page with one for these files. The old one
 // stays if the new one cannot be opened.
-func (d *daemon) openGuest(paths []string, choice string, keepFiles bool) (int, error) {
+func (d *daemon) openGuest(paths []string, choice string, keepFiles, shared bool) (int, error) {
 	networks, err := localNetworks()
 	if err != nil {
 		return http.StatusConflict, errors.New("could not read this computer's network")
@@ -276,7 +310,7 @@ func (d *daemon) openGuest(paths []string, choice string, keepFiles bool) (int, 
 	}
 	s, err := guest.Open(guest.Options{
 		IP: network.Address, Computer: d.selfLabel(), Files: paths,
-		Receive: guestReceiver{d}, Preview: guestPreview, Idle: guestIdle, Changed: d.wakeHome,
+		Receive: guestReceiver{d}, Preview: guestPreview, Idle: guestIdle, Changed: d.wakeHome, Shared: shared,
 		Online: func() bool {
 			now, err := localNetworks()
 			return err != nil || slices.Contains(now, network)

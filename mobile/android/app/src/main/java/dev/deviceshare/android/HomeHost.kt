@@ -177,6 +177,7 @@ internal fun HomeHost(
     var pendingSendTarget by remember { mutableStateOf<HomePerson?>(null) }
     var pendingLocalSendTarget by remember { mutableStateOf<HomeNearby?>(null) }
     var pendingGuestPick by remember { mutableStateOf(false) }
+    var pendingSendGroup by remember { mutableStateOf<List<HomePerson>>(emptyList()) }
     var pendingPeerPicTarget by remember { mutableStateOf<HomePerson?>(null) }
     var startAttempted by remember { mutableStateOf(false) }
 
@@ -336,6 +337,8 @@ internal fun HomeHost(
         val target = pendingSendTarget
         val lsTarget = pendingLocalSendTarget
         val forGuest = pendingGuestPick
+        val group = pendingSendGroup
+        pendingSendGroup = emptyList()
         pendingSendTarget = null
         pendingLocalSendTarget = null
         pendingGuestPick = false
@@ -359,9 +362,24 @@ internal fun HomeHost(
                 withContext(Dispatchers.IO) { active.call("POST", "localsend/send", payload.toString()) }
                 showMessage("Sending to ${cleanUntrustedText(lsTarget.name)}")
             }
+            group.isNotEmpty() -> runAction { active ->
+                val staged = withContext(Dispatchers.IO) { stageDocuments(uris.take(32)) }
+                for (person in group) {
+                    val payload = JSONObject()
+                        .put("peer", person.name)
+                        .put("target_fingerprint", person.fingerprint)
+                        .put("kind", "file")
+                        .put("paths", JSONArray(staged))
+                    withContext(Dispatchers.IO) { active.call("POST", "send", payload.toString()) }
+                }
+                showMessage("Sending to ${countLabel(group.size, "device")}")
+            }
             forGuest -> runAction { active ->
                 val staged = withContext(Dispatchers.IO) { stageDocuments(uris.take(32)) }
-                val payload = JSONObject().put("paths", JSONArray(staged)).toString()
+                val payload = JSONObject().put("paths", JSONArray(staged))
+                    .put("add", true)
+                    .put("shared", nfcAvailability == NfcAvailability.Enabled)
+                    .toString()
                 val raw = withContext(Dispatchers.IO) { active.call("POST", "guest", payload) }
                 guestOverride = parseGuestView(raw)
             }
@@ -1029,27 +1047,35 @@ internal fun HomeHost(
                 }
             },
             onSendLocalSend = ::sendLocalSend,
-            onSendHeld = { person ->
+            onPickFor = { people ->
+                pendingSendGroup = people
+                runCatching { pickFiles.launch(arrayOf("*/*")) }
+                    .onFailure { pendingSendGroup = emptyList(); error = "No file picker available" }
+            },
+            onSendHeld = { people ->
                 val uris = currentSharedUris
                 val text = currentSharedText
                 val fromShare = currentStartedFromShare
                 runAction { active ->
-                    if (uris.isNotEmpty()) {
-                        val staged = withContext(Dispatchers.IO) { stageDocuments(uris.take(32)) }
-                        val filePayload = JSONObject()
-                            .put("peer", person.name)
-                            .put("target_fingerprint", person.fingerprint)
-                            .put("kind", "file")
-                            .put("paths", JSONArray(staged))
-                        withContext(Dispatchers.IO) { active.call("POST", "send", filePayload.toString()) }
-                    }
-                    if (text.isNotBlank()) {
-                        val textPayload = JSONObject()
-                            .put("peer", person.name)
-                            .put("target_fingerprint", person.fingerprint)
-                            .put("kind", "text")
-                            .put("text", text)
-                        withContext(Dispatchers.IO) { active.call("POST", "send", textPayload.toString()) }
+                    val staged = if (uris.isEmpty()) emptyList()
+                    else withContext(Dispatchers.IO) { stageDocuments(uris.take(32)) }
+                    for (person in people) {
+                        if (staged.isNotEmpty()) {
+                            val filePayload = JSONObject()
+                                .put("peer", person.name)
+                                .put("target_fingerprint", person.fingerprint)
+                                .put("kind", "file")
+                                .put("paths", JSONArray(staged))
+                            withContext(Dispatchers.IO) { active.call("POST", "send", filePayload.toString()) }
+                        }
+                        if (text.isNotBlank()) {
+                            val textPayload = JSONObject()
+                                .put("peer", person.name)
+                                .put("target_fingerprint", person.fingerprint)
+                                .put("kind", "text")
+                                .put("text", text)
+                            withContext(Dispatchers.IO) { active.call("POST", "send", textPayload.toString()) }
+                        }
                     }
                     currentOnClearHeldShare()
                     if (fromShare) currentOnShareSent()
@@ -1153,7 +1179,7 @@ internal fun HomeHost(
         tapRingTrigger++
         val held = currentSharedUris.size + if (currentSharedText.isNotBlank()) 1 else 0
         if (held > 0) {
-            currentCallbacks.onSendHeld(person)
+            currentCallbacks.onSendHeld(listOf(person))
         } else {
             error = ""
             setRoute(AppRoute.Device(person.fingerprint))
@@ -1192,7 +1218,7 @@ internal fun HomeHost(
                 if (existing != null) {
                     val held = currentSharedUris.size + if (currentSharedText.isNotBlank()) 1 else 0
                     if (held > 0) {
-                        currentCallbacks.onSendHeld(existing)
+                        currentCallbacks.onSendHeld(listOf(existing))
                     } else {
                         error = ""
                         setRoute(AppRoute.Device(existing.fingerprint))
@@ -1239,7 +1265,7 @@ internal fun HomeHost(
         val person = home?.people?.firstOrNull { it.fingerprint == tappedPin } ?: return@LaunchedEffect
         val recent = System.currentTimeMillis() - tappedAt < 2 * 60_000L
         tappedPin = ""
-        if (recent && heldCount > 0) currentCallbacks.onSendHeld(person)
+        if (recent && heldCount > 0) currentCallbacks.onSendHeld(listOf(person))
     }
 
     // A tap is answered at once, so the page for a phone without MeDrop has to
@@ -1260,7 +1286,8 @@ internal fun HomeHost(
                     runCatching {
                         if (sharedUris.take(32).sumOf { sizeOfUri(context, it) } > TAP_GUEST_LIMIT) return@runCatching
                         val staged = stageDocuments(sharedUris.take(32))
-                        val raw = active.call("POST", "guest", JSONObject().put("paths", JSONArray(staged)).toString())
+                        val request = JSONObject().put("paths", JSONArray(staged)).put("shared", true)
+                        val raw = active.call("POST", "guest", request.toString())
                         val page = parseGuestView(raw) ?: return@runCatching
                         made = page.url
                         tapPageUrl = page.url
@@ -1288,8 +1315,9 @@ internal fun HomeHost(
         (!addSheetOpen || tapGuest != null) &&
         nfcAvailability == NfcAvailability.Enabled
 
-    LaunchedEffect(eligibleForTap, activity) {
-        NfcTapController.setForegroundEligible(activity, eligibleForTap)
+    val offeringTap = heldCount > 0 || tapGuest != null
+    LaunchedEffect(eligibleForTap, offeringTap, activity) {
+        NfcTapController.setForegroundEligible(activity, eligibleForTap, offeringTap)
     }
 
     LaunchedEffect(stickerWritePerson, stickerOverwriteConfirm, stickerAllowOverwrite, activity) {
@@ -1663,11 +1691,13 @@ internal fun HomeHost(
             },
             onStartGuest = { pick ->
                 tapGuestReady = false // now the user's own page, not to be closed for them
-                if (pick && sharedUris.isNotEmpty()) {
+                val shared = nfcAvailability == NfcAvailability.Enabled
+                // With a page already up, its own "Add files" always asks which.
+                if (pick && sharedUris.isNotEmpty() && (guestOverride ?: home?.guest) == null) {
                     // Offer what was already shared to MeDrop, without asking again.
                     runAction { active ->
                         val staged = withContext(Dispatchers.IO) { stageDocuments(sharedUris.take(32)) }
-                        val payload = JSONObject().put("paths", JSONArray(staged)).toString()
+                        val payload = JSONObject().put("paths", JSONArray(staged)).put("shared", shared).toString()
                         val raw = withContext(Dispatchers.IO) { active.call("POST", "guest", payload) }
                         guestOverride = parseGuestView(raw)
                     }
@@ -1677,7 +1707,7 @@ internal fun HomeHost(
                         .onFailure { pendingGuestPick = false; error = "No file picker available" }
                 } else {
                     runAction { active ->
-                        val payload = JSONObject().put("paths", JSONArray()).toString()
+                        val payload = JSONObject().put("paths", JSONArray()).put("shared", shared).toString()
                         val raw = withContext(Dispatchers.IO) { active.call("POST", "guest", payload) }
                         guestOverride = parseGuestView(raw)
                     }
@@ -1688,6 +1718,7 @@ internal fun HomeHost(
                     val payload = JSONObject()
                         .put("network", network)
                         .put("keep_files", true)
+                        .put("shared", nfcAvailability == NfcAvailability.Enabled)
                         .toString()
                     val raw = withContext(Dispatchers.IO) { active.call("POST", "guest", payload) }
                     guestOverride = parseGuestView(raw)
@@ -1782,8 +1813,9 @@ internal fun HomeHost(
         )
     }
     TapGuide(
-        visible = eligibleForTap && heldCount > 0 && !addSheetOpen,
-        note = if (tapGuestReady) "Hold a phone here. No MeDrop needed" else "Hold the other phone here",
+        visible = eligibleForTap && offeringTap && !addSheetOpen,
+        note = tapGuest?.phones?.lastOrNull()?.line
+            ?: if (tapGuestReady) "Hold a phone here. No MeDrop needed" else "Hold the other phone here",
     )
     TapRingOverlay(triggerId = tapRingTrigger)
     UpdatePrompt(session)

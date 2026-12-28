@@ -46,7 +46,10 @@ const (
 	maxNameSize = 1024
 	maxPreviews = 12
 	maxPreview  = 16 << 10
-	maxConns    = 32
+	// maxPhones bounds the browsers one shared page serves. A download keeps
+	// three requests going, so each needs that many connections and one spare.
+	maxPhones   = 16
+	maxConns    = 4 * maxPhones
 	maxPerIP    = 8
 	replayWidth = 256
 )
@@ -85,7 +88,15 @@ type Options struct {
 	Preview  func(path string) []byte // a small JPEG, or nil
 	Online   func() bool              // false once the network is gone
 	Idle     time.Duration            // IdleTimeout when zero
-	Changed  func()                   // somebody opened the page
+	Changed  func()                   // somebody opened the page or a download moved
+	Shared   bool                     // several browsers may use the link, not just the first
+}
+
+// Phone is one browser using the page, and the download it last asked for.
+type Phone struct {
+	Name    string `json:"name"`
+	File    string `json:"file,omitempty"`
+	Percent int    `json:"percent,omitempty"` // handed to the browser, not known to be saved
 }
 
 type offered struct {
@@ -114,6 +125,7 @@ type Reply struct {
 	Files    []ReplyFile `json:"files,omitempty"`
 	Upload   string      `json:"u,omitempty"`
 	State    string      `json:"state,omitempty"`
+	Count    int         `json:"count,omitempty"` // files offered now
 	Offset   int64       `json:"o,omitempty"`
 }
 
@@ -135,6 +147,17 @@ type upload struct {
 	closed  bool
 }
 
+// visitor is one browser holding the link. Server.mu guards it.
+type visitor struct {
+	name      string
+	highest   uint64
+	seen      map[uint64]bool
+	current   *upload
+	lastOffer time.Time
+	file      int // being downloaded, once got is set
+	got       int64
+}
+
 // Server is one open page.
 type Server struct {
 	options Options
@@ -144,40 +167,31 @@ type Server struct {
 	http    *http.Server
 	done    chan struct{}
 	watched chan struct{} // closed once nothing watches the network any more
-	files   []offered
 
-	previewOnce sync.Once
-	previews    [][]byte
+	previewing sync.Mutex
+	previews   [][]byte
 
 	writing sync.Mutex // one upload write at a time
 
-	mu        sync.Mutex
-	closed    bool
-	lastUse   time.Time
-	client    string // the one browser this link belongs to
-	highest   uint64
-	seen      map[uint64]bool
-	current   *upload
-	lastOffer time.Time
-	limits    map[string]*bucket
+	mu       sync.Mutex
+	closed   bool
+	lastUse  time.Time
+	files    []offered // only ever appended to
+	visitors map[string]*visitor
+	order    []string // visitors, first come first
+	limits   map[string]*bucket
 
 	offerGap time.Duration             // tests shorten it
 	tamper   func(op string, b []byte) // tests damage replies with it
 }
 
-// Open checks the files and starts serving.
-func Open(o Options) (*Server, error) {
-	if o.Receive == nil {
-		return nil, errors.New("receiving is unavailable")
-	}
-	if o.Idle <= 0 {
-		o.Idle = IdleTimeout
-	}
-	if len(o.Files) > MaxFiles {
+// check describes the files to offer, or says why one cannot be.
+func check(paths []string) ([]offered, error) {
+	if len(paths) > MaxFiles {
 		return nil, errors.New("choose at most 100 files")
 	}
-	files := make([]offered, 0, len(o.Files))
-	for _, path := range o.Files {
+	files := make([]offered, 0, len(paths))
+	for _, path := range paths {
 		name := filepath.Base(path)
 		info, err := os.Lstat(path)
 		switch {
@@ -195,6 +209,46 @@ func Open(o Options) (*Server, error) {
 		}
 		files = append(files, offered{File: File{Name: name, Size: info.Size()}, path: path, info: info})
 	}
+	return files, nil
+}
+
+// Add offers more files on the open page; a browser already on it sees them.
+func (s *Server) Add(paths []string) error {
+	files, err := check(paths)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case s.closed:
+		return errors.New("the page is closed")
+	case len(s.files)+len(files) > MaxFiles:
+		return errors.New("choose at most 100 files")
+	}
+	s.files = append(s.files, files...)
+	s.lastUse = time.Now()
+	return nil
+}
+
+func (s *Server) offered() []offered {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.files
+}
+
+// Open checks the files and starts serving.
+func Open(o Options) (*Server, error) {
+	if o.Receive == nil {
+		return nil, errors.New("receiving is unavailable")
+	}
+	if o.Idle <= 0 {
+		o.Idle = IdleTimeout
+	}
+	files, err := check(o.Files)
+	if err != nil {
+		return nil, err
+	}
 	key := make([]byte, keySize)
 	if _, err := rand.Read(key); err != nil {
 		return nil, err
@@ -209,7 +263,7 @@ func Open(o Options) (*Server, error) {
 	}
 	s := &Server{
 		options: o, aead: aead, files: files, host: l.Addr().String(), done: make(chan struct{}), watched: make(chan struct{}),
-		lastUse: time.Now(), seen: map[uint64]bool{}, limits: map[string]*bucket{}, offerGap: 2 * time.Second,
+		lastUse: time.Now(), visitors: map[string]*visitor{}, limits: map[string]*bucket{}, offerGap: 2 * time.Second,
 	}
 	s.url = "http://" + s.host + "/#" + fragment.EncodeToString(key)
 	s.http = &http.Server{
@@ -238,8 +292,9 @@ func (s *Server) Expires() time.Time {
 
 // Names lists the offered files.
 func (s *Server) Names() []string {
-	out := make([]string, len(s.files))
-	for i, f := range s.files {
+	files := s.offered()
+	out := make([]string, len(files))
+	for i, f := range files {
 		out[i] = f.Name
 	}
 	return out
@@ -249,7 +304,30 @@ func (s *Server) Names() []string {
 func (s *Server) Visited() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.client != ""
+	return len(s.visitors) > 0
+}
+
+// Phones lists the browsers on the page, first come first.
+func (s *Server) Phones() []Phone {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]Phone, 0, len(s.order))
+	for _, id := range s.order {
+		v := s.visitors[id]
+		p := Phone{Name: v.name}
+		if v.got > 0 {
+			p.File, p.Percent = s.files[v.file].Name, percent(v.got, s.files[v.file].Size)
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+func percent(got, size int64) int {
+	if size <= 0 {
+		return 100
+	}
+	return int(min(got, size) * 100 / size)
 }
 
 // Done is closed with the page.
@@ -266,11 +344,16 @@ func (s *Server) Close() {
 		return
 	}
 	s.closed = true
-	current := s.current
-	s.current = nil
+	var unfinished []*upload
+	for _, v := range s.visitors {
+		unfinished = append(unfinished, v.current)
+		v.current = nil
+	}
 	s.mu.Unlock()
 	_ = s.http.Close()
-	s.drop(current)
+	for _, u := range unfinished {
+		s.drop(u)
+	}
 	close(s.done)
 }
 
@@ -372,62 +455,81 @@ func isHex(v string) bool {
 	return err == nil
 }
 
-// fresh refuses a request that was already seen. A second browser is let
-// through so that handle can tell it the link is taken.
+// room reports how many browsers may hold the link.
+func (s *Server) room() int {
+	if s.options.Shared {
+		return maxPhones
+	}
+	return 1
+}
+
+// fresh refuses a request that was already seen. A browser that does not hold
+// the link is let through so that handle can answer it.
 func (s *Server) fresh(q Request) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.client != "" && q.Client != s.client {
-		return true
+	v := s.visitors[q.Client]
+	if v == nil {
+		return q.Seq != 0
 	}
-	if q.Seq == 0 || s.seen[q.Seq] || s.highest >= replayWidth && q.Seq <= s.highest-replayWidth {
+	if q.Seq == 0 || v.seen[q.Seq] || v.highest >= replayWidth && q.Seq <= v.highest-replayWidth {
 		return false
 	}
-	s.seen[q.Seq] = true
-	if q.Seq > s.highest {
-		s.highest = q.Seq
-		for n := range s.seen {
-			if s.highest >= replayWidth && n <= s.highest-replayWidth {
-				delete(s.seen, n)
+	v.seen[q.Seq] = true
+	if q.Seq > v.highest {
+		v.highest = q.Seq
+		for n := range v.seen {
+			if v.highest >= replayWidth && n <= v.highest-replayWidth {
+				delete(v.seen, n)
 			}
 		}
 	}
 	return true
 }
 
-func (s *Server) handle(q Request, body []byte, agent string) (Reply, []byte) {
-	s.mu.Lock()
-	first := s.client == ""
-	// The first browser to show the key keeps the link.
-	if first && q.Op == "hello" {
-		s.client = q.Client
-		s.highest, s.seen[q.Seq] = q.Seq, true
-		s.lastUse = time.Now()
-	}
-	owner := s.client
-	s.mu.Unlock()
-	if first && owner != "" && s.options.Changed != nil {
+func (s *Server) changed() {
+	if s.options.Changed != nil {
 		s.options.Changed()
 	}
-	if owner != q.Client {
+}
+
+func (s *Server) handle(q Request, body []byte, agent string) (Reply, []byte) {
+	s.mu.Lock()
+	v := s.visitors[q.Client]
+	joined := v == nil && q.Op == "hello" && len(s.visitors) < s.room()
+	// The first browser to show the key keeps the link, unless it is shared.
+	if joined {
+		v = &visitor{name: phoneKind(agent), highest: q.Seq, seen: map[uint64]bool{q.Seq: true}}
+		s.visitors[q.Client] = v
+		s.order = append(s.order, q.Client)
+		s.lastUse = time.Now()
+	}
+	s.mu.Unlock()
+	if joined {
+		s.changed()
+	}
+	if v == nil {
 		return Reply{Error: "inuse"}, nil
 	}
 	switch q.Op {
 	case "hello":
 		return s.hello(), nil
 	case "get":
-		return s.get(q)
+		return s.get(v, q)
 	case "offer":
-		return s.offer(q, phoneKind(agent)), nil
+		return s.offer(v, q), nil
 	case "state":
-		if u := s.upload(q.Upload); u != nil {
+		if q.Upload == "" { // has anything been added?
+			return Reply{Count: len(s.offered())}, nil
+		}
+		if u := s.upload(v, q.Upload); u != nil {
 			return Reply{Upload: u.id, State: u.batch.State()}, nil
 		}
 		return Reply{Error: "gone"}, nil
 	case "put":
-		return s.put(q, body), nil
+		return s.put(v, q, body), nil
 	case "cancel":
-		if u := s.take(q.Upload); u != nil {
+		if u := s.take(v, q.Upload); u != nil {
 			s.drop(u)
 			s.used()
 		}
@@ -437,21 +539,27 @@ func (s *Server) handle(q Request, body []byte, agent string) (Reply, []byte) {
 }
 
 func (s *Server) hello() Reply {
-	s.previewOnce.Do(func() {
-		s.previews = make([][]byte, len(s.files))
-		made := 0
-		for i, f := range s.files {
-			if s.options.Preview == nil || made == maxPreviews {
-				break
-			}
+	s.previewing.Lock()
+	defer s.previewing.Unlock()
+	files := s.offered()
+	made := 0
+	for _, p := range s.previews {
+		if p != nil {
+			made++
+		}
+	}
+	for _, f := range files[len(s.previews):] {
+		var small []byte
+		if s.options.Preview != nil && made < maxPreviews {
 			if p := s.options.Preview(f.path); len(p) > 0 && len(p) <= maxPreview {
-				s.previews[i] = p
+				small = p
 				made++
 			}
 		}
-	})
+		s.previews = append(s.previews, small)
+	}
 	out := Reply{Computer: s.options.Computer, Chunk: chunkSize, MaxSize: MaxFileSize}
-	for i, f := range s.files {
+	for i, f := range files {
 		out.Files = append(out.Files, ReplyFile{Name: f.Name, Size: f.Size, Preview: s.previews[i]})
 	}
 	return out
@@ -459,11 +567,12 @@ func (s *Server) hello() Reply {
 
 // get reads one piece of an offered file, refusing it once the file is no
 // longer the one that was offered.
-func (s *Server) get(q Request) (Reply, []byte) {
-	if q.File < 0 || q.File >= len(s.files) {
+func (s *Server) get(v *visitor, q Request) (Reply, []byte) {
+	files := s.offered()
+	if q.File < 0 || q.File >= len(files) {
 		return Reply{Error: "bad"}, nil
 	}
-	f := s.files[q.File]
+	f := files[q.File]
 	if q.Offset < 0 || q.Offset > f.Size {
 		return Reply{Error: "bad"}, nil
 	}
@@ -485,10 +594,27 @@ func (s *Server) get(q Request) (Reply, []byte) {
 		return Reply{Error: "changed"}, nil
 	}
 	s.used()
+	s.progress(v, q.File, q.Offset+int64(len(data)), f.Size)
 	return Reply{Offset: q.Offset}, data
 }
 
-func (s *Server) offer(q Request, phone string) Reply {
+// progress notes how far a download got and reports each tenth of it.
+func (s *Server) progress(v *visitor, file int, got, size int64) {
+	s.mu.Lock()
+	before := -1
+	if v.got > 0 && v.file == file {
+		before = percent(v.got, size) / 10
+		got = max(got, v.got)
+	}
+	v.file, v.got = file, got
+	after := percent(got, size) / 10
+	s.mu.Unlock()
+	if got > 0 && after != before {
+		s.changed()
+	}
+}
+
+func (s *Server) offer(v *visitor, q Request) Reply {
 	if len(q.Files) == 0 || len(q.Files) > MaxFiles {
 		return Reply{Error: "many"}
 	}
@@ -501,16 +627,16 @@ func (s *Server) offer(q Request, phone string) Reply {
 		}
 	}
 	s.mu.Lock()
-	if time.Since(s.lastOffer) < s.offerGap {
+	if time.Since(v.lastOffer) < s.offerGap {
 		s.mu.Unlock()
 		return Reply{Error: "busy"}
 	}
-	s.lastOffer = time.Now()
-	previous := s.current
-	s.current = nil
+	v.lastOffer = time.Now()
+	previous := v.current
+	v.current = nil
 	s.mu.Unlock()
-	s.drop(previous) // one question at a time
-	batch, err := s.options.Receive.Offer(phone, q.Files)
+	s.drop(previous) // one question at a time from each phone
+	batch, err := s.options.Receive.Offer(v.name, q.Files)
 	if err != nil {
 		return Reply{Error: "storage"}
 	}
@@ -521,9 +647,9 @@ func (s *Server) offer(q Request, phone string) Reply {
 	}
 	u := &upload{id: hex.EncodeToString(id), files: q.Files, batch: batch}
 	s.mu.Lock()
-	stale := s.closed || s.current != nil
+	stale := s.closed || v.current != nil
 	if !stale {
-		s.current = u
+		v.current = u
 		s.lastUse = time.Now()
 	}
 	s.mu.Unlock()
@@ -534,23 +660,23 @@ func (s *Server) offer(q Request, phone string) Reply {
 	return Reply{Upload: u.id, State: batch.State()}
 }
 
-func (s *Server) upload(id string) *upload {
+func (s *Server) upload(v *visitor, id string) *upload {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.current == nil || s.current.id != id {
+	if v.current == nil || v.current.id != id {
 		return nil
 	}
-	return s.current
+	return v.current
 }
 
-func (s *Server) take(id string) *upload {
+func (s *Server) take(v *visitor, id string) *upload {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	u := s.current
+	u := v.current
 	if u == nil || u.id != id {
 		return nil
 	}
-	s.current = nil
+	v.current = nil
 	return u
 }
 
@@ -570,8 +696,8 @@ func (s *Server) drop(u *upload) {
 
 // put appends the next piece. Pieces arrive strictly in order, so a repeated
 // or skipped one is refused and the reply says where to continue.
-func (s *Server) put(q Request, data []byte) Reply {
-	u := s.upload(q.Upload)
+func (s *Server) put(v *visitor, q Request, data []byte) Reply {
+	u := s.upload(v, q.Upload)
 	if u == nil {
 		return Reply{Error: "gone"}
 	}
@@ -630,7 +756,7 @@ func (s *Server) put(q Request, data []byte) Reply {
 	if u.next == len(u.files) {
 		u.closed = true
 		u.batch.Close()
-		s.take(u.id)
+		s.take(v, u.id)
 		return Reply{State: "done", Offset: size}
 	}
 	return Reply{Offset: size}

@@ -342,6 +342,13 @@ class HomeViewStateTest {
     }
 
     @Test
+    fun saysWhatAPhoneOnThePageIsGetting() {
+        assertEquals("iPhone opened the page", HomeGuestPhone("iPhone").line)
+        assertEquals("iPhone is getting a.jpg · 40%", HomeGuestPhone("iPhone", "a.jpg", 40).line)
+        assertEquals("Sent a.jpg to iPhone", HomeGuestPhone("iPhone", "a.jpg", 100).line)
+    }
+
+    @Test
     fun parsesGuestNetworksSafely() {
         assertEquals("lan", parseGuestNetwork("lan"))
         assertEquals("mesh", parseGuestNetwork(" MESH "))

@@ -98,7 +98,7 @@
   function notice(kind) {
     const [glyph, title, text, retry] = {
       code: ['link', 'This link doesn’t work', 'Scan the code again.'],
-      inuse: ['cross', 'This link is already in use', 'Show a new code on the computer.'],
+      inuse: ['cross', 'This link is already in use', 'Ask for a new code on the other device.'],
       offline: ['wait', 'Can’t reach the computer', 'The link may be closed, or the Wi-Fi changed.', true],
     }[kind];
     dead = !retry;
@@ -393,14 +393,34 @@
     $('app').hidden = false;
     $('computer').textContent = computer;
     document.title = computer + ' · MeDrop';
-    const total = files.reduce((sum, f) => sum + f.size, 0);
-    $('summary').textContent = files.length ? count(files.length) + ' · ' + size(total) : 'Ready for your files';
+    $('getapp').hidden = apple;
     $('files').replaceChildren();
     files.forEach(row);
-    $('get').hidden = !files.length;
+    offering();
+  }
+
+  // The header and buttons for the files listed now.
+  function offering() {
+    const total = files.reduce((sum, f) => sum + f.size, 0);
+    $('summary').textContent = files.length ? count(files.length) + ' · ' + size(total) : 'Ready for your files';
+    $('get').hidden = !files.length || !$('card').hidden;
+    delete $('get').dataset.done;
     $('get').disabled = !files.some(f => f.size <= limit());
     downloadButton(files.length > 1 ? 'Download all' : 'Download');
     $('send').className = files.length ? '' : 'primary';
+  }
+
+  // Files picked after the page was opened appear without a reload.
+  async function more() {
+    const answer = await call({op: 'state'});
+    if ((answer.count || 0) <= files.length) return;
+    const hello = await call({op: 'hello'});
+    if (hello.e || downloading) return;
+    for (const file of (hello.files || []).slice(files.length)) {
+      files.push(file);
+      row(file, files.length - 1);
+    }
+    offering();
   }
 
   $('get').onclick = () => download(files);
@@ -412,11 +432,14 @@
   };
   $('notice').querySelector('button').onclick = () => location.reload();
   addEventListener('hashchange', () => location.reload());
-  // Notice a closed link without keeping it open: asking does not count as use.
+  // Look for added files, and notice a closed link without keeping it open:
+  // asking does not count as use.
+  let asking = false;
   setInterval(() => {
-    if (dead || document.hidden || sending || downloading || $('app').hidden) return;
-    call({op: 'state'}).catch(e => { if (fatal(e.code)) notice(e.code); });
-  }, 5000);
+    if (asking || dead || document.hidden || sending || downloading || $('app').hidden) return;
+    asking = true;
+    more().catch(e => { if (fatal(e.code)) notice(e.code); }).finally(() => { asking = false; });
+  }, 2000);
 
   start();
 })();

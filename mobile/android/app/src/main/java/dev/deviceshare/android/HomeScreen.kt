@@ -1,6 +1,7 @@
 package dev.deviceshare.android
 
 import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -100,7 +101,8 @@ internal data class HomeScreenCallbacks(
     val onOpenPerson: (HomePerson) -> Unit,
     val onPairNearby: (HomeNearby) -> Unit,
     val onSendLocalSend: (HomeNearby) -> Unit,
-    val onSendHeld: (HomePerson) -> Unit,
+    val onSendHeld: (List<HomePerson>) -> Unit,
+    val onPickFor: (List<HomePerson>) -> Unit,
     val onClearHeld: () -> Unit,
     val onRetrySend: (String) -> Unit,
     val onSendReceivedTo: (HomeReceived, HomePerson) -> Unit,
@@ -113,6 +115,8 @@ internal data class HomeScreenCallbacks(
     val onShareSharedClipboard: () -> Unit,
     val onOpenAppSettings: () -> Unit,
 )
+
+private fun Set<String>.toggled(value: String) = if (value in this) this - value else this + value
 
 private data class ActiveThingDrag(
     val item: HomeReceived,
@@ -176,6 +180,10 @@ internal fun HomeScreen(
     val deviceBounds = remember { mutableStateMapOf<String, DeskRect>() }
     val dropPulses = remember { mutableStateMapOf<String, Int>() }
     var dragVelocityX by remember { mutableStateOf(0f) }
+    // Long-pressed devices, to send to several at once.
+    var picked by remember { mutableStateOf(emptySet<String>()) }
+    val pickedPeople = home.people.filter { it.fingerprint in picked }
+    BackHandler(pickedPeople.isNotEmpty()) { picked = emptySet() }
 
     val orderedPeople = remember(home.people) {
         home.people.filter { it.mine } + home.people.filter { !it.mine }
@@ -366,6 +374,36 @@ internal fun HomeScreen(
                         }
                     }
 
+                    if (pickedPeople.isNotEmpty()) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            DeskPillButton(onClick = {
+                                val to = pickedPeople
+                                picked = emptySet()
+                                if (heldCount > 0) {
+                                    haptics.drop()
+                                    callbacks.onSendHeld(to)
+                                } else {
+                                    callbacks.onPickFor(to)
+                                }
+                            }) {
+                                val who = countLabel(pickedPeople.size, "device")
+                                Text(
+                                    if (heldCount > 0) "Send to $who" else "Choose files for $who",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = palette.ink,
+                                )
+                            }
+                            TextButton(onClick = { picked = emptySet() }, modifier = Modifier.heightIn(min = 48.dp)) {
+                                Text("Cancel", color = palette.muted)
+                            }
+                        }
+                    }
+
                     // Scrollable Desk scene (supports 200% font scaling cleanly).
                     Column(
                         Modifier
@@ -418,16 +456,23 @@ internal fun HomeScreen(
                                 sending = home.sending,
                                 sentRecently = sentRecently,
                                 highlightedPin = highlightedPin,
+                                picked = picked,
+                                onLongPress = { person ->
+                                    haptics.drop()
+                                    picked = picked.toggled(person.fingerprint)
+                                },
                                 hoveredPin = hoveredPin,
                                 anyDragActive = activeDrag != null,
                                 dropPulses = dropPulses,
                                 metrics = metrics,
                                 onBoundsChanged = { pin, rect -> deviceBounds[pin] = rect },
                                 onTap = { person ->
-                                    if (shareMode) {
+                                    if (pickedPeople.isNotEmpty()) {
+                                        picked = picked.toggled(person.fingerprint)
+                                    } else if (shareMode) {
                                         dropPulses[person.fingerprint] = (dropPulses[person.fingerprint] ?: 0) + 1
                                         haptics.drop()
-                                        callbacks.onSendHeld(person)
+                                        callbacks.onSendHeld(listOf(person))
                                     } else {
                                         callbacks.onOpenPerson(person)
                                     }
@@ -703,6 +748,8 @@ private fun DeskDevicesRow(
     sending: List<HomeSend>,
     sentRecently: Map<String, Long>,
     highlightedPin: String?,
+    picked: Set<String>,
+    onLongPress: (HomePerson) -> Unit,
     hoveredPin: String?,
     anyDragActive: Boolean,
     dropPulses: Map<String, Int>,
@@ -740,6 +787,8 @@ private fun DeskDevicesRow(
             frameHeight = metrics.deviceHeightDp.dp,
             slotWidth = metrics.deviceSlotWidthDp.dp,
             highlighted = person.fingerprint == highlightedPin,
+            selected = person.fingerprint in picked,
+            onLongPress = { onLongPress(person) },
             isDropTarget = person.fingerprint == hoveredPin,
             anyDragActive = anyDragActive,
             dropPulseToken = dropPulses[person.fingerprint] ?: 0,
@@ -831,7 +880,8 @@ private fun HeldShareDeskFront(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = if (canTap) "Tap a device, or hold phones together" else "Tap a device to send",
+                    text = if (canTap) "Tap, long-press for several, or touch phones"
+                    else "Tap to send, long-press for several",
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.muted,
                 )

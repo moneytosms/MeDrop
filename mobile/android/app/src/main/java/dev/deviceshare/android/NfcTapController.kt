@@ -71,6 +71,16 @@ internal object NfcTapController {
     private var onLinkTapped: ((String) -> Unit)? = null
 
     private var activeActivity: Activity? = null
+
+    // What the screen last asked for, to put back after a pause.
+    private var wantedEligible = false
+    private var wantedOffering = false
+    private var dispatchedTag: Tag? = null
+
+    // Holding something to send: this phone stays the card and never swaps.
+    @Volatile
+    private var offering = false
+    private var listenOnly = false
     private var stickerWriteTarget: String? = null
     private var stickerWriteAllowOverwrite = false
     private var stickerWriteCallback: ((NfcStickerWriteOutcome) -> Unit)? = null
@@ -153,7 +163,10 @@ internal object NfcTapController {
         onTapFeedback = onFeedback
     }
 
-    fun setForegroundEligible(activity: Activity, eligibleOnHome: Boolean) {
+    fun setForegroundEligible(activity: Activity, eligibleOnHome: Boolean, offer: Boolean) {
+        wantedEligible = eligibleOnHome
+        wantedOffering = offer
+        offering = offer
         activeActivity = activity
         val adapter = runCatching { NfcAdapter.getDefaultAdapter(activity) }.getOrNull()
         val keyguard = activity.getSystemService(KeyguardManager::class.java)
@@ -182,16 +195,30 @@ internal object NfcTapController {
             runCatching {
                 cardEmulation?.setPreferredService(activity, ComponentName(activity, NfcTapService::class.java))
             }
-            if (!currentRoleIsHce && !readerActive.get()) {
-                val delay = roleSwapper.start(System.currentTimeMillis())
+            if (offer) {
+                // A phone that touches this one must find a card every time.
                 mainHandler.removeCallbacks(tickRunnable)
-                mainHandler.postDelayed(tickRunnable, delay)
+                roleSwapper.stop()
+                disableReader(activity, adapter)
+                currentRoleIsHce = true
+                // A saved sticker still has to be read, so only then keep polling.
+                setListenOnly(activity, adapter, !NfcTapStore.hasAnySticker(activity))
+            } else {
+                setListenOnly(activity, adapter, false)
+                if (!roleSwapper.isRunning) {
+                    // Reader mode would cut off a tag that is still to be read.
+                    val first = if (dispatchedTag == null) null else NfcRoleSwapper.Role.HCE
+                    val delay = roleSwapper.start(System.currentTimeMillis(), first)
+                    mainHandler.removeCallbacks(tickRunnable)
+                    mainHandler.postDelayed(tickRunnable, delay)
+                }
             }
         } else {
             mainHandler.removeCallbacks(tickRunnable)
             roleSwapper.stop()
             hceSession.reset()
             currentRoleIsHce = false
+            setListenOnly(activity, adapter, false)
             runCatching { cardEmulation?.unsetPreferredService(activity) }
             runCatching { adapter?.disableForegroundDispatch(activity) }
             if (stickerWriteTarget == null) {
@@ -243,8 +270,48 @@ internal object NfcTapController {
         val adapter = runCatching { NfcAdapter.getDefaultAdapter(activity) }.getOrNull()
         runCatching { CardEmulation.getInstance(adapter)?.unsetPreferredService(activity) }
         runCatching { adapter?.disableForegroundDispatch(activity) }
+        setListenOnly(activity, adapter, false)
         disableReader(activity, adapter)
         if (activeActivity === activity) activeActivity = null
+    }
+
+    /**
+     * Android delivers a tag to an open app by pausing and resuming it at once,
+     * too fast for the screen to notice, so what it asked for is put back here.
+     */
+    fun onActivityResumed(activity: Activity) {
+        if (wantedEligible) setForegroundEligible(activity, true, wantedOffering)
+        val tag = dispatchedTag ?: return
+        dispatchedTag = null
+        if (!appUnlockedAndHome) return
+        roleSwapper.holdForExchange(System.currentTimeMillis(), 3_000L)
+        ioExecutor.execute {
+            try {
+                if (!tryIsoDepExchange(tag)) tryReadSticker(tag)
+            } finally {
+                roleSwapper.releaseExchange()
+            }
+        }
+    }
+
+    /**
+     * A tag Android handed to the open app: another MeDrop phone, perhaps. The
+     * app is paused at this moment, so it is read once it has resumed.
+     */
+    fun onDispatchedTag(tag: Tag) {
+        dispatchedTag = tag
+    }
+
+    private fun setListenOnly(activity: Activity, adapter: NfcAdapter?, on: Boolean) {
+        if (Build.VERSION.SDK_INT < 35 || adapter == null || on == listenOnly) return
+        runCatching {
+            if (on) {
+                adapter.setDiscoveryTechnology(activity, NfcAdapter.FLAG_READER_DISABLE, NfcAdapter.FLAG_LISTEN_KEEP)
+            } else {
+                adapter.resetDiscoveryTechnology(activity)
+            }
+            listenOnly = on
+        }
     }
 
     fun extractStickerIdFromIntent(intent: Intent?): String? {
@@ -254,7 +321,7 @@ internal object NfcTapController {
 
     private fun applyRole(role: NfcRoleSwapper.Role) {
         val activity = activeActivity ?: return
-        if (!appUnlockedAndHome || stickerWriteTarget != null) return
+        if (!appUnlockedAndHome || offering || stickerWriteTarget != null) return
         val adapter = runCatching { NfcAdapter.getDefaultAdapter(activity) }.getOrNull() ?: return
         when (role) {
             NfcRoleSwapper.Role.HCE -> {

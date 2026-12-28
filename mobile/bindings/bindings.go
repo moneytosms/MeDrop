@@ -49,7 +49,7 @@ func (s *Session) Call(method, operation, payload string) (string, error) {
 	case "POST config":
 		return s.UpdateConfig(payload)
 	case "GET status", "GET peers", "GET queue", "GET inbox", "POST peers", "POST revoke", "POST send", "POST queue",
-		"POST visibility",
+		"POST visibility", "POST self/kind",
 		"GET remote", "POST remote",
 		"GET guest", "POST guest", "DELETE guest",
 		"POST localsend/send",

@@ -117,7 +117,10 @@ The servers are listed in [servers.go](internal/remote/servers.go).
 
 **Send to a phone without the app** opens a page on your Wi-Fi and shows a code to
 scan. The page closes when you close it, or after 10 minutes without use, and
-belongs to the first browser that opens it.
+belongs to the first browser that opens it. The Android app, when NFC is on, lets up
+to 16 browsers use one page so that several phones can tap it: anyone who gets that
+link on the same Wi-Fi, including from a photo of the code, can download the offered
+files and ask to send until the page closes.
 
 - File names and content are encrypted with a key that is only in the code, so
   someone who listens on the same Wi-Fi cannot read them.

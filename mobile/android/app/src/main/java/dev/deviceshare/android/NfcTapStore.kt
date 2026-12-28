@@ -34,6 +34,8 @@ internal object NfcTapStore {
         return pin.takeIf { HEX_64.matches(it) }
     }
 
+    fun hasAnySticker(context: Context): Boolean = prefs(context).all.isNotEmpty()
+
     fun hasStickerFor(context: Context, fingerprint: String): Boolean {
         val pin = fingerprint.lowercase(Locale.ROOT)
         if (!HEX_64.matches(pin)) return false
