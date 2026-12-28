@@ -342,11 +342,10 @@ class HomeViewStateTest {
     }
 
     @Test
-    fun parsesGuestPhonesAndSaysWhatTheyGet() {
-        val guest = parseGuestView(
-            """{"url":"http://192.168.1.5:1/#k","phones":[{"name":"iPhone"},{"name":"iPhone","file":"a.jpg","percent":40},{"name":""}]}""",
-        )!!
-        assertEquals(listOf("iPhone opened the page", "iPhone is getting a.jpg · 40%"), guest.phones.map { it.line })
+    fun saysWhatAPhoneOnThePageIsGetting() {
+        assertEquals("iPhone opened the page", HomeGuestPhone("iPhone").line)
+        assertEquals("iPhone is getting a.jpg · 40%", HomeGuestPhone("iPhone", "a.jpg", 40).line)
+        assertEquals("Sent a.jpg to iPhone", HomeGuestPhone("iPhone", "a.jpg", 100).line)
     }
 
     @Test
