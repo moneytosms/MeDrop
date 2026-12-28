@@ -660,6 +660,7 @@ class TransferService : Service() {
     }
 
     override fun onDestroy() {
+        TransferLocks.stop()
         MulticastLockHolder.setServiceNeedsIt(this, false)
         stopHomeWatcher()
         unregisterNetworkCallback()

@@ -1483,6 +1483,7 @@ func (d *daemon) workLane(ctx context.Context, smallOnly bool) {
 		d.signalQueueLocked()
 		d.mu.Unlock()
 		e := errors.New("peer revoked")
+		done := transferRunning()
 		success := ""
 		networkOnly := p.Address != ""
 		var outcomes []FileResult
@@ -1517,6 +1518,7 @@ func (d *daemon) workLane(ctx context.Context, smallOnly bool) {
 		networkOnly = networkOnly && runCtx.Err() == nil
 		finish()
 		d.mu.Lock()
+		done()
 		delete(d.jobCancels, j.ID)
 		delete(d.activeSends, j.ID)
 		delete(d.outbound, j.ID)

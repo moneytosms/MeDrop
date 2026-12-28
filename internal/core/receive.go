@@ -749,6 +749,9 @@ func (d *daemon) receiveItem(w http.ResponseWriter, r *http.Request, bundle *flu
 	} else {
 		d.active[temp] = struct{}{}
 		d.mu.Unlock()
+		if r.Method == http.MethodPut {
+			defer transferRunning()()
+		}
 		defer func() { d.mu.Lock(); delete(d.active, temp); d.mu.Unlock() }()
 	}
 	version := r.Header.Get("X-SHA256")
