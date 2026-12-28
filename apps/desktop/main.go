@@ -128,11 +128,6 @@ func (a *App) beforeClose(ctx context.Context) bool {
 	return true
 }
 
-func (a *App) Quit() {
-	a.quitRequested.Store(true)
-	wailsruntime.Quit(a.ctx)
-}
-
 func (a *App) CanQuit() bool { return runtime.GOOS == "windows" || runtime.GOOS == "linux" }
 
 func (a *App) secondInstanceLaunch(data options.SecondInstanceData) {

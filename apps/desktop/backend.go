@@ -89,6 +89,12 @@ type App struct {
 	startedEngine               atomic.Bool
 	wallpaper                   wallpaperState
 }
+
+func (a *App) Quit() {
+	a.quitRequested.Store(true)
+	wailsruntime.Quit(a.ctx)
+}
+
 type Overview struct {
 	Status json.RawMessage `json:"status"`
 	Peers  json.RawMessage `json:"peers"`
