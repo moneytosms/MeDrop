@@ -2,9 +2,8 @@ package core
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -12,8 +11,11 @@ import (
 )
 
 // The engine asks GitHub only when an app asks it to, and sends nothing about
-// this device. The apps hold the off switch.
-var latestReleaseURL = "https://api.github.com/repos/moneytosms/MeDrop/releases/latest"
+// this device. The apps hold the off switch. This page redirects to the newest
+// release; GitHub's API would refuse networks that many people share.
+var latestReleaseURL = "https://github.com/moneytosms/MeDrop/releases/latest"
+
+const releaseTagPath = "/releases/tag/"
 
 // versionParts reads "1.6.0". Development and preview builds are not versions.
 func versionParts(v string) (parts [3]int, ok bool) {
@@ -39,27 +41,35 @@ func newerRelease(ctx context.Context, current string) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, latestReleaseURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, latestReleaseURL, nil)
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("User-Agent", "MeDrop")
-	res, err := http.DefaultClient.Do(req)
+	client := http.Client{CheckRedirect: func(next *http.Request, via []*http.Request) error {
+		if strings.Contains(next.URL.Path, releaseTagPath) || len(via) > 3 {
+			return http.ErrUseLastResponse
+		}
+		return nil
+	}}
+	res, err := client.Do(req)
 	if err != nil {
 		return "", err
 	}
-	defer res.Body.Close()
-	var release struct {
-		Tag string `json:"tag_name"`
-	}
-	if res.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&release) != nil {
+	res.Body.Close()
+	to, err := res.Location()
+	if err != nil {
 		return "", errors.New("release information unavailable")
 	}
-	latest, ok := versionParts(release.Tag)
+	_, tag, found := strings.Cut(to.Path, releaseTagPath)
+	if !found {
+		return "", errors.New("release information unavailable")
+	}
+	latest, ok := versionParts(tag)
 	for i := range latest {
 		if ok && latest[i] != have[i] {
 			if latest[i] > have[i] {
-				return strings.TrimPrefix(release.Tag, "v"), nil
+				return fmt.Sprintf("%d.%d.%d", latest[0], latest[1], latest[2]), nil
 			}
 			break
 		}

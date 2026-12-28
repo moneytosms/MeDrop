@@ -44,10 +44,10 @@ internal object Updates {
         context.packageManager.getPackageInfo(context.packageName, 0).versionName
     }.getOrNull().orEmpty()
 
-    /** Asks GitHub once. Only a check the person asked for says that nothing is new. */
-    suspend fun check(context: Context, session: Session, asked: Boolean) {
+    /** Asks GitHub once; false if it got no answer. Only a check the person asked for says that nothing is new. */
+    suspend fun check(context: Context, session: Session, asked: Boolean): Boolean {
         when (state.value) {
-            is UpdateState.Checking, is UpdateState.Downloading, is UpdateState.Ready -> return
+            is UpdateState.Checking, is UpdateState.Downloading, is UpdateState.Ready -> return true
             else -> Unit
         }
         if (asked) state.value = UpdateState.Checking
@@ -59,6 +59,7 @@ internal object Updates {
             found.isFailure -> UpdateState.CheckFailed
             else -> UpdateState.UpToDate
         }
+        return found.isSuccess
     }
 
     /** Has the engine download and check the new version, then opens Android's installer. */
@@ -113,7 +114,7 @@ internal object Updates {
     }
 }
 
-/** Asks once a day, unless switched off in settings, and offers the new version. */
+/** Asks once a day, unless switched off in settings, and offers the new version. The session must be answering. */
 @Composable
 internal fun UpdatePrompt(session: Session?, sending: Boolean) {
     val context = LocalContext.current
@@ -123,8 +124,9 @@ internal fun UpdatePrompt(session: Session?, sending: Boolean) {
     LaunchedEffect(session) {
         val active = session ?: return@LaunchedEffect
         while (true) {
-            if (AppSettings.updateCheck(context)) Updates.check(context, active, asked = false)
-            delay(24L * 60 * 60 * 1000)
+            // Offline, it tries again within the hour rather than tomorrow.
+            val answered = !AppSettings.updateCheck(context) || Updates.check(context, active, asked = false)
+            delay(if (answered) 24L * 60 * 60 * 1000 else 60L * 60 * 1000)
         }
     }
 

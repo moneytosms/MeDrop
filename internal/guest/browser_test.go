@@ -389,8 +389,17 @@ func TestPageInABrowser(t *testing.T) {
 	b.open(s, androidAgent)
 	s.Close()
 	b.click("get")
-	b.sees("Can’t reach the computer")
+	b.sees("Can’t reach the other device")
 	b.shot("14-closed")
+
+	// Closed once everything has arrived is how it should end.
+	s = open(paths[:1])
+	b.open(s, androidAgent)
+	b.click("get")
+	b.sees("All done")
+	s.Close()
+	b.until("document.getElementById('cardButton').hidden")
+	b.sees("All done")
 
 	// iPhone holds a download in memory, so very large files are refused there.
 	huge := write(t, "Raw footage.mov", nil)

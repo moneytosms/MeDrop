@@ -99,7 +99,7 @@
     const [glyph, title, text, retry] = {
       code: ['link', 'This link doesn’t work', 'Scan the code again.'],
       inuse: ['cross', 'This link is already in use', 'Ask for a new code on the other device.'],
-      offline: ['wait', 'Can’t reach the computer', 'The link may be closed, or the Wi-Fi changed.', true],
+      offline: ['wait', 'Can’t reach the other device', 'This link has closed, or the Wi-Fi changed. Tap the phones again, or ask for a new code.', true],
     }[kind];
     dead = !retry;
     $('app').hidden = true;
@@ -448,7 +448,14 @@
   setInterval(() => {
     if (asking || dead || document.hidden || sending || downloading || $('app').hidden) return;
     asking = true;
-    more().catch(e => { if (fatal(e.code)) notice(e.code); }).finally(() => { asking = false; });
+    more().catch(e => {
+      if (!fatal(e.code)) return;
+      // The other side pressed Done after everything arrived: nothing went wrong.
+      if ($('card').dataset.state === 'done' && !$('card').hidden) {
+        dead = true;
+        $('cardButton').hidden = true;
+      } else notice(e.code);
+    }).finally(() => { asking = false; });
   }, 2000);
 
   start();

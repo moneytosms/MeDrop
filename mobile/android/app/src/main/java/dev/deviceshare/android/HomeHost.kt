@@ -1874,7 +1874,7 @@ internal fun HomeHost(
         },
     )
     TapRingOverlay(triggerId = tapRingTrigger)
-    UpdatePrompt(session, sending = home?.sending.orEmpty().any { it.state == "sending" })
+    UpdatePrompt(session.takeIf { home != null }, sending = home?.sending.orEmpty().any { it.state == "sending" })
     }
 }
 

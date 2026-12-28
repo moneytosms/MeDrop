@@ -429,7 +429,7 @@ function Home() {
     const check = () => {
       if (!up || store.get(UPDATES) === '0' || Date.now() - updateChecked.current < DAY_MS) return;
       updateChecked.current = Date.now();
-      void api().NewerVersion?.().then(setUpdate).catch(() => {});
+      void api().NewerVersion?.().then(setUpdate).catch(() => { updateChecked.current = 0; }); // offline: again within the hour
     };
     check();
     const timer = setInterval(check, 60 * 60 * 1000);
