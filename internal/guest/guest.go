@@ -46,10 +46,11 @@ const (
 	maxNameSize = 1024
 	maxPreviews = 12
 	maxPreview  = 16 << 10
-	maxConns    = 32
-	maxPerIP    = 8
-	// maxPhones bounds the browsers one shared page serves.
+	// maxPhones bounds the browsers one shared page serves. A download keeps
+	// three requests going, so each needs that many connections and one spare.
 	maxPhones   = 16
+	maxConns    = 4 * maxPhones
+	maxPerIP    = 8
 	replayWidth = 256
 )
 

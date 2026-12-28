@@ -16,7 +16,7 @@ A self-signed certificate makes a phone show a frightening warning, so the page 
 - The first browser to say hello with the key keeps the link. `Shared` (the Android app, so several phones can tap the same page) lets up to 16 hold it, each with its own replay window and upload; anybody who gets such a link on that network can use it until the page closes.
 - `Add` appends files to an open page; the page asks for the count every 2 seconds and lists new ones.
 - The static page holds nothing personal. CSP names the exact hashes of its inline style and scripts; keep it one file under 80 KB with nothing loaded from outside.
-- Limits: 2 GB a file, 100 files a go, 1 MiB a piece, 32 connections and 8 per address, one open upload, wrong codes rate limited, 10 minutes without use.
+- Limits: 2 GB a file, 100 files a go, 1 MiB a piece, 64 connections and 8 per address, one open upload, wrong codes rate limited, 10 minutes without use.
 - A plain HTTP page cannot write a download to disk piece by piece, so the browser holds it in memory first. iPhone and iPad are limited to 500 MB a file (checked in WebKit on a Mac, not on an iPhone). Uploads are read piece by piece and have no such limit.
 - `web/vendor` is bundled third-party code; rebuild it only as its README says.
 

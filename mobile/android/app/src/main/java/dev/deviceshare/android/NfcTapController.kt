@@ -75,6 +75,7 @@ internal object NfcTapController {
     // What the screen last asked for, to put back after a pause.
     private var wantedEligible = false
     private var wantedOffering = false
+    private var dispatchedTag: Tag? = null
 
     // Holding something to send: this phone stays the card and never swaps.
     @Volatile
@@ -205,7 +206,9 @@ internal object NfcTapController {
             } else {
                 setListenOnly(activity, adapter, false)
                 if (!roleSwapper.isRunning) {
-                    val delay = roleSwapper.start(System.currentTimeMillis())
+                    // Reader mode would cut off a tag that is still to be read.
+                    val first = if (dispatchedTag == null) null else NfcRoleSwapper.Role.HCE
+                    val delay = roleSwapper.start(System.currentTimeMillis(), first)
                     mainHandler.removeCallbacks(tickRunnable)
                     mainHandler.postDelayed(tickRunnable, delay)
                 }
@@ -278,12 +281,25 @@ internal object NfcTapController {
      */
     fun onActivityResumed(activity: Activity) {
         if (wantedEligible) setForegroundEligible(activity, true, wantedOffering)
+        val tag = dispatchedTag ?: return
+        dispatchedTag = null
+        if (!appUnlockedAndHome) return
+        roleSwapper.holdForExchange(System.currentTimeMillis(), 3_000L)
+        ioExecutor.execute {
+            try {
+                if (!tryIsoDepExchange(tag)) tryReadSticker(tag)
+            } finally {
+                roleSwapper.releaseExchange()
+            }
+        }
     }
 
-    /** A tag Android handed to the open app: another MeDrop phone, perhaps. */
+    /**
+     * A tag Android handed to the open app: another MeDrop phone, perhaps. The
+     * app is paused at this moment, so it is read once it has resumed.
+     */
     fun onDispatchedTag(tag: Tag) {
-        if (!appUnlockedAndHome) return
-        ioExecutor.execute { tryIsoDepExchange(tag) }
+        dispatchedTag = tag
     }
 
     private fun setListenOnly(activity: Activity, adapter: NfcAdapter?, on: Boolean) {

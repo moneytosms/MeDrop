@@ -486,3 +486,31 @@ func TestGuestNetworkChoice(t *testing.T) {
 		t.Fatalf("missing mesh: %d %s", code, raw)
 	}
 }
+
+func TestGuestAddKeepsTheLinkAndShares(t *testing.T) {
+	old := localNetworks
+	localNetworks = func() ([]localNetwork, error) {
+		return []localNetwork{{Kind: "lan", Interface: "test0", Address: "127.0.0.1"}}, nil
+	}
+	t.Cleanup(func() { localNetworks = old })
+
+	d := startAlone(t, "Desk", "127.0.0.1:0")
+	dir := canonicalTempDir(t)
+	paths := []string{filepath.Join(dir, "a.txt"), filepath.Join(dir, "b.txt")}
+	for _, p := range paths {
+		if err := os.WriteFile(p, []byte("hi"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// With nothing open, adding opens a page.
+	var first, second guestView
+	if err := json.Unmarshal(post(t, d, "/v1/guest", map[string]any{"paths": paths[:1], "add": true, "shared": true}, 200), &first); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(post(t, d, "/v1/guest", map[string]any{"paths": paths[1:], "add": true}, 200), &second); err != nil {
+		t.Fatal(err)
+	}
+	if first.URL == "" || second.URL != first.URL || !slices.Equal(second.Files, []string{"a.txt", "b.txt"}) {
+		t.Fatalf("add replaced the page: %+v then %+v", first, second)
+	}
+}

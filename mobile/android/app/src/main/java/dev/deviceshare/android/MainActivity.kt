@@ -95,7 +95,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        setIntent(intent)
+        // A tap must not replace the share this screen is holding.
+        if (!intent.hasExtra(NfcAdapter.EXTRA_TAG)) setIntent(intent)
         readIncomingIntent(intent)
     }
 
