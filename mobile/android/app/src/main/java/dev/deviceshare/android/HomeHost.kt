@@ -1129,6 +1129,8 @@ internal fun HomeHost(
     val currentCachedCard by rememberUpdatedState(cachedPairCard)
     val currentCachedAddrs by rememberUpdatedState(cachedPairAddrs)
     val currentCallbacks by rememberUpdatedState(homeCallbacks)
+    val tapGuest = guestOverride ?: home?.guest
+    val currentTapGuest by rememberUpdatedState(tapGuest)
 
     fun handleResolvedSticker(stickerId: String, fromLiveScan: Boolean) {
         val pin = NfcTapStore.fingerprintForSticker(context, stickerId)
@@ -1199,13 +1201,25 @@ internal fun HomeHost(
             onFeedback = { message ->
                 if (!message.isNullOrBlank()) showMessage(message)
             },
+            // What a phone without MeDrop opens: the download page, the link
+            // being shared, or else where to get MeDrop.
+            tapLink = {
+                currentTapGuest?.url?.takeIf { NfcNdefTag.isWebLink(it) }
+                    ?: currentSharedText.trim().takeIf { currentSharedUris.isEmpty() && NfcNdefTag.isWebLink(it) }
+                    ?: NfcNdefTag.LANDING
+            },
+            onLink = { link ->
+                tapRingTrigger++
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }
+                    .onFailure { showMessage("No app to open this link") }
+            },
         )
     }
 
     val eligibleForTap = resumed &&
         route is AppRoute.Home &&
         stickerWritePerson == null &&
-        !addSheetOpen &&
+        (!addSheetOpen || tapGuest != null) &&
         nfcAvailability == NfcAvailability.Enabled
 
     LaunchedEffect(eligibleForTap, activity) {
@@ -1581,7 +1595,15 @@ internal fun HomeHost(
                 }.getOrNull()
             },
             onStartGuest = { pick ->
-                if (pick) {
+                if (pick && sharedUris.isNotEmpty()) {
+                    // Offer what was already shared to MeDrop, without asking again.
+                    runAction { active ->
+                        val staged = withContext(Dispatchers.IO) { stageDocuments(sharedUris.take(32)) }
+                        val payload = JSONObject().put("paths", JSONArray(staged)).toString()
+                        val raw = withContext(Dispatchers.IO) { active.call("POST", "guest", payload) }
+                        guestOverride = parseGuestView(raw)
+                    }
+                } else if (pick) {
                     pendingGuestPick = true
                     runCatching { pickFiles.launch(arrayOf("*/*")) }
                         .onFailure { pendingGuestPick = false; error = "No file picker available" }

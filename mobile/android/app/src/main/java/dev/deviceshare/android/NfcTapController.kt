@@ -62,6 +62,12 @@ internal object NfcTapController {
     @Volatile
     private var onTapFeedback: ((String?) -> Unit)? = null
 
+    @Volatile
+    private var tapLinkProvider: () -> String? = { null }
+
+    @Volatile
+    private var onLinkTapped: ((String) -> Unit)? = null
+
     private var activeActivity: Activity? = null
     private var stickerWriteTarget: String? = null
     private var stickerWriteAllowOverwrite = false
@@ -113,6 +119,7 @@ internal object NfcTapController {
             isActiveAndUnlocked = activeAndUnlocked,
             ownFingerprint = ownFingerprintProvider(),
             outgoingPayloadProvider = outgoingPayloadProvider,
+            tapLink = tapLinkProvider,
             onPeerPayload = { payload ->
                 roleSwapper.releaseExchange()
                 mainHandler.post {
@@ -132,7 +139,11 @@ internal object NfcTapController {
         onPeer: (NfcTapProtocol.TapPayload) -> Unit,
         onSticker: (String) -> Unit,
         onFeedback: (String?) -> Unit,
+        tapLink: () -> String?,
+        onLink: (String) -> Unit,
     ) {
+        tapLinkProvider = tapLink
+        onLinkTapped = onLink
         ownFingerprintProvider = ownFingerprint
         outgoingPayloadProvider = outgoingPayload
         onPeerTapped = onPeer
@@ -363,16 +374,23 @@ internal object NfcTapController {
 
     private fun tryReadSticker(tag: Tag) {
         val ndef = Ndef.get(tag) ?: return
-        val stickerId = runCatching {
+        val msg = runCatching {
             ndef.connect()
-            val msg = ndef.ndefMessage ?: return@runCatching null
-            extractStickerIdFromNdef(msg)
-        }.getOrNull() ?: run {
-            runCatching { ndef.close() }
+            ndef.ndefMessage
+        }.getOrNull()
+        runCatching { ndef.close() }
+        if (msg == null) return
+        val stickerId = extractStickerIdFromNdef(msg)
+        if (stickerId != null) {
+            mainHandler.post { onStickerTapped?.invoke(stickerId) }
             return
         }
-        runCatching { ndef.close() }
-        mainHandler.post { onStickerTapped?.invoke(stickerId) }
+        // Reader mode keeps the system from opening a link itself. The landing
+        // page is for phones without MeDrop, so this one ignores it.
+        val link = msg.records.firstNotNullOfOrNull { runCatching { it.toUri()?.toString() }.getOrNull() }
+        if (link != null && link != NfcNdefTag.LANDING && NfcNdefTag.isWebLink(link)) {
+            mainHandler.post { onLinkTapped?.invoke(link) }
+        }
     }
 
     internal fun extractStickerIdFromNdef(message: NdefMessage?): String? {

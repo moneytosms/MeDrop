@@ -501,9 +501,11 @@ internal class NfcHceSession(
     private var incomingTotal = 0
     private var incomingNextIndex = 0
     private var incomingBuffer = ByteArray(0)
+    private var tag: NfcNdefTag? = null
 
     @Synchronized
     fun reset() {
+        tag = null
         selected = false
         outgoingChunks = emptyList()
         incomingTotal = 0
@@ -519,9 +521,23 @@ internal class NfcHceSession(
         outgoingPayloadProvider: () -> ByteArray?,
         onPeerPayload: (NfcTapProtocol.TapPayload) -> Unit,
         onRejected: (NfcTapProtocol.RejectReason, String) -> Unit = { _, _ -> },
+        tapLink: () -> String? = { null },
     ): ByteArray {
         val cmd = NfcTapProtocol.parseCommandApdu(raw)
             ?: return NfcTapProtocol.SW_WRONG_LENGTH
+        if (NfcNdefTag.isSelect(cmd)) {
+            reset()
+            if (!isActiveAndUnlocked) return NfcTapProtocol.SW_FILE_NOT_FOUND
+            tag = tapLink()?.let { NfcNdefTag.of(it) } ?: return NfcTapProtocol.SW_FILE_NOT_FOUND
+            return NfcTapProtocol.SW_OK
+        }
+        val open = tag
+        if (open != null && cmd.cla == NfcTapProtocol.CLA_ISO && isActiveAndUnlocked &&
+            (cmd.ins == NfcNdefTag.INS_READ_BINARY || cmd.ins == NfcTapProtocol.INS_SELECT && cmd.p1 == 0x00)
+        ) {
+            val le = if (raw != null && raw.size == 5) raw[4].toInt() and 0xFF else 0
+            return open.handle(cmd, le)
+        }
         if (cmd.cla == NfcTapProtocol.CLA_ISO && cmd.ins == NfcTapProtocol.INS_SELECT) {
             reset()
             if (!NfcTapProtocol.isSelectForMeDrop(cmd)) {

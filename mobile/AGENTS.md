@@ -54,7 +54,9 @@ Unpaired taps still use `pairNearbyStart` and the compare sheet; paired taps
 send held files directly or open the device page. Computer stickers store only
 a random local ID (`medrop://tag/<id>`) plus an AAR and never overwrite
 non-blank tags without confirmation. See `mobile/android/NFC-PHONE-CHECKLIST.md`
-for hardware verification steps (the emulator has no NFC).
+for hardware verification steps (the emulator has no NFC). The same service also
+answers as a plain NFC Forum tag (`NfcNdefTag.kt`) holding one web link: the
+guest page, a held link, or the website. It never carries identity or grants trust.
 
 All screens are one-file neutral views: Home, Device page, Settings, Hidden
 items, Connection, and About. No Advanced page or clipboard tool panels.
