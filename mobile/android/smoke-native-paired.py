@@ -620,8 +620,9 @@ def exercise(adb, args):
                 args.proof["private_copy_deleted"] = True
                 print("PASS host-to-Android auto-saved to Downloads/MeDrop and private copy deleted", flush=True)
 
-                # Go back to Home and capture Received state.
-                ui.tap("Back")
+                # Done on the send screen goes Home; capture Received state.
+                ui.find("Sent")
+                ui.tap("Done")
                 ui.find(INCOMING_FILE, "down")
                 ui.find(TO_GUEST.decode(), "down")
                 native.capture_ui(adb, "10-received-home")
@@ -794,6 +795,8 @@ def exercise(adb, args):
                         adb("shell", "rm", "-f", "--", remote)
 
                 # Stop via Add > "It isn't showing up?" > Stop and inspect stopped SQLite snapshot.
+                if args.outbound_file:
+                    ui.tap("Done")
                 if native.find_control(ui.tree(), "Back") is not None:
                     ui.tap("Back")
                 ui.tap("Add")
