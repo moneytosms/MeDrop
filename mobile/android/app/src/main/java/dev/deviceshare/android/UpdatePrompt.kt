@@ -31,6 +31,8 @@ internal fun UpdatePrompt(session: Session?) {
         val installed = runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
         }.getOrNull().orEmpty()
+        // A development build has no release number to compare.
+        if (installed.endsWith("-dev")) return@LaunchedEffect
         while (true) {
             if (AppSettings.updateCheck(context)) {
                 version = withContext(Dispatchers.IO) {

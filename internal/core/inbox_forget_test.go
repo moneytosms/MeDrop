@@ -15,6 +15,12 @@ func TestHiddenRecordsExpireAndClear(t *testing.T) {
 		{TransferKey: "a-running-0", Dismissed: true, Received: before},
 	}}, incomingGrants: nil}
 	d.incomingApprovals = nil
+	// Windows cannot remove the folder while the database is open.
+	t.Cleanup(func() {
+		if d.store != nil {
+			_ = d.store.Close()
+		}
+	})
 	n, err := d.forgetHiddenLocked(now, false)
 	if err != nil || n != 1 || len(d.data.Inbox) != 3 || d.data.Inbox[0].HiddenAt != now.Unix() {
 		t.Fatalf("expiry: forgot %d, %v, %v", n, d.data.Inbox, err)
