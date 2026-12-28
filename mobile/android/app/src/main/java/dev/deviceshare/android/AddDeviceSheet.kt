@@ -358,7 +358,9 @@ internal fun AddDeviceSheet(
                             val currentNetwork = if (guest.network == "mesh") "mesh" else "lan"
                             val bothNetworks = "lan" in guest.networks && "mesh" in guest.networks
                             Text(
-                                if (guest.visited) "Opened on the other phone" else "Ask them to point their camera at this code",
+                                if (guest.phones.isNotEmpty()) guest.phones.joinToString("\n") { it.line }
+                                else if (guest.visited) "Opened on the other phone"
+                                else "Ask them to point their camera at this code",
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium,
                                 color = if (guest.visited) palette.live else palette.ink,
@@ -425,6 +427,12 @@ internal fun AddDeviceSheet(
                                     textAlign = TextAlign.Center,
                                 )
                             }
+                            OutlinedButton(
+                                onClick = { onStartGuest(true) },
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, palette.hairline),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            ) { Text("Add files", color = palette.ink, fontWeight = FontWeight.Medium) }
                             OutlinedButton(
                                 onClick = onCloseGuest,
                                 shape = CircleShape,

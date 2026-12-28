@@ -408,3 +408,35 @@ func TestPageInABrowser(t *testing.T) {
 		t.Fatal(b.errors)
 	}
 }
+
+// Files added while the page is open appear on it, and Android gets the link to
+// the app while an iPhone does not.
+func TestAddedFilesAppearOnAnOpenPage(t *testing.T) {
+	b := startBrowser(t)
+	s := open1(t, Options{Shared: true, Computer: "Pixel"})
+	b.open(s, "Mozilla/5.0 (Linux; Android 14) Mobile")
+	b.sees("Ready for your files")
+	b.until("!document.getElementById('getapp').hidden && document.getElementById('get').hidden")
+	if err := s.Add([]string{write(t, "later.txt", []byte("later"))}); err != nil {
+		t.Fatal(err)
+	}
+	b.sees("later.txt")
+	b.until("!document.getElementById('get').hidden && !document.getElementById('get').disabled")
+	b.shot("added")
+	b.click("get")
+	b.sees("Downloaded")
+	if err := s.Add([]string{write(t, "second.txt", []byte("second"))}); err != nil {
+		t.Fatal(err)
+	}
+	b.sees("second.txt")
+	b.sees("Download all")
+
+	b.send("Page.navigate", map[string]any{"url": "about:blank"})
+	b.until("location.href === 'about:blank'")
+	b.open(s, "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)")
+	b.sees("second.txt")
+	b.until("document.getElementById('getapp').hidden")
+	if len(b.errors) > 0 {
+		t.Fatal(b.errors)
+	}
+}

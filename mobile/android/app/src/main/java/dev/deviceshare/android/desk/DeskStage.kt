@@ -9,7 +9,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -231,7 +233,7 @@ internal fun DeviceWallGlow(
  * - Thin progress line under the name + done checkmark pulse + fail Try again
  * - Optional shared-element transition into DevicePage
  */
-@OptIn(ExperimentalSharedTransitionApi::class)
+@OptIn(ExperimentalSharedTransitionApi::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun DeskDeviceStand(
     person: HomePerson,
@@ -245,6 +247,7 @@ internal fun DeskDeviceStand(
     dropPulseToken: Int,
     sentRecently: Boolean,
     onTap: () -> Unit,
+    onLongPress: (() -> Unit)? = null,
     onRetryFailed: (() -> Unit)? = null,
     onWallBottomY: ((Float) -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -386,11 +389,13 @@ internal fun DeskDeviceStand(
                 rotationX = hoverTilt
                 cameraDistance = 14f * density
             }
-            .clickable(
+            .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
                 role = Role.Button,
                 onClick = onTap,
+                onLongClickLabel = "Pick several",
+                onLongClick = onLongPress,
             )
             .semantics(mergeDescendants = true) {}
             .padding(horizontal = 4.dp, vertical = 4.dp),

@@ -670,6 +670,8 @@ internal class NfcRoleSwapper(
         return nextSwapDelayMs()
     }
 
+    val isRunning get() = running
+
     fun stop() {
         running = false
         heldUntilMs = 0L

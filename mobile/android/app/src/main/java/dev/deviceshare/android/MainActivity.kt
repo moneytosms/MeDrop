@@ -2,6 +2,8 @@ package dev.deviceshare.android
 
 import android.content.Intent
 import android.net.Uri
+import android.nfc.NfcAdapter
+import android.nfc.Tag
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
@@ -107,6 +109,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        NfcTapController.onActivityResumed(this)
     }
 
     override fun onPause() {
@@ -126,6 +129,12 @@ class MainActivity : ComponentActivity() {
         val stickerId = NfcTapController.extractStickerIdFromIntent(value)
         if (stickerId != null) {
             pendingStickerId = stickerId
+            return
+        }
+        @Suppress("DEPRECATION")
+        val tag = value.getParcelableExtra<Tag>(NfcAdapter.EXTRA_TAG)
+        if (tag != null) {
+            NfcTapController.onDispatchedTag(tag)
             return
         }
         val recKey = value.getStringExtra(TransferService.EXTRA_OPEN_RECEIVED_KEY)

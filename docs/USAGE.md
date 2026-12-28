@@ -154,6 +154,8 @@ The Android app is the same desk, in one column.
 
 - Tap a device for **Send files**, **Photos**, **Text** and **Clipboard**.
 - **Share** from any other app, choose MeDrop, then tap a device.
+- **Several at once:** long-press a device, tap the others, then **Send to**. On the
+  computer, drop or paste files on empty space and click each device in turn.
 - What arrives saves to **Downloads/MeDrop**. Tap it to open it. Change the folder under
   **Settings**, **When something arrives**.
 - The pill at the top shows who can send to you: **All**, **Mine** or **Off**. Change it
@@ -172,8 +174,12 @@ the six-digit code first. Both need NFC turned on.
 opens a link in its browser: your download page if **A phone without MeDrop** is showing,
 the link you shared to MeDrop if that is what you hold, otherwise where to get MeDrop.
 Files you shared to MeDrop (up to 200 MB) are offered on the download page straight
-away; you still accept before anything downloads. While something is waiting to go,
-rings on the screen show where to hold the other phone.
+away, and **Add files** puts more on a page that is already open. Several phones can
+tap the same page, and anyone who gets its link on that Wi-Fi can use it until it
+closes. Your phone shows who opened it and what they are getting. The other phone must
+be on the same Wi-Fi; on mobile data it cannot reach the page. On an iPhone, tap the
+banner that appears at the top. While something is waiting to go, rings on the screen
+show where to hold the other phone.
 
 **A sticker on your computer.** Open your computer's page on the phone and choose
 **Set up a tap sticker**, then hold a blank NFC sticker to the phone. After that,

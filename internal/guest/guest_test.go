@@ -446,7 +446,7 @@ func TestPageHeadersAndNothingElse(t *testing.T) {
 			t.Fatal("policy does not name an inline block")
 		}
 	}
-	if len(html) > 80<<10 || bytes.Contains(html, []byte("private-name")) || regexp.MustCompile(`(src|href)=["']?(https?:)?//`).Match(html) {
+	if len(html) > 80<<10 || bytes.Contains(html, []byte("private-name")) || regexp.MustCompile(`(src|href)=["']?(https?:)?//`).Match(bytes.Replace(html, []byte(`id="getapp" href="https://moneytosms.github.io/MeDrop/"`), nil, 1)) {
 		t.Fatal("page too big, personal or loads from outside", len(html))
 	}
 	t.Log("page bytes:", len(html))
@@ -560,5 +560,43 @@ func TestPhoneKind(t *testing.T) {
 		if got := phoneKind(agent); got != want {
 			t.Fatal(agent, got)
 		}
+	}
+}
+
+func TestSharedPageServesEveryPhoneAndNewFiles(t *testing.T) {
+	first := write(t, "first.bin", pattern(100))
+	s := open1(t, Options{Shared: true, Files: []string{first}})
+	a, b := phone(t, s, "a"), phone(t, s, "b")
+	for _, c := range []*Client{a, b} {
+		if r, _ := call(t, s, c, Request{Op: "hello"}, nil); r.Error != "" || len(r.Files) != 1 {
+			t.Fatalf("hello: %+v", r)
+		}
+	}
+	// One phone's question does not withdraw the other's.
+	offer := Request{Op: "offer", Files: []File{{Name: "x", Size: 1}}}
+	ua, _ := call(t, s, a, offer, nil)
+	call(t, s, b, offer, nil)
+	if r, _ := call(t, s, a, Request{Op: "state", Upload: ua.Upload}, nil); r.Error != "" {
+		t.Fatalf("first upload gone: %+v", r)
+	}
+	if r, _ := call(t, s, b, Request{Op: "state", Upload: ua.Upload}, nil); r.Error != "gone" {
+		t.Fatalf("another phone reached it: %+v", r)
+	}
+
+	if err := s.Add([]string{write(t, "later.bin", pattern(10))}); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := call(t, s, a, Request{Op: "state"}, nil); r.Count != 2 {
+		t.Fatalf("count: %+v", r)
+	}
+	if r, _ := call(t, s, a, Request{Op: "hello"}, nil); len(r.Files) != 2 || r.Files[1].Name != "later.bin" {
+		t.Fatalf("files: %+v", r.Files)
+	}
+	if got, e := fetch(t, s, b, 1, 10); e != "" || !bytes.Equal(got, pattern(10)) {
+		t.Fatal("added file did not arrive", e)
+	}
+	phones := s.Phones()
+	if len(phones) != 2 || phones[0].File != "" || phones[1].File != "later.bin" || phones[1].Percent != 100 {
+		t.Fatalf("phones: %+v", phones)
 	}
 }

@@ -23,6 +23,7 @@ li button svg,.icon svg{display:block;margin:auto;fill:none;stroke:currentColor;
 li button svg{width:22px;height:22px}
 li>i{position:absolute;left:0;bottom:0;height:3px;width:100%;background:var(--live);transform:scaleX(0);transform-origin:left;transition:transform .25s linear,opacity .4s}
 footer{position:sticky;bottom:0;padding:12px 0 calc(16px + env(safe-area-inset-bottom));background:linear-gradient(transparent,var(--canvas) 14px)}
+#getapp{display:block;text-align:center;margin-top:10px;font-size:13px;color:inherit;opacity:.7}
 button{display:block;width:100%;min-height:54px;border-radius:16px;border:1px solid var(--line);background:var(--surface);color:var(--ink);font-family:inherit;font-size:17px;line-height:22px;font-weight:600;cursor:pointer;margin-top:10px;transition:transform .15s var(--ease),opacity .2s;-webkit-tap-highlight-color:transparent}
 button:active{transform:scale(.98)}
 button:disabled{opacity:.45;cursor:default;transform:none}
