@@ -1435,14 +1435,11 @@ func (w *peerStatusWriter) Unwrap() http.ResponseWriter {
 }
 
 func (d *daemon) work(ctx context.Context) {
-	// Join the fixed auxiliary worker before Run closes the store or root.
+	// Join every worker before Run closes the store or root.
 	var workers sync.WaitGroup
-	workers.Add(1)
-	go func() {
-		defer workers.Done()
-		d.workLane(ctx, true)
-	}()
-	d.workLane(ctx, false)
+	for i := range queueWorkers + smallQueueWorkers {
+		workers.Go(func() { d.workLane(ctx, i >= queueWorkers) })
+	}
 	workers.Wait()
 }
 
@@ -1482,7 +1479,7 @@ func (d *daemon) workLane(ctx context.Context, smallOnly bool) {
 		d.jobCancels[j.ID] = finish
 		progress := newTransferProgress(j)
 		d.outbound[j.ID] = progress
-		// The auxiliary lane may now be eligible to dispatch a distinct pin.
+		// Another worker may now be eligible for a different slot.
 		d.signalQueueLocked()
 		d.mu.Unlock()
 		e := errors.New("peer revoked")

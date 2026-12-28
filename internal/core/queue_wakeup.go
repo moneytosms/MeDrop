@@ -35,7 +35,7 @@ func (d *daemon) signalQueueLocked() {
 }
 
 // Return the earliest relevant retry or expiry when selection found nothing
-// eligible. Jobs blocked by an active pin wait for reservation release, not a
+// eligible. Jobs blocked by an active slot wait for reservation release, not a
 // timer on their already-due retry. Paused entries can still expire. A durable
 // expiry failure is retried on a bounded delay. Caller holds d.mu.
 func (d *daemon) nextQueueDeadlineLocked(now time.Time, smallOnly bool) time.Time {
@@ -45,12 +45,7 @@ func (d *daemon) nextQueueDeadlineLocked(now time.Time, smallOnly bool) time.Tim
 			due = at
 		}
 	}
-	activePins := make(map[string]bool, len(d.jobCancels))
-	for _, job := range d.data.Queue {
-		if d.jobCancels[job.ID] != nil {
-			activePins[job.TargetFingerprint] = true
-		}
-	}
+	active := d.activeSlotsLocked()
 	for _, job := range d.data.Queue {
 		if job.Status != "queued" && job.Status != "paused" {
 			continue
@@ -64,8 +59,8 @@ func (d *daemon) nextQueueDeadlineLocked(now time.Time, smallOnly bool) time.Tim
 			consider(expiry)
 		}
 		if job.Status != "queued" || d.jobCancels[job.ID] != nil ||
-			activePins[job.TargetFingerprint] ||
-			smallOnly && (len(d.jobCancels) == 0 || !smallQueueJob(job)) {
+			active[slotOf(job)] ||
+			smallOnly && !smallQueueJob(job) {
 			continue
 		}
 		// All otherwise eligible ready jobs would have been selected already.
