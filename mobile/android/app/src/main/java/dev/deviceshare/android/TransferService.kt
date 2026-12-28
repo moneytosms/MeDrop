@@ -240,6 +240,7 @@ class TransferService : Service() {
             AndroidLocalNetworks.push(this)
             registerNetworkCallback()
         }
+        TransferLocks.start(this)
         Bindings.setTablet(detectIsTablet(this))
         val session = Bindings.start(File(filesDir, "engine").absolutePath, listen, name)
         val accepted = synchronized(lifecycleLock) {
