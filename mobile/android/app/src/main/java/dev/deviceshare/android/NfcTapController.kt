@@ -22,6 +22,7 @@ import android.provider.Settings
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 internal sealed class NfcAvailability {
     data object Unavailable : NfcAvailability()
@@ -40,6 +41,10 @@ internal object NfcTapController {
     private val ioExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "medrop-nfc").apply { isDaemon = true }
     }
+    private val linkExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "medrop-tap-link").apply { isDaemon = true }
+    }
+    private val touches = AtomicInteger()
     private val hceSession = NfcHceSession()
     private val replayCache = NfcReplayCache()
 
@@ -64,8 +69,17 @@ internal object NfcTapController {
     @Volatile
     private var onTapFeedback: ((String?) -> Unit)? = null
 
+    /** Asked off the main thread at every touch, so it is never an old page. */
     @Volatile
     private var tapLinkProvider: () -> String? = { null }
+
+    @Volatile
+    private var onLinkRead: (() -> Unit)? = null
+
+    /** Whether MeDrop's own screen is in front. */
+    @Volatile
+    var isAppOpen = false
+        private set
 
     @Volatile
     private var onLinkTapped: ((String) -> Unit)? = null
@@ -76,8 +90,10 @@ internal object NfcTapController {
     private var wantedEligible = false
     private var wantedOffering = false
     private var dispatchedTag: Tag? = null
+    private var dispatchedLink: String? = null
+    private var dispatchedAt = 0L
 
-    // Holding something to send: this phone stays the card and never swaps.
+    // Holding something to send: while this phone is the card it does nothing else.
     @Volatile
     private var offering = false
     private var listenOnly = false
@@ -121,17 +137,30 @@ internal object NfcTapController {
     }
 
     fun onHceDeactivated() {
+        touches.incrementAndGet()
         hceSession.reset()
         roleSwapper.releaseExchange()
     }
 
-    fun handleIncomingApdu(raw: ByteArray?, activeAndUnlocked: Boolean): ByteArray =
+    /** Answers the first message of a phone reading this one as a tag. */
+    fun answerTagSelect(raw: ByteArray?, respond: (ByteArray) -> Unit) {
+        val touch = touches.get()
+        linkExecutor.execute {
+            val link = runCatching { tapLinkProvider() }.getOrNull()
+            // The phones may have parted, or begun again, in the meantime.
+            if (touch != touches.get()) return@execute
+            respond(handleIncomingApdu(raw, isHceServingAllowed(), link))
+        }
+    }
+
+    fun handleIncomingApdu(raw: ByteArray?, activeAndUnlocked: Boolean, link: String? = null): ByteArray =
         hceSession.handleApdu(
             raw = raw,
             isActiveAndUnlocked = activeAndUnlocked,
             ownFingerprint = ownFingerprintProvider(),
             outgoingPayloadProvider = outgoingPayloadProvider,
-            tapLink = tapLinkProvider,
+            tapLink = { link },
+            onLinkRead = { mainHandler.post { onLinkRead?.invoke() } },
             onPeerPayload = { payload ->
                 roleSwapper.releaseExchange()
                 mainHandler.post {
@@ -153,7 +182,9 @@ internal object NfcTapController {
         onFeedback: (String?) -> Unit,
         tapLink: () -> String?,
         onLink: (String) -> Unit,
+        linkRead: () -> Unit,
     ) {
+        onLinkRead = linkRead
         tapLinkProvider = tapLink
         onLinkTapped = onLink
         ownFingerprintProvider = ownFingerprint
@@ -195,24 +226,14 @@ internal object NfcTapController {
             runCatching {
                 cardEmulation?.setPreferredService(activity, ComponentName(activity, NfcTapService::class.java))
             }
-            if (offer) {
-                // A phone that touches this one must find a card every time.
+            if (!roleSwapper.isRunning) {
+                val delay = roleSwapper.start(System.currentTimeMillis())
                 mainHandler.removeCallbacks(tickRunnable)
-                roleSwapper.stop()
-                disableReader(activity, adapter)
-                currentRoleIsHce = true
-                // A saved sticker still has to be read, so only then keep polling.
-                setListenOnly(activity, adapter, !NfcTapStore.hasAnySticker(activity))
-            } else {
-                setListenOnly(activity, adapter, false)
-                if (!roleSwapper.isRunning) {
-                    // Reader mode would cut off a tag that is still to be read.
-                    val first = if (dispatchedTag == null) null else NfcRoleSwapper.Role.HCE
-                    val delay = roleSwapper.start(System.currentTimeMillis(), first)
-                    mainHandler.removeCallbacks(tickRunnable)
-                    mainHandler.postDelayed(tickRunnable, delay)
-                }
+                mainHandler.postDelayed(tickRunnable, delay)
+            } else if (currentRoleIsHce) {
+                setListenOnly(activity, adapter, listenOnlyWanted(activity))
             }
+            readDispatchedTag()
         } else {
             mainHandler.removeCallbacks(tickRunnable)
             roleSwapper.stop()
@@ -259,6 +280,7 @@ internal object NfcTapController {
     }
 
     fun onActivityPaused(activity: Activity) {
+        isAppOpen = false
         mainHandler.removeCallbacks(tickRunnable)
         roleSwapper.stop()
         hceSession.reset()
@@ -280,14 +302,29 @@ internal object NfcTapController {
      * too fast for the screen to notice, so what it asked for is put back here.
      */
     fun onActivityResumed(activity: Activity) {
+        isAppOpen = true
         if (wantedEligible) setForegroundEligible(activity, true, wantedOffering)
+    }
+
+    /** Runs once the screen takes taps, which is a moment later when the tap opened the app. */
+    private fun readDispatchedTag() {
         val tag = dispatchedTag ?: return
+        val link = dispatchedLink
         dispatchedTag = null
-        if (!appUnlockedAndHome) return
-        roleSwapper.holdForExchange(System.currentTimeMillis(), 3_000L)
+        dispatchedLink = null
+        if (System.currentTimeMillis() - dispatchedAt > 10_000L) return
+        roleSwapper.holdForExchange(System.currentTimeMillis(), 6_000L)
         ioExecutor.execute {
             try {
-                if (!tryIsoDepExchange(tag)) tryReadSticker(tag)
+                // An app that was just opened needs a moment before it has a card to give.
+                val giveUp = System.currentTimeMillis() + 4_000L
+                while (outgoingPayloadProvider() == null && System.currentTimeMillis() < giveUp) Thread.sleep(150)
+                when (tryIsoDepExchange(tag, quiet = link != null)) {
+                    Exchange.DONE -> Unit
+                    // The files are still on the page the tag named.
+                    Exchange.FAILED -> if (link != null) mainHandler.post { onLinkTapped?.invoke(link) }
+                    Exchange.NOT_MEDROP -> tryReadSticker(tag)
+                }
             } finally {
                 roleSwapper.releaseExchange()
             }
@@ -298,9 +335,14 @@ internal object NfcTapController {
      * A tag Android handed to the open app: another MeDrop phone, perhaps. The
      * app is paused at this moment, so it is read once it has resumed.
      */
-    fun onDispatchedTag(tag: Tag) {
+    fun onDispatchedTag(tag: Tag, link: String?) {
         dispatchedTag = tag
+        dispatchedLink = link?.takeIf(NfcNdefTag::isWebLink)
+        dispatchedAt = System.currentTimeMillis()
     }
+
+    // A saved sticker still has to be read, so only without one stop polling.
+    private fun listenOnlyWanted(activity: Activity) = offering && !NfcTapStore.hasAnySticker(activity)
 
     private fun setListenOnly(activity: Activity, adapter: NfcAdapter?, on: Boolean) {
         if (Build.VERSION.SDK_INT < 35 || adapter == null || on == listenOnly) return
@@ -321,16 +363,18 @@ internal object NfcTapController {
 
     private fun applyRole(role: NfcRoleSwapper.Role) {
         val activity = activeActivity ?: return
-        if (!appUnlockedAndHome || offering || stickerWriteTarget != null) return
+        if (!appUnlockedAndHome || stickerWriteTarget != null) return
         val adapter = runCatching { NfcAdapter.getDefaultAdapter(activity) }.getOrNull() ?: return
         when (role) {
             NfcRoleSwapper.Role.HCE -> {
                 disableReader(activity, adapter)
+                setListenOnly(activity, adapter, listenOnlyWanted(activity))
                 currentRoleIsHce = true
             }
             NfcRoleSwapper.Role.READER -> {
                 currentRoleIsHce = false
                 hceSession.reset()
+                setListenOnly(activity, adapter, false)
                 enableReader(activity, adapter, forStickerWrite = false)
             }
         }
@@ -378,38 +422,48 @@ internal object NfcTapController {
         roleSwapper.holdForExchange(System.currentTimeMillis(), 3_000L)
         ioExecutor.execute {
             try {
-                if (tryIsoDepExchange(tag)) return@execute
-                tryReadSticker(tag)
+                if (tryIsoDepExchange(tag) == Exchange.NOT_MEDROP) tryReadSticker(tag)
             } finally {
                 roleSwapper.releaseExchange()
             }
         }
     }
 
-    private fun tryIsoDepExchange(tag: Tag): Boolean {
-        val isoDep = IsoDep.get(tag) ?: return false
+    private enum class Exchange { DONE, FAILED, NOT_MEDROP }
+
+    /** Swaps cards with another MeDrop phone. Every way it can fail says so, unless quiet. */
+    private fun tryIsoDepExchange(tag: Tag, quiet: Boolean = false): Exchange {
+        fun failed(message: String): Exchange {
+            if (!quiet) mainHandler.post { onTapFeedback?.invoke(message) }
+            return Exchange.FAILED
+        }
+        val holdOn = "Hold them together a moment longer"
+        val isoDep = IsoDep.get(tag) ?: return Exchange.NOT_MEDROP
         return try {
             isoDep.connect()
             isoDep.timeout = 2_500
             val selectResp = isoDep.transceive(NfcTapProtocol.buildSelectApdu())
+            if (selectResp.contentEquals(NfcTapProtocol.SW_OPENING)) {
+                return failed("Opening MeDrop on the other phone. Keep holding")
+            }
             if (!NfcTapProtocol.parseSelectResponse(selectResp)) {
-                return false
+                return Exchange.NOT_MEDROP
             }
             // Read peer's chunked card payload.
             val first = NfcTapProtocol.parseGetCardResponse(
                 isoDep.transceive(NfcTapProtocol.buildGetCardApdu(0)),
                 expectedIndex = 0,
-            ) ?: return true
+            ) ?: return failed(holdOn)
             val assembled = ByteArrayOutputStream(first.total * NfcTapProtocol.MAX_CHUNK_BYTES)
             assembled.write(first.payload)
             for (idx in 1 until first.total) {
                 val chunk = NfcTapProtocol.parseGetCardResponse(
                     isoDep.transceive(NfcTapProtocol.buildGetCardApdu(idx)),
                     expectedIndex = idx,
-                ) ?: return true
-                if (chunk.total != first.total) return true
+                ) ?: return failed(holdOn)
+                if (chunk.total != first.total) return failed(holdOn)
                 assembled.write(chunk.payload)
-                if (assembled.size() > NfcTapProtocol.MAX_PAYLOAD_BYTES) return true
+                if (assembled.size() > NfcTapProtocol.MAX_PAYLOAD_BYTES) return failed(holdOn)
             }
             val nowSec = System.currentTimeMillis() / 1000L
             val parsed = NfcTapProtocol.parsePayload(
@@ -420,33 +474,27 @@ internal object NfcTapController {
             )
             val peerPayload = when (parsed) {
                 is NfcTapProtocol.ParseResult.Ok -> parsed.value
-                is NfcTapProtocol.ParseResult.Err -> {
-                    mainHandler.post { onTapFeedback?.invoke(parsed.detail) }
-                    return true
-                }
+                is NfcTapProtocol.ParseResult.Err -> return failed(parsed.detail)
             }
             // Send our own chunked payload so both phones learn each other in one tap.
             val ownBytes = outgoingPayloadProvider()
             if (ownBytes == null || ownBytes.isEmpty()) {
-                mainHandler.post { onTapFeedback?.invoke("Turn on receiving first") }
-                return true
+                return failed("Turn on receiving first")
             }
             val outChunks = NfcTapProtocol.chunkPayload(ownBytes)
             for (i in outChunks.indices) {
                 val resp = isoDep.transceive(NfcTapProtocol.buildPutCardApdu(i, outChunks.size, outChunks[i]))
                 if (!NfcTapProtocol.hasStatusOk(resp)) {
-                    mainHandler.post { onTapFeedback?.invoke("Hold them together a moment longer") }
-                    return true
+                    return failed(holdOn)
                 }
             }
             mainHandler.post {
                 onTapFeedback?.invoke(null)
                 onPeerTapped?.invoke(peerPayload)
             }
-            true
+            Exchange.DONE
         } catch (_: Exception) {
-            mainHandler.post { onTapFeedback?.invoke("Hold them together a moment longer") }
-            true
+            failed(holdOn)
         } finally {
             runCatching { isoDep.close() }
         }

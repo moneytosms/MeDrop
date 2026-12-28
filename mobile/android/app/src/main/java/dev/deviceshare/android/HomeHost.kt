@@ -52,6 +52,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
@@ -75,6 +76,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -191,7 +193,13 @@ internal fun HomeHost(
     var guestOverride by remember { mutableStateOf<HomeGuest?>(null) }
     // Whether the guest page up now is the one made for tapping.
     var tapGuestReady by remember { mutableStateOf(false) }
-    var tapPageUrl by remember { mutableStateOf("") }
+    // The send to MeDrop devices the send screen follows, if any.
+    var peerSend by remember { mutableStateOf<PeerSend?>(null) }
+    // Another phone has read this one's link and shows a banner for it.
+    var linkReadAt by remember { mutableLongStateOf(0L) }
+    var lastRingAt by remember { mutableLongStateOf(0L) }
+    // Counts up when the page holding the picked files has to be made again.
+    var tapPageTurn by remember { mutableStateOf(0) }
     var tappedPin by remember { mutableStateOf("") }
     var tappedAt by remember { mutableLongStateOf(0L) }
 
@@ -254,6 +262,36 @@ internal fun HomeHost(
             } catch (e: Exception) {
                 error = friendlyErrorText(e.message.orEmpty())
                 haptics.error()
+            }
+        }
+    }
+
+    /** Light and one tick where the phones met, once per touch. */
+    fun ring() {
+        val now = System.currentTimeMillis()
+        if (now - lastRingAt < 2_500L) return
+        lastRingAt = now
+        tapRingTrigger++
+    }
+
+    /** Sends to each device and has the send screen follow it. */
+    suspend fun sendAndFollow(active: Session, people: List<HomePerson>, paths: List<String>, text: String, fromShare: Boolean) {
+        val ids = mutableSetOf<String>()
+        for (person in people) {
+            val to = JSONObject().put("peer", person.name).put("target_fingerprint", person.fingerprint)
+            val parts = buildList {
+                if (paths.isNotEmpty()) add(JSONObject(to.toString()).put("kind", "file").put("paths", JSONArray(paths)))
+                if (text.isNotBlank()) add(JSONObject(to.toString()).put("kind", "text").put("text", text))
+            }
+            for (part in parts) {
+                val job = withContext(Dispatchers.IO) { active.call("POST", "send", part.toString()) }
+                ids += JSONObject(job).getString("id")
+                peerSend = PeerSend(
+                    label = if (people.size == 1) person.displayLabel else countLabel(people.size, "device"),
+                    ids = ids.toSet(),
+                    pin = if (people.size == 1) person.fingerprint else "",
+                    fromShare = fromShare,
+                )
             }
         }
     }
@@ -346,12 +384,7 @@ internal fun HomeHost(
         when {
             target != null -> runAction { active ->
                 val staged = withContext(Dispatchers.IO) { stageDocuments(uris.take(32)) }
-                val payload = JSONObject()
-                    .put("peer", target.name)
-                    .put("target_fingerprint", target.fingerprint)
-                    .put("kind", "file")
-                    .put("paths", JSONArray(staged))
-                withContext(Dispatchers.IO) { active.call("POST", "send", payload.toString()) }
+                sendAndFollow(active, listOf(target), staged, "", fromShare = false)
             }
             lsTarget != null -> runAction { active ->
                 val staged = withContext(Dispatchers.IO) { stageDocuments(uris.take(32)) }
@@ -364,15 +397,7 @@ internal fun HomeHost(
             }
             group.isNotEmpty() -> runAction { active ->
                 val staged = withContext(Dispatchers.IO) { stageDocuments(uris.take(32)) }
-                for (person in group) {
-                    val payload = JSONObject()
-                        .put("peer", person.name)
-                        .put("target_fingerprint", person.fingerprint)
-                        .put("kind", "file")
-                        .put("paths", JSONArray(staged))
-                    withContext(Dispatchers.IO) { active.call("POST", "send", payload.toString()) }
-                }
-                showMessage("Sending to ${countLabel(group.size, "device")}")
+                sendAndFollow(active, group, staged, "", fromShare = false)
             }
             forGuest -> runAction { active ->
                 val staged = withContext(Dispatchers.IO) { stageDocuments(uris.take(32)) }
@@ -394,12 +419,7 @@ internal fun HomeHost(
         if (target == null || uris.isEmpty()) return@rememberLauncherForActivityResult
         runAction { active ->
             val staged = withContext(Dispatchers.IO) { stageDocuments(uris.take(20)) }
-            val payload = JSONObject()
-                .put("peer", target.name)
-                .put("target_fingerprint", target.fingerprint)
-                .put("kind", "file")
-                .put("paths", JSONArray(staged))
-            withContext(Dispatchers.IO) { active.call("POST", "send", payload.toString()) }
+            sendAndFollow(active, listOf(target), staged, "", fromShare = false)
         }
     }
 
@@ -713,9 +733,8 @@ internal fun HomeHost(
                 since = next.revision
                 misses = 0
                 home = next
-                // A page that was listed and no longer is has ended.
-                if (next.guest != null) guestOverride = next.guest
-                else if (before?.guest != null) guestOverride = null
+                // What the engine lists is what is open. A page can end by itself.
+                guestOverride = next.guest
                 if (next.pairing != null && addSheetOpen) {
                     addSheetOpen = false
                 }
@@ -1059,26 +1078,8 @@ internal fun HomeHost(
                 runAction { active ->
                     val staged = if (uris.isEmpty()) emptyList()
                     else withContext(Dispatchers.IO) { stageDocuments(uris.take(32)) }
-                    for (person in people) {
-                        if (staged.isNotEmpty()) {
-                            val filePayload = JSONObject()
-                                .put("peer", person.name)
-                                .put("target_fingerprint", person.fingerprint)
-                                .put("kind", "file")
-                                .put("paths", JSONArray(staged))
-                            withContext(Dispatchers.IO) { active.call("POST", "send", filePayload.toString()) }
-                        }
-                        if (text.isNotBlank()) {
-                            val textPayload = JSONObject()
-                                .put("peer", person.name)
-                                .put("target_fingerprint", person.fingerprint)
-                                .put("kind", "text")
-                                .put("text", text)
-                            withContext(Dispatchers.IO) { active.call("POST", "send", textPayload.toString()) }
-                        }
-                    }
+                    sendAndFollow(active, people, staged, text, fromShare)
                     currentOnClearHeldShare()
-                    if (fromShare) currentOnShareSent()
                 }
             },
             onClearHeld = { currentOnClearHeldShare() },
@@ -1176,7 +1177,7 @@ internal fun HomeHost(
             if (fromLiveScan) showMessage("Unknown sticker")
             return
         }
-        tapRingTrigger++
+        ring()
         val held = currentSharedUris.size + if (currentSharedText.isNotBlank()) 1 else 0
         if (held > 0) {
             currentCallbacks.onSendHeld(listOf(person))
@@ -1212,7 +1213,8 @@ internal fun HomeHost(
                 }.getOrNull()
             },
             onPeer = { payload ->
-                tapRingTrigger++
+                ring()
+                linkReadAt = 0L
                 val peerPin = payload.card.fingerprint
                 val existing = currentHome?.people?.firstOrNull { it.fingerprint == peerPin }
                 if (existing != null) {
@@ -1221,7 +1223,7 @@ internal fun HomeHost(
                         currentCallbacks.onSendHeld(listOf(existing))
                     } else {
                         error = ""
-                        setRoute(AppRoute.Device(existing.fingerprint))
+                        peerSend = PeerSend(existing.displayLabel, pin = existing.fingerprint)
                     }
                 } else {
                     // Once the two have paired, what is held goes without a second tap.
@@ -1244,12 +1246,26 @@ internal fun HomeHost(
             // What a phone without MeDrop opens: the download page, the link
             // being shared, or else where to get MeDrop.
             tapLink = {
-                currentTapGuest?.url?.takeIf { NfcNdefTag.isWebLink(it) }
-                    ?: currentSharedText.trim().takeIf { currentSharedUris.isEmpty() && NfcNdefTag.isWebLink(it) }
-                    ?: NfcNdefTag.LANDING
+                val text = currentSharedText.trim()
+                if (currentSharedUris.isEmpty() && NfcNdefTag.isWebLink(text)) text
+                else runCatching {
+                    // The engine is asked every time: a page this screen remembers may have closed.
+                    val active = requireNotNull(TransferService.sessions.value)
+                    fun urlOf(raw: String) = if (raw.trim() == "null") "" else JSONObject(raw).optString("url")
+                    val url = urlOf(active.call("GET", "guest", "")).ifEmpty {
+                        if (currentSharedUris.isNotEmpty()) scope.launch { tapPageTurn++ }
+                        val page = JSONObject().put("paths", JSONArray()).put("shared", true).put("brief", true)
+                        urlOf(active.call("POST", "guest", page.toString()))
+                    }
+                    NfcNdefTag.tapLink(url).takeIf(NfcNdefTag::isWebLink)
+                }.getOrNull() ?: NfcNdefTag.LANDING
+            },
+            linkRead = {
+                ring()
+                linkReadAt = System.currentTimeMillis()
             },
             onLink = { link ->
-                tapRingTrigger++
+                ring()
                 runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }
                     .onFailure { showMessage("No app to open this link") }
             },
@@ -1265,40 +1281,48 @@ internal fun HomeHost(
         val person = home?.people?.firstOrNull { it.fingerprint == tappedPin } ?: return@LaunchedEffect
         val recent = System.currentTimeMillis() - tappedAt < 2 * 60_000L
         tappedPin = ""
-        if (recent && heldCount > 0) currentCallbacks.onSendHeld(listOf(person))
+        if (recent) {
+            if (heldCount > 0) currentCallbacks.onSendHeld(listOf(person))
+            else peerSend = PeerSend(person.displayLabel, pin = person.fingerprint)
+        }
     }
 
-    // A tap is answered at once, so the page for a phone without MeDrop has to
-    // be up before it. Only for files small enough to copy without being asked.
-    // This effect owns that page: it holds the lock for as long as the page is
+    // Picked files get their page at once, so a tap finds it, and the copies
+    // follow. Copies of large files wait until a phone has opened the page.
+    // This effect owns the page: it holds the lock for as long as the page is
     // up and takes it down when the files stop being held or the screen goes.
     val tapPageLock = remember { Mutex() }
-    LaunchedEffect(sharedUris, nfcAvailability == NfcAvailability.Enabled, session, home != null) {
+    LaunchedEffect(sharedUris, nfcAvailability == NfcAvailability.Enabled, session, home != null, tapPageTurn) {
         val active = session ?: return@LaunchedEffect
         if (sharedUris.isEmpty() || nfcAvailability != NfcAvailability.Enabled || home == null) return@LaunchedEffect
         tapPageLock.withLock {
-            val open = currentTapGuest
-            if (open != null && open.url != tapPageUrl) return@withLock // the user's own page
-            var made = ""
+            if (currentTapGuest != null) return@withLock // the user's own page
+            suspend fun addToPage(paths: List<String>): Boolean = withContext(NonCancellable + Dispatchers.IO) {
+                runCatching {
+                    val request = JSONObject().put("paths", JSONArray(paths)).put("shared", true).put("add", true)
+                    parseGuestView(active.call("POST", "guest", request.toString()))?.let { guestOverride = it }
+                }.isSuccess
+            }
             try {
                 // Not cancellable: a page that was asked for must be known about.
-                withContext(NonCancellable + Dispatchers.IO) {
-                    runCatching {
-                        if (sharedUris.take(32).sumOf { sizeOfUri(context, it) } > TAP_GUEST_LIMIT) return@runCatching
-                        val staged = stageDocuments(sharedUris.take(32))
-                        val request = JSONObject().put("paths", JSONArray(staged)).put("shared", true)
-                        val raw = active.call("POST", "guest", request.toString())
-                        val page = parseGuestView(raw) ?: return@runCatching
-                        made = page.url
-                        tapPageUrl = page.url
-                        guestOverride = page
-                        tapGuestReady = true
-                    }
+                if (!addToPage(emptyList())) return@withLock
+                tapGuestReady = true
+                val large = withContext(Dispatchers.IO) {
+                    sharedUris.take(32).sumOf { sizeOfUri(context, it) } > TAP_GUEST_LIMIT
                 }
-                if (made.isNotEmpty()) awaitCancellation()
+                if (large) snapshotFlow { currentTapGuest?.phones.orEmpty().isNotEmpty() }.first { it }
+                val staged = runCatching {
+                    withContext(Dispatchers.IO) { stageDocuments(sharedUris.take(32)) }
+                }.getOrElse { problem ->
+                    if (problem is CancellationException) throw problem
+                    error = friendlyErrorText(problem.message.orEmpty())
+                    return@withLock
+                }
+                addToPage(staged)
+                awaitCancellation()
             } finally {
                 // Not ours to close once the user has started a page of their own.
-                if (made.isNotEmpty() && tapGuestReady) {
+                if (tapGuestReady) {
                     tapGuestReady = false
                     guestOverride = null
                     withContext(NonCancellable + Dispatchers.IO) {
@@ -1316,6 +1340,15 @@ internal fun HomeHost(
         nfcAvailability == NfcAvailability.Enabled
 
     val offeringTap = heldCount > 0 || tapGuest != null
+    LaunchedEffect(linkReadAt) {
+        if (linkReadAt == 0L) return@LaunchedEffect
+        delay(8_000)
+        linkReadAt = 0L
+    }
+
+    // One screen for a send: a phone on the page first, else MeDrop devices.
+    val pageStage = if (addSheetOpen) null else pageSendStage(tapGuest, heldCount)
+    val sendStage = pageStage ?: peerSend?.let { peerSendStage(it, home?.sending.orEmpty()) }
     LaunchedEffect(eligibleForTap, offeringTap, activity) {
         NfcTapController.setForegroundEligible(activity, eligibleForTap, offeringTap)
     }
@@ -1448,12 +1481,7 @@ internal fun HomeHost(
                                     },
                                     onSendText = { text ->
                                         runAction { active ->
-                                            val payload = JSONObject()
-                                                .put("peer", person.name)
-                                                .put("target_fingerprint", person.fingerprint)
-                                                .put("kind", "text")
-                                                .put("text", text)
-                                            withContext(Dispatchers.IO) { active.call("POST", "send", payload.toString()) }
+                                            sendAndFollow(active, listOf(person), emptyList(), text, fromShare = false)
                                         }
                                     },
                                     onOpenClipboard = { sendClipboardTo(person) },
@@ -1813,12 +1841,40 @@ internal fun HomeHost(
         )
     }
     TapGuide(
-        visible = eligibleForTap && offeringTap && !addSheetOpen,
-        note = tapGuest?.phones?.lastOrNull()?.line
-            ?: if (tapGuestReady) "Hold a phone here. No MeDrop needed" else "Hold the other phone here",
+        visible = eligibleForTap && (offeringTap || linkReadAt != 0L) && !addSheetOpen && sendStage == null,
+        note = if (linkReadAt != 0L) "Tap the banner on the other phone" else "Hold the top of the other phone here",
+    )
+    SendPanel(
+        stage = sendStage,
+        buzzWhenDone = pageStage != null, // sends to devices buzz where they are watched
+        onChoose = {
+            val target = home?.people?.firstOrNull { it.fingerprint == peerSend?.pin }
+            if (pageStage != null) pendingGuestPick = true else pendingSendTarget = target
+            if (pageStage != null || target != null) {
+                runCatching { pickFiles.launch(arrayOf("*/*")) }.onFailure {
+                    pendingGuestPick = false
+                    pendingSendTarget = null
+                    error = "No file picker available"
+                }
+            }
+        },
+        onDone = {
+            val fromShare = if (pageStage != null) startedFromShare else peerSend?.fromShare == true
+            peerSend = null
+            if (pageStage != null) {
+                guestOverride = null
+                home = home?.copy(guest = null)
+                if (heldCount > 0) currentOnClearHeldShare() // its page closes with it
+                if (!tapGuestReady) runAction { active ->
+                    withContext(Dispatchers.IO) { active.call("DELETE", "guest", "") }
+                }
+            }
+            setRoute(AppRoute.Home)
+            if (fromShare) currentOnShareSent()
+        },
     )
     TapRingOverlay(triggerId = tapRingTrigger)
-    UpdatePrompt(session)
+    UpdatePrompt(session, sending = home?.sending.orEmpty().any { it.state == "sending" })
     }
 }
 

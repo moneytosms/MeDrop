@@ -141,6 +141,7 @@ type daemon struct {
 	remote                  remoteState
 	guest                   guestState
 	localSend               localSendState
+	update                  updateState
 	reachabilityMu          sync.Mutex
 	reachabilityGeneration  uint64
 	reachability            map[string]reachabilityCacheEntry
@@ -344,6 +345,7 @@ func RunWithNetworkPolicy(ctx context.Context, dir, listen, name, discoveryInter
 		return e
 	}
 	d.sweepBundles()
+	d.sweepUpdates()
 	if listen == "" {
 		listen = "127.0.0.1:0"
 	}
@@ -843,6 +845,8 @@ func (d *daemon) control(w http.ResponseWriter, r *http.Request, self Peer) {
 		d.controlInboxDismiss(w, r)
 	case "POST /v1/update":
 		d.controlUpdate(w, r)
+	case "GET /v1/update/download", "POST /v1/update/download":
+		d.controlUpdateDownload(w, r)
 	case "POST /v1/inbox/forget":
 		d.controlInboxForget(w, r)
 	case "POST /v1/inbox/clear":

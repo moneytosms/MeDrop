@@ -47,6 +47,8 @@ internal object NfcTapProtocol {
     val SW_CONDITIONS_NOT_SATISFIED: ByteArray = byteArrayOf(0x69, 0x85.toByte())
     val SW_WRONG_DATA: ByteArray = byteArrayOf(0x6A, 0x80.toByte())
     val SW_FILE_NOT_FOUND: ByteArray = byteArrayOf(0x6A, 0x82.toByte())
+    /** MeDrop is there but closed, and is opening now. */
+    val SW_OPENING: ByteArray = byteArrayOf(0x6A, 0x88.toByte())
     val SW_WRONG_P1P2: ByteArray = byteArrayOf(0x6A, 0x86.toByte())
     val SW_INS_NOT_SUPPORTED: ByteArray = byteArrayOf(0x6D, 0x00)
     val SW_CLA_NOT_SUPPORTED: ByteArray = byteArrayOf(0x6E, 0x00)
@@ -522,6 +524,7 @@ internal class NfcHceSession(
         onPeerPayload: (NfcTapProtocol.TapPayload) -> Unit,
         onRejected: (NfcTapProtocol.RejectReason, String) -> Unit = { _, _ -> },
         tapLink: () -> String? = { null },
+        onLinkRead: () -> Unit = {},
     ): ByteArray {
         val cmd = NfcTapProtocol.parseCommandApdu(raw)
             ?: return NfcTapProtocol.SW_WRONG_LENGTH
@@ -536,7 +539,7 @@ internal class NfcHceSession(
             (cmd.ins == NfcNdefTag.INS_READ_BINARY || cmd.ins == NfcTapProtocol.INS_SELECT && cmd.p1 == 0x00)
         ) {
             val le = if (raw != null && raw.size == 5) raw[4].toInt() and 0xFF else 0
-            return open.handle(cmd, le)
+            return open.handle(cmd, le).also { if (open.takeRead()) onLinkRead() }
         }
         if (cmd.cla == NfcTapProtocol.CLA_ISO && cmd.ins == NfcTapProtocol.INS_SELECT) {
             reset()
@@ -644,12 +647,13 @@ internal class NfcHceSession(
 }
 
 /**
- * Alternates between READER and HCE roles at random short intervals so two
- * phones holding MeDrop open quickly meet in opposite roles without Android Beam.
+ * Stays a card most of the time, because that is all an iPhone can see, with
+ * short turns as a reader to find another MeDrop phone, open or closed. The
+ * lengths vary so two phones do not keep taking the same turn.
  */
 internal class NfcRoleSwapper(
-    private val minIntervalMs: Long = 600L,
-    private val maxIntervalMs: Long = 1400L,
+    private val cardMs: LongRange = 2000L..3200L,
+    private val readerMs: LongRange = 500L..700L,
     private val nextRandomLong: (bound: Long) -> Long = { bound ->
         (Math.random() * bound).toLong().coerceIn(0L, bound - 1L)
     },
@@ -665,7 +669,7 @@ internal class NfcRoleSwapper(
     fun start(nowMs: Long, initialRole: Role? = null): Long {
         running = true
         heldUntilMs = 0L
-        role = initialRole ?: if (nextRandomLong(2L) == 0L) Role.READER else Role.HCE
+        role = initialRole ?: Role.HCE
         onRoleChanged(role)
         return nextSwapDelayMs()
     }
@@ -696,7 +700,7 @@ internal class NfcRoleSwapper(
     }
 
     private fun nextSwapDelayMs(): Long {
-        val span = (maxIntervalMs - minIntervalMs).coerceAtLeast(1L)
-        return minIntervalMs + nextRandomLong(span + 1L)
+        val turn = if (role == Role.READER) readerMs else cardMs
+        return turn.first + nextRandomLong(turn.last - turn.first + 1L)
     }
 }

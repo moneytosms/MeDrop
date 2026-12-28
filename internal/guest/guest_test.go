@@ -596,7 +596,26 @@ func TestSharedPageServesEveryPhoneAndNewFiles(t *testing.T) {
 		t.Fatal("added file did not arrive", e)
 	}
 	phones := s.Phones()
-	if len(phones) != 2 || phones[0].File != "" || phones[1].File != "later.bin" || phones[1].Percent != 100 {
+	if len(phones) != 2 || phones[0].File != "" || phones[1].File != "later.bin" || phones[1].Percent != 100 ||
+		phones[0].Sent != 0 || phones[1].Sent != 1 {
 		t.Fatalf("phones: %+v", phones)
+	}
+}
+
+func TestBriefPageClosesUnlessUsed(t *testing.T) {
+	s := open1(t, Options{Shared: true, Brief: true})
+	if left := time.Until(s.Expires()); left > briefTimeout {
+		t.Fatal("an unopened page stays for", left)
+	}
+	hello(t, s)
+	if left := time.Until(s.Expires()); left <= briefTimeout {
+		t.Fatal("an opened page closes in", left)
+	}
+	s = open1(t, Options{Shared: true, Brief: true})
+	if err := s.Add([]string{write(t, "a.bin", pattern(1))}); err != nil {
+		t.Fatal(err)
+	}
+	if left := time.Until(s.Expires()); left <= briefTimeout {
+		t.Fatal("a page with a file closes in", left)
 	}
 }

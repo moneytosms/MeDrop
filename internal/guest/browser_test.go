@@ -261,7 +261,7 @@ func TestPageInABrowser(t *testing.T) {
 	b.until("document.getElementById('get').classList.contains('busy') && document.getElementById('get').textContent !== '0%'")
 	b.shot("02-downloading")
 	close(release)
-	b.sees("Downloaded 4 files")
+	b.sees("All done")
 	b.shot("03-downloaded")
 	for name, want := range contents {
 		var got []byte
