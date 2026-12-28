@@ -786,7 +786,8 @@ private fun DeskDevicesRow(
             status = status,
             frameHeight = metrics.deviceHeightDp.dp,
             slotWidth = metrics.deviceSlotWidthDp.dp,
-            highlighted = person.fingerprint == highlightedPin || person.fingerprint in picked,
+            highlighted = person.fingerprint == highlightedPin,
+            selected = person.fingerprint in picked,
             onLongPress = { onLongPress(person) },
             isDropTarget = person.fingerprint == hoveredPin,
             anyDragActive = anyDragActive,
@@ -879,8 +880,8 @@ private fun HeldShareDeskFront(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = if (canTap) "Tap a device or hold phones together. Long-press to pick several"
-                    else "Tap a device to send. Long-press to pick several",
+                    text = if (canTap) "Tap, long-press for several, or touch phones"
+                    else "Tap to send, long-press for several",
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.muted,
                 )

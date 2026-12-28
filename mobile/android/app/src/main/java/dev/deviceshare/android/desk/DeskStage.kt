@@ -1,5 +1,7 @@
 package dev.deviceshare.android.desk
 
+import androidx.compose.ui.semantics.selected
+import androidx.compose.foundation.border
 import android.graphics.Bitmap
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.core.Animatable
@@ -248,6 +250,7 @@ internal fun DeskDeviceStand(
     sentRecently: Boolean,
     onTap: () -> Unit,
     onLongPress: (() -> Unit)? = null,
+    selected: Boolean = false,
     onRetryFailed: (() -> Unit)? = null,
     onWallBottomY: ((Float) -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -397,7 +400,13 @@ internal fun DeskDeviceStand(
                 onLongClickLabel = "Pick several",
                 onLongClick = onLongPress,
             )
-            .semantics(mergeDescendants = true) {}
+            .then(
+                if (!selected) Modifier
+                else Modifier
+                    .background(palette.live.copy(alpha = 0.16f), RoundedCornerShape(14.dp))
+                    .border(2.dp, palette.live, RoundedCornerShape(14.dp)),
+            )
+            .semantics(mergeDescendants = true) { if (selected) this.selected = true }
             .padding(horizontal = 4.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

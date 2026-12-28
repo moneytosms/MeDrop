@@ -511,6 +511,8 @@ addEventListener('load', async () => {
     check(!called('AnswerIncoming').length, 'answered by accident');
     await shot('home-04-ask', 1024, 700);
     await sleep(500);
+    // Enter on a focused button presses that button, and closing a sheet leaves one focused.
+    document.activeElement?.blur();
     press('Enter');
     await until(() => called('AnswerIncoming').length === 1, 'accept');
     check(called('AnswerIncoming')[0].join() === 'q1,true', 'wrong answer');
