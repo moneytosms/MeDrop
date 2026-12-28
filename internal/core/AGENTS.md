@@ -86,3 +86,4 @@ in-memory only until revoke or daemon restart. A remote request can only
 read a bounded recent snapshot. Only explicit local grant creation and a
 local timer while grants exist may run the fixed local CLI command. No
 remote request launches a subprocess, grants trust, or probes candidates.
+- A paired device's profile carries its Wi-Fi addresses (`lan_route.go`). A send whose first route is a tailnet one tries those first; the pinned certificate still decides who answered.

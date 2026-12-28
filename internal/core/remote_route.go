@@ -70,14 +70,19 @@ func (d *daemon) remoteReady(pin string) bool {
 // come first if one answers. Otherwise the send does not wait for each of
 // them to time out before it goes over the internet.
 func (d *daemon) sendRoutes(ctx context.Context, p Peer) []string {
+	lan := func(routes []string) []string {
+		return lanFirst(routes, func(near []string) string {
+			return d.probePeer(ctx, near, p.Fingerprint, func(f func()) { go f() }).route
+		})
+	}
 	if !d.remoteReady(p.Fingerprint) {
-		return d.peerRoutes(p)
+		return lan(d.peerRoutes(p))
 	}
 	local, away := d.localRoutes(p), remoteRoute(p.Fingerprint)
 	if !d.watchedAway(p.Fingerprint) {
 		if near := d.probePeer(ctx, local, p.Fingerprint, func(f func()) { go f() }); near.ready {
 			local = slices.DeleteFunc(local, func(ep string) bool { return ep == near.route })
-			return append(append([]string{near.route}, local...), away)
+			return append(lan(append([]string{near.route}, local...)), away)
 		}
 	}
 	// Names cannot be checked first, so they still get their turn.
