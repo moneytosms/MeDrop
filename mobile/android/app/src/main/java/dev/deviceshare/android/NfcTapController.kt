@@ -2,6 +2,7 @@ package dev.deviceshare.android
 
 import android.app.Activity
 import android.app.KeyguardManager
+import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -13,6 +14,7 @@ import android.nfc.cardemulation.CardEmulation
 import android.nfc.tech.IsoDep
 import android.nfc.tech.Ndef
 import android.nfc.tech.NdefFormatable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -168,6 +170,15 @@ internal object NfcTapController {
         } else null
 
         if (canTap) {
+            // While this phone is the card, Android still reads other tags, and
+            // another MeDrop phone is one with a link. Take those here instead
+            // of letting the browser open over the app.
+            runCatching {
+                val self = Intent(activity, activity.javaClass).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                    (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+                adapter?.enableForegroundDispatch(activity, PendingIntent.getActivity(activity, 0, self, flags), null, null)
+            }
             runCatching {
                 cardEmulation?.setPreferredService(activity, ComponentName(activity, NfcTapService::class.java))
             }
@@ -182,6 +193,7 @@ internal object NfcTapController {
             hceSession.reset()
             currentRoleIsHce = false
             runCatching { cardEmulation?.unsetPreferredService(activity) }
+            runCatching { adapter?.disableForegroundDispatch(activity) }
             if (stickerWriteTarget == null) {
                 disableReader(activity, adapter)
             }
@@ -230,6 +242,7 @@ internal object NfcTapController {
         stickerWriteCallback = null
         val adapter = runCatching { NfcAdapter.getDefaultAdapter(activity) }.getOrNull()
         runCatching { CardEmulation.getInstance(adapter)?.unsetPreferredService(activity) }
+        runCatching { adapter?.disableForegroundDispatch(activity) }
         disableReader(activity, adapter)
         if (activeActivity === activity) activeActivity = null
     }

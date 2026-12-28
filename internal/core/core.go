@@ -1565,7 +1565,7 @@ func (d *daemon) applySendOutcomeLocked(j Job, p Peer, success string, outcomes 
 				}
 			}
 			current.Address = success
-			current.Endpoints = fallback
+			current.Endpoints = fallback[:min(len(fallback), 7)] // the most a peer record may hold
 			d.data.Peers[p.Name] = current
 			d.invalidateReachabilityLocked(p.Name)
 		}

@@ -72,8 +72,12 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -186,6 +190,7 @@ internal fun HomeHost(
     var guestOverride by remember { mutableStateOf<HomeGuest?>(null) }
     // Whether the guest page up now is the one made for tapping.
     var tapGuestReady by remember { mutableStateOf(false) }
+    var tapPageUrl by remember { mutableStateOf("") }
     var tappedPin by remember { mutableStateOf("") }
     var tappedAt by remember { mutableLongStateOf(0L) }
 
@@ -690,7 +695,9 @@ internal fun HomeHost(
                 since = next.revision
                 misses = 0
                 home = next
+                // A page that was listed and no longer is has ended.
                 if (next.guest != null) guestOverride = next.guest
+                else if (before?.guest != null) guestOverride = null
                 if (next.pairing != null && addSheetOpen) {
                     addSheetOpen = false
                 }
@@ -1223,6 +1230,10 @@ internal fun HomeHost(
         )
     }
 
+    LaunchedEffect(sharedUris, sharedText) {
+        if (sharedUris.isEmpty() && sharedText.isBlank()) tappedPin = ""
+    }
+
     LaunchedEffect(home?.people, tappedPin) {
         if (tappedPin.isEmpty()) return@LaunchedEffect
         val person = home?.people?.firstOrNull { it.fingerprint == tappedPin } ?: return@LaunchedEffect
@@ -1233,25 +1244,41 @@ internal fun HomeHost(
 
     // A tap is answered at once, so the page for a phone without MeDrop has to
     // be up before it. Only for files small enough to copy without being asked.
-    LaunchedEffect(sharedUris, nfcAvailability, session) {
+    // This effect owns that page: it holds the lock for as long as the page is
+    // up and takes it down when the files stop being held or the screen goes.
+    val tapPageLock = remember { Mutex() }
+    LaunchedEffect(sharedUris, nfcAvailability == NfcAvailability.Enabled, session, home != null) {
         val active = session ?: return@LaunchedEffect
-        if (tapGuestReady) {
-            tapGuestReady = false
-            guestOverride = null
-            withContext(Dispatchers.IO) { runCatching { active.call("DELETE", "guest", "") } }
-        }
-        if (sharedUris.isEmpty() || nfcAvailability != NfcAvailability.Enabled || tapGuest != null) {
-            return@LaunchedEffect
-        }
-        runCatching {
-            val raw = withContext(Dispatchers.IO) {
-                val total = sharedUris.take(32).sumOf { sizeOfUri(context, it) }
-                if (total > TAP_GUEST_LIMIT) return@withContext null
-                val staged = stageDocuments(sharedUris.take(32))
-                active.call("POST", "guest", JSONObject().put("paths", JSONArray(staged)).toString())
-            } ?: return@runCatching
-            guestOverride = parseGuestView(raw)
-            tapGuestReady = guestOverride != null
+        if (sharedUris.isEmpty() || nfcAvailability != NfcAvailability.Enabled || home == null) return@LaunchedEffect
+        tapPageLock.withLock {
+            val open = currentTapGuest
+            if (open != null && open.url != tapPageUrl) return@withLock // the user's own page
+            var made = ""
+            try {
+                // Not cancellable: a page that was asked for must be known about.
+                withContext(NonCancellable + Dispatchers.IO) {
+                    runCatching {
+                        if (sharedUris.take(32).sumOf { sizeOfUri(context, it) } > TAP_GUEST_LIMIT) return@runCatching
+                        val staged = stageDocuments(sharedUris.take(32))
+                        val raw = active.call("POST", "guest", JSONObject().put("paths", JSONArray(staged)).toString())
+                        val page = parseGuestView(raw) ?: return@runCatching
+                        made = page.url
+                        tapPageUrl = page.url
+                        guestOverride = page
+                        tapGuestReady = true
+                    }
+                }
+                if (made.isNotEmpty()) awaitCancellation()
+            } finally {
+                // Not ours to close once the user has started a page of their own.
+                if (made.isNotEmpty() && tapGuestReady) {
+                    tapGuestReady = false
+                    guestOverride = null
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        runCatching { active.call("DELETE", "guest", "") }
+                    }
+                }
+            }
         }
     }
 
