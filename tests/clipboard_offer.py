@@ -31,7 +31,8 @@ def main():
     for key in ("cli", "daemon"):
         p.add_argument("--" + key, type=lambda x: str(Path(x).resolve()), required=True)
     a = p.parse_args()
-    with tempfile.TemporaryDirectory(prefix="ds-clip-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="ds-clip-",
+                                     dir=os.path.realpath(tempfile.gettempdir())) as tmp:
         base = Path(tmp)
         processes = []
         stubs = base / "clipboard-stubs"
