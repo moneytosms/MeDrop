@@ -3,6 +3,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -32,7 +33,8 @@ def main():
     p.add_argument("--native-sync", action="store_true", help="verify authorized remote sync")
     args = p.parse_args()
     daemon, cli = str(args.daemon.resolve()), str(args.cli.resolve())
-    with tempfile.TemporaryDirectory(prefix="device-share-test-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="device-share-test-",
+                                     dir=os.path.realpath(tempfile.gettempdir())) as tmp:
         root = Path(tmp)
         log = (root / "daemon.log").open("w+")
         children = []

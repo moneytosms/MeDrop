@@ -76,6 +76,10 @@ internal fun DeviceShareTheme(darkTheme: Boolean = isSystemInDarkTheme(), conten
             surface = DarkSurface,
             onSurface = DarkInk,
             surfaceVariant = DarkWell,
+            // Dialogs and menus, which otherwise take Material's own tint.
+            surfaceContainerLow = DarkSurface,
+            surfaceContainer = DarkSurface,
+            surfaceContainerHigh = DarkSurface,
             surfaceContainerHighest = DarkWell,
             onSurfaceVariant = DarkMuted,
             outline = DarkMuted,
@@ -97,6 +101,10 @@ internal fun DeviceShareTheme(darkTheme: Boolean = isSystemInDarkTheme(), conten
             surface = LightSurface,
             onSurface = LightInk,
             surfaceVariant = LightWell,
+            // Dialogs and menus, which otherwise take Material's own tint.
+            surfaceContainerLow = LightSurface,
+            surfaceContainer = LightSurface,
+            surfaceContainerHigh = LightSurface,
             surfaceContainerHighest = LightWell,
             onSurfaceVariant = LightMuted,
             outline = LightMuted,

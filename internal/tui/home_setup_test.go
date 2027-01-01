@@ -22,3 +22,15 @@ func TestArrivedCopyGoesToTheTerminalClipboard(t *testing.T) {
 		t.Fatalf("sequence %q", out.String())
 	}
 }
+
+func TestLongInputAndErrorsStayReadable(t *testing.T) {
+	m := homeModel{input: strings.Repeat("x", 90) + "END"}
+	body, _ := m.renderSetupBody(80)
+	if view := strings.Join(body, "\n"); !strings.Contains(view, "xxxEND") {
+		t.Fatalf("typed end of the name is hidden:\n%s", view)
+	}
+	s := screen{width: 80, height: 24, mode: "inbox", body: strings.Repeat("reason ", 20) + "END"}
+	if view := s.View(); !strings.Contains(view, "END") {
+		t.Fatalf("error is cut off:\n%s", view)
+	}
+}

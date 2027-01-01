@@ -268,7 +268,12 @@ func TestGuestDeclineCancelAndDamage(t *testing.T) {
 	if code, _ := p.post(body); code != 403 {
 		t.Fatalf("replayed piece: %d", code)
 	}
-	if r := p.call(guest.Request{Op: "put", Upload: offer.Upload}, data[:1<<20]); r.Error != "order" || r.Offset != 1<<20 {
+	// Asked again after a lost answer, it is taken as done. The size of the
+	// finished file shows that it was not written twice.
+	if r := p.call(guest.Request{Op: "put", Upload: offer.Upload}, data[:1<<20]); r.Error != "" || r.Offset != 1<<20 {
+		t.Fatalf("%+v", r)
+	}
+	if r := p.call(guest.Request{Op: "put", Upload: offer.Upload, Offset: 1<<20 + 1}, data[1<<20+1:]); r.Error != "order" || r.Offset != 1<<20 {
 		t.Fatalf("%+v", r)
 	}
 	if r := p.call(guest.Request{Op: "put", Upload: offer.Upload, Offset: 1 << 20}, data[1<<20:]); r.State != "done" {
@@ -430,6 +435,9 @@ func TestGuestAddress(t *testing.T) {
 		{[]localNetwork{lan("en0", "0.0.0.0"), lan("en1", "8.8.8.8"), mesh("utun0", "0.0.0.0"), mesh("utun1", "100.128.0.1")}, "", "", "", nil},
 		{[]localNetwork{lan("zz9", "10.0.0.1"), lan("wlan0", "192.168.1.4")}, "", "", "192.168.1.4", []string{"lan"}},
 		{[]localNetwork{lan("en0", "192.168.1.4"), lan("en7", "10.0.0.5")}, "10.0.0.5", "", "10.0.0.5", []string{"lan"}},
+		{[]localNetwork{lan("p2p-wlan0-0", "192.168.49.1"), lan("wlan0", "192.168.1.4")}, "", "", "192.168.1.4", []string{"lan", "direct"}},
+		{[]localNetwork{lan("p2p-wlan0-0", "192.168.49.1"), lan("wlan0", "192.168.1.4")}, "", "direct", "192.168.49.1", []string{"lan", "direct"}},
+		{[]localNetwork{lan("p2p-wlan0-0", "192.168.49.1")}, "", "", "192.168.49.1", []string{"direct"}},
 		{[]localNetwork{lan("en0", "10.0.0.5"), lan("bridge100", "192.168.2.1")}, "10.0.0.5", "", "192.168.2.1", []string{"lan"}},
 		{[]localNetwork{lan("en0", "10.0.0.5"), lan("bridge100", "192.168.64.1")}, "", "", "10.0.0.5", []string{"lan"}},
 		{[]localNetwork{lan("Ethernet", "10.0.0.5"), lan("Local Area Connection* 2", "192.168.137.1")}, "10.0.0.5", "", "192.168.137.1", []string{"lan"}},

@@ -222,6 +222,7 @@ internal fun HomeScreen(
             fontScale = density.fontScale,
         )
         thingSizeCache.intValue = metrics.thingSizeDp.toInt()
+        val maxBarWidth = maxWidth
 
         DeskRoomBackground(
             deskEdgeFraction = metrics.deskEdgeRatio,
@@ -259,11 +260,14 @@ internal fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Image(
-                            painter = brandMarkPainter(),
-                            contentDescription = null,
-                            modifier = Modifier.size(28.dp),
-                        )
+                        // A narrow screen gives the mark's room to this device's name.
+                        if (maxBarWidth >= 360.dp) {
+                            Image(
+                                painter = brandMarkPainter(),
+                                contentDescription = null,
+                                modifier = Modifier.size(28.dp),
+                            )
+                        }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -885,9 +889,10 @@ private fun HeldShareDeskFront(
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.muted,
                 )
-            }
-            TextButton(onClick = onClear, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Don’t send", color = palette.muted)
+                // Under the words: beside them it left a small screen one letter per line.
+                TextButton(onClick = onClear, modifier = Modifier.align(Alignment.End).heightIn(min = 48.dp)) {
+                    Text("Don’t send", color = palette.muted)
+                }
             }
         }
     }

@@ -39,15 +39,19 @@ import (
 // values that make the codes match, so one attempt has a one in a million
 // chance and every attempt has to be accepted by a person.
 const (
-	pairPathPrefix    = "/peer/v1/pair/"
-	pairSessionTTL    = 2 * time.Minute
-	pairRevealTTL     = 10 * time.Second
-	pairResultTTL     = 20 * time.Second
-	pairPoll          = 700 * time.Millisecond
+	pairPathPrefix = "/peer/v1/pair/"
+	pairSessionTTL = 2 * time.Minute
+	pairRevealTTL  = 10 * time.Second
+	pairResultTTL  = 20 * time.Second
+	pairPoll       = 300 * time.Millisecond
+	// A caller from before 1.10 asks every 700 ms.
+	pairTrustWait     = 1400 * time.Millisecond
 	pairStrikeWindow  = 10 * time.Minute
 	pairStrikeLimit   = 3
 	pairBodyLimit     = 4 << 10
 	pairEndpointLimit = 7
+	pairReachTTL      = 12 * time.Second // keeps trying: Wi-Fi may just be waking up
+	pairDirectTTL     = 35 * time.Second // the phones may still have to link up
 )
 
 const (
@@ -58,6 +62,11 @@ const (
 	pairDeclined   = "declined" // either person said no
 	pairFailed     = "failed"
 )
+
+// directHost is the address Android gives the phone that opens a direct link.
+const directHost = "192.168.49.1"
+
+func isDirectLink(n localNetwork) bool { return strings.HasPrefix(strings.ToLower(n.Interface), "p2p") }
 
 type pairSession struct {
 	id        string
@@ -72,6 +81,7 @@ type pairSession struct {
 	confirmed bool // the other person has accepted
 	deadline  time.Time
 	stop      context.CancelFunc
+	others    []string // more addresses to try, from a scanned or tapped card
 }
 
 type pairView struct {
@@ -83,6 +93,8 @@ type pairView struct {
 	Reason   string `json:"reason,omitempty"`
 	Incoming bool   `json:"incoming"`
 	Known    bool   `json:"known,omitempty"` // already trusted under this identity
+	// Fingerprint lets a phone that was just touched tell that this is the one.
+	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
 // nearbyPairing holds at most one session. Nothing here is saved or trusted
@@ -197,7 +209,7 @@ func (d *daemon) pairingView() *pairView {
 		return nil
 	}
 	_, known := d.peerByFingerprint(s.peer.Fingerprint)
-	return &pairView{ID: s.id, Name: s.peer.Name, Device: s.peer.Device, Code: s.code, State: s.state, Reason: s.reason, Incoming: s.incoming, Known: known}
+	return &pairView{ID: s.id, Name: s.peer.Name, Device: s.peer.Device, Code: s.code, State: s.state, Reason: s.reason, Incoming: s.incoming, Known: known, Fingerprint: s.peer.Fingerprint}
 }
 
 // reachableEndpoints keeps the private addresses a device says it listens
@@ -412,7 +424,7 @@ func (d *daemon) settlePairLocked(s *pairSession) {
 	// is told last, so give it time to trust this device first.
 	pin, wait := s.peer.Fingerprint, time.Duration(0)
 	if s.incoming {
-		wait = 2 * pairPoll
+		wait = pairTrustWait
 	}
 	d.background.Go(func() {
 		select {
@@ -496,21 +508,24 @@ func (d *daemon) controlNearbyPairing(w http.ResponseWriter, r *http.Request) {
 	switch strings.TrimPrefix(r.URL.Path, "/v1/pair/nearby/") {
 	case "start":
 		var q struct {
-			Address string `json:"address"`
-			Name    string `json:"name"`
-			Card    string `json:"card"`
+			Address string   `json:"address"`
+			Name    string   `json:"name"`
+			Card    string   `json:"card"`
+			Others  []string `json:"others"` // seen in the same tap as the card
 		}
 		if !decode(w, r, &q) {
 			return
 		}
 		pin := ""
+		var others []string
 		if q.Card != "" {
-			card, err := paircard.Parse(q.Card)
+			card, more, err := paircard.ParseAll(q.Card)
 			if err != nil {
 				http.Error(w, "not a pairing code", http.StatusBadRequest)
 				return
 			}
 			q.Address, q.Name, pin = card.Address, card.Name, card.Fingerprint
+			others = otherPairAddresses(card.Address, append(more.Others, q.Others...))
 		}
 		if _, _, err := net.SplitHostPort(q.Address); err != nil {
 			q.Address = net.JoinHostPort(strings.Trim(q.Address, "[]"), strconv.Itoa(discovery.DefaultTailscalePeerPort))
@@ -532,7 +547,7 @@ func (d *daemon) controlNearbyPairing(w http.ResponseWriter, r *http.Request) {
 		p.clearLocked()
 		p.strikes = nil // the person here is pairing, so let answers through
 		ctx, stop := context.WithTimeout(d.runCtx, pairSessionTTL)
-		s := &pairSession{id: random(), state: pairConnecting, deadline: time.Now().Add(pairSessionTTL), stop: stop,
+		s := &pairSession{id: random(), state: pairConnecting, deadline: time.Now().Add(pairSessionTTL), stop: stop, others: others,
 			peer: Peer{Name: discovery.DisplayLabel(q.Name), Address: q.Address, Fingerprint: pin}}
 		p.session = s
 		p.mu.Unlock()
@@ -582,7 +597,9 @@ func (d *daemon) controlNearbyPairing(w http.ResponseWriter, r *http.Request) {
 		p.mu.Unlock()
 	case "card":
 		var q struct {
-			Prepare bool `json:"prepare"` // drawn ahead, not shown yet
+			Prepare bool   `json:"prepare"` // drawn ahead, not shown yet
+			Direct  bool   `json:"direct"`  // this phone can open a direct link, so it needs no network yet
+			Wifi    string `json:"wifi"`    // the direct link it has open, for the picture only
 		}
 		if !decode(w, r, &q) {
 			return
@@ -594,12 +611,20 @@ func (d *daemon) controlNearbyPairing(w http.ResponseWriter, r *http.Request) {
 			p.mu.Unlock()
 		}
 		card := paircard.Card{Name: d.selfLabel(), Address: d.selfAddress(), Fingerprint: d.ownPin()}
+		direct := net.JoinHostPort(directHost, strconv.Itoa(discovery.DefaultTailscalePeerPort))
+		if q.Direct && len(d.peerAddresses()) == 0 {
+			card.Address = direct
+		}
 		text, err := paircard.Encode(card)
 		if err != nil {
 			http.Error(w, "receiving is off", http.StatusConflict)
 			return
 		}
-		png, err := paircard.PNG(card)
+		all := d.pairEndpoints()
+		if q.Wifi != "" {
+			all = append([]string{direct}, all...)
+		}
+		png, err := paircard.PNGAll(card, paircard.Extra{Others: otherPairAddresses(card.Address, all), Wifi: q.Wifi})
 		if err != nil {
 			http.Error(w, "could not draw the code", http.StatusInternalServerError)
 			return
@@ -617,6 +642,80 @@ func (d *daemon) controlNearbyPairing(w http.ResponseWriter, r *http.Request) {
 		Pairing *pairView `json:"pairing"`
 	}{d.pairingView()})
 }
+
+// otherPairAddresses keeps the private addresses worth trying besides first.
+func otherPairAddresses(first string, all []string) []string {
+	main, _ := netip.ParseAddrPort(first)
+	out := []string{}
+	for _, ep := range all {
+		ap, err := netip.ParseAddrPort(ep)
+		if err != nil || ep == first || slices.Contains(out, ep) || len(out) >= paircard.MaxOthers ||
+			!permittedProbeEndpoint(ep) || ap.Addr().IsLoopback() && !main.Addr().IsLoopback() {
+			continue
+		}
+		out = append(out, ep)
+	}
+	return out
+}
+
+// reachPairAddress returns the first address where the expected device
+// answers, asking all of them at once. Nothing is sent but the TLS handshake,
+// so the request itself goes to one address only.
+func reachPairAddress(ctx context.Context, addresses []string, tr *http.Transport) (string, error) {
+	ttl := pairReachTTL
+	if slices.ContainsFunc(addresses, func(a string) bool { return strings.HasPrefix(a, directHost+":") }) {
+		ttl = pairDirectTTL
+	}
+	ctx, cancel := context.WithTimeout(ctx, ttl)
+	defer cancel()
+	type answer struct {
+		address string
+		err     error
+	}
+	answers := make(chan answer, len(addresses))
+	for i, address := range addresses {
+		go func() {
+			var err error
+			select { // the first address, normally the Wi-Fi one, goes ahead
+			case <-ctx.Done():
+			case <-time.After(time.Duration(i) * 150 * time.Millisecond):
+			}
+			for {
+				var conn net.Conn
+				if conn, err = tr.DialContext(ctx, "tcp", address); err == nil {
+					_ = conn.SetDeadline(time.Now().Add(tr.TLSHandshakeTimeout))
+					err = tls.Client(conn, tr.TLSClientConfig.Clone()).HandshakeContext(ctx)
+					_ = conn.Close()
+				}
+				if err == nil || errors.Is(err, errPairIdentity) {
+					break
+				}
+				select {
+				case <-ctx.Done():
+					answers <- answer{address, err}
+					return
+				case <-time.After(pairPoll):
+				}
+			}
+			answers <- answer{address, err}
+		}()
+	}
+	var failed error
+	for range addresses {
+		a := <-answers
+		if a.err == nil {
+			return a.address, nil
+		}
+		if failed == nil || errors.Is(a.err, errPairIdentity) {
+			failed = a.err
+		}
+	}
+	return "", failed
+}
+
+// errPairSelf is this device answering itself: on two separate networks both can
+// have the same address. The other device may still turn up there.
+var errPairSelf = errors.New("this device answered")
 
 var errPairIdentity = errors.New("different device answered")
 
@@ -637,10 +736,13 @@ func (d *daemon) runPairing(ctx context.Context, s *pairSession) {
 				pinMu.Lock()
 				defer pinMu.Unlock()
 				got := fingerprint(raw[0])
+				if got == d.ownPin() {
+					return errPairSelf
+				}
 				if pin == "" {
 					pin = got
 				}
-				if pin != got || got == d.ownPin() {
+				if pin != got {
 					return errPairIdentity
 				}
 				return nil
@@ -673,7 +775,9 @@ func (d *daemon) runPairing(ctx context.Context, s *pairSession) {
 			reason = "a different device answered"
 		case status == http.StatusConflict, status == http.StatusTooManyRequests:
 			reason = "busy, try again"
-		case status == http.StatusForbidden, status == http.StatusNotFound:
+		case status == http.StatusForbidden:
+			reason = "not open to new devices"
+		case status == http.StatusNotFound:
 			reason = "needs a newer version"
 		}
 		p.mu.Lock()
@@ -681,6 +785,18 @@ func (d *daemon) runPairing(ctx context.Context, s *pairSession) {
 		if p.session == s && s.live() {
 			s.finish(pairFailed, reason)
 		}
+	}
+	address, err := reachPairAddress(ctx, append([]string{s.peer.Address}, s.others...), tr)
+	if err != nil {
+		fail(0, err)
+		return
+	}
+	p.mu.Lock()
+	s.peer.Address = address
+	wanted := p.session == s && s.live()
+	p.mu.Unlock()
+	if !wanted {
+		return
 	}
 	nonce := newNonce()
 	commit := pairCommit(nonce)

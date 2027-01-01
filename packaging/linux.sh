@@ -95,7 +95,7 @@ for cmd in "${commands[@]}"; do
     if [[ "$cmd" == share ]]; then
       CGO_ENABLED=0 GOOS=linux GOARCH="$goarch" GOAMD64=v1 GOARM64=v8.0 \
         go build -mod=readonly -trimpath -buildvcs=false \
-        -ldflags "-X main.releaseVersion=$version" \
+        -ldflags "-s -w -X main.releaseVersion=$version" \
         -o "$appdir/usr/bin/bin/$cmd" "./cmd/$cmd"
     else
       CGO_ENABLED=0 GOOS=linux GOARCH="$goarch" GOAMD64=v1 GOARM64=v8.0 \

@@ -1137,8 +1137,11 @@ func (d *daemon) homeViewWithAnnounced(name string, announced []discovery.Candid
 	// Someone updating has a name or devices already and is not asked.
 	v.Self.Setup = !d.data.Config.SetupSkipped && d.data.Config.SelfKind == "" && d.data.Config.SelfName == "" && len(d.data.Peers) == 0
 	hidden := map[string]bool{v.Self.Fingerprint: true}
-	paired := map[string]bool{}    // every address a paired device uses
+	paired := map[string]bool{}    // every address this or a paired device uses
 	pairedIPs := map[string]bool{} // every IP a paired device uses
+	for _, ep := range selfAddrs {
+		paired[ep] = true // one of this device's networks can hear another
+	}
 	for pin := range d.data.BlockedPeers {
 		hidden[pin] = true
 	}

@@ -4,7 +4,7 @@ import {NativePairCamera} from '../native-pair-camera';
 import {PairCamera} from '../pair-camera';
 import {deviceForm, useDevicePicture} from '../picture';
 import {Confirm} from '../sync';
-import {Icon, Roll, Segments, Sheet, api, baseName, clean, count, errorText, pairProblem, problem, type API, type GuestNetwork, type HomeView, type Nearby, type Pairing, type Tailnet} from '../ui';
+import {Icon, Roll, Segments, Sheet, api, baseName, clean, count, errorText, offerToGuest, pairProblem, problem, type API, type GuestNetwork, type GuestPhone, type HomeView, type Nearby, type Pairing, type Tailnet} from '../ui';
 import {Figure, type Form} from './figure';
 
 const INSTALL_SH = 'curl -fsSL https://moneytosms.github.io/MeDrop/install.sh | sh';
@@ -37,7 +37,7 @@ function InstallSteps({kind, onError}: {kind: InstallKind, onError: (e: unknown)
 }
 
 // The picture of a code, or a plain word about why there is none.
-export function useCode(load: () => Promise<string>, on: boolean, key = ''): {png: string, failed: boolean, again: () => void} {
+export function useCode(load: () => Promise<string>, on: boolean, key = '', every = 0): {png: string, failed: boolean, again: () => void} {
   const [png, setPng] = useState(''), [failed, setFailed] = useState(false), [turn, setTurn] = useState(0);
   const start = useEffectEvent(load);
   useEffect(() => {
@@ -45,11 +45,13 @@ export function useCode(load: () => Promise<string>, on: boolean, key = ''): {pn
     if (!on) return;
     let live = true;
     start().then(v => { if (live) { setPng(v); setFailed(!v); } }).catch(() => { if (live) setFailed(true); });
-    return () => { live = false; };
-  }, [on, key, turn]);
+    // The other device may only ask while the code is fresh, and addresses change.
+    const timer = every ? setInterval(() => start().then(v => { if (live && v) setPng(v); }).catch(() => {}), every) : 0;
+    return () => { live = false; clearInterval(timer); };
+  }, [on, key, turn, every]);
   return {png, failed, again: () => setTurn(t => t + 1)};
 }
-export const usePairingCode = (on: boolean) => useCode(() => api().PairingCode().then(c => c.qr_png), on);
+export const usePairingCode = (on: boolean) => useCode(() => api().PairingCode().then(c => c.qr_png), on, '', 45_000);
 
 function Code({code, label}: {code: ReturnType<typeof useCode>, label: string}) {
   return code.png ? <img className="qr" src={'data:image/png;base64,' + code.png} alt={label}/>
@@ -111,6 +113,13 @@ function FoundDevice({device, line, plus, onClick}: {device: Nearby | Tailnet, l
 
 const GUEST_NETWORKS: readonly (readonly [GuestNetwork, string])[] = [['lan', 'Same Wi-Fi'], ['mesh', 'Tailscale']];
 
+// What the phone on the page has been handed so far.
+function phoneLine(p: GuestPhone) {
+  const phone = p.name === 'Web browser' ? 'browser' : p.name;
+  if (p.file && (p.percent || 0) < 100) return <>Sending <bdi>{clean(p.file)}</bdi> to the {phone}, {p.percent || 0}%</>;
+  return p.sent ? 'Sent ' + count(p.sent, 'file') + ' to the ' + phone : 'A phone opened the page';
+}
+
 // A page any phone can open: it takes the offered files and can send some back.
 function GuestSheet({home, offer, onClose, onBack, error}: {home: HomeView, offer: string[], onClose: () => void, onBack?: () => void, error?: string}) {
   const {guest} = home;
@@ -141,7 +150,7 @@ function GuestSheet({home, offer, onClose, onBack, error}: {home: HomeView, offe
   useEffect(() => { const t = setTimeout(() => seen(), url ? 0 : 1500); return () => clearTimeout(t); }, [url, state]);
   const code = useCode(() => api().QRCode(url), !!url, url);
   const files = guest?.files || [], until = guest && new Date(guest.expires);
-  return <Sheet title="A phone without MeDrop" className="wide" onClose={onClose} onBack={onBack} error={trouble || error}>
+  return <Sheet title="A phone without MeDrop" pin="guest" className="wide" onClose={onClose} onBack={onBack} error={trouble || error}>
     <div className="scan">
       {url ? <Code code={code} label="Code to scan with the phone’s camera"/> : <div className="qr qr-wait">{state === 'opening' && <span className="wait-line" role="progressbar" aria-label="Opening"/>}</div>}
       <div className="scan-words">
@@ -149,14 +158,14 @@ function GuestSheet({home, offer, onClose, onBack, error}: {home: HomeView, offe
           <strong>Scan this with the phone’s camera</strong>
           {bothNetworks && <Segments label="Network" options={GUEST_NETWORKS} value={network} onChange={switchNetwork}/>}
           <p className="hint">{files.length ? <>It gets {files.length > 1 ? count(files.length, 'file') : <bdi>{clean(baseName(files[0]!))}</bdi>} and can send files back.</> : 'It can send files to this device.'} {network === 'mesh' ? 'It has to be on Tailscale.' : 'It has to be on the same Wi-Fi.'}</p>
-          <p className="guest-state" role="status">{guest!.visited ? <><span className="live-dot" aria-hidden="true"/>A phone opened the page</> : 'Nobody opened it yet'}</p>
+          <p className="guest-state" role="status">{guest!.visited ? <><span className="live-dot" aria-hidden="true"/><span>{guest!.phones?.[0] ? phoneLine(guest!.phones[0]) : 'A phone opened the page'}</span></> : 'Nobody opened it yet'}</p>
           {until && !Number.isNaN(until.getTime()) && <small>Open until {until.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})}</small>}
         </> : <strong>{state === 'opening' ? 'Opening the page' : state === 'closed' ? 'The page is closed' : 'The page didn’t open'}</strong>}
       </div>
     </div>
     <div className="pair">
       {url ? <>
-        <button type="button" onClick={() => void api().ChooseFiles().then(p => { if (p?.length) open(p, guest?.network); }).catch(e => setTrouble(problem(e)))}>{files.length ? 'Choose other files' : 'Choose files to give'}</button>
+        <button type="button" onClick={() => void api().ChooseFiles().then(p => { if (p?.length) { setTrouble(''); return offerToGuest(guest, p); } }).catch(e => setTrouble(guestError(e)))}>{guest!.visited ? 'Add files' : files.length ? 'Choose other files' : 'Choose files to give'}</button>
         <button type="button" onClick={() => void api().CloseGuest().then(onClose).catch(e => setTrouble(problem(e)))}>Close the page</button>
       </> : <button type="button" className="primary" disabled={state === 'opening'} onClick={() => open(offer)}>{state === 'closed' ? 'Open it again' : 'Try again'}</button>}
     </div>

@@ -14,6 +14,10 @@ internal object TransferLocks {
     // Released by the engine long before this; only a guard against a lost report.
     private const val LIMIT_MS = 60L * 60 * 1000
 
+    @Volatile
+    var busy = false
+        private set
+
     private var wake: PowerManager.WakeLock? = null
     private var wifi: WifiManager.WifiLock? = null
 
@@ -39,6 +43,7 @@ internal object TransferLocks {
     }
 
     private fun hold(busy: Boolean) = synchronized(this) {
+        this.busy = busy
         runCatching {
             if (busy) {
                 wake?.acquire(LIMIT_MS)

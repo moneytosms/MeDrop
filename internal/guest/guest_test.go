@@ -350,6 +350,38 @@ func TestUploadRefusesWhatWasNotShown(t *testing.T) {
 	}
 }
 
+// A lost answer makes the phone send a piece again; nothing is written twice.
+func TestARepeatedPieceIsNotWrittenTwice(t *testing.T) {
+	r := newFake()
+	s := open1(t, Options{Receive: r})
+	c := phone(t, s, "a")
+	call(t, s, c, Request{Op: "hello"}, nil)
+	offered, _ := call(t, s, c, Request{Op: "offer", Files: []File{{Name: "a", Size: 4}, {Name: "b", Size: 2}}}, nil)
+	put := func(file int, offset int64, data string) Reply {
+		got, _ := call(t, s, c, Request{Op: "put", Upload: offered.Upload, File: file, Offset: offset}, []byte(data))
+		if got.Error != "" {
+			t.Fatalf("file %d at %d: %+v", file, offset, got)
+		}
+		return got
+	}
+	for _, again := range []int{1, 2} {
+		if got := put(0, 0, "12"); got.Offset != 2 {
+			t.Fatalf("%d: %+v", again, got)
+		}
+	}
+	put(0, 2, "34")
+	put(0, 2, "34")
+	if got := put(1, 0, "56"); got.State != "done" {
+		t.Fatalf("%+v", got)
+	}
+	if got := put(1, 0, "56"); got.State != "done" {
+		t.Fatalf("%+v", got)
+	}
+	if string(r.read(0)) != "1234" || string(r.read(1)) != "56" || r.closed != 1 {
+		t.Fatalf("%q %q closed %d", r.read(0), r.read(1), r.closed)
+	}
+}
+
 func TestQuestionsAreNotAskedInABurst(t *testing.T) {
 	s := open1(t, Options{})
 	s.offerGap = time.Hour

@@ -1,5 +1,13 @@
 package dev.deviceshare.android
 
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -321,11 +329,17 @@ internal fun DevicePage(
 
                     // Send actions
                     if (textOpen) {
+                        // Opens below the device: take the keyboard and bring Send into view.
+                        val focus = remember { FocusRequester() }
+                        val intoView = remember { BringIntoViewRequester() }
+                        val keyboard = WindowInsets.ime.getBottom(LocalDensity.current)
+                        LaunchedEffect(Unit) { focus.requestFocus() }
+                        LaunchedEffect(keyboard) { intoView.bringIntoView() }
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = palette.cardSurface,
                             border = BorderStroke(1.dp, palette.hairline),
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().bringIntoViewRequester(intoView),
                         ) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 OutlinedTextField(
@@ -334,7 +348,7 @@ internal fun DevicePage(
                                     label = { Text("Text") },
                                     minLines = 3,
                                     maxLines = 6,
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
                                 )
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     OutlinedButton(

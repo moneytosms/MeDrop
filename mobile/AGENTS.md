@@ -50,7 +50,8 @@ NFC tap-to-send (`NfcTapProtocol.kt`, `NfcTapController.kt`, `NfcTapService.kt`,
 `NfcTapStore.kt`, `TapRingOverlay.kt`) uses reader mode + HCE role swapping
 over a private AID and short APDUs carrying only the existing v1 pairing card,
 untrusted address candidates, expiry timestamp, and a one-time replay nonce.
-Unpaired taps still use `pairNearbyStart` and the compare sheet; paired taps
+Unpaired taps show the card in `SendPanel.kt` (`TapMeet`): it may confirm a pairing only when
+its `fingerprint` is the one the touch gave; any other pairing keeps the compare sheet. Paired taps
 send held files directly or show the send screen (`SendPanel.kt`). Computer stickers store only
 a random local ID (`medrop://tag/<id>`) plus an AAR and never overwrite
 non-blank tags without confirmation. See `mobile/android/NFC-PHONE-CHECKLIST.md`
@@ -61,6 +62,15 @@ for the live page at every read, and opens an empty one that closes after a minu
 nobody uses it; never serve a remembered link. The phone is mostly a card with short
 reader bursts, because an iPhone finds only cards. When MeDrop is closed, the private
 AID opens it. It never carries identity or grants trust.
+
+**Direct link (`DirectLink.kt`, Android 10+):** Wi-Fi Direct between two phones that share
+no usable network. The host is always 192.168.49.1. Its name and password travel in the QR
+picture (`wifi=`), never in the NFC payload: for a tap both phones derive them from the two
+nonces. Try the shared network first, never remove a group MeDrop did not open, and close
+the own group before joining. `AndroidLocalNetworks.pinner` binds each peer socket to the
+Wi-Fi that reaches its address, because Android otherwise prefers mobile data or a VPN.
+Presence is stale just after Wi-Fi is lost: ask `reaches()`, not `presence`. Two emulators
+can test it if each gets its own `-wifi-mac-address`.
 
 Copies made for sending live in the private `outbox`. `Outbox.kt` clears finished ones
 on its own and keeps anything queued, paused or unknown, and failed ones for 7 days.

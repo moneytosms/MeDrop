@@ -2,12 +2,15 @@ package dev.deviceshare.android
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.util.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.layout.Arrangement
@@ -80,7 +83,7 @@ fun QrScannerPanel(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (granted) {
             CameraPreview(onDecoded = onDecoded, onFailure = onError)
-            Text("Point the camera at the other device’s pairing QR. The card is read locally and does not trust the peer.",
+            Text("Point the camera at the code on the other device.",
                 style = MaterialTheme.typography.bodySmall)
         } else {
             Text("Camera access is off. $fallback",
@@ -116,6 +119,12 @@ private fun CameraPreview(onDecoded: (String) -> Unit, onFailure: (String) -> Un
                 val preview = Preview.Builder().build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
                 val analysis = ImageAnalysis.Builder()
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    // The default, 640x480, only reads a code held too close to focus on.
+                    .setResolutionSelector(
+                        ResolutionSelector.Builder().setResolutionStrategy(
+                            ResolutionStrategy(Size(1920, 1440), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER),
+                        ).build(),
+                    )
                     .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
                     .build()
                 analysis.setAnalyzer(executor) { image ->
@@ -149,7 +158,7 @@ private fun CameraPreview(onDecoded: (String) -> Unit, onFailure: (String) -> Un
     }
     AndroidView(
         factory = { previewView },
-        modifier = Modifier.fillMaxWidth().height(280.dp)
+        modifier = Modifier.fillMaxWidth().height(360.dp)
             .semantics { contentDescription = "Camera viewfinder for a pairing QR code" },
     )
 }

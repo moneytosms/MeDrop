@@ -70,6 +70,7 @@ internal fun parseHomeView(raw: String): HomeView {
                 reason = p.optString("reason"),
                 incoming = p.optBoolean("incoming"),
                 known = p.optBoolean("known"),
+                fingerprint = p.optString("fingerprint"),
             )
         },
         incoming = obj.optJSONArray("incoming").toList { a ->
@@ -136,7 +137,7 @@ internal fun parseGuestView(raw: String): HomeGuest? {
 }
 
 internal fun parseGuestNetwork(raw: String): String =
-    raw.lowercase().trim().takeIf { it == "lan" || it == "mesh" }.orEmpty()
+    raw.lowercase().trim().takeIf { it == "lan" || it == "mesh" || it == "direct" }.orEmpty()
 
 internal fun parseGuestNetworks(raw: List<String>): List<String> = buildList {
     for (entry in raw) {

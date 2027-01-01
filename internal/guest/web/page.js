@@ -92,6 +92,19 @@
     return answer;
   }
 
+  // A phone drops the line when it locks or changes apps, so what can safely be
+  // asked twice is asked again for a few seconds before giving up.
+  async function steady(head, data, signal) {
+    for (let wait = 500; ; wait *= 2) {
+      try {
+        return await call(head, data, signal);
+      } catch (e) {
+        if (e.code !== 'offline' || wait > 4000) throw e;
+        await sleep(wait, signal);
+      }
+    }
+  }
+
   // ---- whole-page states ----
 
   let dead = false;
@@ -171,7 +184,7 @@
     try {
       for (let done = 0, asked = 0; done < pieces; done++) {
         for (; asked < pieces && queue.length < 3; asked++) {
-          const request = call({op: 'get', f: file.index, o: asked * chunk}, null, stop.signal);
+          const request = steady({op: 'get', f: file.index, o: asked * chunk}, null, stop.signal);
           request.catch(() => {});
           queue.push(request);
         }
@@ -265,7 +278,7 @@
     downloadButton(failed ? 'Try again' : list.length > 1 ? 'Downloaded ' + count(list.length) : 'Downloaded');
     $('get').dataset.done = failed ? 'failed' : 'ok';
     if (!sending && files.every(f => f.done)) {
-      card('done', 'All done', 'Once it’s saved, you can close this page.', null, 'Send files back', () => { idle(); $('pick').click(); });
+      card('done', 'All done', apple ? 'Saved ones are in the Files app, under Downloads.' : 'Once it’s saved, you can close this page.', null, 'Send files back', () => { idle(); $('pick').click(); });
     }
   }
 
@@ -334,7 +347,7 @@
       if (signal.aborted) return void call({op: 'cancel', u: job.id}).catch(() => {});
       while (answer.state === 'waiting') {
         await sleep(1000, signal);
-        answer = await call({op: 'state', u: job.id}, null, signal);
+        answer = await steady({op: 'state', u: job.id}, null, signal);
         if (answer.e) throw new Failure(answer.e);
       }
       if (answer.state !== 'accepted') throw new Failure('declined');
@@ -353,7 +366,7 @@
             throw new Failure('source');
           }
           if (data.length !== want) throw new Failure('source');
-          const done = await call({op: 'put', u: job.id, f: i, o: offset}, data, signal);
+          const done = await steady({op: 'put', u: job.id, f: i, o: offset}, data, signal);
           if (done.e) throw new Failure(done.e);
           offset += want;
           sent += want;
@@ -370,7 +383,8 @@
       }
       if (job.id) call({op: 'cancel', u: job.id}).catch(() => {});
       if (e.code === 'declined') return end('declined', 'Declined', computer + ' didn’t accept.', 'Close', idle);
-      end('failed', 'Didn’t send', e.code === 'source' ? 'A file changed on this phone.' : 'Something went wrong.', 'Try again', again);
+      const why = {source: 'A file changed on this phone.', storage: computer + ' couldn’t save it.', gone: 'Stopped on ' + computer + '.'}[e.code];
+      end('failed', 'Didn’t send', why || 'Something went wrong.', 'Try again', again);
     }
   }
 
@@ -433,7 +447,8 @@
     offering();
   }
 
-  $('get').onclick = () => download(files);
+  // Trying again fetches only what did not arrive, so nothing is saved twice.
+  $('get').onclick = () => download($('get').dataset.done === 'failed' ? files.filter(f => !f.done) : files);
   $('send').onclick = () => $('pick').click();
   $('pick').onchange = () => {
     const chosen = Array.from($('pick').files);
@@ -442,6 +457,8 @@
   };
   $('notice').querySelector('button').onclick = () => location.reload();
   addEventListener('hashchange', () => location.reload());
+  // Leaving mid transfer loses it. iPhones do not ask; other browsers do.
+  addEventListener('beforeunload', e => { if (sending || downloading) e.preventDefault(); });
   // Look for added files, and notice a closed link without keeping it open:
   // asking does not count as use.
   let asking = false;

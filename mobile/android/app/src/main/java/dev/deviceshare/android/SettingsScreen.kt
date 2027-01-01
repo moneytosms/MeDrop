@@ -118,6 +118,7 @@ internal fun SettingsScreen(
     onToggleBootStart: (Boolean) -> Unit,
     onSetAppearance: (String) -> Unit,
     onOpenHidden: () -> Unit,
+    onOpenTapSpot: (() -> Unit)?,
     onUnblockDevice: (BlockedDevice) -> Unit,
     onOpenAppSettings: () -> Unit,
 ) {
@@ -127,7 +128,7 @@ internal fun SettingsScreen(
     val version = remember {
         runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
-        }.getOrNull().orEmpty().ifBlank { "1.9.0" }
+        }.getOrNull().orEmpty().ifBlank { "1.10.0" }
     }
     val licences = remember {
         runCatching {
@@ -437,6 +438,10 @@ internal fun SettingsScreen(
                                         onCheckedChange = { onSetPeerClipboard(person, it) },
                                     )
                                 }
+                            }
+                            if (onOpenTapSpot != null) {
+                                GroupDivider()
+                                ValueRow("Where to touch phones", "Show", onOpenTapSpot)
                             }
                             GroupDivider()
                             SettingsSwitchRow(

@@ -242,6 +242,7 @@ class TransferService : Service() {
             registerNetworkCallback()
         }
         TransferLocks.start(this)
+        Bindings.setNetworkPinner(AndroidLocalNetworks.pinner)
         Bindings.setTablet(detectIsTablet(this))
         val session = Bindings.start(File(filesDir, "engine").absolutePath, listen, name)
         val accepted = synchronized(lifecycleLock) {
@@ -667,6 +668,7 @@ class TransferService : Service() {
     }
 
     override fun onDestroy() {
+        DirectLink.close()
         TransferLocks.stop()
         MulticastLockHolder.setServiceNeedsIt(this, false)
         stopHomeWatcher()

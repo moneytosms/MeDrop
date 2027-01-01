@@ -31,7 +31,7 @@ import (
 type guestState struct {
 	mu      sync.Mutex // one open or close at a time
 	server  *guest.Server
-	network string   // "lan" or "mesh"
+	network string   // "lan", "mesh" or "direct"
 	paths   []string // full paths currently offered, for switching network
 	swept   bool
 	// asks maps the transfer key of each question from the page to what was
@@ -45,8 +45,8 @@ type guestView struct {
 	Expires  time.Time `json:"expires"`
 	Files    []string  `json:"files"`              // names offered for download
 	Visited  bool      `json:"visited"`            // somebody opened the page
-	Network  string    `json:"network,omitempty"`  // "lan" or "mesh"
-	Networks []string  `json:"networks,omitempty"` // available choices: "lan", "mesh"
+	Network  string    `json:"network,omitempty"`  // "lan", "mesh" or "direct"
+	Networks []string  `json:"networks,omitempty"` // available choices of these
 	// Phones are the browsers on the page now and what each last asked for.
 	Phones   []guest.Phone `json:"phones,omitempty"`
 	Unopened bool          `json:"unopened,omitempty"` // made by a tap, and nobody came yet
@@ -86,10 +86,13 @@ func isGuestMesh(n localNetwork) bool {
 	return err == nil && ip.Is4() && pairingMeshRange.Contains(ip)
 }
 
+func isGuestDirect(n localNetwork) bool { return isGuestLAN(n) && isDirectLink(n) }
+
 func guestNetworkKinds(networks []localNetwork) []string {
-	var hasLAN, hasMesh bool
+	var hasLAN, hasMesh, hasDirect bool
 	for _, n := range networks {
-		hasLAN = hasLAN || isGuestLAN(n)
+		hasLAN = hasLAN || isGuestLAN(n) && !isDirectLink(n)
+		hasDirect = hasDirect || isGuestDirect(n)
 		hasMesh = hasMesh || isGuestMesh(n)
 	}
 	var out []string
@@ -98,6 +101,9 @@ func guestNetworkKinds(networks []localNetwork) []string {
 	}
 	if hasMesh {
 		out = append(out, "mesh")
+	}
+	if hasDirect {
+		out = append(out, "direct")
 	}
 	return out
 }
@@ -121,9 +127,11 @@ func guestAddress(networks []localNetwork, route, choice string) (localNetwork, 
 		}
 		return 3
 	}
-	var lan, mesh []localNetwork
+	var lan, mesh, direct []localNetwork
 	for _, n := range networks {
-		if isGuestLAN(n) {
+		if isGuestDirect(n) {
+			direct = append(direct, n)
+		} else if isGuestLAN(n) {
 			lan = append(lan, n)
 		} else if isGuestMesh(n) {
 			mesh = append(mesh, n)
@@ -159,7 +167,14 @@ func guestAddress(networks []localNetwork, route, choice string) (localNetwork, 
 		return pickLAN()
 	case "mesh":
 		return pickMesh()
+	case "direct":
+		if len(direct) > 0 {
+			return direct[0], true
+		}
 	case "":
+		if len(lan) == 0 && len(direct) > 0 {
+			return direct[0], true
+		}
 		if len(lan) > 0 {
 			return pickLAN()
 		}
@@ -207,7 +222,7 @@ func (d *daemon) controlGuest(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		switch q.Network {
-		case "", "lan", "mesh":
+		case "", "lan", "mesh", "direct":
 		default:
 			http.Error(w, "choose Wi-Fi or Tailscale", http.StatusBadRequest)
 			return
@@ -326,6 +341,9 @@ func (d *daemon) openGuest(paths []string, choice string, keepFiles, shared, bri
 	}
 	d.guest.server = s
 	d.guest.network = network.Kind
+	if isDirectLink(network) {
+		d.guest.network = "direct"
+	}
 	d.guest.paths = slices.Clone(paths)
 	d.wakeHome()
 	d.background.Add(1)

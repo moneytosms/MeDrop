@@ -1591,12 +1591,19 @@ func (d *daemon) applySendOutcomeLocked(j Job, p Peer, success string, outcomes 
 		v.Status, v.Error = "failed", e.Error()
 	} else if now := time.Now(); errors.Is(e, errAwaitingApproval) {
 		// A person is deciding. That is not a failed attempt.
-		if v.awaitingSince.IsZero() {
+		again := !v.awaitingSince.IsZero()
+		if !again {
 			v.awaitingSince = now
 		}
-		v.Status, v.Error, v.Next = "queued", e.Error(), now.Add(approvalPoll)
-		if now.Sub(v.awaitingSince) > incomingNoticeTTL {
+		wait, poll := now.Sub(v.awaitingSince), approvalPoll
+		if wait < approvalSoonTime {
+			poll = approvalSoon
+		}
+		v.Status, v.Error, v.Next = "queued", e.Error(), now.Add(poll)
+		if wait > incomingNoticeTTL {
 			v.Status, v.Error = "failed", "no answer"
+		} else if again {
+			return // only the time of the next question changed: no disk write
 		}
 	} else {
 		v.awaitingSince = time.Time{}
@@ -1636,8 +1643,11 @@ const (
 	// Bundles on their way at the same time.
 	bundlesAtOnce = 4
 	busyRetries   = 5
-	// How often a sender checks whether the other person has decided.
-	approvalPoll = 2 * time.Second
+	// How often a sender checks whether the other person has decided: often at
+	// first, while they are likely looking at the question.
+	approvalSoon     = 500 * time.Millisecond
+	approvalSoonTime = 30 * time.Second
+	approvalPoll     = 2 * time.Second
 )
 
 func (d *daemon) send(ctx context.Context, j Job, p Peer, progress *transferProgress) ([]FileResult, error) {

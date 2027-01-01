@@ -1,7 +1,12 @@
 package dev.deviceshare.android;
 
+import com.google.zxing.BinaryBitmap;
+import com.google.zxing.DecodeHintType;
 import com.google.zxing.PlanarYUVLuminanceSource;
 import com.google.zxing.ReaderException;
+import com.google.zxing.common.HybridBinarizer;
+import com.google.zxing.qrcode.QRCodeReader;
+import java.util.Collections;
 
 /**
  * Decodes one QR frame from the camera's Y plane locally. It has no Android
@@ -30,7 +35,15 @@ final class PairQrFrame {
             }
         }
         var source = new PlanarYUVLuminanceSource(data, width, height, 0, 0, width, height, false);
-        String text = PairQrImage.decodeSymbol(source);
+        String text;
+        try {
+            text = PairQrImage.decodeSymbol(source);
+        } catch (ReaderException missed) {
+            // A code far away or at an angle: look closely at the middle, where it is aimed.
+            int side = Math.min(width, height) * 2 / 3;
+            var middle = new BinaryBitmap(new HybridBinarizer(source.crop((width - side) / 2, (height - side) / 2, side, side)));
+            text = new QRCodeReader().decode(middle, Collections.singletonMap(DecodeHintType.TRY_HARDER, Boolean.TRUE)).getText();
+        }
         // Encoded card URIs are ASCII, with percent-escaped UTF-8 in the fields.
         if (text.length() > 1024 || !text.chars().allMatch(ch -> ch >= 0x21 && ch <= 0x7e)) {
             throw new IllegalArgumentException();

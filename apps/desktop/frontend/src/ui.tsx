@@ -17,7 +17,8 @@ export type HomeView = {
 };
 export type Visibility = 'everyone' | 'mine' | 'off';
 export type GuestNetwork = 'lan' | 'mesh';
-export type Guest = {url: string, expires: string, files: string[], visited: boolean, network?: GuestNetwork, networks?: GuestNetwork[]};
+export type GuestPhone = {name: string, file?: string, percent?: number, sent?: number}; // percent: handed to its browser, not known to be saved
+export type Guest = {url: string, expires: string, files: string[], visited: boolean, network?: GuestNetwork, networks?: GuestNetwork[], phones?: GuestPhone[]};
 export type SharedClipboard = {on: boolean, last?: {from: string, at: string, kind: string}};
 export type API = NativePairingCameraAPI & {
   Home(since: string, hidden: boolean): Promise<HomeView>; SetWindowHidden?(hidden: boolean): Promise<boolean>; WindowIsHidden?(): Promise<boolean>; SetRequestNotifications?(enabled: boolean): Promise<void>; RememberRequestNotification?(id: string): Promise<void>; CanUseMenuBar?(): Promise<boolean>; SetMenuBar?(on: boolean): Promise<void>; NewerVersion?(): Promise<string>; DownloadUpdate?(): Promise<void>; CanInstallUpdate?(): Promise<boolean>; StartUpdate?(version: string): Promise<void>; UpdateProgress?(): Promise<{state: '' | 'downloading' | 'ready' | 'failed', version: string, percent: number}>; InstallUpdate?(): Promise<void>; CanQuit?(): Promise<boolean>; Quit?(): Promise<void>; StartEngine(): Promise<void>; RestartEngine(): Promise<void>;
@@ -37,7 +38,7 @@ export type API = NativePairingCameraAPI & {
   DismissReceived(keys: {transfer_key: string, digest: string}[]): Promise<void>; ClearReceived(): Promise<void>;
   RestoreReceived?(keys: {transfer_key: string, digest: string}[]): Promise<void>;
   SetVisibility(mode: Visibility): Promise<void>; SetRemote(on: boolean): Promise<void>; GetSharedClipboard(): Promise<SharedClipboard>; SetSharedClipboard(on: boolean): Promise<void>;
-  OpenGuest(paths: string[]): Promise<Guest>; OpenGuestOn?(paths: string[], network: GuestNetwork | ''): Promise<Guest>; SetGuestNetwork?(network: GuestNetwork): Promise<Guest>; CloseGuest(): Promise<void>; SendNearby(id: string, paths: string[], text: string): Promise<void>;
+  OpenGuest(paths: string[]): Promise<Guest>; OpenGuestOn?(paths: string[], network: GuestNetwork | ''): Promise<Guest>; AddGuestFiles?(paths: string[]): Promise<void>; SetGuestNetwork?(network: GuestNetwork): Promise<Guest>; CloseGuest(): Promise<void>; SendNearby(id: string, paths: string[], text: string): Promise<void>;
   QRCode(text: string): Promise<string>;
   GetShareMenu?(): Promise<{supported: boolean, installed: boolean}>; SetShareMenu?(on: boolean): Promise<void>;
 };
@@ -151,13 +152,20 @@ export function sendProblem(s: Sending) {
   return 'Didn’t send';
 }
 export const pairProblem = (reason = '') => ({
-  'not reachable': 'Can’t reach it. Is MeDrop open there?',
+  'not reachable': 'Can’t reach it. Use the same Wi-Fi, or Tailscale on both',
   'a different device answered': 'A different device answered',
   'busy, try again': 'It’s busy. Try again in a moment',
+  'not open to new devices': 'Open Add a device on it, then try again',
   'needs a newer version': 'Update MeDrop on that device first',
 }[reason] || 'Didn’t connect');
+// Files for the page a phone has open. Once a phone is on it they are added, so its link stays good.
+export function offerToGuest(guest: Guest | undefined, paths: string[]): Promise<unknown> {
+  if (guest?.visited && api().AddGuestFiles) return api().AddGuestFiles!(paths);
+  return (guest?.network === 'lan' || guest?.network === 'mesh') && api().OpenGuestOn ? api().OpenGuestOn!(paths, guest.network) : api().OpenGuest(paths);
+}
 export function problem(e: unknown) {
   const text = errorText(e);
+  if (/is a folder/.test(text)) return 'A phone page takes files, not folders';
   if (/unsupported source|not a regular file|invalid filename|no regular files/.test(text)) return 'Some of that can’t be sent';
   if (/not a pairing code|invalid address/.test(text)) return 'That code isn’t from MeDrop';
   if (/receiving is off/.test(text)) return 'Turn on receiving first';

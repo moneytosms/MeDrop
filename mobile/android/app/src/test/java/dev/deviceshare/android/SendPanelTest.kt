@@ -14,6 +14,9 @@ class SendPanelTest {
     fun peerSendFollowsOnlyItsOwnFiles() {
         val send = PeerSend("Pixel", setOf("a", "b"), "f")
         assertEquals("Connected", peerSendStage(PeerSend("Pixel", pin = "f"), emptyList()).title)
+        // Connected shows the device, a send shows the ring.
+        assertEquals("Pixel", peerSendStage(PeerSend("Pixel", pin = "f"), emptyList()).connected)
+        assertEquals("", peerSendStage(send, emptyList()).connected)
         assertEquals("Sending", peerSendStage(send, emptyList()).title)
         val moving = peerSendStage(send, listOf(row("a", "done"), row("b", "sending", 50), row("other", "failed")))
         assertEquals(0.75f, moving.fraction!!, 0.001f)
@@ -31,6 +34,10 @@ class SendPanelTest {
         assertNull(pageSendStage(null, 0))
         assertNull(pageSendStage(page(), 1))
         assertTrue(pageSendStage(page(HomeGuestPhone("iPhone"), files = 0), 0)!!.canChoose)
+        assertEquals("iPhone", pageSendStage(page(HomeGuestPhone("iPhone"), files = 0), 0)!!.connected)
+        assertEquals(200, addCodeSizeDp(640))
+        assertEquals(264, addCodeSizeDp(891))
+        assertEquals(192, addCodeSizeDp(480))
         assertFalse(pageSendStage(page(HomeGuestPhone("iPhone"), files = 0), 1)!!.canChoose)
         val first = pageSendStage(page(HomeGuestPhone("iPhone", "f0", 100, 1)), 2)!!
         assertEquals(0.5f, first.fraction!!, 0.001f)

@@ -33,6 +33,28 @@ source revision.
 - Go vet and the race-enabled root-module Go test suite both exited 0.
 - Core CLI and daemon cross-compiled for Linux arm64 and macOS arm64 (not executed there).
 
+## Phones without a shared network, 2027-01-01
+
+Two Android 15 emulators with simulated Wi-Fi, the release APK, by script. The card was
+read from a screenshot and handed to the other phone by a test hook that is not in the code.
+
+- No shared network: the second phone joined the first one's Wi-Fi Direct group, both
+  showed the same digits about 12 s after the scan, and they paired.
+- The same two, paired, with Wi-Fi networks forgotten: connected again within 9 s, with no
+  digits. A 200 KB picture then reached Downloads in 0.21 s.
+- **A phone without MeDrop** with no network: the other phone, MeDrop closed, joined with
+  the name and password from the first code, loaded the page (HTTP 200), and the sender moved on to the second code.
+- On a shared Wi-Fi, 100 pictures of 20 KB took 0.8 s to send and 3.5 to 4.7 s until the last
+  was in Downloads. All 100 had matching SHA-256.
+- With a shared Wi-Fi they paired over it in 4 s and opened no link.
+
+- A touch, simulated by swapping the real NFC payloads through files: both showed the card,
+  paired after **Connect** on each within 3 s, touched again without a question, and
+  **Not now** ended it on both.
+
+Not verified: NFC, the animation and the touch spot on a real phone, Wi-Fi Direct between
+real models, college Wi-Fi, scan speed with a real camera, and an iPhone joining the link.
+
 ## Not established by this smoke
 
 Physical LAN, WireGuard, Windows/macOS native runtime, Android app packaging

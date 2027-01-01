@@ -38,6 +38,13 @@ object AppSettings {
         edit.apply()
     }
 
+    /** Where the user says this phone's NFC spot is, as "x,y" screen fractions, or empty. */
+    fun tapSpot(context: Context): String = prefs(context).getString("tap_spot", "").orEmpty()
+
+    fun setTapSpot(context: Context, value: String) {
+        prefs(context).edit().putString("tap_spot", value).apply()
+    }
+
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 

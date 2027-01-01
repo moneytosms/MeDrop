@@ -160,6 +160,7 @@ type visitor struct {
 	highest   uint64
 	seen      map[uint64]bool
 	current   *upload
+	finished  string // the last upload that arrived whole
 	lastOffer time.Time
 	file      int // being downloaded, once got is set
 	got       int64
@@ -723,11 +724,18 @@ func (s *Server) drop(u *upload) {
 	u.batch.Close()
 }
 
-// put appends the next piece. Pieces arrive strictly in order, so a repeated
-// or skipped one is refused and the reply says where to continue.
+// put appends the next piece. Pieces arrive strictly in order, so a skipped one
+// is refused and the reply says where to continue. A phone's connection can
+// drop before the answer reaches it, and it then sends the piece again: the
+// piece just taken is answered as taken, and not written twice.
 func (s *Server) put(v *visitor, q Request, data []byte) Reply {
 	u := s.upload(v, q.Upload)
 	if u == nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if q.Upload != "" && q.Upload == v.finished {
+			return Reply{State: "done"}
+		}
 		return Reply{Error: "gone"}
 	}
 	s.writing.Lock()
@@ -741,6 +749,10 @@ func (s *Server) put(v *visitor, q Request, data []byte) Reply {
 			u.sink = nil
 		}
 		return Reply{Error: state}
+	}
+	if end := q.Offset + int64(len(data)); len(data) > 0 && q.File == u.next && end == u.written ||
+		q.File >= 0 && q.File == u.next-1 && end == u.files[q.File].Size {
+		return Reply{Offset: end}
 	}
 	if q.File != u.next || q.File >= len(u.files) || q.Offset != u.written {
 		return Reply{Error: "order", Offset: u.written}
@@ -786,6 +798,9 @@ func (s *Server) put(v *visitor, q Request, data []byte) Reply {
 		u.closed = true
 		u.batch.Close()
 		s.take(v, u.id)
+		s.mu.Lock()
+		v.finished = u.id
+		s.mu.Unlock()
 		return Reply{State: "done", Offset: size}
 	}
 	return Reply{Offset: size}

@@ -1545,6 +1545,7 @@ func (m homeModel) renderFirstRunBody(width int) []string {
 	lines = append(lines, wrapWidth("You accept each time, unless it is one of your devices.", width)...)
 	lines = append(lines, "")
 	lines = append(lines, truncateWidth("y  Turn on", width))
+	lines = append(lines, truncateWidth("m  My devices only", width))
 	lines = append(lines, truncateWidth("n  Not now", width))
 	return lines
 }
@@ -1640,11 +1641,13 @@ func pairStateText(state, reason string) string {
 	case "failed":
 		switch reason {
 		case "not reachable":
-			return "Can't reach it. Is MeDrop open there?"
+			return "Can't reach it. Use the same Wi-Fi, or Tailscale on both"
 		case "a different device answered":
 			return "A different device answered"
 		case "busy, try again":
 			return "It's busy. Try again in a moment"
+		case "not open to new devices":
+			return "Open Add a device on it, then try again"
 		case "needs a newer version":
 			return "Update MeDrop on that device first"
 		default:
@@ -1713,6 +1716,9 @@ func (m homeModel) renderFilesBody(width, height int) []string {
 		lines = append(lines, "")
 	}
 	lines = append(lines, inputLine(m.input, width))
+	if m.sendBusy {
+		lines = append(lines, "", "Sending...")
+	}
 	if len(m.completions) > 0 {
 		lines = append(lines, "")
 		limit := min(len(m.completions), 6)
@@ -1733,6 +1739,9 @@ func (m homeModel) renderTextBody(width, height int) []string {
 		lines = append(lines, "")
 	}
 	lines = append(lines, inputLine(m.input, width))
+	if m.sendBusy {
+		lines = append(lines, "", "Sending...")
+	}
 	return lines
 }
 

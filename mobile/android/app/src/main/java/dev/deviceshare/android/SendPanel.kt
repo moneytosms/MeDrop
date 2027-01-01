@@ -1,6 +1,8 @@
 package dev.deviceshare.android
 
 import androidx.activity.compose.BackHandler
+import bindings.Session
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -11,8 +13,10 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -40,6 +44,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
@@ -50,6 +55,7 @@ import dev.deviceshare.android.desk.DeskMotion
 import dev.deviceshare.android.desk.LocalDeskPalette
 import dev.deviceshare.android.desk.rememberDeskHaptics
 import dev.deviceshare.android.desk.rememberReducedMotion
+import kotlinx.coroutines.delay
 
 /** A send to MeDrop devices that the screen follows until the person is done with it. */
 internal data class PeerSend(
@@ -68,13 +74,14 @@ internal data class SendStage(
     val failed: Boolean = false,
     val canChoose: Boolean = false,
     val stopsOnLeave: Boolean = false,
+    val connected: String = "", // who is on the other end while nothing is moving yet
 )
 
 internal fun isFinishedSend(send: HomeSend): Boolean =
     isStoppedSend(send) || send.state == "done" || send.state == "cancelled"
 
 internal fun peerSendStage(send: PeerSend, sending: List<HomeSend>): SendStage {
-    if (send.ids.isEmpty()) return SendStage("Connected", send.label, canChoose = send.pin.isNotEmpty())
+    if (send.ids.isEmpty()) return SendStage("Connected", send.label, canChoose = send.pin.isNotEmpty(), connected = send.label)
     val rows = sending.filter { it.id in send.ids }
     val bytes = rows.sumOf { it.bytes }
     // A finished row no longer counts what it streamed.
@@ -97,8 +104,8 @@ internal fun pageSendStage(guest: HomeGuest?, held: Int): SendStage? {
     val who = if (phones.size == 1) phones.first().name else countLabel(phones.size, "phone")
     val total = guest.files.size
     if (total == 0) {
-        return if (held > 0) SendStage("Connected", "Getting your files ready for $who", stopsOnLeave = true)
-        else SendStage("$who connected", "Send something, or let them send to you", canChoose = true)
+        return if (held > 0) SendStage("Connected", "Getting your files ready for $who", stopsOnLeave = true, connected = who)
+        else SendStage("$who connected", "Send something, or let them send to you", canChoose = true, connected = who)
     }
     val busy = phones.firstOrNull { it.file.isNotEmpty() && it.percent < 100 }
     val most = busy ?: phones.maxBy { it.sent }
@@ -118,12 +125,23 @@ internal fun pageSendStage(guest: HomeGuest?, held: Int): SendStage? {
 }
 
 /**
- * The one screen for a send: connected, moving, sent. It rises from where the
- * phones met and leaves with Done or Back.
+ * The one screen for a send: who was touched, connected, moving, sent. It rises
+ * from where the phones met and leaves with Done or Back.
  */
 @Composable
-internal fun SendPanel(stage: SendStage?, buzzWhenDone: Boolean, onChoose: () -> Unit, onDone: () -> Unit) {
-    if (stage == null) return
+internal fun SendPanel(
+    stage: SendStage?,
+    buzzWhenDone: Boolean,
+    onChoose: () -> Unit,
+    onDone: () -> Unit,
+    meet: TapMeet? = null,
+    pairing: HomePairing? = null,
+    onConnect: () -> Unit = {},
+    onNotNow: () -> Unit = {},
+    person: HomePerson? = null, // the device this send is connected to, for its picture
+    session: Session? = null,
+) {
+    if (stage == null && meet == null) return
     val palette = LocalDeskPalette.current
     val still = rememberReducedMotion()
     val haptics = rememberDeskHaptics()
@@ -131,14 +149,17 @@ internal fun SendPanel(stage: SendStage?, buzzWhenDone: Boolean, onChoose: () ->
     val rise = remember { Animatable(0f) }
     var confirmStop by remember { mutableStateOf(false) }
 
+    val fromTouch = remember { meet != null }
+
     LaunchedEffect(Unit) {
+        if (fromTouch && !still) delay(240) // the wave lets go first, and the card comes out of its light
         if (still) rise.animateTo(1f, tween(DeskMotion.REDUCED_FADE_MS)) else rise.animateTo(1f, DeskMotion.arriveSpring())
     }
-    LaunchedEffect(stage.done) {
-        if (stage.done) confirmStop = false
-        if (stage.done && buzzWhenDone) haptics.done()
+    LaunchedEffect(stage?.done) {
+        if (stage?.done == true) confirmStop = false
+        if (stage?.done == true && buzzWhenDone) haptics.done()
     }
-    val leave = { if (stage.stopsOnLeave) confirmStop = true else onDone() }
+    val leave = { if (stage == null) onNotNow() else if (stage.stopsOnLeave) confirmStop = true else onDone() }
     BackHandler { leave() }
 
     Box(
@@ -159,24 +180,39 @@ internal fun SendPanel(stage: SendStage?, buzzWhenDone: Boolean, onChoose: () ->
                 .graphicsLayer {
                     if (still) return@graphicsLayer
                     val t = rise.value
-                    scaleX = 0.7f + 0.3f * t
-                    scaleY = 0.7f + 0.3f * t
+                    val small = if (fromTouch) 0.3f else 0.7f
+                    scaleX = small + (1f - small) * t
+                    scaleY = scaleX
                     translationY = (1f - t) * (spot.y - 0.5f) * 600.dp.toPx()
                     transformOrigin = TransformOrigin(spot.x, 0f)
                 }
                 .background(palette.cardSurface, RoundedCornerShape(28.dp))
+                .then(if (still) Modifier else Modifier.animateContentSize())
                 .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            SendRing(stage, still)
+            if (stage == null) {
+                if (meet != null) MeetCard(meet, pairing, onConnect, onNotNow)
+                return@Column
+            }
+            // Nothing to measure yet: show who is there, where the touch card showed it.
+            val named = stage.connected.isNotEmpty() && stage.detail == stage.connected
+            if (stage.connected.isEmpty()) SendRing(stage, still) else ConnectedDevice(stage.connected, person, session)
             Column(
                 Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text(stage.title, style = MaterialTheme.typography.titleLarge, color = palette.ink, textAlign = TextAlign.Center)
-                if (stage.detail.isNotEmpty()) {
+                // A connected device keeps the touch card's order: its name, then what it is doing.
+                if (named) Text(stage.detail, style = MaterialTheme.typography.headlineSmall, color = palette.ink, textAlign = TextAlign.Center)
+                Text(
+                    stage.title,
+                    style = if (named) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleLarge,
+                    color = if (named) palette.muted else palette.ink,
+                    textAlign = TextAlign.Center,
+                )
+                if (!named && stage.detail.isNotEmpty()) {
                     Text(stage.detail, style = MaterialTheme.typography.bodyMedium, color = palette.muted, textAlign = TextAlign.Center)
                 }
             }
@@ -201,6 +237,58 @@ internal fun SendPanel(stage: SendStage?, buzzWhenDone: Boolean, onChoose: () ->
             dismissButton = { TextButton(onClick = { confirmStop = false }) { Text("Keep sending") } },
         )
     }
+}
+
+/** The phone that was touched, and one button. */
+@Composable
+private fun ColumnScope.MeetCard(meet: TapMeet, pairing: HomePairing?, onConnect: () -> Unit, onNotNow: () -> Unit) {
+    val palette = LocalDeskPalette.current
+    val status = tapMeetStatus(meet, pairing)
+    val session = meet.pairing(pairing)
+    var slow by remember(session?.state) { mutableStateOf(false) }
+    LaunchedEffect(session?.state) {
+        delay(8_000)
+        slow = true
+    }
+    DeviceFrame(name = meet.name, form = resolveDeviceForm(session?.device.orEmpty().ifEmpty { "phone" }, ""), picture = null, height = 128.dp)
+    Text(meet.name, style = MaterialTheme.typography.headlineSmall, color = palette.ink, textAlign = TextAlign.Center)
+    if (status.isNotEmpty()) {
+        Text(
+            status,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (meet.problem.isNotEmpty()) palette.error else palette.muted,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        )
+    }
+    // Versions before 1.10 still ask for the digits after a touch.
+    if (slow && meet.problem.isEmpty() && session?.state == "waiting") {
+        Text("If it asks for a code: ${session.code}", style = MaterialTheme.typography.bodySmall, color = palette.muted)
+    }
+    when {
+        meet.done -> Unit
+        meet.problem.isNotEmpty() -> OutlinedButton(onClick = onNotNow, modifier = Modifier.fillMaxWidth()) { Text("Close") }
+        else -> {
+            if (!meet.yes) Button(onClick = onConnect, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Connect") }
+            TextButton(onClick = onNotNow, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text(if (meet.yes) "Cancel" else "Not now", color = palette.muted)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConnectedDevice(name: String, person: HomePerson?, session: Session?) {
+    val context = LocalContext.current
+    var picture by remember(person?.fingerprint, person?.picture) {
+        mutableStateOf(person?.let { DevicePictureStore.getCached(it.fingerprint, it.picture) })
+    }
+    LaunchedEffect(session, person?.fingerprint, person?.picture) {
+        if (picture == null && person != null && person.picture.isNotEmpty()) {
+            picture = DevicePictureStore.load(context, session, person.fingerprint, person.picture)
+        }
+    }
+    DeviceFrame(name = name, form = person?.form ?: DeviceForm.Phone, picture = picture, height = 128.dp)
 }
 
 /** A ring that fills as the files go and closes into a check mark. */

@@ -311,7 +311,7 @@ class HomeViewStateTest {
         assertEquals("3 files", countLabel(3, "file"))
         assertEquals("12 s left", formatEta(11.1))
         assertEquals("2 min left", formatEta(90.0))
-        assertEquals("Can’t reach it. Is MeDrop open there?", pairProblemText("not reachable"))
+        assertEquals("Can’t reach it. Use the same Wi-Fi, or Tailscale on both", pairProblemText("not reachable"))
         assertEquals("Same code on both?", pairingStatusText("compare"))
         assertFalse(needsLocalNetworkPermission(36))
         assertTrue(needsLocalNetworkPermission(37))
@@ -352,6 +352,7 @@ class HomeViewStateTest {
     fun parsesGuestNetworksSafely() {
         assertEquals("lan", parseGuestNetwork("lan"))
         assertEquals("mesh", parseGuestNetwork(" MESH "))
+        assertEquals("direct", parseGuestNetwork("direct"))
         assertEquals("", parseGuestNetwork("null"))
         assertEquals("", parseGuestNetwork("wan"))
         assertEquals("", parseGuestNetwork(""))
@@ -366,5 +367,47 @@ class HomeViewStateTest {
         val guest = HomeGuest(url = "http://192.168.1.5:1234/abc")
         assertEquals("", guest.network)
         assertEquals(emptyList<String>(), guest.networks)
+    }
+
+    @Test
+    fun sameSubnetComparesOnlyThePrefix() {
+        fun ip(text: String) = java.net.InetAddress.getByName(text)
+        assertEquals(true, sameSubnet(ip("192.168.43.1"), ip("192.168.43.77"), 24))
+        assertEquals(false, sameSubnet(ip("192.168.43.1"), ip("192.168.44.1"), 24))
+        assertEquals(true, sameSubnet(ip("10.16.0.1"), ip("10.31.2.3"), 12))
+        assertEquals(false, sameSubnet(ip("10.16.0.1"), ip("::1"), 12))
+    }
+
+    @Test
+    fun savedTapSpotIsBoundedAndNonsenseIsIgnored() {
+        assertEquals(androidx.compose.ui.geometry.Offset(0.4f, 0.3f), parseTapSpot("0.4,0.3"))
+        assertEquals(androidx.compose.ui.geometry.Offset(0.9f, 0.05f), parseTapSpot("7,-1"))
+        for (bad in listOf("", "1", "a,b", "NaN,0.5", "1,2,3")) assertEquals(null, parseTapSpot(bad))
+    }
+
+    @Test
+    fun bothPhonesOfATapWorkOutTheSameLink() {
+        val a = LinkKey.ofTap("aa", "bb")
+        assertEquals(a, LinkKey.ofTap("bb", "aa"))
+        assertEquals(false, a == LinkKey.ofTap("aa", "bc"))
+        assertEquals(true, a.name.length <= 32)
+        val card = "deviceshare://pair?v=1&wifi=" + java.net.URLEncoder.encode(a.wire, "UTF-8") + "&name=x"
+        assertEquals(a, LinkKey.inCard(card))
+        assertEquals(null, LinkKey.inCard("deviceshare://pair?v=1&wifi=Home%3Apassword1"))
+        assertEquals(null, LinkKey.inCard("deviceshare://pair?v=1"))
+    }
+
+    @Test
+    fun onlyTheTouchedPhoneSkipsTheDigits() {
+        val meet = TapMeet(pin = "aa", name = "Moto", at = 0L, yes = true, oldPairing = "before")
+        val pairing = HomePairing(id = "1", name = "Moto", state = "waiting", fingerprint = "aa")
+        assertEquals(pairing, meet.pairing(pairing))
+        assertEquals(null, meet.pairing(pairing.copy(fingerprint = "bb")))
+        assertEquals(null, meet.pairing(pairing.copy(fingerprint = "")))
+        assertEquals(null, meet.pairing(pairing.copy(id = "before")))
+        assertEquals(null, meet.copy(pin = "").pairing(pairing.copy(fingerprint = "")))
+        assertEquals("Waiting for them to tap Connect", tapMeetStatus(meet, pairing))
+        assertEquals("Connecting", tapMeetStatus(meet, null))
+        assertEquals("", tapMeetStatus(meet.copy(yes = false), pairing))
     }
 }

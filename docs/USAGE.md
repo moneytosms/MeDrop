@@ -14,7 +14,8 @@ You do this once. Your own devices save files without asking. Someone else's dev
 asks every time.
 
 Nothing there? Your screen shows a code. Scan it with MeDrop on the other device.
-**Get MeDrop on it** shows how to install it there.
+**Get MeDrop on it** shows how to install it there. A code from a phone with this version
+can only be scanned by a device that has it too, so update both.
 
 ## Who can send to me
 
@@ -69,6 +70,13 @@ over the internet**. Files go straight from one to the other.
   files, but they see your internet address. [What they see](../SECURITY.md#sending-over-the-internet).
 - Turn it off under **Settings**, **My devices, together**, **Send over the internet**.
 
+**Two Android phones with no Wi-Fi in common**, or on one that keeps devices apart, such
+as a college or guest network: touch them, or open **Add** on one and scan its code with
+the other. If they cannot reach each other, one opens its own Wi-Fi and the other joins it.
+This works for phones you already added, too, without a new code. The link stays while
+MeDrop is open and closes after two minutes without use. Android 10 or later; Android asks
+once for **Nearby devices**, or for **Location** up to Android 12.
+
 With [Tailscale](https://tailscale.com) on both devices it works from anywhere, too.
 When Tailscale has to relay, common on mobile data, sending is slow.
 
@@ -80,6 +88,12 @@ This works for iPhones and iPads, and for a friend's phone.
 2. Scan the code with the phone's camera. The phone has to be on the same Wi-Fi, or,
    if you pick **Tailscale** under the code, on your Tailscale network.
 3. Download the files you chose there, or send files back.
+
+No Wi-Fi in common? On an Android phone pick **No Wi-Fi** under the code. Scan the first
+code to join the phone's own Wi-Fi, then the second to open the page.
+
+Once the phone has the page open, **Add files** or drop files on the sheet: they appear on
+the phone without scanning again.
 
 The page closes after 10 minutes without use. An iPhone or iPad can download up to
 500 MB per file this way.
@@ -102,7 +116,7 @@ Only your own devices take part.
 ## What each device is
 
 The first time MeDrop starts it asks what to call the device, what it is and who can
-send to it. You can change the kind later under **Settings**. It picks the drawing your
+send to it. A phone asks only for its name and whether to receive. You can change the kind later under **Settings**. It picks the drawing your
 other devices show. A **Server**, **NAS** or **Raspberry Pi** also starts receiving from
 your own devices, unless you already chose who can send.
 
@@ -168,8 +182,11 @@ The Android app is the same desk, in one column.
 
 **Tap to send.** Hold two Android phones with MeDrop back to back. If you picked
 something to share, it goes across, and otherwise you can choose files there. Phones
-that do not know each other yet show the six-digit code first. Both need NFC turned on
+that do not know each other yet show each other's name: tap **Connect** on both. The other
+is added as someone else's; change that on its page under **Whose is it**. Both need NFC turned on
 and the screen unlocked. MeDrop must be open on one of them; it opens itself on the other.
+**Settings**, **Where to touch phones** shows the spot on yours. If Android only gives a
+guess, drag it to where it works best.
 
 **Tap a phone without MeDrop.** Keep MeDrop open and hold the top of the other phone to
 yours. It opens a page in its browser with the files you picked, where it can also send to

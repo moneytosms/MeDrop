@@ -3,6 +3,7 @@ package dev.deviceshare.android
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
+import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -36,6 +37,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,7 +46,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -53,9 +58,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.deviceshare.android.desk.LocalDeskPalette
+import kotlinx.coroutines.delay
 import dev.deviceshare.android.desk.encodeLocalQrBitmap
 
 private enum class AddSheetMode { Main, Scan, Guest }
+
+/** The code shrinks on a short screen, so the choices under it stay in view. */
+internal fun addCodeSizeDp(screenHeightDp: Int): Int = (screenHeightDp - 440).coerceIn(192, 264)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -71,6 +80,8 @@ internal fun AddDeviceSheet(
     onSendLocalSend: (HomeNearby) -> Unit,
     onPairCard: (String) -> Unit,
     onLoadCard: suspend () -> Pair<String, String>?,
+    linkSupported: Boolean = false,
+    onAllowLink: suspend () -> Boolean = { false },
     onStartGuest: (pickFiles: Boolean) -> Unit,
     onSetGuestNetwork: (String) -> Unit,
     onCloseGuest: () -> Unit,
@@ -80,22 +91,33 @@ internal fun AddDeviceSheet(
     onOpenNotShowingUp: () -> Unit,
 ) {
     val palette = LocalDeskPalette.current
-    val ready = (listening.on || listening.fixed) && listening.reachable
+    // A phone that can open a link of its own needs no network to be found.
+    var linkAllowed by remember { mutableStateOf(false) }
+    LaunchedEffect(linkSupported, listening.on) {
+        linkAllowed = linkSupported && listening.on && onAllowLink()
+    }
+    val ready = (listening.on || listening.fixed) && listening.reachable || listening.on && linkAllowed
     var mode by remember { mutableStateOf(if (guest != null) AddSheetMode.Guest else AddSheetMode.Main) }
     var qrBitmap by remember { mutableStateOf<Bitmap?>(null) }
 
-    LaunchedEffect(ready, mode) {
+    LaunchedEffect(ready, mode, linkAllowed) {
         if (!ready || mode != AddSheetMode.Main) {
             qrBitmap = null
             return@LaunchedEffect
         }
-        val result = onLoadCard()
-        if (result != null && result.second.isNotEmpty()) {
-            val bytes = runCatching { Base64.decode(result.second, Base64.DEFAULT) }.getOrNull()
-            qrBitmap = bytes?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull() }
+        // The other device may only ask while the code is fresh, and addresses change.
+        while (true) {
+            val result = onLoadCard()
+            if (result != null && result.second.isNotEmpty()) {
+                val bytes = runCatching { Base64.decode(result.second, Base64.DEFAULT) }.getOrNull()
+                qrBitmap = bytes?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull() }
+            }
+            delay(45_000)
         }
     }
 
+    val context = LocalContext.current
+    LaunchedEffect(Unit) { ProcessCameraProvider.getInstance(context) } // so the scanner opens at once
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -218,12 +240,13 @@ internal fun AddDeviceSheet(
                                     shape = RoundedCornerShape(14.dp),
                                     color = Color.White,
                                     border = BorderStroke(1.dp, palette.hairline),
-                                    modifier = Modifier.size(204.dp),
+                                    modifier = Modifier.size(addCodeSizeDp(LocalConfiguration.current.screenHeightDp).dp),
                                 ) {
                                     Image(
                                         bitmap = bmp.asImageBitmap(),
                                         contentDescription = "Code to scan with the other device",
-                                        modifier = Modifier.fillMaxSize().padding(10.dp),
+                                        filterQuality = FilterQuality.None,
+                                        modifier = Modifier.fillMaxSize(),
                                     )
                                 }
                             }
@@ -236,7 +259,7 @@ internal fun AddDeviceSheet(
                         }
                     } else if (listening.on) {
                         Text(
-                            "Connect to Wi-Fi first",
+                            "Turn on Wi-Fi first",
                             style = MaterialTheme.typography.bodyMedium,
                             color = palette.muted,
                             textAlign = TextAlign.Center,
@@ -294,7 +317,7 @@ internal fun AddDeviceSheet(
                                 color = palette.ink,
                             )
                             Text(
-                                if (guest != null) "Page is open right now" else "Open a temporary code they can scan with any camera",
+                                if (guest != null) "Page is open right now" else "They scan a code with their camera",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (guest != null) palette.live else palette.muted,
                             )
@@ -317,6 +340,7 @@ internal fun AddDeviceSheet(
                 }
 
                 AddSheetMode.Scan -> {
+                    LaunchedEffect(Unit) { DirectLink.close() } // here this phone joins, it does not open one
                     QrScannerPanel(
                         onDecoded = { raw -> mode = AddSheetMode.Main; onPairCard(raw.trim()) },
                         onError = { mode = AddSheetMode.Main },
@@ -332,9 +356,13 @@ internal fun AddDeviceSheet(
                 }
 
                 AddSheetMode.Guest -> {
-                    val guestQr = remember(guest?.url) {
-                        guest?.url?.let { encodeLocalQrBitmap(it, 512) }
-                    }
+                    val link by DirectLink.hosted.collectAsState()
+                    val linkGuests by DirectLink.guests.collectAsState()
+                    // On a direct link the other phone first joins, then opens the page.
+                    var joinedByHand by remember(link) { mutableStateOf(false) }
+                    val joining = guest?.network == "direct" && link != null && linkGuests == 0 && !joinedByHand && !guest.visited
+                    val code = if (joining) link?.cameraCode else guest?.url
+                    val guestQr = remember(code) { code?.let { encodeLocalQrBitmap(it, 512) } }
                     if (guest != null) {
                         Column(
                             Modifier.fillMaxWidth(),
@@ -355,18 +383,21 @@ internal fun AddDeviceSheet(
                                     )
                                 }
                             }
-                            val currentNetwork = if (guest.network == "mesh") "mesh" else "lan"
-                            val bothNetworks = "lan" in guest.networks && "mesh" in guest.networks
+                            val currentNetwork = guest.network.ifEmpty { "lan" }
+                            val choices = listOf("lan" to "Same Wi-Fi", "mesh" to "Tailscale", "direct" to "No Wi-Fi")
+                                .filter { (key, _) -> key in guest.networks || key == "direct" && linkSupported }
                             Text(
                                 if (guest.phones.isNotEmpty()) guest.phones.joinToString("\n") { it.line }
                                 else if (guest.visited) "Opened on the other phone"
+                                else if (joining) "1. Point their camera here to join this phone"
+                                else if (currentNetwork == "direct") "2. Now point it at this code"
                                 else "Ask them to point their camera at this code",
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium,
                                 color = if (guest.visited) palette.live else palette.ink,
                                 textAlign = TextAlign.Center,
                             )
-                            if (bothNetworks) {
+                            if (choices.size > 1) {
                                 Row(
                                     Modifier
                                         .fillMaxWidth()
@@ -375,7 +406,7 @@ internal fun AddDeviceSheet(
                                         .padding(3.dp),
                                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
-                                    for ((key, label) in listOf("lan" to "Same Wi-Fi", "mesh" to "Tailscale")) {
+                                    for ((key, label) in choices) {
                                         val selected = currentNetwork == key
                                         Surface(
                                             modifier = Modifier
@@ -408,12 +439,23 @@ internal fun AddDeviceSheet(
                                 }
                             }
                             Text(
-                                if (currentNetwork == "mesh") "It has to be on Tailscale." else "It has to be on the same Wi-Fi.",
+                                when (currentNetwork) {
+                                    "mesh" -> "It has to be on Tailscale."
+                                    "direct" -> "It may say there is no internet. That is fine."
+                                    else -> "It has to be on the same Wi-Fi."
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = palette.muted,
                                 textAlign = TextAlign.Center,
                             )
-                            Text(
+                            if (joining) {
+                                OutlinedButton(
+                                    onClick = { joinedByHand = true },
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.dp, palette.hairline),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                ) { Text("It has joined", color = palette.ink) }
+                            } else Text(
                                 guest.url,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = palette.muted,

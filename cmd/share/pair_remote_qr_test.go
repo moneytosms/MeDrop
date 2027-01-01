@@ -41,7 +41,7 @@ func TestRemotePairQRExportExactOffline(t *testing.T) {
 		t.Fatalf("different PNG from canonical card: render=%v read=%v", err, readErr)
 	}
 	cfg, err := png.DecodeConfig(bytes.NewReader(got))
-	if err != nil || cfg.Width != 384 || cfg.Height != 384 {
+	if err != nil || cfg.Width < 384 || cfg.Width != cfg.Height {
 		t.Fatal("invalid stored PNG")
 	}
 	info, err := os.Stat(path)

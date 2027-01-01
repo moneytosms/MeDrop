@@ -38,6 +38,18 @@ MeDrop has not had an independent security audit yet.
   not listened on.
 - Public Wi-Fi is not an exception: a private address there is still listened on.
   Choose **My devices** or **Off** on a network you do not trust.
+- Two Android phones that cannot reach each other can use Wi-Fi Direct: one opens a
+  network with a random name and password, which is only in the code on its screen or
+  worked out from the touch. Being on it gives no trust: pairing, pinned certificates
+  and encryption stay the same. Anyone who photographs the code can join that
+  network until it closes, two minutes after its last use, and is treated like anyone
+  else on a Wi-Fi.
+- After a touch there are no digits to compare. Both phones got the other's certificate
+  fingerprint over NFC, a few centimetres away, and a pairing counts as the touched phone
+  only under that fingerprint. Each person still taps **Connect**, and the other phone is
+  added as someone else's, so it asks before sending anything. A pairing under any other
+  fingerprint shows the digits. Someone who relays NFC between two phones without either
+  noticing could stand in between; compare digits with **Add** if that worries you.
 - Before pairing, a device answers only the pairing steps and a request for
   its name and type. That request needs **Everyone nearby** and is rate limited.
 - Your own devices save files without asking. Files from anyone else wait
