@@ -137,7 +137,40 @@ internal data class HomePairing(
     val reason: String = "",
     val incoming: Boolean = false,
     val known: Boolean = false,
-)
+    val fingerprint: String = "",
+) {
+    val live get() = state == "connecting" || state == "compare" || state == "waiting"
+}
+
+/**
+ * A phone that was just touched. Both phones got the other's identity in that
+ * touch, so a pairing under [pin] needs no digits. Any other one still does.
+ */
+internal data class TapMeet(
+    val pin: String,
+    val name: String,
+    val at: Long,
+    val yes: Boolean = false, // the person here tapped Connect
+    val no: Boolean = false, // or Not now
+    val mine: Boolean = false,
+    val quiet: Boolean = false, // added here already, so there is nothing to ask
+    val done: Boolean = false,
+    val problem: String = "",
+    val oldPairing: String = "", // left over from before this touch
+) {
+    fun pairing(now: HomePairing?): HomePairing? =
+        now?.takeIf { pin.isNotEmpty() && it.fingerprint == pin && it.id != oldPairing }
+}
+
+internal const val TAP_MEET_MS = 45_000L
+
+internal fun tapMeetStatus(meet: TapMeet, pairing: HomePairing?): String = when {
+    meet.problem.isNotEmpty() -> meet.problem
+    meet.done -> "Connected"
+    !meet.yes -> ""
+    meet.pairing(pairing)?.state == "waiting" -> "Waiting for them to tap Connect"
+    else -> "Connecting"
+}
 
 internal data class HomeAsk(
     val id: String,

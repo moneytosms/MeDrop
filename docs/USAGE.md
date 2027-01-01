@@ -179,7 +179,8 @@ The Android app is the same desk, in one column.
 
 **Tap to send.** Hold two Android phones with MeDrop back to back. If you picked
 something to share, it goes across, and otherwise you can choose files there. Phones
-that do not know each other yet show the six-digit code first. Both need NFC turned on
+that do not know each other yet show each other's name: tap **Connect** on both. The other
+is added as someone else's; change that on its page under **Whose is it**. Both need NFC turned on
 and the screen unlocked. MeDrop must be open on one of them; it opens itself on the other.
 **Settings**, **Where to touch phones** shows the spot on yours. If Android only gives a
 guess, drag it to where it works best.

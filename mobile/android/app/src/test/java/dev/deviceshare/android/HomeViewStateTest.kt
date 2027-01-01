@@ -396,4 +396,18 @@ class HomeViewStateTest {
         assertEquals(null, LinkKey.inCard("deviceshare://pair?v=1&wifi=Home%3Apassword1"))
         assertEquals(null, LinkKey.inCard("deviceshare://pair?v=1"))
     }
+
+    @Test
+    fun onlyTheTouchedPhoneSkipsTheDigits() {
+        val meet = TapMeet(pin = "aa", name = "Moto", at = 0L, yes = true, oldPairing = "before")
+        val pairing = HomePairing(id = "1", name = "Moto", state = "waiting", fingerprint = "aa")
+        assertEquals(pairing, meet.pairing(pairing))
+        assertEquals(null, meet.pairing(pairing.copy(fingerprint = "bb")))
+        assertEquals(null, meet.pairing(pairing.copy(fingerprint = "")))
+        assertEquals(null, meet.pairing(pairing.copy(id = "before")))
+        assertEquals(null, meet.copy(pin = "").pairing(pairing.copy(fingerprint = "")))
+        assertEquals("Waiting for them to tap Connect", tapMeetStatus(meet, pairing))
+        assertEquals("Connecting", tapMeetStatus(meet, null))
+        assertEquals("", tapMeetStatus(meet.copy(yes = false), pairing))
+    }
 }

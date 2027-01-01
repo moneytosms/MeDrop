@@ -91,6 +91,8 @@ type pairView struct {
 	Reason   string `json:"reason,omitempty"`
 	Incoming bool   `json:"incoming"`
 	Known    bool   `json:"known,omitempty"` // already trusted under this identity
+	// Fingerprint lets a phone that was just touched tell that this is the one.
+	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
 // nearbyPairing holds at most one session. Nothing here is saved or trusted
@@ -205,7 +207,7 @@ func (d *daemon) pairingView() *pairView {
 		return nil
 	}
 	_, known := d.peerByFingerprint(s.peer.Fingerprint)
-	return &pairView{ID: s.id, Name: s.peer.Name, Device: s.peer.Device, Code: s.code, State: s.state, Reason: s.reason, Incoming: s.incoming, Known: known}
+	return &pairView{ID: s.id, Name: s.peer.Name, Device: s.peer.Device, Code: s.code, State: s.state, Reason: s.reason, Incoming: s.incoming, Known: known, Fingerprint: s.peer.Fingerprint}
 }
 
 // reachableEndpoints keeps the private addresses a device says it listens

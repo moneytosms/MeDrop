@@ -48,6 +48,10 @@ read from a screenshot and handed to the other phone by a test hook that is not 
   was in Downloads. All 100 had matching SHA-256.
 - With a shared Wi-Fi they paired over it in 4 s and opened no link.
 
+- A touch, simulated by swapping the real NFC payloads through files: both showed the card,
+  paired after **Connect** on each within 3 s, touched again without a question, and
+  **Not now** ended it on both.
+
 Not verified: NFC, the animation and the touch spot on a real phone, Wi-Fi Direct between
 real models, college Wi-Fi, scan speed with a real camera, and an iPhone joining the link.
 

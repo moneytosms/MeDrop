@@ -209,6 +209,7 @@ internal fun HomeHost(
     var tapPageTurn by remember { mutableStateOf(0) }
     var tappedPin by remember { mutableStateOf("") }
     var tappedAt by remember { mutableLongStateOf(0L) }
+    var tapMeet by remember { mutableStateOf<TapMeet?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val lan = remember { LanDiscovery(requireNotNull(context.getSystemService(NsdManager::class.java))) }
@@ -324,6 +325,7 @@ internal fun HomeHost(
     }
 
     fun performPairNearby(nearby: HomeNearby) {
+        tapMeet = null
         runAction { active ->
             withContext(Dispatchers.IO) { active.pairNearbyStart(nearby.name, nearby.address, "") }
         }
@@ -1279,6 +1281,16 @@ internal fun HomeHost(
                 // With no network between them, one phone opens a link and the other joins it.
                 val starts = NfcTapProtocol.shouldInitiatePair(currentHome?.self?.fingerprint.orEmpty(), peerPin)
                 val link = LinkKey.ofTap(ownTapNonce.get(), payload.nonce)
+                tapMeet = TapMeet(
+                    pin = peerPin,
+                    name = existing?.displayLabel ?: cleanUntrustedText(payload.card.name),
+                    at = System.currentTimeMillis(),
+                    // Touching again while it connects does not ask again.
+                    yes = existing != null || tapMeet?.let { it.pin == peerPin && it.yes && !it.no && it.problem.isEmpty() } == true,
+                    mine = existing?.mine == true,
+                    quiet = existing != null,
+                    oldPairing = currentHome?.pairing?.takeIf { !it.live }?.id.orEmpty(),
+                )
                 scope.launch {
                     if (!linkReady()) return@launch
                     delay(2_500)
@@ -1304,14 +1316,22 @@ internal fun HomeHost(
                     tappedPin = peerPin
                     tappedAt = System.currentTimeMillis()
                     val myPin = currentHome?.self?.fingerprint.orEmpty()
-                    if (NfcTapProtocol.shouldInitiatePair(myPin, peerPin)) {
-                        runAction { active ->
-                            withContext(Dispatchers.IO) {
-                                val port = payload.card.address.substringAfterLast(':')
-                                val all = listOf("${DirectLink.HOST}:$port") + payload.candidates
-                                active.pairNearbyTap(payload.card.raw, all.joinToString(","))
-                            }
+                    fun start() = runAction { active ->
+                        withContext(Dispatchers.IO) {
+                            val port = payload.card.address.substringAfterLast(':')
+                            val all = listOf("${DirectLink.HOST}:$port") + payload.candidates
+                            active.pairNearbyTap(payload.card.raw, all.joinToString(","))
                         }
+                    }
+                    val meet = tapMeet
+                    if (NfcTapProtocol.shouldInitiatePair(myPin, peerPin)) start()
+                    else scope.launch {
+                        // The other phone may still have this one added and so ask for nothing.
+                        delay(14_000)
+                        val now = tapMeet
+                        if (now != null && now.at == meet?.at && !now.no && now.problem.isEmpty() &&
+                            currentHome?.pairing == null && DirectLink.guests.value == 0
+                        ) start()
                     }
                 }
             },
@@ -1350,6 +1370,38 @@ internal fun HomeHost(
 
     LaunchedEffect(sharedUris, sharedText) {
         if (sharedUris.isEmpty() && sharedText.isBlank()) tappedPin = ""
+    }
+
+    // The send screen has taken over from the card.
+    LaunchedEffect(peerSend != null, tapMeet?.done) {
+        if (peerSend != null && tapMeet?.done == true) tapMeet = tapMeet?.copy(quiet = true)
+    }
+
+    LaunchedEffect(tapMeet, home?.pairing?.id, home?.pairing?.state) {
+        val meet = tapMeet ?: return@LaunchedEffect
+        val pairing = meet.pairing(home?.pairing)
+        when {
+            pairing == null -> {
+                if (!meet.done && (!meet.no || meet.problem.isEmpty())) {
+                    delay(meet.at + TAP_MEET_MS - System.currentTimeMillis())
+                    if (!meet.no && !meet.quiet && meet.problem.isEmpty()) {
+                        tapMeet = meet.copy(problem = "Didn’t connect. Touch again")
+                        return@LaunchedEffect
+                    }
+                    if (meet.problem.isNotEmpty()) return@LaunchedEffect
+                } else if (meet.done) delay(1_500)
+                tapMeet = null
+            }
+            pairing.live && meet.no -> runAction { active ->
+                withContext(Dispatchers.IO) { active.pairNearbyCancel(pairing.id) }
+            }
+            pairing.state == "compare" && meet.yes -> runAction { active ->
+                withContext(Dispatchers.IO) { active.pairNearbyConfirm(pairing.id, if (meet.mine) "automatic" else "manual") }
+            }
+            pairing.state == "done" && !meet.done -> tapMeet = meet.copy(done = true)
+            (pairing.state == "failed" || pairing.state == "declined") && meet.problem.isEmpty() ->
+                tapMeet = meet.copy(problem = pairingStatusText(pairing.state, pairing.reason))
+        }
     }
 
     LaunchedEffect(home?.people, tappedPin) {
@@ -1788,6 +1840,7 @@ internal fun HomeHost(
                 sendLocalSend(item)
             },
             onPairCard = { card ->
+                tapMeet = null
                 runAction { active ->
                     val known = home?.people?.firstOrNull { it.fingerprint.isNotEmpty() && it.fingerprint in card }
                     if (known != null) {
@@ -1876,7 +1929,9 @@ internal fun HomeHost(
 
     val pairing = home?.pairing
     val ask = home?.incoming?.firstOrNull()
-    if (pairing != null) {
+    if (pairing != null && tapMeet?.pairing(pairing) != null) {
+        // The card of the phone that was touched shows this one.
+    } else if (pairing != null) {
         PairingRequestSheet(
             pairing = pairing,
             error = error,
@@ -1944,13 +1999,21 @@ internal fun HomeHost(
             },
         )
     }
+    val shownMeet = tapMeet?.takeIf { !it.no && !it.quiet && sendStage == null }
     TapGuide(
-        visible = eligibleForTap && (offeringTap || linkReadAt != 0L) && !addSheetOpen && sendStage == null,
+        visible = eligibleForTap && (offeringTap || linkReadAt != 0L) && !addSheetOpen && sendStage == null && shownMeet == null,
         note = if (linkReadAt != 0L) "Tap the banner on the other phone" else "Hold the top of the other phone here",
     )
     SendPanel(
         stage = sendStage,
         buzzWhenDone = pageStage != null, // sends to devices buzz where they are watched
+        meet = shownMeet,
+        pairing = home?.pairing,
+        onConnect = { tapMeet = tapMeet?.copy(yes = true) },
+        onNotNow = {
+            tapMeet = tapMeet?.copy(no = true)
+            tappedPin = ""
+        },
         onChoose = {
             val target = home?.people?.firstOrNull { it.fingerprint == peerSend?.pin }
             if (pageStage != null) pendingGuestPick = true else pendingSendTarget = target

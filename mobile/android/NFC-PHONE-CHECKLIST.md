@@ -9,8 +9,9 @@ The hosted emulator has no NFC hardware, so run these checks on two physical NFC
 2. **Unpaired phone-to-phone tap**
    - Open MeDrop Home on both unlocked phones with Receiving on.
    - Hold backs together for 1–2 seconds until haptic tick + expanding ring appear.
-   - Confirm the 6-digit compare sheet opens on both phones at once.
-   - Confirm choosing Mine / Someone else's works normally and pairing completes.
+   - Confirm a card with the other phone's name comes out of the light on both, with **Connect** and no digits.
+   - Tap **Connect** on one: it waits for the other. Tap it there: both show "Connected".
+   - Repeat with two other phones and tap **Not now** on one: the other says "Not connected".
 
 3. **Paired phone-to-phone tap (connect & send)**
    - With nothing chosen on either phone: tap backs together; confirm both show "Connected" with **Choose files**.

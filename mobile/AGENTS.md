@@ -50,7 +50,8 @@ NFC tap-to-send (`NfcTapProtocol.kt`, `NfcTapController.kt`, `NfcTapService.kt`,
 `NfcTapStore.kt`, `TapRingOverlay.kt`) uses reader mode + HCE role swapping
 over a private AID and short APDUs carrying only the existing v1 pairing card,
 untrusted address candidates, expiry timestamp, and a one-time replay nonce.
-Unpaired taps still use `pairNearbyStart` and the compare sheet; paired taps
+Unpaired taps show the card in `SendPanel.kt` (`TapMeet`): it may confirm a pairing only when
+its `fingerprint` is the one the touch gave; any other pairing keeps the compare sheet. Paired taps
 send held files directly or show the send screen (`SendPanel.kt`). Computer stickers store only
 a random local ID (`medrop://tag/<id>`) plus an AAR and never overwrite
 non-blank tags without confirmation. See `mobile/android/NFC-PHONE-CHECKLIST.md`

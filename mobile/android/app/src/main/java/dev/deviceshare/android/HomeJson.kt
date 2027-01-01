@@ -70,6 +70,7 @@ internal fun parseHomeView(raw: String): HomeView {
                 reason = p.optString("reason"),
                 incoming = p.optBoolean("incoming"),
                 known = p.optBoolean("known"),
+                fingerprint = p.optString("fingerprint"),
             )
         },
         incoming = obj.optJSONArray("incoming").toList { a ->
