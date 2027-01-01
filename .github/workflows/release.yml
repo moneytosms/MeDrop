@@ -426,7 +426,7 @@ jobs:
             if [[ "$cmd" == share ]]; then
               CGO_ENABLED=0 GOOS="$TARGET_OS" GOARCH="$TARGET_ARCH" GOAMD64=v1 GOARM64=v8.0 \
                 go build -mod=readonly -trimpath -buildvcs=false \
-                -ldflags "-X main.releaseVersion=$VERSION" \
+                -ldflags "-s -w -X main.releaseVersion=$VERSION" \
                 -o "$stage/$cmd$suffix" "./cmd/$cmd"
             else
               CGO_ENABLED=0 GOOS="$TARGET_OS" GOARCH="$TARGET_ARCH" GOAMD64=v1 GOARM64=v8.0 \

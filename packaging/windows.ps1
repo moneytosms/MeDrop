@@ -83,7 +83,7 @@ try {
         foreach ($cmd in $Commands) {
             $outExe = Join-Path $BinStage "$cmd.exe"
             if ($cmd -eq 'share') {
-                & go build -mod=readonly -trimpath -buildvcs=false "-ldflags=-X main.releaseVersion=$Version" -o $outExe "./cmd/$cmd"
+                & go build -mod=readonly -trimpath -buildvcs=false "-ldflags=-s -w -X main.releaseVersion=$Version" -o $outExe "./cmd/$cmd"
             } else {
                 & go build -mod=readonly -trimpath -buildvcs=false -o $outExe "./cmd/$cmd"
             }
