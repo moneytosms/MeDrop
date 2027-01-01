@@ -1800,26 +1800,30 @@ internal fun HomeHost(
         }
     }
 
+    fun saveSelfKind() {
+        // Told apart from the screen size. Settings changes it.
+        val kind = if (detectIsTablet(context)) "tablet" else "phone"
+        runAction { active ->
+            withContext(Dispatchers.IO) { active.call("POST", "self/kind", JSONObject().put("kind", kind).toString()) }
+        }
+    }
+
     if (home?.self?.setup == true && !welcomed) {
         WelcomeSheet(
             currentName = home!!.self.name,
-            tablet = detectIsTablet(context),
-            onSkip = {
-                welcomed = true
-                // Saved, so the questions do not come back at the next start.
-                runAction { active ->
-                    withContext(Dispatchers.IO) { active.call("POST", "self/kind", JSONObject().put("kind", "").toString()) }
-                }
-            },
-            onDone = { name, kind, visibility, atBoot ->
+            askReceive = !home!!.listening.asked && !home!!.listening.fixed,
+            onSkip = { name ->
                 welcomed = true
                 if (name != home?.self?.name) renameSelf(name)
-                homeCallbacks.onSetVisibility(visibility)
-                AppSettings.setBootStart(context, atBoot)
-                bootStartEnabled = atBoot
-                runAction { active ->
-                    withContext(Dispatchers.IO) { active.call("POST", "self/kind", JSONObject().put("kind", kind).toString()) }
-                }
+                if (home?.listening?.asked == false) homeCallbacks.onSetVisibility("off")
+                // Saved, so the question does not come back at the next start.
+                saveSelfKind()
+            },
+            onDone = { name ->
+                welcomed = true
+                if (name != home?.self?.name) renameSelf(name)
+                if (home?.listening?.asked == false) homeCallbacks.onSetVisibility("everyone")
+                saveSelfKind()
                 addSheetOpen = true
             },
         )
