@@ -18,7 +18,7 @@ func TestRemoteOfferPNGEncodesCanonicalCard(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg, err := png.DecodeConfig(bytes.NewReader(imageBytes))
-	if err != nil || cfg.Width != 384 || cfg.Height != 384 {
+	if err != nil || cfg.Width > qrMaxSize || cfg.Width != cfg.Height {
 		t.Fatal("not the expected bounded QR PNG")
 	}
 	offer.ClaimAddress = "8.8.8.8:9877"

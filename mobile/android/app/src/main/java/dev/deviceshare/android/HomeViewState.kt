@@ -389,9 +389,10 @@ internal fun sendProblemText(send: HomeSend): String = when (send.state) {
 }
 
 internal fun pairProblemText(reason: String): String = when (reason) {
-    "not reachable" -> "Can’t reach it. Is MeDrop open there?"
+    "not reachable" -> "Can’t reach it. Use the same Wi-Fi, or Tailscale on both"
     "a different device answered" -> "A different device answered"
     "busy, try again" -> "It’s busy. Try again in a moment"
+    "not open to new devices" -> "Open Add a device on it, then try again"
     "needs a newer version" -> "Update MeDrop on that device first"
     else -> "Didn’t connect"
 }
@@ -745,6 +746,7 @@ internal fun isTunnelInterfaceName(name: String): Boolean {
 internal fun isLikelyHotspotInterface(name: String): Boolean {
     val lower = name.lowercase(Locale.ROOT)
     return lower.startsWith("ap") ||
+        lower.startsWith("p2p") || // a direct link between two phones
         lower.startsWith("softap") ||
         lower.startsWith("swlan") ||
         lower.startsWith("wlan") ||

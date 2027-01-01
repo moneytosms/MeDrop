@@ -45,7 +45,7 @@ func TestOfferCardRoundTripAndVersionIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	decoded, err := png.Decode(bytes.NewReader(image))
-	if err != nil || decoded.Bounds().Dx() != 384 || decoded.Bounds().Dy() != 384 {
+	if err != nil || decoded.Bounds().Dx() > qrMaxSize || decoded.Bounds().Dy() != decoded.Bounds().Dx() {
 		t.Fatalf("invalid offer PNG: %v", err)
 	}
 }

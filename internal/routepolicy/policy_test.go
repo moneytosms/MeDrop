@@ -3,7 +3,9 @@ package routepolicy
 import (
 	"errors"
 	"net"
+	"net/netip"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -73,3 +75,19 @@ func TestRoutePolicyEnforcesResolvedConnect(t *testing.T) {
 		conn.Close()
 	}
 }
+
+func TestPinSeesOnlyPrivateAddresses(t *testing.T) {
+	var got []string
+	SetPin(func(_ uintptr, to netip.Addr) { got = append(got, to.String()) })
+	defer SetPin(nil)
+	for _, address := range []string{"127.0.0.1:1", "100.100.0.1:1", "192.168.0.1:1", "8.8.8.8:1"} {
+		pinSocket(address, fakeSocket{})
+	}
+	if len(got) != 1 || got[0] != "192.168.0.1" {
+		t.Fatalf("pinned %v", got)
+	}
+}
+
+type fakeSocket struct{ syscall.RawConn }
+
+func (fakeSocket) Control(f func(uintptr)) error { f(3); return nil }

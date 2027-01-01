@@ -62,6 +62,15 @@ nobody uses it; never serve a remembered link. The phone is mostly a card with s
 reader bursts, because an iPhone finds only cards. When MeDrop is closed, the private
 AID opens it. It never carries identity or grants trust.
 
+**Direct link (`DirectLink.kt`, Android 10+):** Wi-Fi Direct between two phones that share
+no usable network. The host is always 192.168.49.1. Its name and password travel in the QR
+picture (`wifi=`), never in the NFC payload: for a tap both phones derive them from the two
+nonces. Try the shared network first, never remove a group MeDrop did not open, and close
+the own group before joining. `AndroidLocalNetworks.pinner` binds each peer socket to the
+Wi-Fi that reaches its address, because Android otherwise prefers mobile data or a VPN.
+Presence is stale just after Wi-Fi is lost: ask `reaches()`, not `presence`. Two emulators
+can test it if each gets its own `-wifi-mac-address`.
+
 Copies made for sending live in the private `outbox`. `Outbox.kt` clears finished ones
 on its own and keeps anything queued, paused or unknown, and failed ones for 7 days.
 

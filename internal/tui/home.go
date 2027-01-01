@@ -1640,11 +1640,13 @@ func pairStateText(state, reason string) string {
 	case "failed":
 		switch reason {
 		case "not reachable":
-			return "Can't reach it. Is MeDrop open there?"
+			return "Can't reach it. Use the same Wi-Fi, or Tailscale on both"
 		case "a different device answered":
 			return "A different device answered"
 		case "busy, try again":
 			return "It's busy. Try again in a moment"
+		case "not open to new devices":
+			return "Open Add a device on it, then try again"
 		case "needs a newer version":
 			return "Update MeDrop on that device first"
 		default:

@@ -72,18 +72,22 @@ import java.io.ByteArrayOutputStream
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.atomic.AtomicReference
 
 private sealed class AppRoute {
     data object Home : AppRoute()
@@ -91,6 +95,7 @@ private sealed class AppRoute {
     data object Settings : AppRoute()
     data object Hidden : AppRoute()
     data object Connection : AppRoute()
+    data object TapSpot : AppRoute()
 }
 
 private sealed class PendingLocalNetAction {
@@ -134,6 +139,7 @@ internal fun HomeHost(
             routeKey == "settings" -> AppRoute.Settings
             routeKey == "hidden" -> AppRoute.Hidden
             routeKey == "connection" -> AppRoute.Connection
+            routeKey == "tapspot" -> AppRoute.TapSpot
             routeKey.startsWith("device:") -> AppRoute.Device(routeKey.removePrefix("device:"))
             else -> AppRoute.Home
         }
@@ -144,6 +150,7 @@ internal fun HomeHost(
             AppRoute.Settings -> "settings"
             AppRoute.Hidden -> "hidden"
             AppRoute.Connection -> "connection"
+            AppRoute.TapSpot -> "tapspot"
             is AppRoute.Device -> "device:${next.fingerprint}"
         }
     }
@@ -326,7 +333,7 @@ internal fun HomeHost(
         error = ""
         backProgress = 0f
         routeKey = when (route) {
-            AppRoute.Hidden -> "settings"
+            AppRoute.Hidden, AppRoute.TapSpot -> "settings"
             AppRoute.Connection -> connectionReturnKey
             else -> "home"
         }
@@ -359,6 +366,33 @@ internal fun HomeHost(
         }
         pendingNetAction = action
         localNetLauncher.launch(PERMISSION_ACCESS_LOCAL_NETWORK)
+    }
+
+    var linkAnswer by remember { mutableStateOf<CompletableDeferred<Boolean>?>(null) }
+    val linkLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted -> linkAnswer?.complete(granted) }
+
+    /** Whether phones can be linked without a network, asking for permission once if needed. */
+    suspend fun linkReady(): Boolean {
+        if (!DirectLink.supported(context)) return false
+        if (DirectLink.allowed(context)) return true
+        val answer = CompletableDeferred<Boolean>()
+        linkAnswer = answer
+        linkLauncher.launch(DirectLink.permission)
+        return answer.await()
+    }
+
+    /** Just after Wi-Fi is lost a device still counts as ready, so this phone's own network is asked too. */
+    fun reaches(pin: String) = home?.listening?.reachable == true &&
+        home?.people?.any { it.fingerprint == pin && it.presence == "ready" } == true
+
+    /** Joins [key] only if the phones have not reached each other by themselves. */
+    fun joinIfNeeded(key: LinkKey, reached: () -> Boolean) {
+        scope.launch {
+            delay(3_000)
+            if (!reached()) DirectLink.join(context, key)
+        }
     }
 
     val notifLauncher = rememberLauncherForActivityResult(
@@ -849,7 +883,10 @@ internal fun HomeHost(
     // Keep the current v1 pairing card cached off-thread so NFC HCE answers immediately.
     LaunchedEffect(session, home?.self?.address, home?.listening?.on, home?.listening?.reachable) {
         val active = session
-        val ready = home?.let { (it.listening.on || it.listening.fixed) && it.listening.reachable } ?: false
+        val ready = home?.let {
+            it.listening.on && DirectLink.usable(context) ||
+                (it.listening.on || it.listening.fixed) && it.listening.reachable
+        } ?: false
         if (active == null || !ready) {
             cachedPairCard = ""
             return@LaunchedEffect
@@ -1194,6 +1231,26 @@ internal fun HomeHost(
         handleResolvedSticker(id, fromLiveScan = false)
     }
 
+    val ownTapNonce = remember { AtomicReference("") }
+    val guestOnLink = (guestOverride ?: home?.guest)?.network == "direct"
+    LaunchedEffect(guestOnLink, foreground) {
+        while (guestOnLink || foreground) {
+            if (guestOnLink || DirectLink.linked) DirectLink.used()
+            delay(15_000)
+        }
+    }
+
+    // A phone that is paired already scanned the code and came over the link: nothing more to add.
+    val linkGuests by DirectLink.guests.collectAsState()
+    LaunchedEffect(addSheetOpen, linkGuests) {
+        if (!addSheetOpen || linkGuests == 0) return@LaunchedEffect
+        val before = home?.people.orEmpty().filter { it.presence == "ready" }.map { it.fingerprint }
+        val met = snapshotFlow { home?.people.orEmpty().firstOrNull { it.presence == "ready" && it.fingerprint !in before } }
+            .filterNotNull().first()
+        addSheetOpen = false
+        peerSend = PeerSend(met.displayLabel, pin = met.fingerprint)
+    }
+
     LaunchedEffect(Unit) {
         NfcTapController.configureSession(
             ownFingerprint = { currentHome?.self?.fingerprint.orEmpty() },
@@ -1204,10 +1261,12 @@ internal fun HomeHost(
                     // Only a phone that touches this one may now ask to pair.
                     val active = TransferService.sessions.value
                     scope.launch(Dispatchers.IO) { runCatching { active?.pairNearbyCard() } }
+                    val nonce = NfcTapProtocol.generateNonceHex()
+                    ownTapNonce.set(nonce)
                     NfcTapProtocol.encodePayload(
                         cardRaw = card,
                         candidates = currentCachedAddrs,
-                        nonceHex = NfcTapProtocol.generateNonceHex(),
+                        nonceHex = nonce,
                         timestampSec = System.currentTimeMillis() / 1000L,
                     )
                 }.getOrNull()
@@ -1217,6 +1276,21 @@ internal fun HomeHost(
                 linkReadAt = 0L
                 val peerPin = payload.card.fingerprint
                 val existing = currentHome?.people?.firstOrNull { it.fingerprint == peerPin }
+                // With no network between them, one phone opens a link and the other joins it.
+                val starts = NfcTapProtocol.shouldInitiatePair(currentHome?.self?.fingerprint.orEmpty(), peerPin)
+                val link = LinkKey.ofTap(ownTapNonce.get(), payload.nonce)
+                scope.launch {
+                    if (!linkReady()) return@launch
+                    delay(2_500)
+                    val met = if (existing != null) {
+                        reaches(peerPin)
+                    } else {
+                        currentHome?.pairing?.state.let { it != null && it != "connecting" && it != "failed" } ||
+                            currentHome?.people?.any { it.fingerprint == peerPin } == true
+                    }
+                    if (met) return@launch
+                    if (starts) DirectLink.join(context, link) else DirectLink.host(context, link)
+                }
                 if (existing != null) {
                     val held = currentSharedUris.size + if (currentSharedText.isNotBlank()) 1 else 0
                     if (held > 0) {
@@ -1233,7 +1307,9 @@ internal fun HomeHost(
                     if (NfcTapProtocol.shouldInitiatePair(myPin, peerPin)) {
                         runAction { active ->
                             withContext(Dispatchers.IO) {
-                                active.pairNearbyStart("", "", payload.card.raw)
+                                val port = payload.card.address.substringAfterLast(':')
+                                val all = listOf("${DirectLink.HOST}:$port") + payload.candidates
+                                active.pairNearbyTap(payload.card.raw, all.joinToString(","))
                             }
                         }
                     }
@@ -1384,7 +1460,7 @@ internal fun HomeHost(
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
+    TapWave(tapRingTrigger) {
     SharedTransitionLayout(Modifier.fillMaxSize()) {
         AnimatedContent(
             targetState = route,
@@ -1634,6 +1710,7 @@ internal fun HomeHost(
                                 flashSettingsNotice("Saved")
                             },
                             onOpenHidden = { setRoute(AppRoute.Hidden) },
+                            onOpenTapSpot = if (nfcAvailability == NfcAvailability.Unavailable) null else ({ setRoute(AppRoute.TapSpot) }),
                             onUnblockDevice = { device ->
                                 runAction { active ->
                                     val payload = JSONObject()
@@ -1649,6 +1726,12 @@ internal fun HomeHost(
                         )
                         AppRoute.Hidden -> HiddenItemsScreen(
                             session = session,
+                            onBack = ::navigateBack,
+                        )
+                        AppRoute.TapSpot -> TapSpotScreen(
+                            resumed = resumed,
+                            enabled = nfcAvailability == NfcAvailability.Enabled,
+                            onTouched = ::ring,
                             onBack = ::navigateBack,
                         )
                         AppRoute.Connection -> ConnectionScreen(
@@ -1706,18 +1789,33 @@ internal fun HomeHost(
             },
             onPairCard = { card ->
                 runAction { active ->
+                    val known = home?.people?.firstOrNull { it.fingerprint.isNotEmpty() && it.fingerprint in card }
+                    if (known != null) {
+                        fun ready() = reaches(known.fingerprint)
+                        addSheetOpen = false
+                        peerSend = PeerSend(known.displayLabel, pin = known.fingerprint)
+                        if (!ready()) LinkKey.inCard(card)?.takeIf { linkReady() }?.let { DirectLink.join(context, it) }
+                        if (withTimeoutOrNull(12_000L) { while (!ready()) delay(200) } != null) return@runAction
+                        peerSend = null // it may have removed this phone, so pair again
+                    }
+                    LinkKey.inCard(card)?.takeIf { linkReady() }?.let { key ->
+                        DirectLink.close() // both would have the same address
+                        joinIfNeeded(key) { home?.pairing?.state.let { it != null && it != "connecting" } }
+                    }
                     withContext(Dispatchers.IO) { active.pairNearbyStart("", "", card) }
                 }
             },
             onLoadCard = {
                 val active = TransferService.sessions.value ?: return@AddDeviceSheet null
                 runCatching {
-                    val raw = withContext(Dispatchers.IO) { active.pairNearbyCard() }
+                    val link = DirectLink.host(context)?.wire.orEmpty()
+                    val raw = withContext(Dispatchers.IO) { active.pairNearbyCardDirect(link) }
                     val obj = JSONObject(raw)
                     obj.optString("card") to obj.optString("qr_png")
                 }.getOrNull()
             },
-            onStartGuest = { pick ->
+            onStartGuest = { pick -> scope.launch {
+                if (home?.listening?.reachable != true && linkReady()) DirectLink.host(context)
                 tapGuestReady = false // now the user's own page, not to be closed for them
                 val shared = nfcAvailability == NfcAvailability.Enabled
                 // With a page already up, its own "Add files" always asks which.
@@ -1740,9 +1838,15 @@ internal fun HomeHost(
                         guestOverride = parseGuestView(raw)
                     }
                 }
-            },
+            } },
+            linkSupported = DirectLink.supported(context),
+            onAllowLink = { linkReady() },
             onSetGuestNetwork = { network ->
                 runAction { active ->
+                    if (network == "direct" && (!linkReady() || DirectLink.host(context) == null)) {
+                        error = "This phone can’t open its own Wi-Fi right now"
+                        return@runAction
+                    }
                     val payload = JSONObject()
                         .put("network", network)
                         .put("keep_files", true)
@@ -1873,7 +1977,6 @@ internal fun HomeHost(
             if (fromShare) currentOnShareSent()
         },
     )
-    TapRingOverlay(triggerId = tapRingTrigger)
     UpdatePrompt(session.takeIf { home != null }, sending = home?.sending.orEmpty().any { it.state == "sending" })
     }
 }

@@ -151,9 +151,10 @@ export function sendProblem(s: Sending) {
   return 'Didn’t send';
 }
 export const pairProblem = (reason = '') => ({
-  'not reachable': 'Can’t reach it. Is MeDrop open there?',
+  'not reachable': 'Can’t reach it. Use the same Wi-Fi, or Tailscale on both',
   'a different device answered': 'A different device answered',
   'busy, try again': 'It’s busy. Try again in a moment',
+  'not open to new devices': 'Open Add a device on it, then try again',
   'needs a newer version': 'Update MeDrop on that device first',
 }[reason] || 'Didn’t connect');
 export function problem(e: unknown) {

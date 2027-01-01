@@ -5,11 +5,13 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
 
 	"deviceshare/internal/core"
+	"deviceshare/internal/routepolicy"
 )
 
 const (
@@ -60,6 +62,21 @@ func SetBusyHost(host BusyHost) {
 		return
 	}
 	core.SetBusyReporter(host.SetBusy)
+}
+
+// NetworkPinner ties an open socket to the Wi-Fi or Ethernet network that the
+// address belongs to. The descriptor stays owned by the engine.
+type NetworkPinner interface {
+	Pin(fd int64, address string)
+}
+
+// SetNetworkPinner registers the host, or removes it with nil.
+func SetNetworkPinner(host NetworkPinner) {
+	if host == nil {
+		routepolicy.SetPin(nil)
+		return
+	}
+	routepolicy.SetPin(func(fd uintptr, to netip.Addr) { host.Pin(int64(fd), to.String()) })
 }
 
 // SetMulticastAvailable tells the engine whether Android's
@@ -135,6 +152,20 @@ func (s *Session) PairNearbyStart(name, address, card string) (string, error) {
 	return string(data), err
 }
 
+// PairNearbyTap begins pairing with a tapped phone. others are the further
+// addresses it gave in the same tap, separated by commas.
+func (s *Session) PairNearbyTap(card, others string) (string, error) {
+	payload, err := json.Marshal(struct {
+		Card   string   `json:"card"`
+		Others []string `json:"others"`
+	}{Card: card, Others: strings.Split(others, ",")})
+	if err != nil {
+		return "", err
+	}
+	data, err := s.callResponse(s.ctx, http.MethodPost, "pair/nearby/start", string(payload), homeReplyLimit, 8*time.Second)
+	return string(data), err
+}
+
 // PairNearbyConfirm records the user's explicit pairing confirmation.
 // mode must be "automatic" (My device) or "manual" (Someone else's).
 func (s *Session) PairNearbyConfirm(id, mode string) (string, error) {
@@ -170,9 +201,23 @@ func (s *Session) PairNearbyCard() (string, error) {
 	return string(data), err
 }
 
+// PairNearbyCardDirect is PairNearbyCard for a phone that can open a direct
+// link. wifi is the "name:password" of the one it has open, or empty.
+func (s *Session) PairNearbyCardDirect(wifi string) (string, error) {
+	payload, err := json.Marshal(struct {
+		Direct bool   `json:"direct"`
+		Wifi   string `json:"wifi"`
+	}{true, wifi})
+	if err != nil {
+		return "", err
+	}
+	data, err := s.callResponse(s.ctx, http.MethodPost, "pair/nearby/card", string(payload), homeReplyLimit, 8*time.Second)
+	return string(data), err
+}
+
 // PrepareNearbyCard returns the same card without letting anyone ask to pair.
 func (s *Session) PrepareNearbyCard() (string, error) {
-	data, err := s.callResponse(s.ctx, http.MethodPost, "pair/nearby/card", `{"prepare":true}`, homeReplyLimit, 8*time.Second)
+	data, err := s.callResponse(s.ctx, http.MethodPost, "pair/nearby/card", `{"prepare":true,"direct":true}`, homeReplyLimit, 8*time.Second)
 	return string(data), err
 }
 

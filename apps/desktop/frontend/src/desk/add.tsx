@@ -37,7 +37,7 @@ function InstallSteps({kind, onError}: {kind: InstallKind, onError: (e: unknown)
 }
 
 // The picture of a code, or a plain word about why there is none.
-export function useCode(load: () => Promise<string>, on: boolean, key = ''): {png: string, failed: boolean, again: () => void} {
+export function useCode(load: () => Promise<string>, on: boolean, key = '', every = 0): {png: string, failed: boolean, again: () => void} {
   const [png, setPng] = useState(''), [failed, setFailed] = useState(false), [turn, setTurn] = useState(0);
   const start = useEffectEvent(load);
   useEffect(() => {
@@ -45,11 +45,13 @@ export function useCode(load: () => Promise<string>, on: boolean, key = ''): {pn
     if (!on) return;
     let live = true;
     start().then(v => { if (live) { setPng(v); setFailed(!v); } }).catch(() => { if (live) setFailed(true); });
-    return () => { live = false; };
-  }, [on, key, turn]);
+    // The other device may only ask while the code is fresh, and addresses change.
+    const timer = every ? setInterval(() => start().then(v => { if (live && v) setPng(v); }).catch(() => {}), every) : 0;
+    return () => { live = false; clearInterval(timer); };
+  }, [on, key, turn, every]);
   return {png, failed, again: () => setTurn(t => t + 1)};
 }
-export const usePairingCode = (on: boolean) => useCode(() => api().PairingCode().then(c => c.qr_png), on);
+export const usePairingCode = (on: boolean) => useCode(() => api().PairingCode().then(c => c.qr_png), on, '', 45_000);
 
 function Code({code, label}: {code: ReturnType<typeof useCode>, label: string}) {
   return code.png ? <img className="qr" src={'data:image/png;base64,' + code.png} alt={label}/>

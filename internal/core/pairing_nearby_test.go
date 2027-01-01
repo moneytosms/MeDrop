@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -18,6 +19,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"deviceshare/internal/paircard"
 )
 
 // startAlone runs a daemon that trusts nobody yet.
@@ -443,4 +446,63 @@ func TestReachableEndpointsStayPrivate(t *testing.T) {
 	if got := reachableEndpoints(seen, nil); !slices.Equal(got, []string{"192.168.1.9:49821"}) {
 		t.Fatalf("%v", got)
 	}
+}
+
+func TestPairingTriesEveryAddressOfTheCard(t *testing.T) {
+	a, b := startAlone(t, "A", "127.0.0.1:0"), startAlone(t, "B", "127.0.0.1:0")
+	dead, err := net.Listen("tcp", "127.0.0.1:0") // accepts and never answers, like a blocked network
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dead.Close()
+	card, err := paircard.EncodeAll(paircard.Card{Name: "B", Address: dead.Addr().String(), Fingerprint: b.status.Fingerprint}, paircard.Extra{Others: []string{b.status.Address}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	post(t, a, "/v1/pair/nearby/start", map[string]string{"card": card}, 200)
+	waitFor(t, "the code", func() bool { return pairing(t, a).State == pairCompare && pairing(t, b).State == pairCompare })
+}
+
+func TestOtherPairAddressesStayPrivate(t *testing.T) {
+	got := otherPairAddresses("192.168.1.2:47101", []string{"192.168.1.2:47101", "100.100.1.2:47101", "8.8.8.8:47101", "127.0.0.1:22", "nonsense", "100.100.1.2:47101"})
+	if !slices.Equal(got, []string{"100.100.1.2:47101"}) {
+		t.Fatalf("kept %v", got)
+	}
+}
+
+func TestCardForADirectLinkNeedsNoNetwork(t *testing.T) {
+	d := &daemon{auto: &autoListener{}, dir: canonicalTempDir(t)}
+	var err error
+	if d.cert, err = identity(d.dir); err != nil {
+		t.Fatal(err)
+	}
+	d.data.Config.SelfName = "A"
+	ask := func(body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		d.controlNearbyPairing(w, httptest.NewRequest(http.MethodPost, "/v1/pair/nearby/card", strings.NewReader(body)))
+		return w
+	}
+	if w := ask(`{}`); w.Code != http.StatusConflict {
+		t.Fatalf("without a network: %d", w.Code)
+	}
+	w := ask(`{"direct":true,"wifi":"DIRECT-ab-MeDrop:abcdefgh12345678"}`)
+	var got struct{ Card string }
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if card, err := paircard.Parse(got.Card); err != nil || !strings.HasPrefix(card.Address, directHost+":") {
+		t.Fatalf("%v %v", card, err)
+	}
+}
+
+// Two phones on separate networks can have the same address, so the first
+// answer there is the phone itself until they are linked.
+func TestPairingLooksPastItself(t *testing.T) {
+	a, b := startAlone(t, "A", "127.0.0.1:0"), startAlone(t, "B", "127.0.0.1:0")
+	card, err := paircard.EncodeAll(paircard.Card{Name: "B", Address: a.status.Address, Fingerprint: b.status.Fingerprint}, paircard.Extra{Others: []string{b.status.Address}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	post(t, a, "/v1/pair/nearby/start", map[string]string{"card": card}, 200)
+	waitFor(t, "the code", func() bool { return pairing(t, a).State == pairCompare })
 }

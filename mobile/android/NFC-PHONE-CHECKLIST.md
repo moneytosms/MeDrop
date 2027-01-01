@@ -42,3 +42,14 @@ The hosted emulator has no NFC hardware, so run these checks on two physical NFC
    - Close MeDrop on phone B, keep it unlocked, open MeDrop on A and touch: MeDrop opens on B and the two connect, at the latest on a second touch.
    - Repeat with a file picked on A: it is sent.
    - Note the phone model and Android version if B only vibrates.
+
+9. **No network between the phones** (both on this version, Android 10 or later)
+   - Turn Wi-Fi on but join no network on both phones, then touch: both pair, or show "Connected" if they were paired. Send a photo.
+   - The same with **Add** on A and **Scan its code** on B. Note the seconds from scan to digits.
+   - The same on a college or guest Wi-Fi, then with Tailscale on.
+   - Note how far away and how quickly the code is recognized.
+   - On A choose **A phone without MeDrop**, **No Wi-Fi**. With an iPhone scan the first code, join, scan the second, and download a photo.
+
+10. **Touch spot and animation**
+   - **Settings**, **Where to touch phones**: note whether the spot is where your phone's NFC is, and whether it is upside down. Drag it, leave and return: it stays.
+   - Touch two phones: a wave bends the screen from that spot on both.

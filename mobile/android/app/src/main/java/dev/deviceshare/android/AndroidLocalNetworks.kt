@@ -2,9 +2,14 @@ package dev.deviceshare.android
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
 import android.net.NetworkCapabilities
+import android.os.ParcelFileDescriptor
 import bindings.Bindings
+import bindings.NetworkPinner
 import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.NetworkInterface
 
 /**
@@ -13,6 +18,31 @@ import java.net.NetworkInterface
  * ListenAuto, where Go cannot enumerate interfaces on recent Android.
  */
 internal object AndroidLocalNetworks {
+    @Volatile
+    private var lans: List<Pair<Network, LinkProperties>> = emptyList()
+
+    @Volatile
+    private var ownHotspots: List<(InetAddress) -> Boolean> = emptyList()
+
+    /**
+     * Ties the engine's connections to the Wi-Fi or Ethernet an address is on.
+     * Without it Android sends them over mobile data when the Wi-Fi has no internet.
+     * A VPN that forbids this leaves the connection as it was.
+     */
+    val pinner = NetworkPinner { fd, address ->
+        runCatching {
+            val to = InetAddress.getByName(address)
+            val network = lans.firstOrNull { (_, props) ->
+                props.routes.any { !it.isDefaultRoute && it.matches(to) }
+            }?.first
+                // A campus Wi-Fi can lead to other private ranges. This phone's own hotspot is not on it.
+                ?: lans.firstOrNull { (_, props) -> props.routes.any { it.isDefaultRoute } }?.first
+                    ?.takeIf { ownHotspots.none { inside -> inside(to) } }
+                ?: return@runCatching
+            ParcelFileDescriptor.fromFd(fd.toInt()).use { network.bindSocket(it.fileDescriptor) }
+        }
+    }
+
     @Suppress("DEPRECATION")
     fun collect(context: Context): List<LocalNetEntry> {
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return emptyList()
@@ -20,6 +50,8 @@ internal object AndroidLocalNetworks {
         val cellularIfaces = HashSet<String>()
         val cmIfaces = HashSet<String>()
         val ifaceIndices = HashMap<String, Int>()
+        val hotspots = mutableListOf<(InetAddress) -> Boolean>()
+        val found = mutableListOf<Pair<Network, LinkProperties>>()
 
         fun indexFor(name: String): Int = ifaceIndices.getOrPut(name) {
             runCatching { NetworkInterface.getByName(name)?.index ?: 0 }.getOrDefault(0)
@@ -37,6 +69,7 @@ internal object AndroidLocalNetworks {
                 val isVpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
                 if (isCellular && !isVpn) cellularIfaces.add(iface)
                 cmIfaces.add(iface)
+                if ((isWifi || isEthernet) && !isVpn) found += network to props
                 val ifIndex = indexFor(iface)
                 for (linkAddr in props.linkAddresses) {
                     val addr = linkAddr.address
@@ -75,6 +108,7 @@ internal object AndroidLocalNetworks {
                     val addr = ifaceAddr.address
                     if (addr !is Inet4Address) continue
                     val ip = addr.hostAddress.orEmpty()
+                    hotspots += { to -> sameSubnet(addr, to, ifaceAddr.networkPrefixLength.toInt()) }
                     candidates.add(
                         AndroidNetCandidate(
                             interfaceName = name,
@@ -88,6 +122,8 @@ internal object AndroidLocalNetworks {
             }
         }
 
+        lans = found
+        ownHotspots = hotspots
         return filterAndroidLocalNetworks(candidates)
     }
 
@@ -96,4 +132,11 @@ internal object AndroidLocalNetworks {
         runCatching { Bindings.setLocalNetworks(encodeLocalNetworksJson(entries)) }
         return entries
     }
+}
+
+internal fun sameSubnet(a: InetAddress, b: InetAddress, prefix: Int): Boolean {
+    val x = a.address
+    val y = b.address
+    if (x.size != y.size || prefix !in 0..x.size * 8) return false
+    return (0 until prefix).all { (x[it / 8].toInt() xor y[it / 8].toInt()) and (0x80 shr it % 8) == 0 }
 }

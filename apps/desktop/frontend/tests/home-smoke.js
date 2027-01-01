@@ -230,7 +230,7 @@ addEventListener('load', async () => {
     await gone('Connected');
     check((await dev('Pixel')).closest('.dev') === place && !place.dataset.back, 'the connected device is not the one that stood there');
     // It can also go wrong.
-    for (const [patch, words] of [[{state: 'declined'}, 'Not connected'], [{state: 'failed', reason: 'not reachable'}, 'Can’t reach it. Is MeDrop open there?'], [{state: 'failed', reason: 'dial 10.0.0.1'}, 'Didn’t connect']]) {
+    for (const [patch, words] of [[{state: 'declined'}, 'Not connected'], [{state: 'failed', reason: 'not reachable'}, 'Can’t reach it. Use the same Wi-Fi, or Tailscale on both'], [{state: 'failed', reason: 'dial 10.0.0.1'}, 'Didn’t connect']]) {
       set({pairing: {id: 'p2', name: 'Den', device: 'computer', incoming: true, ...patch}});
       await text(words);
       check(!document.body.innerText.includes('10.0.0.1'), 'address leaked');

@@ -136,7 +136,7 @@ internal fun parseGuestView(raw: String): HomeGuest? {
 }
 
 internal fun parseGuestNetwork(raw: String): String =
-    raw.lowercase().trim().takeIf { it == "lan" || it == "mesh" }.orEmpty()
+    raw.lowercase().trim().takeIf { it == "lan" || it == "mesh" || it == "direct" }.orEmpty()
 
 internal fun parseGuestNetworks(raw: List<String>): List<String> = buildList {
     for (entry in raw) {
