@@ -268,7 +268,12 @@ func TestGuestDeclineCancelAndDamage(t *testing.T) {
 	if code, _ := p.post(body); code != 403 {
 		t.Fatalf("replayed piece: %d", code)
 	}
-	if r := p.call(guest.Request{Op: "put", Upload: offer.Upload}, data[:1<<20]); r.Error != "order" || r.Offset != 1<<20 {
+	// Asked again after a lost answer, it is taken as done. The size of the
+	// finished file shows that it was not written twice.
+	if r := p.call(guest.Request{Op: "put", Upload: offer.Upload}, data[:1<<20]); r.Error != "" || r.Offset != 1<<20 {
+		t.Fatalf("%+v", r)
+	}
+	if r := p.call(guest.Request{Op: "put", Upload: offer.Upload, Offset: 1<<20 + 1}, data[1<<20+1:]); r.Error != "order" || r.Offset != 1<<20 {
 		t.Fatalf("%+v", r)
 	}
 	if r := p.call(guest.Request{Op: "put", Upload: offer.Upload, Offset: 1 << 20}, data[1<<20:]); r.State != "done" {
