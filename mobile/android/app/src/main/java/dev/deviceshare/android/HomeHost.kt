@@ -2010,6 +2010,8 @@ internal fun HomeHost(
     )
     SendPanel(
         stage = sendStage,
+        person = home?.people?.firstOrNull { it.fingerprint == peerSend?.pin },
+        session = session,
         buzzWhenDone = pageStage != null, // sends to devices buzz where they are watched
         meet = shownMeet,
         pairing = home?.pairing,

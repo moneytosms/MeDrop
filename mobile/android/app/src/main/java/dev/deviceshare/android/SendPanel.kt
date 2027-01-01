@@ -1,6 +1,7 @@
 package dev.deviceshare.android
 
 import androidx.activity.compose.BackHandler
+import bindings.Session
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
@@ -43,6 +44,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
@@ -72,13 +74,14 @@ internal data class SendStage(
     val failed: Boolean = false,
     val canChoose: Boolean = false,
     val stopsOnLeave: Boolean = false,
+    val connected: String = "", // who is on the other end while nothing is moving yet
 )
 
 internal fun isFinishedSend(send: HomeSend): Boolean =
     isStoppedSend(send) || send.state == "done" || send.state == "cancelled"
 
 internal fun peerSendStage(send: PeerSend, sending: List<HomeSend>): SendStage {
-    if (send.ids.isEmpty()) return SendStage("Connected", send.label, canChoose = send.pin.isNotEmpty())
+    if (send.ids.isEmpty()) return SendStage("Connected", send.label, canChoose = send.pin.isNotEmpty(), connected = send.label)
     val rows = sending.filter { it.id in send.ids }
     val bytes = rows.sumOf { it.bytes }
     // A finished row no longer counts what it streamed.
@@ -101,8 +104,8 @@ internal fun pageSendStage(guest: HomeGuest?, held: Int): SendStage? {
     val who = if (phones.size == 1) phones.first().name else countLabel(phones.size, "phone")
     val total = guest.files.size
     if (total == 0) {
-        return if (held > 0) SendStage("Connected", "Getting your files ready for $who", stopsOnLeave = true)
-        else SendStage("$who connected", "Send something, or let them send to you", canChoose = true)
+        return if (held > 0) SendStage("Connected", "Getting your files ready for $who", stopsOnLeave = true, connected = who)
+        else SendStage("$who connected", "Send something, or let them send to you", canChoose = true, connected = who)
     }
     val busy = phones.firstOrNull { it.file.isNotEmpty() && it.percent < 100 }
     val most = busy ?: phones.maxBy { it.sent }
@@ -135,6 +138,8 @@ internal fun SendPanel(
     pairing: HomePairing? = null,
     onConnect: () -> Unit = {},
     onNotNow: () -> Unit = {},
+    person: HomePerson? = null, // the device this send is connected to, for its picture
+    session: Session? = null,
 ) {
     if (stage == null && meet == null) return
     val palette = LocalDeskPalette.current
@@ -191,14 +196,23 @@ internal fun SendPanel(
                 if (meet != null) MeetCard(meet, pairing, onConnect, onNotNow)
                 return@Column
             }
-            SendRing(stage, still)
+            // Nothing to measure yet: show who is there, where the touch card showed it.
+            val named = stage.connected.isNotEmpty() && stage.detail == stage.connected
+            if (stage.connected.isEmpty()) SendRing(stage, still) else ConnectedDevice(stage.connected, person, session)
             Column(
                 Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text(stage.title, style = MaterialTheme.typography.titleLarge, color = palette.ink, textAlign = TextAlign.Center)
-                if (stage.detail.isNotEmpty()) {
+                // A connected device keeps the touch card's order: its name, then what it is doing.
+                if (named) Text(stage.detail, style = MaterialTheme.typography.headlineSmall, color = palette.ink, textAlign = TextAlign.Center)
+                Text(
+                    stage.title,
+                    style = if (named) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleLarge,
+                    color = if (named) palette.muted else palette.ink,
+                    textAlign = TextAlign.Center,
+                )
+                if (!named && stage.detail.isNotEmpty()) {
                     Text(stage.detail, style = MaterialTheme.typography.bodyMedium, color = palette.muted, textAlign = TextAlign.Center)
                 }
             }
@@ -261,6 +275,20 @@ private fun ColumnScope.MeetCard(meet: TapMeet, pairing: HomePairing?, onConnect
             }
         }
     }
+}
+
+@Composable
+private fun ConnectedDevice(name: String, person: HomePerson?, session: Session?) {
+    val context = LocalContext.current
+    var picture by remember(person?.fingerprint, person?.picture) {
+        mutableStateOf(person?.let { DevicePictureStore.getCached(it.fingerprint, it.picture) })
+    }
+    LaunchedEffect(session, person?.fingerprint, person?.picture) {
+        if (picture == null && person != null && person.picture.isNotEmpty()) {
+            picture = DevicePictureStore.load(context, session, person.fingerprint, person.picture)
+        }
+    }
+    DeviceFrame(name = name, form = person?.form ?: DeviceForm.Phone, picture = picture, height = 128.dp)
 }
 
 /** A ring that fills as the files go and closes into a check mark. */
