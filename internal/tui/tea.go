@@ -1057,7 +1057,9 @@ func (m screen) View() string {
 			}
 		}
 		if m.body != "" {
-			line(m.body)
+			for _, row := range m.wrapMenuText(m.body) {
+				line(row)
+			}
 		}
 		choices := m.visibleChoices()
 		rows := 14
@@ -1071,9 +1073,9 @@ func (m screen) View() string {
 		for i := base; i < len(choices) && i < base+rows; i++ {
 			label := fmt.Sprintf("%q", choices[i].Label)
 			if i == m.page {
-				fmt.Fprintln(&w, m.accent(m.fit("> "+label)))
+				fmt.Fprintln(&w, m.accent(m.ellipsize("> "+label)))
 			} else {
-				line("  " + label)
+				line(m.ellipsize("  " + label))
 			}
 		}
 		if queueMode(m.mode) && m.page < len(m.choices) {

@@ -1545,6 +1545,7 @@ func (m homeModel) renderFirstRunBody(width int) []string {
 	lines = append(lines, wrapWidth("You accept each time, unless it is one of your devices.", width)...)
 	lines = append(lines, "")
 	lines = append(lines, truncateWidth("y  Turn on", width))
+	lines = append(lines, truncateWidth("m  My devices only", width))
 	lines = append(lines, truncateWidth("n  Not now", width))
 	return lines
 }
@@ -1715,6 +1716,9 @@ func (m homeModel) renderFilesBody(width, height int) []string {
 		lines = append(lines, "")
 	}
 	lines = append(lines, inputLine(m.input, width))
+	if m.sendBusy {
+		lines = append(lines, "", "Sending...")
+	}
 	if len(m.completions) > 0 {
 		lines = append(lines, "")
 		limit := min(len(m.completions), 6)
@@ -1735,6 +1739,9 @@ func (m homeModel) renderTextBody(width, height int) []string {
 		lines = append(lines, "")
 	}
 	lines = append(lines, inputLine(m.input, width))
+	if m.sendBusy {
+		lines = append(lines, "", "Sending...")
+	}
 	return lines
 }
 

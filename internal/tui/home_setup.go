@@ -74,7 +74,7 @@ func (m homeModel) renderSetupBody(width int) ([]string, string) {
 	if m.setupStep == 0 {
 		return []string{
 			truncateWidth("What should this device be called?", width), "",
-			truncateWidth("> "+m.input, width), "",
+			inputLine(m.input, width), "",
 			truncateWidth("Leave empty to keep "+cleanText(m.view.Self.Name), width),
 		}, "Enter Next  Esc Skip"
 	}
@@ -82,7 +82,8 @@ func (m homeModel) renderSetupBody(width int) ([]string, string) {
 	for i, k := range setupKinds {
 		body = append(body, truncateWidth(strconv.Itoa(i+1)+"  "+k.label, width))
 	}
-	return append(body, "", truncateWidth("A server, NAS or Pi also starts receiving from your own devices.", width)), "1-7 Choose  Esc Skip"
+	body = append(body, "")
+	return append(body, wrapWidth("A server, NAS or Pi also starts receiving from your own devices.", width)...), "1-7 Choose  Esc Skip"
 }
 
 // Copies from the person's other devices go into the clipboard of the computer
