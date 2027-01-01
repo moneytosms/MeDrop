@@ -418,6 +418,25 @@ func TestPageInABrowser(t *testing.T) {
 	}
 }
 
+// Trying again after one file failed does not save the others a second time.
+func TestTryAgainSavesNothingTwice(t *testing.T) {
+	b := startBrowser(t)
+	gone := write(t, "gone.txt", []byte("gone"))
+	b.open(open1(t, Options{Computer: "Pixel", Files: []string{write(t, "kept.txt", []byte("kept")), gone}}), androidAgent)
+	if err := os.Remove(gone); err != nil {
+		t.Fatal(err)
+	}
+	b.eval("window.saved = 0; HTMLAnchorElement.prototype.click = () => window.saved++")
+	b.click("get")
+	b.sees("Changed on the computer")
+	b.until("window.saved === 1 && !document.getElementById('get').disabled")
+	b.click("get")
+	b.until("!document.getElementById('get').disabled")
+	if got := b.eval("window.saved"); got != "1" {
+		t.Fatal("saved", got)
+	}
+}
+
 // Files added while the page is open appear on it, and Android gets the link to
 // the app while an iPhone does not.
 func TestAddedFilesAppearOnAnOpenPage(t *testing.T) {
@@ -445,7 +464,43 @@ func TestAddedFilesAppearOnAnOpenPage(t *testing.T) {
 	b.open(s, "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)")
 	b.sees("second.txt")
 	b.until("document.getElementById('getapp').hidden")
+	b.eval("HTMLAnchorElement.prototype.click = () => {}")
+	b.click("get")
+	b.sees("in the Files app, under Downloads")
+	b.shot("iphone-done")
 	if len(b.errors) > 0 {
+		t.Fatal(b.errors)
+	}
+}
+
+// A phone that locks or changes apps drops the line. Answers are thrown away
+// after the computer took the request, which is the worst case.
+func TestADroppedLineIsPickedUpAgain(t *testing.T) {
+	b := startBrowser(t)
+	receiver := newFake()
+	contents := pattern(3*chunkSize + 5)
+	s := open1(t, Options{Computer: "Pixel", Receive: receiver, Files: []string{write(t, "down.bin", contents)}})
+	b.open(s, androidAgent)
+	const lose = `window.real = window.real || window.fetch; window.asked = 0;
+		window.fetch = (...a) => window.real(...a).then(r => { if (++window.asked % 3 === 2) throw new TypeError('lost'); return r; })`
+	b.eval("window.saved = 0; HTMLAnchorElement.prototype.click = () => window.saved++")
+	b.eval(lose)
+	b.click("get")
+	b.sees("All done")
+	b.until("window.saved === 1")
+
+	source := pattern(4*chunkSize + 9)
+	receiver.set(func() { receiver.state = "waiting" })
+	b.eval("window.fetch = window.real")
+	b.pick(write(t, "up.bin", source), write(t, "last.txt", []byte("last")))
+	b.sees("Accept on Pixel")
+	b.eval(lose)
+	receiver.set(func() { receiver.state = "accepted" })
+	b.until("document.getElementById('card').dataset.state === 'done'")
+	if sha256.Sum256(receiver.read(0)) != sha256.Sum256(source) || string(receiver.read(1)) != "last" {
+		t.Fatalf("%d bytes, %q", len(receiver.read(0)), receiver.read(1))
+	}
+	if len(b.errors) != 0 {
 		t.Fatal(b.errors)
 	}
 }

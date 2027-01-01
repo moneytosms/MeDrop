@@ -23,7 +23,7 @@ li button svg,.icon svg{display:block;margin:auto;fill:none;stroke:currentColor;
 li button svg{width:22px;height:22px}
 li>i{position:absolute;left:0;bottom:0;height:3px;width:100%;background:var(--live);transform:scaleX(0);transform-origin:left;transition:transform .25s linear,opacity .4s}
 footer{position:sticky;bottom:0;padding:12px 0 calc(16px + env(safe-area-inset-bottom));background:linear-gradient(transparent,var(--canvas) 14px)}
-#getapp{display:block;text-align:center;margin-top:10px;font-size:13px;color:inherit;opacity:.7}
+#getapp{display:block;text-align:center;margin-top:2px;padding:11px;font-size:13px;color:inherit;opacity:.7}
 button{display:block;width:100%;min-height:54px;border-radius:16px;border:1px solid var(--line);background:var(--surface);color:var(--ink);font-family:inherit;font-size:17px;line-height:22px;font-weight:600;cursor:pointer;margin-top:10px;transition:transform .15s var(--ease),opacity .2s;-webkit-tap-highlight-color:transparent}
 button:active{transform:scale(.98)}
 button:disabled{opacity:.45;cursor:default;transform:none}
@@ -32,6 +32,7 @@ button:focus-visible{outline:2px solid var(--live);outline-offset:2px}
 .primary i{position:absolute;inset:0;background:var(--live);transform:scaleX(0);transform-origin:left;transition:transform .25s linear}
 .primary span{position:relative;font-variant-numeric:tabular-nums}
 .primary.busy{color:#fff;background:#3a3a38;border-color:#3a3a38;opacity:1}
+.primary.busy i{background:#2c8a57}
 .quiet{background:none}
 #card{background:var(--surface);border:1px solid var(--line);border-radius:22px;padding:22px 16px 16px;text-align:center;animation:rise .4s var(--ease) both}
 #card p{overflow-wrap:anywhere;margin-top:2px;font-variant-numeric:tabular-nums}
