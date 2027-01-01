@@ -70,7 +70,8 @@ def main():
     parser.add_argument("--qr-check-jar", type=Path, help="optional pinned ZXing Core 3.5.4 JAR plus JDK to decode the exported QR")
     args = parser.parse_args()
     cli = args.cli.resolve()
-    with tempfile.TemporaryDirectory(prefix="device-share-browser-") as directory:
+    with tempfile.TemporaryDirectory(prefix="device-share-browser-",
+                                     ignore_cleanup_errors=True) as directory:
         root = Path(directory)
         uploads = root / "uploads"
         uploads.mkdir()

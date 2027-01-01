@@ -22,7 +22,8 @@ function finish(error) {
   process.exit(error ? 1 : 0);
 }
 browser.on('error', finish);
-browser.on('exit', code => finish(Error(`Browser exited unexpectedly (${code}) at ${stage}`)));
+let closing = false;
+browser.on('exit', code => finish(closing ? undefined : Error(`Browser exited unexpectedly (${code}) at ${stage}`)));
 browser.stdio[3].on('error', finish);
 browser.stdio[4].setEncoding('utf8');
 browser.stdio[4].on('data', chunk => {
@@ -140,4 +141,9 @@ async function eventually(fn) {
     });
     return result.value;
   });
-})().then(() => finish(), finish);
+})().then(() => {
+  // Let Chromium finish writing its profile, or removing the folder can fail.
+  stage = 'close browser';
+  closing = true;
+  call('Browser.close', {}, false).catch(finish);
+}, finish);
