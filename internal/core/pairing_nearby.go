@@ -39,11 +39,13 @@ import (
 // values that make the codes match, so one attempt has a one in a million
 // chance and every attempt has to be accepted by a person.
 const (
-	pairPathPrefix    = "/peer/v1/pair/"
-	pairSessionTTL    = 2 * time.Minute
-	pairRevealTTL     = 10 * time.Second
-	pairResultTTL     = 20 * time.Second
-	pairPoll          = 700 * time.Millisecond
+	pairPathPrefix = "/peer/v1/pair/"
+	pairSessionTTL = 2 * time.Minute
+	pairRevealTTL  = 10 * time.Second
+	pairResultTTL  = 20 * time.Second
+	pairPoll       = 300 * time.Millisecond
+	// A caller from before 1.10 asks every 700 ms.
+	pairTrustWait     = 1400 * time.Millisecond
 	pairStrikeWindow  = 10 * time.Minute
 	pairStrikeLimit   = 3
 	pairBodyLimit     = 4 << 10
@@ -422,7 +424,7 @@ func (d *daemon) settlePairLocked(s *pairSession) {
 	// is told last, so give it time to trust this device first.
 	pin, wait := s.peer.Fingerprint, time.Duration(0)
 	if s.incoming {
-		wait = 2 * pairPoll
+		wait = pairTrustWait
 	}
 	d.background.Go(func() {
 		select {
