@@ -30,8 +30,6 @@ jobs:
       - name: Report native macOS APFS reviewed-create fixtures (verbose)
         if: runner.os == 'macOS'
         run: go test -v ./internal/core -run '^(TestDarwinGuardedCreateFDCloneNoOverwrite|TestDarwinGuardedCreatePairedGrantAndCollision)$' -count=1
-      - run: go test -race ./...
-        if: runner.os == 'Linux'
       - run: go build ./cmd/...
       - name: Verify reproducible Linux package and exercise installed entry points
         if: runner.os == 'Linux'
@@ -47,6 +45,16 @@ jobs:
           bin="$a/device-share-ci-linux-amd64/bin"
           python3 tests/smoke.py --cli "$bin/share" --daemon "$bin/shared" --native-sync
           python3 tests/clipboard_reviewed_copy.py --cli "$bin/share" --daemon "$bin/shared" --require-writer
+  # Beside verify, not inside it: the race run alone takes about six minutes.
+  race:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go test -race ./...
   desktop-windows-build:
     runs-on: ubuntu-latest
     steps:
