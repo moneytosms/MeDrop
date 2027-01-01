@@ -4,10 +4,39 @@ cd "$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
 GO=${GO:-go}
 "$GO" version
 "$GO" vet ./...
-"$GO" test -race ./...
-"$GO" build -buildvcs=false ./cmd/...
 scratch=$(mktemp -d)
-trap 'rm -rf "$scratch"' EXIT HUP INT TERM
+pids=
+trap '[ -z "$pids" ] || kill $pids 2>/dev/null || true; rm -rf "$scratch"' EXIT
+trap 'exit 130' HUP INT TERM
+
+# internal/core is serial and mostly waits on real timeouts, so its tests are
+# dealt across a few processes. Every listed test lands in exactly one of them.
+packages=$("$GO" list ./...)
+"$GO" test -race $(printf '%s\n' "$packages" | grep -v '/internal/core$')
+listed=$("$GO" test -race -list . ./internal/core)
+tests=$(printf '%s\n' "$listed" | grep -E '^(Test|Fuzz|Example)')
+shards=$(($(getconf _NPROCESSORS_ONLN) / 2))
+[ "$shards" -le 3 ] || shards=3
+[ "$shards" -ge 1 ] || shards=1
+i=0
+while [ "$i" -lt "$shards" ]; do
+  run=$(printf '%s\n' "$tests" | awk -v n="$shards" -v i="$i" 'NR % n == i' | paste -s -d '|' -)
+  "$GO" test -race -run "^($run)\$" ./internal/core >"$scratch/core$i.log" 2>&1 &
+  pids="$pids $!"
+  i=$((i + 1))
+done
+failed=0
+i=0
+for pid in $pids; do
+  wait "$pid" || failed=1
+  echo "internal/core shard $((i + 1))/$shards:"
+  cat "$scratch/core$i.log"
+  i=$((i + 1))
+done
+pids=
+[ "$failed" = 0 ] || exit 1
+
+"$GO" build -buildvcs=false ./cmd/...
 "$GO" build -buildvcs=false -o "$scratch/share" ./cmd/share
 "$GO" build -buildvcs=false -o "$scratch/shared" ./cmd/shared
 python3 tests/smoke.py --native-sync --cli "$scratch/share" --daemon "$scratch/shared"
