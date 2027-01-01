@@ -13,7 +13,7 @@ import {Welcome} from './welcome';
 import {deviceForm} from './picture';
 import {SettingsPage} from './settings';
 import {SyncAskSheet} from './sync';
-import {Icon, MENUBAR, NOTIFY, Sheet, UPDATES, active, api, clean, count, dropTarget, errorText, eta, isTextField, personLabel, problem, sameRates, sendProblem, sendReason, size, stopped, store, updateRates, wails, when, type Ask, type HomeView, type Nearby, type Person, type RateSample, type Received, type Sending} from './ui';
+import {Icon, MENUBAR, NOTIFY, Sheet, UPDATES, active, api, clean, count, dropTarget, errorText, eta, isTextField, offerToGuest, personLabel, problem, sameRates, sendProblem, sendReason, size, stopped, store, updateRates, wails, when, type Ask, type HomeView, type Nearby, type Person, type RateSample, type Received, type Sending} from './ui';
 import {UpdateToast} from './update';
 
 const UNDO_MS = 6000;
@@ -304,7 +304,7 @@ function Home() {
     try {
       if (person) await api().Send(person.name, person.fingerprint, paths, text);
       else if (app) await api().SendNearby(app.id || '', paths, text);
-      else if (stand.kind === 'guest') await api().OpenGuest(paths);
+      else if (stand.kind === 'guest') await offerToGuest(home?.guest, paths);
     } catch (e) { setHeldSent(old => old.filter(id => id !== stand.id)); throw e; }
   });
   const hold = (files: string[]) => {
@@ -326,7 +326,10 @@ function Home() {
     dragDepth.current = 0;
     scene.current?.leave();
     if (view === 'settings') { hold(files); setView(''); return; }
-    const stand = view === 'add' || view === 'help' ? undefined : scene.current?.at(x, y);
+    const sheet = document.querySelector('dialog[open]');
+    if (sheet?.getAttribute('data-pin') === 'guest') { run(() => offerToGuest(home?.guest, files)); return; }
+    // Nothing goes to a device hidden behind a sheet.
+    const stand = sheet ? undefined : scene.current?.at(x, y);
     if (stand) give(stand, files, '', {x, y}); else hold(files);
   });
   useEffect(() => {

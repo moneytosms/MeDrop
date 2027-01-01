@@ -78,6 +78,7 @@ window.go = {main: {App: {
     set({guest: {url: 'http://192.168.1.20:51000/#key', expires: new Date(Date.now() + 6e5).toISOString(), files: files || [], visited: false}});
     return view.guest;
   }),
+  AddGuestFiles: log('AddGuestFiles', files => set({guest: {...view.guest, files: [...view.guest.files, ...files]}})),
   CloseGuest: log('CloseGuest', () => set({guest: undefined})),
   PrivateInterfaces: async () => [{name: 'en0', address: '192.168.1.20', vpn: false}, {name: 'utun4', address: '100.64.0.2', vpn: true}],
   TailscaleCandidates: async () => ({available: true}), CanStartDaemon: async () => true,
@@ -644,17 +645,30 @@ addEventListener('load', async () => {
     await text('Nobody opened it yet');
     await until(() => scope().querySelector('img.qr'), 'guest code');
     check(called('QRCode').at(-1)[0] === view.guest.url, 'wrong guest code');
-    set({guest: {...view.guest, visited: true}});
+    // A file dropped while the sheet is open goes to the page, not to a device behind it.
+    const sentBefore = called('Send').length;
+    dropFiles(20, 20, ['/synthetic/dropped.pdf']);
+    await until(() => called('OpenGuest').at(-1)[0][0] === '/synthetic/dropped.pdf', 'drop on the sheet');
+    check(called('Send').length === sentBefore, 'a drop on the sheet was sent to a device');
+    await text('Choose other files');
+    set({guest: {...view.guest, files: [], visited: true}});
     await text('A phone opened the page');
+    set({guest: {...view.guest, phones: [{name: 'iPhone', file: 'Beach.jpg', percent: 40}]}});
+    await text('Sending Beach.jpg to the iPhone, 40%');
     await shot('guest-light-1024', 1024, 700);
-    await click('Choose files to give');
-    await until(() => called('OpenGuest').at(-1)[0][0] === '/synthetic/report.pdf', 'guest files');
+    set({guest: {...view.guest, phones: [{name: 'iPhone', file: 'Beach.jpg', percent: 100, sent: 2}]}});
+    await text('Sent 2 files to the iPhone');
+    // With a phone on the page, files are added to it: its link stays.
+    const opened = called('OpenGuest').length;
+    await click('Add files');
+    await until(() => called('AddGuestFiles').at(-1)?.[0][0] === '/synthetic/report.pdf', 'guest files');
+    check(called('OpenGuest').length === opened, 'adding files replaced the page');
     await text('report.pdf');
     await click('Close');
     drop(await dev('Guest phone'), ['/synthetic/for-guest.pdf']);
-    await until(() => called('OpenGuest').at(-1)[0][0] === '/synthetic/for-guest.pdf', 'drop for the guest');
+    await until(() => called('AddGuestFiles').at(-1)[0][0] === '/synthetic/for-guest.pdf', 'drop for the guest');
     (await dev('Guest phone')).click();
-    await text('for-guest.pdf');
+    await text('It gets 2 files and can send files back');
     set({guest: undefined});
     await text('The page is closed');
     await click('Open it again');

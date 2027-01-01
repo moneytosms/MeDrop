@@ -89,6 +89,11 @@ func (a *App) SetGuestNetwork(network string) (GuestPage, error) {
 	return out, err
 }
 
+// AddGuestFiles offers more files on the open page, so a phone on it keeps its link.
+func (a *App) AddGuestFiles(paths []string) error {
+	return a.request(context.Background(), http.MethodPost, "guest", map[string]any{"paths": paths, "add": true}, nil)
+}
+
 func (a *App) CloseGuest() error {
 	return a.request(context.Background(), http.MethodDelete, "guest", nil, nil)
 }
