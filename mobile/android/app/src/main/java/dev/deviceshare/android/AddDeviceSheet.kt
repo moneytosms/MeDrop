@@ -48,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -61,6 +62,9 @@ import kotlinx.coroutines.delay
 import dev.deviceshare.android.desk.encodeLocalQrBitmap
 
 private enum class AddSheetMode { Main, Scan, Guest }
+
+/** The code shrinks on a short screen, so the choices under it stay in view. */
+internal fun addCodeSizeDp(screenHeightDp: Int): Int = (screenHeightDp - 440).coerceIn(192, 264)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -236,7 +240,7 @@ internal fun AddDeviceSheet(
                                     shape = RoundedCornerShape(14.dp),
                                     color = Color.White,
                                     border = BorderStroke(1.dp, palette.hairline),
-                                    modifier = Modifier.size(264.dp),
+                                    modifier = Modifier.size(addCodeSizeDp(LocalConfiguration.current.screenHeightDp).dp),
                                 ) {
                                     Image(
                                         bitmap = bmp.asImageBitmap(),
@@ -313,7 +317,7 @@ internal fun AddDeviceSheet(
                                 color = palette.ink,
                             )
                             Text(
-                                if (guest != null) "Page is open right now" else "Open a temporary code they can scan with any camera",
+                                if (guest != null) "Page is open right now" else "They scan a code with their camera",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (guest != null) palette.live else palette.muted,
                             )
