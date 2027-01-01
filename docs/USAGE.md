@@ -92,6 +92,9 @@ This works for iPhones and iPads, and for a friend's phone.
 No Wi-Fi in common? On an Android phone pick **No Wi-Fi** under the code. Scan the first
 code to join the phone's own Wi-Fi, then the second to open the page.
 
+Once the phone has the page open, **Add files** or drop files on the sheet: they appear on
+the phone without scanning again.
+
 The page closes after 10 minutes without use. An iPhone or iPad can download up to
 500 MB per file this way.
 
@@ -113,7 +116,7 @@ Only your own devices take part.
 ## What each device is
 
 The first time MeDrop starts it asks what to call the device, what it is and who can
-send to it. You can change the kind later under **Settings**. It picks the drawing your
+send to it. A phone asks only for its name and whether to receive. You can change the kind later under **Settings**. It picks the drawing your
 other devices show. A **Server**, **NAS** or **Raspberry Pi** also starts receiving from
 your own devices, unless you already chose who can send.
 
