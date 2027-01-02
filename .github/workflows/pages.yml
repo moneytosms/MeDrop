@@ -29,6 +29,7 @@ jobs:
           mkdir -p public
           cp site/index.html public/
           cp -R site/assets public/assets
+          cp -R site/get public/get
           cp packaging/install.sh public/
           cp packaging/install.ps1 public/
           touch public/.nojekyll
