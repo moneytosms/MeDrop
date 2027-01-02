@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; worker-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; connect-src wss://relay.damus.io wss://nos.lol wss://relay.primal.net wss://offchain.pub wss://relay.nostr.net">
+  <meta name="stun" content="stun:stun.cloudflare.com:3478 stun:stun.l.google.com:19302">
+  <meta name="referrer" content="no-referrer">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="robots" content="noindex">
+  <title>MeDrop: files for you</title>
+  <link rel="icon" href="../assets/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="get.css">
+  <script src="vendor/noble-link.js" defer></script>
+  <script src="get.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <a href="../"><img src="../assets/mark.svg" width="56" height="56" alt="MeDrop"></a>
+      <h1>Files for you</h1>
+      <p id="summary">Sent with MeDrop</p>
+    </header>
+    <ul id="files"></ul>
+    <footer>
+      <section id="card" aria-live="polite" hidden>
+        <h2 id="title"></h2>
+        <p id="text"></p>
+        <button id="again" type="button" hidden>Try again</button>
+      </section>
+      <button id="get" type="button" hidden>Download</button>
+      <p class="fine">Files come straight from the sender's device. Keep this page open until they are all here.</p>
+    </footer>
+  </main>
+  <noscript><p class="fine">Turn on JavaScript to use this page.</p></noscript>
+</body>
+</html>
